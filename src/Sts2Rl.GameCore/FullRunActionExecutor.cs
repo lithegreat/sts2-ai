@@ -9,8 +9,12 @@ using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
+using MegaCrit.Sts2.Core.Nodes.Screens;
+using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
+using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Runs;
 using Sts2Rl.Contracts.Observation;
 
@@ -203,13 +207,38 @@ public static class FullRunActionExecutor
         };
     }
 
+    private static bool IsWaitingForPlayerChoice()
+    {
+        NPlayerHand? hand = NPlayerHand.Instance;
+        if (hand != null && GodotObject.IsInstanceValid(hand) && hand.IsInCardSelection)
+        {
+            return true;
+        }
+        IOverlayScreen? top = NOverlayStack.Instance?.Peek();
+        return top is NDeckUpgradeSelectScreen
+            or NDeckTransformSelectScreen
+            or NDeckEnchantSelectScreen
+            or NDeckCardSelectScreen
+            or NSimpleCardSelectScreen
+            or NChooseACardSelectionScreen
+            or NChooseABundleSelectionScreen
+            or NCardRewardSelectionScreen
+            or NChooseARelicSelection;
+    }
+
     public static async Task WaitForActionFinishedAsync(GameAction action, double timeoutSec)
     {
         await WaitUntilAsync(
-            () => action.State == GameActionState.Finished || action.State == GameActionState.Canceled,
+            () => action.State is GameActionState.Finished
+                or GameActionState.Canceled
+                or GameActionState.GatheringPlayerChoice
+                || IsWaitingForPlayerChoice(),
             timeoutSec,
             $"action {action.GetType().Name} finished (state={action.State})");
-        await WaitForQueueDrainAsync(timeoutSec);
+        if (action.State != GameActionState.GatheringPlayerChoice && !IsWaitingForPlayerChoice())
+        {
+            await WaitForQueueDrainAsync(timeoutSec);
+        }
     }
 
     public static async Task WaitForQueueDrainAsync(double timeoutSec)
@@ -218,6 +247,10 @@ public static class FullRunActionExecutor
         var sw = Stopwatch.StartNew();
         while (RunManager.Instance.ActionExecutor.IsRunning || !RunManager.Instance.ActionQueueSet.IsEmpty)
         {
+            if (IsWaitingForPlayerChoice())
+            {
+                return;
+            }
             if (sw.Elapsed.TotalSeconds > timeoutSec)
             {
                 throw new TimeoutException($"Action queue did not drain within {timeoutSec:F1}s.");
@@ -231,18 +264,22 @@ public static class FullRunActionExecutor
         int turnBefore,
         double timeoutSec)
     {
-        // In singleplayer, wait for next player Play phase or combat end.
+        // In singleplayer, wait for next player Play phase, combat end, or mid-turn player choice.
         // In multiplayer, also return promptly if combat ends or game is over;
         // teammates may still be finishing their turn before round advances.
         await WaitUntilAsync(
             () => !CombatManager.Instance.IsInProgress
                 || !localPlayer.Creature.IsAlive
+                || IsWaitingForPlayerChoice()
                 || (localPlayer.PlayerCombatState != null
                     && localPlayer.PlayerCombatState.Phase == PlayerTurnPhase.Play
                     && localPlayer.PlayerCombatState.TurnNumber > turnBefore),
             timeoutSec,
             "next player play phase or combat end");
-        await WaitForQueueDrainAsync(timeoutSec);
+        if (!IsWaitingForPlayerChoice())
+        {
+            await WaitForQueueDrainAsync(timeoutSec);
+        }
     }
 
     public static async Task NextProcessFramesAsync(int count)

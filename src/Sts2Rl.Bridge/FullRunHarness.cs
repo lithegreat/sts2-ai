@@ -66,6 +66,12 @@ internal static class FullRunHarness
             2 => FastModeType.Instant,
             _ => FastModeType.Normal,
         };
+        if (nonInteractive)
+        {
+            // Accelerate Godot scene transitions, UI tweens, and timers in headless RL training.
+            Engine.MaxFps = 0;
+            Engine.TimeScale = 8.0;
+        }
     }
 
     public static async Task<byte[]> ResetRunAsync(

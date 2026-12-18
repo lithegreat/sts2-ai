@@ -25,6 +25,7 @@ from .ppo import (
     ExponentialMovingAverage,
     PPOConfig,
     RolloutBuffer,
+    VariableRolloutBuffer,
     check_vram_budget,
     cosine_schedule,
     load_checkpoint,
@@ -89,6 +90,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-steps-per-episode", type=int, default=2000)
     p.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--no-bf16", action="store_true")
+    p.add_argument("--sync-rollout", action="store_true", help="Use lockstep sync stepping instead of async micro-batched rollout.")
     p.add_argument("--max-vram-fraction", type=float, default=0.75)
     return p
 
@@ -238,7 +240,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     writer = SummaryWriter(log_dir=str(tb_dir))
     recent_episodes: deque[EpisodeSummary] = deque(maxlen=100)
-    buffer = RolloutBuffer(ppo_cfg.rollout_steps, args.num_workers)
+    use_async = not args.sync_rollout
+    buffer: RolloutBuffer | VariableRolloutBuffer = (
+        VariableRolloutBuffer(args.num_workers)
+        if use_async
+        else RolloutBuffer(ppo_cfg.rollout_steps, args.num_workers)
+    )
+    target_rollout_steps = args.num_workers * ppo_cfg.rollout_steps
 
     with Sts2VecEnv(vec_cfg) as vec_env:
         obs_feats, obs_masks, _ = vec_env.reset()
@@ -261,8 +269,55 @@ def main(argv: Sequence[str] | None = None) -> int:
                 update_episodes: list[EpisodeSummary] = []
 
                 t_rollout_start = time.perf_counter()
-                for _step in range(ppo_cfg.rollout_steps):
-                    actions, log_probs, values = select_actions(
+                if use_async:
+                    assert isinstance(buffer, VariableRolloutBuffer)
+                    last_values, update_episodes, steps_collected = vec_env.collect_async_rollout(
+                        target_rollout_steps,
+                        buffer,
+                        lambda f, m: select_actions(
+                            model,
+                            f,
+                            m,
+                            device=device,
+                            use_bf16=ppo_cfg.use_bf16,
+                            greedy=False,
+                        ),
+                    )
+                    total_env_steps += steps_collected
+                    if update_episodes:
+                        recent_episodes.extend(update_episodes)
+                        episodes_completed += len(update_episodes)
+                else:
+                    assert isinstance(buffer, RolloutBuffer)
+                    for _step in range(ppo_cfg.rollout_steps):
+                        actions, log_probs, values = select_actions(
+                            model,
+                            obs_feats,
+                            obs_masks,
+                            device=device,
+                            use_bf16=ppo_cfg.use_bf16,
+                            greedy=False,
+                        )
+                        step_res = vec_env.step(actions.tolist())
+                        buffer.add(
+                            features=obs_feats,
+                            action_masks=obs_masks,
+                            actions=actions,
+                            log_probs=log_probs,
+                            values=values,
+                            rewards=step_res.rewards,
+                            terminated=step_res.terminated,
+                            truncated=step_res.truncated,
+                        )
+                        obs_feats = step_res.features
+                        obs_masks = step_res.action_masks
+                        total_env_steps += args.num_workers
+                        if step_res.completed_episodes:
+                            update_episodes.extend(step_res.completed_episodes)
+                            recent_episodes.extend(step_res.completed_episodes)
+                            episodes_completed += len(step_res.completed_episodes)
+                    # Bootstrap value for final state.
+                    _, _, last_values = select_actions(
                         model,
                         obs_feats,
                         obs_masks,
@@ -270,36 +325,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         use_bf16=ppo_cfg.use_bf16,
                         greedy=False,
                     )
-                    step_res = vec_env.step(actions.tolist())
-                    buffer.add(
-                        features=obs_feats,
-                        action_masks=obs_masks,
-                        actions=actions,
-                        log_probs=log_probs,
-                        values=values,
-                        rewards=step_res.rewards,
-                        terminated=step_res.terminated,
-                        truncated=step_res.truncated,
-                    )
-                    obs_feats = step_res.features
-                    obs_masks = step_res.action_masks
-                    total_env_steps += args.num_workers
-                    if step_res.completed_episodes:
-                        update_episodes.extend(step_res.completed_episodes)
-                        recent_episodes.extend(step_res.completed_episodes)
-                        episodes_completed += len(step_res.completed_episodes)
 
                 rollout_sec = time.perf_counter() - t_rollout_start
-
-                # Bootstrap value for final state.
-                _, _, last_values = select_actions(
-                    model,
-                    obs_feats,
-                    obs_masks,
-                    device=device,
-                    use_bf16=ppo_cfg.use_bf16,
-                    greedy=False,
-                )
                 buffer.compute_gae(
                     last_values,
                     gamma=ppo_cfg.gamma,

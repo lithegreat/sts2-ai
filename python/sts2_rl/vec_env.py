@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import logging
+import queue
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Any, Callable, Sequence
 
 from .action_mask import ACTION_COUNT, build_action_mask
 from .env_client import Sts2WorkerEnv, Transition
@@ -88,6 +91,7 @@ class Sts2VecEnv:
             thread_name_prefix="sts2-vec",
         )
         self._workers: list[Sts2WorkerEnv | None] = [None] * config.num_workers
+        self._current_obs: list[tuple[FeatureBatch, tuple[bool, ...]] | None] = [None] * config.num_workers
         self._closed = False
 
         if worker_factory is not None:
@@ -240,8 +244,9 @@ class Sts2VecEnv:
 
         features_list: list[FeatureBatch] = []
         masks_list: list[tuple[bool, ...]] = []
-        for trans in transitions:
+        for slot, trans in enumerate(transitions):
             feat, mask = self._prepare_obs(trans)
+            self._current_obs[slot] = (feat, mask)
             features_list.append(feat)
             masks_list.append(mask)
         return features_list, masks_list, transitions
@@ -324,8 +329,9 @@ class Sts2VecEnv:
         completed: list[EpisodeSummary] = []
         transitions: list[Transition] = []
 
-        for fut in futures:
+        for slot, fut in enumerate(futures):
             feat, mask, rew, term, trunc, ep, trans = fut.result()
+            self._current_obs[slot] = (feat, mask)
             features.append(feat)
             masks.append(mask)
             rewards.append(rew)
@@ -344,6 +350,137 @@ class Sts2VecEnv:
             completed_episodes=completed,
             transitions=transitions,
         )
+
+    def collect_async_rollout(
+        self,
+        target_steps: int,
+        buffer: Any,
+        infer_fn: Callable[
+            [list[FeatureBatch], list[tuple[bool, ...]]],
+            tuple[Any, Any, Any],
+        ],
+        *,
+        batch_wait_ms: float = 1.5,
+    ) -> tuple[Any, list[EpisodeSummary], int]:
+        """Collect exactly ``target_steps`` on-policy transitions without lockstep straggler waits.
+
+        Each worker runs in its own thread and sends inference requests to the main
+        thread, which micro-batches ready workers onto the GPU. When one worker resets
+        or plays a slow enemy turn, all other workers keep stepping at full speed.
+        """
+        if target_steps <= 0:
+            raise ValueError("target_steps must be positive")
+        if any(obs is None for obs in self._current_obs):
+            raise RuntimeError("Sts2VecEnv.reset() must be called before collect_async_rollout()")
+
+        spec_lock = threading.Lock()
+        reserve_lock = threading.Lock()
+        reserved = 0
+        completed_episodes: list[EpisodeSummary] = []
+        ep_lock = threading.Lock()
+
+        def next_spec() -> tuple[int, str]:
+            with spec_lock:
+                return self._next_episode_spec()
+
+        # Request item: (slot, feat, mask, reply_event, reply_holder)
+        req_queue: queue.Queue[tuple[int, FeatureBatch, tuple[bool, ...], threading.Event, list[Any]]] = queue.Queue()
+
+        def worker_loop(slot: int) -> None:
+            nonlocal reserved
+            while True:
+                with reserve_lock:
+                    if reserved >= target_steps:
+                        return
+                    reserved += 1
+
+                cur = self._current_obs[slot]
+                assert cur is not None
+                feat, mask = cur
+                ev = threading.Event()
+                holder: list[Any] = []
+                req_queue.put((slot, feat, mask, ev, holder))
+                ev.wait()
+                if not holder:
+                    return
+                action, log_prob, value = holder[0]
+
+                next_feat, next_mask, rew, term, trunc, ep, _trans = self._step_slot(
+                    slot, int(action), next_spec
+                )
+                self._current_obs[slot] = (next_feat, next_mask)
+                buffer.add_step(
+                    slot,
+                    feature=feat,
+                    action_mask=mask,
+                    action=int(action),
+                    log_prob=float(log_prob),
+                    value=float(value),
+                    reward=float(rew),
+                    terminated=bool(term),
+                    truncated=bool(trunc),
+                )
+                if ep is not None:
+                    with ep_lock:
+                        completed_episodes.append(ep)
+
+        futures = [self._pool.submit(worker_loop, slot) for slot in range(self.num_workers)]
+        served = 0
+        coalesce_sec = max(0.0, batch_wait_ms / 1000.0)
+        target_batch = max(2, self.num_workers // 2)
+
+        try:
+            while served < target_steps:
+                try:
+                    first = req_queue.get(timeout=0.05)
+                except queue.Empty:
+                    # Propagate any worker error immediately if all workers exited early.
+                    if all(f.done() for f in futures):
+                        break
+                    continue
+
+                batch_items = [first]
+                if coalesce_sec > 0.0 and len(batch_items) < target_batch and (served + len(batch_items)) < target_steps:
+                    deadline = time.perf_counter() + coalesce_sec
+                    while len(batch_items) < self.num_workers and (served + len(batch_items)) < target_steps:
+                        remaining = deadline - time.perf_counter()
+                        if remaining <= 0.0:
+                            break
+                        try:
+                            batch_items.append(req_queue.get(timeout=remaining))
+                        except queue.Empty:
+                            break
+                # Drain any remaining items already sitting in the queue without blocking.
+                while len(batch_items) < self.num_workers and (served + len(batch_items)) < target_steps:
+                    try:
+                        batch_items.append(req_queue.get_nowait())
+                    except queue.Empty:
+                        break
+
+                feats = [item[1] for item in batch_items]
+                masks = [item[2] for item in batch_items]
+                actions, log_probs, values = infer_fn(feats, masks)
+                for idx, item in enumerate(batch_items):
+                    item[4].append((int(actions[idx]), float(log_probs[idx]), float(values[idx])))
+                    item[3].set()
+                served += len(batch_items)
+        except Exception:
+            # Unblock any waiting worker threads cleanly before re-raising.
+            while not req_queue.empty():
+                try:
+                    req_queue.get_nowait()[3].set()
+                except queue.Empty:
+                    break
+            raise
+        finally:
+            for fut in futures:
+                fut.result()
+
+        # Bootstrap value for every worker's current post-rollout state in one GPU batch.
+        last_feats = [self._current_obs[s][0] for s in range(self.num_workers)]  # type: ignore[index]
+        last_masks = [self._current_obs[s][1] for s in range(self.num_workers)]  # type: ignore[index]
+        _, _, last_values = infer_fn(last_feats, last_masks)
+        return last_values, completed_episodes, served
 
     def close(self) -> None:
         if self._closed:

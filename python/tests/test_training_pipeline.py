@@ -19,6 +19,7 @@ from sts2_rl.ppo import (
     ExponentialMovingAverage,
     PPOConfig,
     RolloutBuffer,
+    VariableRolloutBuffer,
     check_vram_budget,
     collate_feature_batches,
     load_checkpoint,
@@ -345,3 +346,49 @@ def test_evaluate_policy_enforces_eval_domain_and_exact_manifest() -> None:
     assert report.win_rate == pytest.approx(1.0)
     assert report.mean_floor == pytest.approx(3.0)
     assert report.stalled_episodes == 0
+
+
+def test_async_rollout_decouples_straggler_and_updates_ppo() -> None:
+    import time
+
+    class _LagWorker(_MockWorker):
+        def __init__(self, wid: int, delay: float) -> None:
+            super().__init__(wid)
+            self._delay = delay
+
+        def step(self, action_id: int) -> Transition:
+            if self._delay > 0:
+                time.sleep(self._delay)
+            return super().step(action_id)
+
+    cfg = VecEnvConfig(num_workers=2, seed_domain=SeedDomain.TRAINING)
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16)
+    ).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    ppo_cfg = PPOConfig(rollout_steps=8, ppo_epochs=2, minibatch_size=8, use_bf16=False)
+    buf = VariableRolloutBuffer(num_workers=2)
+
+    def factory(wid: int) -> _LagWorker:
+        # Worker 0 is fast, Worker 1 is a slow straggler (40ms/step).
+        return _LagWorker(wid, delay=0.0 if wid == 0 else 0.04)
+
+    with Sts2VecEnv(cfg, worker_factory=factory) as env:  # type: ignore[arg-type]
+        env.reset()
+        last_vals, eps, collected = env.collect_async_rollout(
+            16,
+            buf,
+            lambda f, m: select_actions(model, f, m, device=device, use_bf16=False),
+            batch_wait_ms=0.5,
+        )
+        assert collected == 16
+        # Fast worker 0 should have collected strictly more steps than straggler worker 1.
+        assert len(buf.worker_actions[0]) > len(buf.worker_actions[1])
+        assert len(buf.worker_actions[0]) + len(buf.worker_actions[1]) == 16
+        assert len(eps) >= 1
+
+        buf.compute_gae(last_vals, gamma=ppo_cfg.gamma, gae_lambda=ppo_cfg.gae_lambda)
+        metrics = ppo_update(model, opt, buf, ppo_cfg, device=device)
+        assert np.isfinite(metrics.policy_loss)
+        assert np.isfinite(metrics.value_loss)

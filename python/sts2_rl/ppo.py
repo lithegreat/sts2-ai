@@ -385,6 +385,131 @@ class RolloutBuffer:
         )
 
 
+class VariableRolloutBuffer:
+    """On-policy rollout buffer for decoupled async per-worker trajectories.
+
+    Each worker collects a contiguous temporal trajectory of variable length T_w
+    under the same policy weights. GAE is computed independently per worker so
+    fast workers never stall waiting for a resetting straggler while keeping
+    on-policy GAE & PPO math 100% exact.
+    """
+
+    def __init__(self, num_workers: int) -> None:
+        self.num_workers = num_workers
+        self.worker_features: list[list[FeatureBatch]] = [[] for _ in range(num_workers)]
+        self.worker_masks: list[list[tuple[bool, ...]]] = [[] for _ in range(num_workers)]
+        self.worker_actions: list[list[int]] = [[] for _ in range(num_workers)]
+        self.worker_log_probs: list[list[float]] = [[] for _ in range(num_workers)]
+        self.worker_values: list[list[float]] = [[] for _ in range(num_workers)]
+        self.worker_rewards: list[list[float]] = [[] for _ in range(num_workers)]
+        self.worker_terminated: list[list[bool]] = [[] for _ in range(num_workers)]
+        self.worker_truncated: list[list[bool]] = [[] for _ in range(num_workers)]
+        self._flat_advantages: np.ndarray = np.empty((0,), dtype=np.float32)
+        self._flat_returns: np.ndarray = np.empty((0,), dtype=np.float32)
+
+    def reset(self) -> None:
+        for w in range(self.num_workers):
+            self.worker_features[w].clear()
+            self.worker_masks[w].clear()
+            self.worker_actions[w].clear()
+            self.worker_log_probs[w].clear()
+            self.worker_values[w].clear()
+            self.worker_rewards[w].clear()
+            self.worker_terminated[w].clear()
+            self.worker_truncated[w].clear()
+        self._flat_advantages = np.empty((0,), dtype=np.float32)
+        self._flat_returns = np.empty((0,), dtype=np.float32)
+
+    def add_step(
+        self,
+        worker_slot: int,
+        *,
+        feature: FeatureBatch,
+        action_mask: tuple[bool, ...],
+        action: int,
+        log_prob: float,
+        value: float,
+        reward: float,
+        terminated: bool,
+        truncated: bool,
+    ) -> None:
+        self.worker_features[worker_slot].append(feature)
+        self.worker_masks[worker_slot].append(action_mask)
+        self.worker_actions[worker_slot].append(int(action))
+        self.worker_log_probs[worker_slot].append(float(log_prob))
+        self.worker_values[worker_slot].append(float(value))
+        self.worker_rewards[worker_slot].append(float(reward))
+        self.worker_terminated[worker_slot].append(bool(terminated))
+        self.worker_truncated[worker_slot].append(bool(truncated))
+
+    def compute_gae(
+        self,
+        last_values: np.ndarray,
+        *,
+        gamma: float,
+        gae_lambda: float,
+    ) -> None:
+        adv_chunks: list[np.ndarray] = []
+        ret_chunks: list[np.ndarray] = []
+        for w in range(self.num_workers):
+            n = len(self.worker_actions[w])
+            if n == 0:
+                continue
+            vals = np.asarray(self.worker_values[w], dtype=np.float32)
+            rews = np.asarray(self.worker_rewards[w], dtype=np.float32)
+            terms = np.asarray(self.worker_terminated[w], dtype=np.bool_)
+            truncs = np.asarray(self.worker_truncated[w], dtype=np.bool_)
+            adv = np.zeros((n,), dtype=np.float32)
+            last_gae = 0.0
+            for t in reversed(range(n)):
+                next_val = float(last_values[w]) if t == n - 1 else float(vals[t + 1])
+                done = bool(terms[t] or truncs[t])
+                non_terminal = 0.0 if terms[t] else 1.0
+                non_done = 0.0 if done else 1.0
+                bootstrap_val = float(vals[t]) if (truncs[t] and not terms[t]) else next_val
+                delta = float(rews[t]) + gamma * bootstrap_val * non_terminal - float(vals[t])
+                last_gae = delta + gamma * gae_lambda * non_done * last_gae
+                adv[t] = last_gae
+            adv_chunks.append(adv)
+            ret_chunks.append(adv + vals)
+        if not adv_chunks:
+            raise RuntimeError("VariableRolloutBuffer is empty")
+        self._flat_advantages = np.concatenate(adv_chunks, axis=0)
+        self._flat_returns = np.concatenate(ret_chunks, axis=0)
+
+    def flatten(
+        self,
+    ) -> tuple[
+        list[FeatureBatch],
+        list[tuple[bool, ...]],
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+        np.ndarray,
+    ]:
+        flat_features: list[FeatureBatch] = []
+        flat_masks: list[tuple[bool, ...]] = []
+        flat_actions: list[int] = []
+        flat_log_probs: list[float] = []
+        flat_values: list[float] = []
+        for w in range(self.num_workers):
+            flat_features.extend(self.worker_features[w])
+            flat_masks.extend(self.worker_masks[w])
+            flat_actions.extend(self.worker_actions[w])
+            flat_log_probs.extend(self.worker_log_probs[w])
+            flat_values.extend(self.worker_values[w])
+        return (
+            flat_features,
+            flat_masks,
+            np.asarray(flat_actions, dtype=np.int64),
+            np.asarray(flat_log_probs, dtype=np.float32),
+            np.asarray(flat_values, dtype=np.float32),
+            self._flat_advantages,
+            self._flat_returns,
+        )
+
+
 class ExponentialMovingAverage:
     """Maintains an EMA shadow copy of model parameters for stable evaluation & export."""
 
@@ -428,7 +553,7 @@ class PPOUpdateMetrics:
 def ppo_update(
     model: EntityTokenTransformer,
     optimizer: torch.optim.Optimizer,
-    buffer: RolloutBuffer,
+    buffer: RolloutBuffer | VariableRolloutBuffer,
     config: PPOConfig,
     *,
     device: torch.device,
@@ -650,6 +775,7 @@ __all__ = [
     "PPOUpdateMetrics",
     "RolloutBuffer",
     "VRAMStatus",
+    "VariableRolloutBuffer",
     "check_vram_budget",
     "collate_feature_batches",
     "cosine_schedule",
