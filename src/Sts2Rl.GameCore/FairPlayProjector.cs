@@ -29,6 +29,7 @@ using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
+using MegaCrit.Sts2.Core.Nodes.Relics;
 using MegaCrit.Sts2.Core.Nodes.RestSite;
 using MegaCrit.Sts2.Core.Nodes.Rewards;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
@@ -67,6 +68,18 @@ public sealed class FairPlayProjector
         typeof(NRewardsScreen).GetField("_skippedRewardButtons", NonPublicInstance);
     private static readonly FieldInfo? CrystalSphereEntityField =
         typeof(NCrystalSphereScreen).GetField("_entity", NonPublicInstance);
+    private static readonly MethodInfo? GridScreenOnCardClickedMethod =
+        typeof(NCardGridSelectionScreen).GetMethod("OnCardClicked", NonPublicInstance);
+    private static readonly PropertyInfo? GridColumnsProperty =
+        typeof(NCardGrid).GetProperty("Columns", NonPublicInstance);
+    private static readonly FieldInfo? GridCardSizeField =
+        typeof(NCardGrid).GetField("_cardSize", NonPublicInstance);
+    private static readonly PropertyInfo? GridScrollLimitTopProperty =
+        typeof(NCardGrid).GetProperty("ScrollLimitTop", NonPublicInstance);
+    private static readonly PropertyInfo? GridScrollLimitBottomProperty =
+        typeof(NCardGrid).GetProperty("ScrollLimitBottom", NonPublicInstance);
+    private static readonly MethodInfo? GridAllocateHoldersMethod =
+        typeof(NCardGrid).GetMethod("AllocateCardHolders", NonPublicInstance);
 
     private readonly VocabTable _vocab;
 
@@ -393,7 +406,7 @@ public sealed class FairPlayProjector
                 return ScreenKind.Reward;
             }
 
-            if (topOverlay is NCrystalSphereScreen crystalScreen)
+            if (topOverlay is NCrystalSphereScreen crystalScreen && !mapScreenReady)
             {
                 contextId = _vocab.GetId("EVENT.CRYSTAL_SPHERE");
                 ProjectCrystalSphereScreen(crystalScreen, options);
@@ -533,14 +546,14 @@ public sealed class FairPlayProjector
             {
                 kind = OptionKind.RelicReward;
                 entityId = relicReward.Relic != null ? VocabId(relicReward.Relic.Id) : (ushort)0;
-                label = relicReward.Relic?.Id.Entry ?? "RelicReward";
+                label = LocalizedTextHelper.FormatRelic(relicReward.Relic, "RelicReward");
             }
             else if (reward is PotionReward potionReward)
             {
                 kind = OptionKind.PotionReward;
                 entityId = potionReward.Potion != null ? VocabId(potionReward.Potion.Id) : (ushort)0;
                 enabled = enabled && hasPotionSlot;
-                label = potionReward.Potion?.Id.Entry ?? "PotionReward";
+                label = LocalizedTextHelper.FormatPotion(potionReward.Potion, "PotionReward");
             }
             else if (reward is GoldReward goldReward)
             {
@@ -615,7 +628,7 @@ public sealed class FairPlayProjector
                     Enabled = 1,
                     EnchantmentId = card.Enchantment != null ? VocabId(card.Enchantment.Id) : (ushort)0
                 },
-                Label = card.Id.Entry,
+                Label = LocalizedTextHelper.FormatCard(card, card.Id.Entry),
                 UiAnchor = captured,
                 ExecuteAsync = () =>
                 {
@@ -728,26 +741,32 @@ public sealed class FairPlayProjector
 
     private void ProjectRelicSelectionScreen(NChooseARelicSelection screen, List<OptionBinding> options)
     {
-        foreach (NClickableControl button in UiTreeHelper.FindAll<NClickableControl>(screen))
+        var seenControls = new HashSet<NClickableControl>();
+
+        foreach (NRelicBasicHolder holder in UiTreeHelper.FindAll<NRelicBasicHolder>(screen))
         {
             if (options.Count >= ObservationLimits.MaxChoices)
             {
                 break;
             }
-            if (!button.IsVisibleInTree() || !button.IsEnabled)
+            if (!holder.IsVisibleInTree() || !holder.IsEnabled)
             {
                 continue;
             }
 
-            NClickableControl captured = button;
+            seenControls.Add(holder);
+            RelicModel? relic = holder.Relic?.Model;
+            ushort entityId = relic != null ? VocabId(relic.Id) : (ushort)0;
+            NRelicBasicHolder captured = holder;
             options.Add(new OptionBinding
             {
                 Token = new OptionToken
                 {
                     OptionKind = OptionKind.RelicReward,
+                    EntityId = entityId,
                     Enabled = 1
                 },
-                Label = captured.Name.ToString(),
+                Label = LocalizedTextHelper.FormatRelic(relic, captured.Name.ToString()),
                 UiAnchor = captured,
                 ExecuteAsync = () =>
                 {
@@ -755,6 +774,71 @@ public sealed class FairPlayProjector
                     return Task.CompletedTask;
                 }
             });
+        }
+
+        foreach (NChoiceSelectionSkipButton skipBtn in UiTreeHelper.FindAll<NChoiceSelectionSkipButton>(screen))
+        {
+            if (options.Count >= ObservationLimits.MaxChoices)
+            {
+                break;
+            }
+            if (!skipBtn.IsVisibleInTree() || !skipBtn.IsEnabled || !seenControls.Add(skipBtn))
+            {
+                continue;
+            }
+
+            NChoiceSelectionSkipButton capturedSkip = skipBtn;
+            options.Add(new OptionBinding
+            {
+                Token = new OptionToken
+                {
+                    OptionKind = OptionKind.Skip,
+                    Enabled = 1
+                },
+                Label = "SkipRelic",
+                UiAnchor = capturedSkip,
+                ExecuteAsync = () =>
+                {
+                    capturedSkip.ForceClick();
+                    return Task.CompletedTask;
+                }
+            });
+        }
+
+        // Defensive fallback if a future or custom relic selection screen uses other clickable controls.
+        if (options.Count == 0)
+        {
+            foreach (NClickableControl button in UiTreeHelper.FindAll<NClickableControl>(screen))
+            {
+                if (options.Count >= ObservationLimits.MaxChoices)
+                {
+                    break;
+                }
+                if (!button.IsVisibleInTree() || !button.IsEnabled || !seenControls.Add(button))
+                {
+                    continue;
+                }
+
+                string name = button.Name.ToString();
+                bool isSkip = name.Contains("Skip", StringComparison.OrdinalIgnoreCase)
+                    || button.GetType().Name.Contains("Skip", StringComparison.OrdinalIgnoreCase);
+                NClickableControl captured = button;
+                options.Add(new OptionBinding
+                {
+                    Token = new OptionToken
+                    {
+                        OptionKind = isSkip ? OptionKind.Skip : OptionKind.RelicReward,
+                        Enabled = 1
+                    },
+                    Label = isSkip ? "SkipRelic" : name,
+                    UiAnchor = captured,
+                    ExecuteAsync = () =>
+                    {
+                        captured.ForceClick();
+                        return Task.CompletedTask;
+                    }
+                });
+            }
         }
     }
 
@@ -920,49 +1004,90 @@ public sealed class FairPlayProjector
 
         bool selectionCapReached = activeConfirm != null && prefsMaxSelect > 0 && selectedCount >= prefsMaxSelect;
         NCardGrid? grid = UiTreeHelper.FindFirst<NCardGrid>(screen);
-        List<NCardHolder> holders = UiTreeHelper.FindAll<NCardHolder>(screen);
-        foreach (NCardHolder holder in holders)
+        if (screen is NCardGridSelectionScreen gridScreen && grid != null && grid.SortedCards.Count > 0)
         {
-            if (options.Count >= ObservationLimits.MaxChoices)
+            IReadOnlyList<CardModel> sortedCards = grid.SortedCards;
+            for (int cardIndex = 0; cardIndex < sortedCards.Count; cardIndex++)
             {
-                break;
-            }
-            if (!holder.IsVisibleInTree() || holder.CardModel == null)
-            {
-                continue;
-            }
+                if (options.Count >= ObservationLimits.MaxChoices)
+                {
+                    break;
+                }
 
-            CardModel card = holder.CardModel;
-            // Disable cards already in _selectedCards so the agent cannot toggle-loop A<->B
-            // on multi-card grid selections (e.g. NSimpleCardSelectScreen / NDeckCardSelectScreen).
-            bool alreadySelected = selectedCards != null && selectedCards.Contains(card);
-            bool cardEnabled = !alreadySelected && !selectionCapReached;
-            NCardHolder captured = holder;
-            options.Add(new OptionBinding
-            {
-                Token = new OptionToken
+                CardModel card = sortedCards[cardIndex];
+                if (card == null)
                 {
-                    OptionKind = OptionKind.CardSelectChoice,
-                    EntityId = VocabId(card.Id),
-                    UpgradeLevel = (byte)Math.Clamp(card.CurrentUpgradeLevel, 0, byte.MaxValue),
-                    Enabled = cardEnabled ? (byte)1 : (byte)0,
-                    EnchantmentId = card.Enchantment != null ? VocabId(card.Enchantment.Id) : (ushort)0
-                },
-                Label = card.Id.Entry,
-                UiAnchor = captured,
-                ExecuteAsync = () =>
+                    continue;
+                }
+
+                // Disable cards already in _selectedCards so the agent cannot toggle-loop A<->B
+                // on multi-card grid selections (e.g. NSimpleCardSelectScreen / NDeckCardSelectScreen).
+                bool alreadySelected = selectedCards != null && selectedCards.Contains(card);
+                bool cardEnabled = !alreadySelected && !selectionCapReached;
+                NGridCardHolder? visibleHolder = grid.GetCardHolder(card);
+                Control? uiAnchor = visibleHolder != null
+                    && GodotObject.IsInstanceValid(visibleHolder)
+                    && visibleHolder.IsVisibleInTree()
+                    ? visibleHolder
+                    : null;
+
+                CardModel capturedCard = card;
+                int capturedIndex = cardIndex;
+                NCardGrid capturedGrid = grid;
+                NCardGridSelectionScreen capturedScreen = gridScreen;
+                options.Add(new OptionBinding
                 {
-                    if (grid != null && screen is NCardGridSelectionScreen)
+                    Token = new OptionToken
                     {
-                        grid.EmitSignal(NCardGrid.SignalName.HolderPressed, captured);
-                    }
-                    else
+                        OptionKind = OptionKind.CardSelectChoice,
+                        EntityId = VocabId(card.Id),
+                        UpgradeLevel = (byte)Math.Clamp(card.CurrentUpgradeLevel, 0, byte.MaxValue),
+                        Enabled = cardEnabled ? (byte)1 : (byte)0,
+                        EnchantmentId = card.Enchantment != null ? VocabId(card.Enchantment.Id) : (ushort)0
+                    },
+                    Label = LocalizedTextHelper.FormatCard(card, card.Id.Entry),
+                    UiAnchor = uiAnchor,
+                    ExecuteAsync = () => SelectCardFromGridAsync(capturedScreen, capturedGrid, capturedCard, capturedIndex)
+                });
+            }
+        }
+        else
+        {
+            List<NCardHolder> holders = UiTreeHelper.FindAll<NCardHolder>(screen);
+            foreach (NCardHolder holder in holders)
+            {
+                if (options.Count >= ObservationLimits.MaxChoices)
+                {
+                    break;
+                }
+                if (!holder.IsVisibleInTree() || holder.CardModel == null)
+                {
+                    continue;
+                }
+
+                CardModel card = holder.CardModel;
+                bool alreadySelected = selectedCards != null && selectedCards.Contains(card);
+                bool cardEnabled = !alreadySelected && !selectionCapReached;
+                NCardHolder captured = holder;
+                options.Add(new OptionBinding
+                {
+                    Token = new OptionToken
+                    {
+                        OptionKind = OptionKind.CardSelectChoice,
+                        EntityId = VocabId(card.Id),
+                        UpgradeLevel = (byte)Math.Clamp(card.CurrentUpgradeLevel, 0, byte.MaxValue),
+                        Enabled = cardEnabled ? (byte)1 : (byte)0,
+                        EnchantmentId = card.Enchantment != null ? VocabId(card.Enchantment.Id) : (ushort)0
+                    },
+                    Label = LocalizedTextHelper.FormatCard(card, card.Id.Entry),
+                    UiAnchor = captured,
+                    ExecuteAsync = () =>
                     {
                         captured.EmitSignal(NCardHolder.SignalName.Pressed, captured);
+                        return Task.CompletedTask;
                     }
-                    return Task.CompletedTask;
-                }
-            });
+                });
+            }
         }
 
         // Expose optional SkipButton on NChooseACardSelectionScreen when skippable.
@@ -1046,7 +1171,7 @@ public sealed class FairPlayProjector
                     Enabled = selectionCapReached ? (byte)0 : (byte)1,
                     EnchantmentId = card.Enchantment != null ? VocabId(card.Enchantment.Id) : (ushort)0
                 },
-                Label = card.Id.Entry,
+                Label = LocalizedTextHelper.FormatCard(card, card.Id.Entry),
                 UiAnchor = captured,
                 ExecuteAsync = () =>
                 {
@@ -1179,25 +1304,25 @@ public sealed class FairPlayProjector
                 entityId = VocabId(card.Id);
                 upgradeLevel = (byte)Math.Clamp(card.CurrentUpgradeLevel, 0, byte.MaxValue);
                 enchantmentId = card.Enchantment != null ? VocabId(card.Enchantment.Id) : (ushort)0;
-                label = $"ShopCard:{card.Id.Entry}";
+                label = $"Buy {LocalizedTextHelper.FormatCard(card, card.Id.Entry)} ({entry.Cost}g)";
             }
             else if (entry is MerchantRelicEntry relicEntry && relicEntry.Model != null)
             {
                 kind = OptionKind.ShopRelic;
                 entityId = VocabId(relicEntry.Model.Id);
-                label = $"ShopRelic:{relicEntry.Model.Id.Entry}";
+                label = $"Buy {LocalizedTextHelper.FormatRelic(relicEntry.Model, relicEntry.Model.Id.Entry)} ({entry.Cost}g)";
             }
             else if (entry is MerchantPotionEntry potionEntry && potionEntry.Model != null)
             {
                 kind = OptionKind.ShopPotion;
                 entityId = VocabId(potionEntry.Model.Id);
-                label = $"ShopPotion:{potionEntry.Model.Id.Entry}";
+                label = $"Buy {LocalizedTextHelper.FormatPotion(potionEntry.Model, potionEntry.Model.Id.Entry)} ({entry.Cost}g)";
                 extraAllowed = hasPotionSlot;
             }
             else if (entry is MerchantCardRemovalEntry)
             {
                 kind = OptionKind.ShopCardRemoval;
-                label = "ShopCardRemoval";
+                label = $"Remove Card ({entry.Cost}g)";
             }
             else
             {
@@ -1326,7 +1451,7 @@ public sealed class FairPlayProjector
                     EntityId = _vocab.GetId($"REST_SITE_OPTION.{slug}"),
                     Enabled = enabled ? (byte)1 : (byte)0
                 },
-                Label = captured.Option.GetType().Name,
+                Label = LocalizedTextHelper.FormatRestOption(captured.Option, captured.Option.GetType().Name),
                 UiAnchor = captured,
                 ExecuteAsync = () =>
                 {
@@ -1371,7 +1496,7 @@ public sealed class FairPlayProjector
                     Enabled = enabled ? (byte)1 : (byte)0,
                     Amount = options.Count
                 },
-                Label = $"EventOption[{options.Count}]",
+                Label = LocalizedTextHelper.FormatEventOption(button.Option, $"EventOption[{options.Count}]"),
                 UiAnchor = captured,
                 ExecuteAsync = () =>
                 {
@@ -1426,15 +1551,18 @@ public sealed class FairPlayProjector
             {
                 break;
             }
+            RelicModel? relic = holder.Relic?.Model;
+            ushort entityId = relic != null ? VocabId(relic.Id) : (ushort)0;
             NTreasureRoomRelicHolder captured = holder;
             options.Add(new OptionBinding
             {
                 Token = new OptionToken
                 {
                     OptionKind = OptionKind.RelicReward,
+                    EntityId = entityId,
                     Enabled = 1
                 },
-                Label = "TreasureRelic",
+                Label = LocalizedTextHelper.FormatRelic(relic, "TreasureRelic"),
                 UiAnchor = captured,
                 ExecuteAsync = () =>
                 {
@@ -1976,6 +2104,72 @@ public sealed class FairPlayProjector
         MapPointType.Ancient => MapNodeKind.Ancient,
         _ => MapNodeKind.Unknown
     };
+
+    private static async Task SelectCardFromGridAsync(
+        NCardGridSelectionScreen gridScreen,
+        NCardGrid grid,
+        CardModel card,
+        int cardIndex)
+    {
+        if (!GodotObject.IsInstanceValid(gridScreen) || !GodotObject.IsInstanceValid(grid))
+        {
+            throw new InvalidOperationException("Card grid selection screen is no longer valid.");
+        }
+
+        // 1. Fast path: holder is already materialized in the visible viewport.
+        NGridCardHolder? holder = grid.GetCardHolder(card);
+        if (holder != null && GodotObject.IsInstanceValid(holder))
+        {
+            grid.EmitSignal(NCardGrid.SignalName.HolderPressed, holder);
+            return;
+        }
+
+        // 2. Virtualized offscreen card: scroll grid toward the card's row and reallocate holders
+        // so player-mode visuals scroll smoothly to the selected card.
+        try
+        {
+            int columns = GridColumnsProperty?.GetValue(grid) is int c && c > 0 ? c : 5;
+            Vector2 cardSize = GridCardSizeField?.GetValue(grid) is Vector2 sz && sz.Y > 1f
+                ? sz
+                : new Vector2(240f, 336f);
+            float scrollTop = GridScrollLimitTopProperty?.GetValue(grid) is float top ? top : 0f;
+            float scrollBottom = GridScrollLimitBottomProperty?.GetValue(grid) is float bot ? bot : scrollTop;
+
+            int row = Math.Max(0, cardIndex / columns);
+            float rowHeight = cardSize.Y + 40f;
+            float desiredY = -(row * rowHeight);
+            float minScroll = MathF.Min(scrollTop, scrollBottom);
+            float maxScroll = MathF.Max(scrollTop, scrollBottom);
+            float clampedY = Math.Clamp(desiredY, minScroll, maxScroll);
+
+            grid.SetScrollPosition(clampedY);
+            GridAllocateHoldersMethod?.Invoke(grid, null);
+            await FullRunActionExecutor.NextProcessFramesAsync(1);
+            GridAllocateHoldersMethod?.Invoke(grid, null);
+
+            holder = grid.GetCardHolder(card);
+            if (holder != null && GodotObject.IsInstanceValid(holder))
+            {
+                grid.EmitSignal(NCardGrid.SignalName.HolderPressed, holder);
+                return;
+            }
+        }
+        catch
+        {
+            // Fall through to direct OnCardClicked dispatch below.
+        }
+
+        // 3. Guaranteed offscreen fallback: invoke the exact NCardGridSelectionScreen.OnCardClicked(CardModel)
+        // handler that NCardGrid.HolderPressed is wired to (all 6 subclasses operate directly on CardModel).
+        if (GridScreenOnCardClickedMethod != null)
+        {
+            GridScreenOnCardClickedMethod.Invoke(gridScreen, new object[] { card });
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"Card '{card.Id.Entry}' at grid index {cardIndex} is offscreen and OnCardClicked is unavailable.");
+    }
 
     private ushort VocabId(ModelId id) => _vocab.GetModelId(id.Category, id.Entry);
 }
