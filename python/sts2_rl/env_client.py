@@ -30,6 +30,7 @@ from .runtime_isolation import (
 # [mask_len:u16]
 _TRANSITION_HEADER = struct.Struct("<BBBBiiiHHiIH")
 _OBS_LEN = struct.Struct("<I")
+_TELEMETRY_EXT = struct.Struct("<HHBBBB")
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,12 @@ class Transition:
     steps_executed: int
     act_index: int = 0
     fast_features: FastFeatureBatch | None = None
+    deck_size: int = 0
+    upgraded_count: int = 0
+    relic_count: int = 0
+    potion_count: int = 0
+    has_unclaimed_free_reward: bool = False
+    telemetry_present: bool = False
 
 
 def unpack_action_mask(mask_bytes: bytes) -> tuple[bool, ...]:
@@ -107,6 +114,7 @@ def parse_transition_reply(reply: bytes, *, decode_obs: bool = True) -> Transiti
     offset += obs_len
 
     has_fast_feat = bool(flags & 16)
+    has_telemetry_ext = bool(flags & 32)
     fast_features: FastFeatureBatch | None = None
     act_index = 0
     if has_fast_feat:
@@ -114,11 +122,28 @@ def parse_transition_reply(reply: bytes, *, decode_obs: bool = True) -> Transiti
             raise RuntimeError("truncated fast feature length header")
         (feat_len,) = _OBS_LEN.unpack_from(reply, offset)
         offset += _OBS_LEN.size
-        if offset + feat_len != len(reply):
+        if offset + feat_len > len(reply):
             raise RuntimeError(
-                f"transition fast feature length mismatch: expected {offset + feat_len}, got {len(reply)}"
+                f"transition fast feature length mismatch: expected >= {offset + feat_len}, got {len(reply)}"
             )
         fast_features, act_index = decode_fast_features(memoryview(reply)[offset : offset + feat_len])
+        offset += feat_len
+
+    deck_size = 0
+    upgraded_count = 0
+    relic_count = 0
+    potion_count = 0
+    has_unclaimed_free_reward = False
+    if has_telemetry_ext:
+        if offset + _TELEMETRY_EXT.size != len(reply):
+            raise RuntimeError(
+                f"transition telemetry length mismatch: expected {offset + _TELEMETRY_EXT.size}, got {len(reply)}"
+            )
+        deck_size, upgraded_count, relic_count, potion_count, reward_flags, _pad = _TELEMETRY_EXT.unpack_from(
+            reply, offset
+        )
+        has_unclaimed_free_reward = bool(reward_flags & 1)
+        offset += _TELEMETRY_EXT.size
     elif offset != len(reply):
         raise RuntimeError(
             f"transition observation length mismatch: expected {offset}, got {len(reply)}"
@@ -154,6 +179,12 @@ def parse_transition_reply(reply: bytes, *, decode_obs: bool = True) -> Transiti
         steps_executed=steps_executed,
         act_index=act_index,
         fast_features=fast_features,
+        deck_size=deck_size,
+        upgraded_count=upgraded_count,
+        relic_count=relic_count,
+        potion_count=potion_count,
+        has_unclaimed_free_reward=has_unclaimed_free_reward,
+        telemetry_present=has_telemetry_ext,
     )
 
 

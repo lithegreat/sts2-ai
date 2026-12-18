@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using Godot;
+using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -49,6 +52,12 @@ namespace Sts2Rl.GameCore;
 /// </summary>
 public sealed class FairPlayProjector
 {
+    private const BindingFlags NonPublicInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static readonly ConcurrentDictionary<Type, FieldInfo?> SelectedCardsFields = new();
+    private static readonly ConcurrentDictionary<Type, FieldInfo?> PrefsFields = new();
+    private static readonly FieldInfo? ChooseACardOpenedTicksField =
+        typeof(NChooseACardSelectionScreen).GetField("_openedTicks", NonPublicInstance);
+
     private readonly VocabTable _vocab;
 
     public FairPlayProjector(VocabTable vocab)
@@ -243,6 +252,32 @@ public sealed class FairPlayProjector
             }
         }
 
+        int deckSize = 0;
+        int upgradedCardCount = 0;
+        foreach (CardModel deckCard in localPlayer.Deck.Cards)
+        {
+            if (deckCard.Type is not (CardType.Curse or CardType.Status or CardType.Quest))
+            {
+                deckSize++;
+            }
+            if (deckCard.CurrentUpgradeLevel > 0)
+            {
+                upgradedCardCount += deckCard.CurrentUpgradeLevel;
+            }
+        }
+
+        int potionCount = 0;
+        foreach (PotionModel? pot in localPlayer.PotionSlots)
+        {
+            if (pot != null)
+            {
+                potionCount++;
+            }
+        }
+
+        bool hasUnclaimedFreeReward = screenKind == ScreenKind.Reward && options.Any(o =>
+            o.Token.Enabled == 1 && o.Token.OptionKind is OptionKind.GoldReward or OptionKind.RelicReward);
+
         return new ProjectedDecisionState
         {
             Snapshot = canonical,
@@ -262,7 +297,12 @@ public sealed class FairPlayProjector
             LocalPlayerGold = localPlayer.Gold,
             TotalFloor = runState.TotalFloor,
             AliveEnemies = enemies.Count,
-            TotalEnemyHp = totalEnemyHp
+            TotalEnemyHp = totalEnemyHp,
+            DeckSize = deckSize,
+            UpgradedCardCount = upgradedCardCount,
+            RelicCount = localPlayer.Relics.Count,
+            PotionCount = potionCount,
+            HasUnclaimedFreeReward = hasUnclaimedFreeReward
         };
     }
 
@@ -346,6 +386,16 @@ public sealed class FairPlayProjector
             if (topOverlay is ICardSelectionScreen)
             {
                 contextId = ResolveCardSelectOverlayContext(topOverlay);
+                // NChooseACardSelectionScreen ignores card clicks for 350ms wall-clock after opening.
+                if (topOverlay is NChooseACardSelectionScreen chooseScreen && ChooseACardOpenedTicksField != null)
+                {
+                    ulong openedTicks = (ulong)(ChooseACardOpenedTicksField.GetValue(chooseScreen) ?? 0UL);
+                    if (openedTicks > 0 && Time.GetTicksMsec() - openedTicks <= 360UL)
+                    {
+                        isDecisionReady = false;
+                        return ScreenKind.CardSelect;
+                    }
+                }
                 ProjectCardSelectOverlay(
                     (Node)topOverlay,
                     options,
@@ -687,12 +737,37 @@ public sealed class FairPlayProjector
             }
         }
 
+        HashSet<CardModel>? selectedCards = null;
+        int prefsMinSelect = 0;
+        int prefsMaxSelect = 0;
+        if (screen is NCardGridSelectionScreen)
+        {
+            Type screenType = screen.GetType();
+            FieldInfo? selField = SelectedCardsFields.GetOrAdd(
+                screenType,
+                t => t.GetField("_selectedCards", NonPublicInstance));
+            if (selField?.GetValue(screen) is HashSet<CardModel> set)
+            {
+                selectedCards = set;
+            }
+            FieldInfo? prefsField = PrefsFields.GetOrAdd(
+                screenType,
+                t => t.GetField("_prefs", NonPublicInstance));
+            if (prefsField?.GetValue(screen) is CardSelectorPrefs prefs)
+            {
+                prefsMinSelect = prefs.MinSelect;
+                prefsMaxSelect = prefs.MaxSelect;
+            }
+        }
+
+        selectedCount = (byte)Math.Clamp(selectedCards?.Count ?? 0, 0, byte.MaxValue);
+        selectMax = (byte)Math.Clamp(prefsMaxSelect, 0, byte.MaxValue);
+
         // Keep SelectMin / SelectedCount strictly aligned with ActionSpace.BuildActionMask:
         // mask[0] (Confirm) is enabled iff SelectedCount >= SelectMin.
         if (activeConfirm != null)
         {
-            selectMin = 0;
-            selectedCount = 0;
+            selectMin = (byte)Math.Clamp(Math.Min(prefsMinSelect, selectedCount), 0, byte.MaxValue);
             NConfirmButton capturedConfirm = activeConfirm;
             confirmActionAsync = () =>
             {
@@ -713,8 +788,7 @@ public sealed class FairPlayProjector
         }
         else
         {
-            selectMin = 1;
-            selectedCount = 0;
+            selectMin = (byte)Math.Clamp(Math.Max(selectedCount + 1, prefsMinSelect), 1, byte.MaxValue);
         }
 
         // If preview container is open, user must confirm (do not click grid cards behind preview).
@@ -758,6 +832,7 @@ public sealed class FairPlayProjector
             return;
         }
 
+        bool selectionCapReached = activeConfirm != null && prefsMaxSelect > 0 && selectedCount >= prefsMaxSelect;
         NCardGrid? grid = UiTreeHelper.FindFirst<NCardGrid>(screen);
         List<NCardHolder> holders = UiTreeHelper.FindAll<NCardHolder>(screen);
         foreach (NCardHolder holder in holders)
@@ -772,6 +847,10 @@ public sealed class FairPlayProjector
             }
 
             CardModel card = holder.CardModel;
+            // Disable cards already in _selectedCards so the agent cannot toggle-loop A<->B
+            // on multi-card grid selections (e.g. NSimpleCardSelectScreen / NDeckCardSelectScreen).
+            bool alreadySelected = selectedCards != null && selectedCards.Contains(card);
+            bool cardEnabled = !alreadySelected && !selectionCapReached;
             NCardHolder captured = holder;
             options.Add(new OptionBinding
             {
@@ -780,7 +859,7 @@ public sealed class FairPlayProjector
                     OptionKind = OptionKind.CardSelectChoice,
                     EntityId = VocabId(card.Id),
                     UpgradeLevel = (byte)Math.Clamp(card.CurrentUpgradeLevel, 0, byte.MaxValue),
-                    Enabled = 1,
+                    Enabled = cardEnabled ? (byte)1 : (byte)0,
                     EnchantmentId = card.Enchantment != null ? VocabId(card.Enchantment.Id) : (ushort)0
                 },
                 Label = card.Id.Entry,
@@ -798,6 +877,31 @@ public sealed class FairPlayProjector
                     return Task.CompletedTask;
                 }
             });
+        }
+
+        // Expose optional SkipButton on NChooseACardSelectionScreen when skippable.
+        if (screen is NChooseACardSelectionScreen && options.Count < ObservationLimits.MaxChoices)
+        {
+            NClickableControl? skipBtn = screen.GetNodeOrNull<NClickableControl>("SkipButton");
+            if (skipBtn != null && skipBtn.IsVisibleInTree() && skipBtn.IsEnabled)
+            {
+                NClickableControl capturedSkip = skipBtn;
+                options.Add(new OptionBinding
+                {
+                    Token = new OptionToken
+                    {
+                        OptionKind = OptionKind.Skip,
+                        Enabled = 1
+                    },
+                    Label = "SkipCardSelect",
+                    UiAnchor = capturedSkip,
+                    ExecuteAsync = () =>
+                    {
+                        capturedSkip.ForceClick();
+                        return Task.CompletedTask;
+                    }
+                });
+            }
         }
     }
 

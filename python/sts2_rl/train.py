@@ -84,7 +84,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--minibatch-size", type=int, default=64)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--min-lr", type=float, default=3e-5)
-    p.add_argument("--gamma", type=float, default=0.995)
+    p.add_argument("--gamma", type=float, default=0.9985)
     p.add_argument("--gae-lambda", type=float, default=0.95)
     p.add_argument("--ent-coef", type=float, default=0.015)
     p.add_argument("--ent-coef-final", type=float, default=0.005)

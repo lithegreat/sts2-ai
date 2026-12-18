@@ -10,7 +10,7 @@ from collections import deque
 from dataclasses import dataclass
 
 from .env_client import Transition
-from .observation import RunOutcome, ScreenKind
+from .observation import OptionKind, RunOutcome, ScreenKind
 
 
 @dataclass(frozen=True)
@@ -27,13 +27,47 @@ class RewardConfig:
     hp_loss_ratio_coef: float = -1.5
     hp_gain_ratio_coef: float = 0.5
     max_hp_gain_coef: float = 0.02
-    gold_gain_coef: float = 0.001
+    gold_gain_coef: float = 0.006
+    relic_gain_reward: float = 0.35
+    potion_gain_reward: float = 0.12
+    card_gain_base_reward: float = 0.16
+    card_gain_baseline_deck: int = 10
+    card_gain_soft_cap: int = 18
+    card_upgrade_reward: float = 0.18
+    skip_free_reward_penalty: float = -0.40
     step_penalty: float = -0.002
     stall_penalty: float = -8.0
     max_steps_per_episode: int = 2000
     max_identical_state_streak: int = 20
     max_noncombat_screen_steps: int = 25
     max_cycle_hits: int = 6
+
+
+def _extract_telemetry(tr: Transition) -> tuple[int, int, int, int, bool]:
+    """Return (deck_size, upgraded_count, relic_count, potion_count, has_unclaimed_free_reward)."""
+    if tr.telemetry_present:
+        return (
+            tr.deck_size,
+            tr.upgraded_count,
+            tr.relic_count,
+            tr.potion_count,
+            tr.has_unclaimed_free_reward,
+        )
+    obs = tr.observation
+    if obs is None:
+        return (0, 0, 0, 0, False)
+    deck_size = len(obs.player.master_deck)
+    upgraded_count = sum(max(0, c.upgrade_level) for c in obs.player.master_deck)
+    relic_count = len(obs.player.relics)
+    potion_count = sum(1 for p in obs.player.potion_slots if p.potion_id != 0)
+    has_unclaimed_free = (
+        tr.screen_kind == ScreenKind.REWARD
+        and any(
+            o.enabled and o.option_kind in (OptionKind.GOLD_REWARD, OptionKind.RELIC_REWARD)
+            for o in obs.choices.options
+        )
+    )
+    return (deck_size, upgraded_count, relic_count, potion_count, has_unclaimed_free)
 
 
 @dataclass(frozen=True)
@@ -84,6 +118,12 @@ class EpisodeTracker:
         self._recent_frames: deque[bytes] = deque(maxlen=6)
         self.max_floor_seen: int = 0
         self.max_act_seen: int = 0
+        self.max_deck_seen: int = 0
+        self.max_upgrades_seen: int = 0
+        self.max_relics_seen: int = 0
+        self._last_potion_count: int = 0
+        self._potion_reward_floor: int = -1
+        self._prev_unclaimed_free_reward: bool = False
 
     def reset(
         self,
@@ -111,6 +151,13 @@ class EpisodeTracker:
             if initial.observation is None
             else initial.observation.summary.act_index
         )
+        deck_sz, upg_cnt, relic_cnt, pot_cnt, unclaimed_free = _extract_telemetry(initial)
+        self.max_deck_seen = deck_sz
+        self.max_upgrades_seen = upg_cnt
+        self.max_relics_seen = relic_cnt
+        self._last_potion_count = pot_cnt
+        self._potion_reward_floor = -1
+        self._prev_unclaimed_free_reward = unclaimed_free
 
     def step(self, curr: Transition) -> StepRewardResult:
         if self.prev is None:
@@ -144,7 +191,8 @@ class EpisodeTracker:
                 self._recent_frames.clear()
         self._recent_frames.append(curr.obs_frame)
 
-        reward = cfg.step_penalty
+        # Apply step penalty only in combat so non-combat looting/shopping/selection is never rushed.
+        reward = cfg.step_penalty if (prev.in_combat or curr.in_combat) else 0.0
         combat_cleared = False
 
         # Floor & act progression (monotonic watermarks prevent double-counting).
@@ -152,6 +200,11 @@ class EpisodeTracker:
             reward += cfg.floor_advance_reward * (curr.total_floor - self.max_floor_seen)
             self.max_floor_seen = curr.total_floor
 
+        prev_act = (
+            prev.act_index
+            if prev.observation is None
+            else prev.observation.summary.act_index
+        )
         curr_act = (
             curr.act_index
             if curr.observation is None
@@ -160,6 +213,47 @@ class EpisodeTracker:
         if curr_act > self.max_act_seen:
             reward += cfg.act_advance_bonus * (curr_act - self.max_act_seen)
             self.max_act_seen = curr_act
+
+        # Loot & progression shaping (zero-bloat, monotonic watermarks, anti-farm).
+        curr_deck, curr_upg, curr_relics, curr_pots, curr_unclaimed_free = _extract_telemetry(curr)
+
+        # Penalize leaving REWARD screen via Proceed while strictly free Gold/Relic is unclaimed.
+        # Skipping CardReward is intentionally NEVER penalized so the policy stays free to skip cards.
+        if (
+            not curr.is_run_over
+            and prev.screen_kind == ScreenKind.REWARD
+            and self._prev_unclaimed_free_reward
+            and (
+                curr.screen_kind == ScreenKind.MAP
+                or curr.total_floor > prev.total_floor
+                or curr_act > prev_act
+            )
+        ):
+            reward += cfg.skip_free_reward_penalty
+
+        if curr_relics > self.max_relics_seen:
+            reward += cfg.relic_gain_reward * (curr_relics - self.max_relics_seen)
+            self.max_relics_seen = curr_relics
+
+        if curr_upg > self.max_upgrades_seen:
+            reward += cfg.card_upgrade_reward * (curr_upg - self.max_upgrades_seen)
+            self.max_upgrades_seen = curr_upg
+
+        if curr_deck > self.max_deck_seen:
+            if cfg.card_gain_base_reward > 0.0 and cfg.card_gain_soft_cap > cfg.card_gain_baseline_deck:
+                span = float(cfg.card_gain_soft_cap - cfg.card_gain_baseline_deck)
+                upper = min(curr_deck, cfg.card_gain_soft_cap)
+                for k in range(self.max_deck_seen + 1, upper + 1):
+                    if k > cfg.card_gain_baseline_deck:
+                        weight = (cfg.card_gain_soft_cap - k + 1) / span
+                        reward += cfg.card_gain_base_reward * weight
+            self.max_deck_seen = curr_deck
+
+        if curr_pots > self._last_potion_count and curr.total_floor != self._potion_reward_floor:
+            reward += cfg.potion_gain_reward
+            self._potion_reward_floor = curr.total_floor
+        self._last_potion_count = curr_pots
+        self._prev_unclaimed_free_reward = curr_unclaimed_free
 
         # Combat shaping (same combat instance: both in combat on same floor).
         if prev.in_combat and curr.in_combat and curr.total_floor == prev.total_floor:

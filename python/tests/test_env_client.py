@@ -123,3 +123,35 @@ def test_parse_transition_reply_with_fast_features_zero_copy() -> None:
     t_fast = collate_feature_batches([tr.fast_features], [tr.action_mask], device="cpu")
     for k in t_py:
         assert torch.equal(t_py[k], t_fast[k]), f"tensor mismatch on key {k}"
+
+
+def test_parse_transition_reply_with_telemetry_ext() -> None:
+    obs = fs.create_visible_base()
+    obs_frame = encode_observation(obs)
+    mask = build_action_mask(obs)
+    mask_bytes = action_mask_bytes(mask)
+    header = struct.pack(
+        "<BBBBiiiHHiIH",
+        0,
+        1 | 8 | 32,  # ready | non_interactive | has_telemetry_ext
+        int(RunOutcome.NONE),
+        int(ScreenKind.REWARD),
+        70,
+        80,
+        115,
+        5,
+        0,
+        0,
+        19,
+        len(mask_bytes),
+    )
+    telemetry = struct.pack("<HHBBBB", 14, 3, 2, 1, 1, 0)
+    reply = header + mask_bytes + struct.pack("<I", len(obs_frame)) + obs_frame + telemetry
+
+    tr = parse_transition_reply(reply, decode_obs=True)
+    assert tr.telemetry_present is True
+    assert tr.deck_size == 14
+    assert tr.upgraded_count == 3
+    assert tr.relic_count == 2
+    assert tr.potion_count == 1
+    assert tr.has_unclaimed_free_reward is True

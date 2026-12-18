@@ -46,4 +46,9 @@ public sealed class ProjectedDecisionState
     public int TotalFloor { get; init; }
     public int AliveEnemies { get; init; }
     public int TotalEnemyHp { get; init; }
+    public int DeckSize { get; init; }
+    public int UpgradedCardCount { get; init; }
+    public int RelicCount { get; init; }
+    public int PotionCount { get; init; }
+    public bool HasUnclaimedFreeReward { get; init; }
 }

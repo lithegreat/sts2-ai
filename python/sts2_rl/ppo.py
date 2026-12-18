@@ -31,7 +31,7 @@ NEG_INF_MASK = -1e9
 @dataclass(frozen=True)
 class PPOConfig:
     rollout_steps: int = 128
-    gamma: float = 0.995
+    gamma: float = 0.9985
     gae_lambda: float = 0.95
     ppo_epochs: int = 4
     minibatch_size: int = 64

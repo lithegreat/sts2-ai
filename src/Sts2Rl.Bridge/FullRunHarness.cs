@@ -452,7 +452,7 @@ internal static class FullRunHarness
         FeatureSequence seq = FeatureExtractor.Extract(state.Snapshot);
         byte[] featBytes = PackFastFeatures(seq, state.Snapshot.Summary.ActIndex);
 
-        byte flags = 16; // bit 4 = HAS_PRECOMPUTED_FEATURES
+        byte flags = 16 | 32; // bit 4 = HAS_PRECOMPUTED_FEATURES, bit 5 = HAS_TELEMETRY_EXT
         if (state.IsDecisionReady) flags |= 1;
         if (state.IsRunOver) flags |= 2;
         if (CombatManager.Instance.IsInProgress) flags |= 4;
@@ -463,7 +463,8 @@ internal static class FullRunHarness
         // [hp:i32][max_hp:i32][gold:i32][total_floor:u16][alive_enemies:u16][total_enemy_hp:i32][steps:u32]
         // [mask_len:u16][mask_bytes][obs_frame_len:u32][obs_frame_bytes]
         // (when flags & 16): [feat_len:u32][feat_bytes]
-        using var ms = new MemoryStream(38 + maskBytes.Length + obsFrame.Length + featBytes.Length);
+        // (when flags & 32): [deck_size:u16][upgraded_count:u16][relic_count:u8][potion_count:u8][reward_flags:u8][0]
+        using var ms = new MemoryStream(46 + maskBytes.Length + obsFrame.Length + featBytes.Length);
         using (var bw = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true))
         {
             bw.Write((byte)0);
@@ -483,6 +484,12 @@ internal static class FullRunHarness
             bw.Write(obsFrame);
             bw.Write((uint)featBytes.Length);
             bw.Write(featBytes);
+            bw.Write((ushort)Math.Clamp(state.DeckSize, 0, ushort.MaxValue));
+            bw.Write((ushort)Math.Clamp(state.UpgradedCardCount, 0, ushort.MaxValue));
+            bw.Write((byte)Math.Clamp(state.RelicCount, 0, byte.MaxValue));
+            bw.Write((byte)Math.Clamp(state.PotionCount, 0, byte.MaxValue));
+            bw.Write((byte)(state.HasUnclaimedFreeReward ? 1 : 0));
+            bw.Write((byte)0);
         }
         return ms.ToArray();
     }

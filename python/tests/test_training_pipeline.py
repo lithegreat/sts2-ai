@@ -51,6 +51,12 @@ def _make_transition(
     outcome: RunOutcome = RunOutcome.NONE,
     screen_kind: ScreenKind = ScreenKind.COMBAT,
     turn_number: int = 1,
+    deck_size: int = 10,
+    upgraded_count: int = 0,
+    relic_count: int = 1,
+    potion_count: int = 0,
+    has_unclaimed_free_reward: bool = False,
+    telemetry_present: bool = True,
 ) -> Transition:
     base = create_visible_base()
     obs = replace(
@@ -86,6 +92,13 @@ def _make_transition(
         alive_enemies=alive_enemies,
         total_enemy_hp=total_enemy_hp,
         steps_executed=1,
+        act_index=act_index,
+        deck_size=deck_size,
+        upgraded_count=upgraded_count,
+        relic_count=relic_count,
+        potion_count=potion_count,
+        has_unclaimed_free_reward=has_unclaimed_free_reward,
+        telemetry_present=telemetry_present,
     )
 
 
@@ -160,6 +173,127 @@ def test_reward_stall_detection() -> None:
     assert any(r.stalled and r.truncated for r in results)
     stalled_res = next(r for r in results if r.stalled)
     assert stalled_res.reward < cfg.defeat_penalty
+
+
+def test_reward_anti_bloat_card_taper_and_free_loot_skip_guard() -> None:
+    cfg = RewardConfig()
+    tracker = EpisodeTracker(0, cfg)
+    t0 = _make_transition(
+        total_floor=3,
+        in_combat=False,
+        screen_kind=ScreenKind.REWARD,
+        deck_size=10,
+        relic_count=1,
+        potion_count=0,
+        upgraded_count=0,
+        has_unclaimed_free_reward=True,
+    )
+    tracker.reset(t0, seed=10, character="IRONCLAD", ascension=0)
+
+    # 1. Opening a CardSelect from a RelicReward (e.g. Astrolabe) must NOT trigger skip_free_reward_penalty.
+    r_cs = tracker.step(
+        _make_transition(
+            total_floor=3,
+            in_combat=False,
+            screen_kind=ScreenKind.CARD_SELECT,
+            deck_size=10,
+            relic_count=2,
+            has_unclaimed_free_reward=False,
+        )
+    )
+    assert r_cs.reward == pytest.approx(cfg.relic_gain_reward, abs=1e-6)
+
+    # 2. Returning to REWARD with free loot still unclaimed, then leaving to MAP triggers skip_free_reward_penalty.
+    tracker.step(
+        _make_transition(
+            total_floor=3,
+            in_combat=False,
+            screen_kind=ScreenKind.REWARD,
+            deck_size=10,
+            relic_count=2,
+            has_unclaimed_free_reward=True,
+        )
+    )
+    r_skip_free = tracker.step(
+        _make_transition(
+            total_floor=3,
+            in_combat=False,
+            screen_kind=ScreenKind.MAP,
+            deck_size=10,
+            relic_count=2,
+            has_unclaimed_free_reward=False,
+        )
+    )
+    assert r_skip_free.reward == pytest.approx(cfg.skip_free_reward_penalty, abs=1e-6)
+
+    # 3. Skipping CardReward alone (has_unclaimed_free_reward=False) has ZERO penalty.
+    tracker.step(
+        _make_transition(
+            total_floor=4,
+            in_combat=False,
+            screen_kind=ScreenKind.REWARD,
+            deck_size=10,
+            relic_count=2,
+            has_unclaimed_free_reward=False,
+        )
+    )
+    r_skip_card = tracker.step(
+        _make_transition(
+            total_floor=4,
+            in_combat=False,
+            screen_kind=ScreenKind.MAP,
+            deck_size=10,
+            relic_count=2,
+            has_unclaimed_free_reward=False,
+        )
+    )
+    assert r_skip_card.reward == pytest.approx(0.0, abs=1e-6)
+
+    # 4. Card additions taper down from deck 11..18 and become strictly 0.0 for deck 19+ (zero bloat).
+    prev_card_rew = 1.0
+    for d in range(11, 22):
+        res = tracker.step(
+            _make_transition(
+                total_floor=4,
+                in_combat=False,
+                screen_kind=ScreenKind.REWARD,
+                deck_size=d,
+                relic_count=2,
+                turn_number=d,
+            )
+        )
+        if d <= cfg.card_gain_soft_cap:
+            assert 0.0 < res.reward < prev_card_rew
+            prev_card_rew = res.reward
+        else:
+            assert res.reward == pytest.approx(0.0, abs=1e-6)
+
+    # 5. Removing and re-adding a card cannot re-farm reward (monotonic watermark).
+    tracker.step(
+        _make_transition(total_floor=5, in_combat=False, screen_kind=ScreenKind.SHOP, deck_size=12, relic_count=2)
+    )
+    r_readd = tracker.step(
+        _make_transition(total_floor=5, in_combat=False, screen_kind=ScreenKind.SHOP, deck_size=13, relic_count=2)
+    )
+    assert r_readd.reward == pytest.approx(0.0, abs=1e-6)
+
+    # 6. Potion pickup is rewarded at most once per floor (anti-discard-farm) and upgrades are monotonic.
+    r_pot1 = tracker.step(
+        _make_transition(total_floor=5, in_combat=False, screen_kind=ScreenKind.REWARD, deck_size=13, relic_count=2, potion_count=1)
+    )
+    assert r_pot1.reward == pytest.approx(cfg.potion_gain_reward, abs=1e-6)
+    tracker.step(
+        _make_transition(total_floor=5, in_combat=False, screen_kind=ScreenKind.REWARD, deck_size=13, relic_count=2, potion_count=0)
+    )
+    r_pot2 = tracker.step(
+        _make_transition(total_floor=5, in_combat=False, screen_kind=ScreenKind.REWARD, deck_size=13, relic_count=2, potion_count=1)
+    )
+    assert r_pot2.reward == pytest.approx(0.0, abs=1e-6)
+
+    r_upg = tracker.step(
+        _make_transition(total_floor=5, in_combat=False, screen_kind=ScreenKind.REST_SITE, deck_size=13, relic_count=2, potion_count=1, upgraded_count=1)
+    )
+    assert r_upg.reward == pytest.approx(cfg.card_upgrade_reward, abs=1e-6)
 
 
 def test_masked_categorical_and_ppo_update_and_atomic_checkpoint(tmp_path: Path) -> None:
