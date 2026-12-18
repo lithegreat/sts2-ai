@@ -135,12 +135,22 @@ internal static class FullRunHarness
         }
 
         // Re-project if cached state is stale before executing.
+        bool wasLegalInCached = actionId >= 0 && actionId < state.AuthoritativeActionMask.Length
+            && state.AuthoritativeActionMask[actionId];
         ProjectedDecisionState? fresh = _projector?.TryProjectCurrentState();
         if (fresh != null && (fresh.IsDecisionReady || fresh.IsRunOver))
         {
             state = fresh;
         }
         if (state.IsRunOver)
+        {
+            _lastState = state;
+            return BuildTransitionReply(state);
+        }
+
+        // If an asynchronous UI animation transitioned the screen between observation and step,
+        // return the fresh state cleanly instead of faulting the worker on a legitimately chosen action.
+        if (wasLegalInCached && !state.AuthoritativeActionMask[actionId])
         {
             _lastState = state;
             return BuildTransitionReply(state);

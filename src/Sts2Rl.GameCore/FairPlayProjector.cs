@@ -1077,37 +1077,8 @@ public sealed class FairPlayProjector
             return;
         }
 
-        foreach (NRestSiteButton button in UiTreeHelper.FindAll<NRestSiteButton>(room))
-        {
-            if (options.Count >= ObservationLimits.MaxChoices - 1)
-            {
-                break;
-            }
-            if (!button.IsVisibleInTree())
-            {
-                continue;
-            }
-
-            string slug = StringHelper.Slugify(button.Option.GetType().Name);
-            NRestSiteButton captured = button;
-            options.Add(new OptionBinding
-            {
-                Token = new OptionToken
-                {
-                    OptionKind = OptionKind.RestOption,
-                    EntityId = _vocab.GetId($"REST_SITE_OPTION.{slug}"),
-                    Enabled = captured.Option.IsEnabled ? (byte)1 : (byte)0
-                },
-                Label = captured.Option.GetType().Name,
-                UiAnchor = captured,
-                ExecuteAsync = () =>
-                {
-                    captured.ForceClick();
-                    return Task.CompletedTask;
-                }
-            });
-        }
-
+        // Once ProceedButton is visible & enabled, the rest-site action is already complete;
+        // expose only Proceed so stale/animating rest buttons cannot be clicked twice.
         NProceedButton? proceed = room.ProceedButton;
         if (proceed != null && proceed.IsVisibleInTree() && proceed.IsEnabled)
         {
@@ -1123,6 +1094,39 @@ public sealed class FairPlayProjector
                 ExecuteAsync = () =>
                 {
                     proceed.ForceClick();
+                    return Task.CompletedTask;
+                }
+            });
+            return;
+        }
+
+        foreach (NRestSiteButton button in UiTreeHelper.FindAll<NRestSiteButton>(room))
+        {
+            if (options.Count >= ObservationLimits.MaxChoices - 1)
+            {
+                break;
+            }
+            if (!button.IsVisibleInTree())
+            {
+                continue;
+            }
+
+            string slug = StringHelper.Slugify(button.Option.GetType().Name);
+            NRestSiteButton captured = button;
+            bool enabled = captured.IsEnabled && captured.Option.IsEnabled;
+            options.Add(new OptionBinding
+            {
+                Token = new OptionToken
+                {
+                    OptionKind = OptionKind.RestOption,
+                    EntityId = _vocab.GetId($"REST_SITE_OPTION.{slug}"),
+                    Enabled = enabled ? (byte)1 : (byte)0
+                },
+                Label = captured.Option.GetType().Name,
+                UiAnchor = captured,
+                ExecuteAsync = () =>
+                {
+                    captured.ForceClick();
                     return Task.CompletedTask;
                 }
             });
