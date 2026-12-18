@@ -916,6 +916,60 @@ def test_macro_micro_gae_token_budget_minibatches_and_combat_temperature() -> No
     assert mp_t05[1] == pytest.approx(mp_t1[1], abs=1e-6)  # Strategic screen untouched
 
 
+def test_dynamic_auto_workers_scale_down_and_up() -> None:
+    created: list[_MockWorker] = []
+
+    def factory(wid: int) -> _MockWorker:
+        w = _MockWorker(wid)
+        created.append(w)
+        return w
+
+    cfg = VecEnvConfig(
+        num_workers=4,
+        min_workers=2,
+        auto_workers=True,
+        seed_domain=SeedDomain.TRAINING,
+    )
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16)
+    ).to(device)
+    buf = VariableRolloutBuffer(num_workers=4)
+
+    with Sts2VecEnv(cfg, worker_factory=factory) as env:  # type: ignore[arg-type]
+        env.reset()
+        assert env.active_workers == 4
+
+        # Scale down 4 -> 2: workers 2 and 3 must close cleanly and rollout must continue on 0..1.
+        assert env.adjust_active_workers(2) == 2
+        assert created[2].closed and created[3].closed
+        assert not created[0].closed and not created[1].closed
+
+        buf.reset()
+        last_vals, _, steps = env.collect_async_rollout(
+            8,
+            buf,
+            lambda f, m: select_actions(model, f, m, device=device, use_bf16=False, return_max_probs=True),
+        )
+        assert steps == 8
+        assert len(buf.worker_actions[2]) == 0 and len(buf.worker_actions[3]) == 0
+        buf.compute_gae(last_vals, gamma=0.99, gae_lambda=0.95)
+
+        # Scale back up 2 -> 4: fresh workers spawn, reset, and participate in rollout.
+        assert env.adjust_active_workers(4) == 4
+        buf.reset()
+        last_vals2, _, steps2 = env.collect_async_rollout(
+            12,
+            buf,
+            lambda f, m: select_actions(model, f, m, device=device, use_bf16=False, return_max_probs=True),
+        )
+        assert steps2 == 12
+        assert len(buf.worker_actions[2]) + len(buf.worker_actions[3]) > 0
+        buf.compute_gae(last_vals2, gamma=0.99, gae_lambda=0.95)
+
+    assert all(w.closed for w in created)
+
+
 def test_steam_presence_concise_formatting() -> None:
     from sts2_rl.steam_presence import format_training_presence
 

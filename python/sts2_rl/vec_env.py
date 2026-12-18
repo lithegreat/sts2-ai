@@ -17,7 +17,7 @@ from .env_client import Sts2WorkerEnv, Transition
 from .features import FastFeatureBatch, FeatureBatch, extract_features
 from .observation import RunOutcome, ScreenKind
 from .reward import EpisodeSummary, EpisodeTracker, RewardConfig
-from .runtime_isolation import DEFAULT_GAME_ROOT, DEFAULT_WORKERS_ROOT, JobObject
+from .runtime_isolation import DEFAULT_GAME_ROOT, DEFAULT_WORKERS_ROOT, JobObject, get_system_memory_gb
 from .seeds import PrioritizedTrainingSeedSampler, SeedDomain, domain_of, make_seed
 
 logger = logging.getLogger(__name__)
@@ -40,6 +40,9 @@ class VecEnvConfig:
     hard_seed_prob: float = 0.0
     hard_floor_threshold: int = 14
     backend: str = "godot"
+    auto_workers: bool = False
+    min_workers: int = 8
+    min_free_ram_gb: float = 4.0
     game_root: Path = DEFAULT_GAME_ROOT
     workers_root: Path = DEFAULT_WORKERS_ROOT
     reward: RewardConfig = RewardConfig()
@@ -125,6 +128,22 @@ class Sts2VecEnv:
         )
         self._workers: list[Sts2WorkerEnv | None] = [None] * config.num_workers
         self._current_obs: list[tuple[FeatureBatch, tuple[bool, ...]] | None] = [None] * config.num_workers
+        self._active_workers: int = config.num_workers
+        self._min_workers: int = max(1, min(config.min_workers, config.num_workers))
+        self._est_worker_ram_gb: float = 0.16 if config.backend == "headless-host" else 0.55
+        if config.auto_workers and config.coop_players == 1 and worker_factory is None:
+            avail_gb, _ = get_system_memory_gb()
+            budget_gb = max(0.0, avail_gb - config.min_free_ram_gb)
+            safe_start = int(budget_gb / self._est_worker_ram_gb)
+            self._active_workers = max(self._min_workers, min(config.num_workers, safe_start))
+            if self._active_workers < config.num_workers:
+                logger.info(
+                    "Auto-workers initial clamp: starting %d/%d workers (free_ram=%.1f GiB, reserve=%.1f GiB)",
+                    self._active_workers,
+                    config.num_workers,
+                    avail_gb,
+                    config.min_free_ram_gb,
+                )
         self._num_groups = config.num_workers // config.coop_players
         self._group_conds = [threading.Condition() for _ in range(self._num_groups)]
         self._group_waiting = [0] * self._num_groups
@@ -144,7 +163,7 @@ class Sts2VecEnv:
         try:
             futures = [
                 self._pool.submit(self._worker_factory, config.worker_id_offset + i)
-                for i in range(config.num_workers)
+                for i in range(self._active_workers)
             ]
             for i, fut in enumerate(futures):
                 self._workers[i] = fut.result()
@@ -170,12 +189,110 @@ class Sts2VecEnv:
         return self.config.num_workers
 
     @property
+    def active_workers(self) -> int:
+        return self._active_workers
+
+    @property
     def seed_cursor(self) -> int:
         return self._seed_cursor
 
     def set_shaping_scale(self, scale: float) -> None:
         for tracker in self._trackers:
             tracker.set_shaping_scale(scale)
+
+    def adjust_active_workers(self, target: int) -> int:
+        """Dynamically scale active worker count between rollouts (singleplayer only)."""
+        if self.config.coop_players > 1:
+            return self._active_workers
+        clamped = max(self._min_workers, min(self.config.num_workers, int(target)))
+        if clamped == self._active_workers:
+            return self._active_workers
+
+        if clamped < self._active_workers:
+            slots_to_close = list(range(clamped, self._active_workers))
+            self._active_workers = clamped
+            futs = []
+            for slot in slots_to_close:
+                w = self._workers[slot]
+                self._workers[slot] = None
+                self._current_obs[slot] = None
+                if w is not None:
+                    futs.append(self._pool.submit(w.close))
+            for fut in futs:
+                try:
+                    fut.result(timeout=15.0)
+                except Exception:
+                    pass
+            return self._active_workers
+
+        # Scale up: spawn and reset new worker slots concurrently.
+        old_active = self._active_workers
+        new_slots = list(range(old_active, clamped))
+
+        def _spawn_and_reset(slot: int, seed: int, char: str) -> tuple[int, Sts2WorkerEnv, Transition]:
+            worker = self._worker_factory(self.config.worker_id_offset + slot)
+            trans = worker.reset(seed=str(seed), character=char, ascension=self.config.ascension)
+            self._trackers[slot].reset(
+                trans, seed=seed, character=char, ascension=self.config.ascension
+            )
+            return slot, worker, trans
+
+        specs = [self._next_episode_spec() for _ in new_slots]
+        futs = [
+            self._pool.submit(_spawn_and_reset, slot, seed, char)
+            for slot, (seed, char) in zip(new_slots, specs)
+        ]
+        spawned: list[tuple[int, Sts2WorkerEnv, Transition]] = []
+        try:
+            for fut in futs:
+                spawned.append(fut.result())
+        except Exception:
+            for _s, w, _t in spawned:
+                try:
+                    w.close()
+                except Exception:
+                    pass
+            raise
+
+        for slot, worker, trans in spawned:
+            self._workers[slot] = worker
+            self._current_obs[slot] = self._prepare_obs(trans)
+        self._active_workers = clamped
+        return self._active_workers
+
+    def auto_tune_workers(self) -> tuple[int, float]:
+        """Adjust active_workers smoothly based on live system free RAM (with hysteresis)."""
+        avail_gb, _ = get_system_memory_gb()
+        if not self.config.auto_workers or self.config.coop_players > 1:
+            return self._active_workers, avail_gb
+
+        reserve = self.config.min_free_ram_gb
+        if avail_gb < reserve and self._active_workers > self._min_workers:
+            deficit_gb = (reserve + 1.0) - avail_gb
+            shed = max(4, min(16, int(deficit_gb / self._est_worker_ram_gb) + 1))
+            new_n = self.adjust_active_workers(self._active_workers - shed)
+            logger.info(
+                "Auto-workers scaled DOWN to %d/%d (free_ram=%.2f GiB < %.1f GiB)",
+                new_n,
+                self.config.num_workers,
+                avail_gb,
+                reserve,
+            )
+            return new_n, avail_gb
+
+        if avail_gb > reserve + 2.5 and self._active_workers < self.config.num_workers:
+            headroom_gb = avail_gb - (reserve + 1.5)
+            add = max(2, min(8, int(headroom_gb / self._est_worker_ram_gb)))
+            new_n = self.adjust_active_workers(self._active_workers + add)
+            logger.info(
+                "Auto-workers scaled UP to %d/%d (free_ram=%.2f GiB)",
+                new_n,
+                self.config.num_workers,
+                avail_gb,
+            )
+            return new_n, avail_gb
+
+        return self._active_workers, avail_gb
 
     def _next_episode_spec(self) -> tuple[int, str]:
         if self._hard_seeds is not None:
@@ -392,10 +509,11 @@ class Sts2VecEnv:
             return features_list, masks_list, transitions
 
         specs: list[tuple[int, str]] = []
+        active_n = self._active_workers
         if explicit_seeds is not None:
-            if len(explicit_seeds) != self.num_workers:
+            if len(explicit_seeds) != active_n:
                 raise ValueError(
-                    f"explicit_seeds length {len(explicit_seeds)} != num_workers {self.num_workers}"
+                    f"explicit_seeds length {len(explicit_seeds)} != active_workers {active_n}"
                 )
             for s in explicit_seeds:
                 if domain_of(s) != self.config.seed_domain:
@@ -408,7 +526,7 @@ class Sts2VecEnv:
                 self._char_cursor += 1
                 specs.append((s, character))
         else:
-            specs = [self._next_episode_spec() for _ in range(self.num_workers)]
+            specs = [self._next_episode_spec() for _ in range(active_n)]
 
         futures = [
             self._pool.submit(self._reset_slot, slot, seed, character)
@@ -613,9 +731,10 @@ class Sts2VecEnv:
         thread, which micro-batches ready workers onto the GPU. When one worker resets
         or plays a slow enemy turn, all other workers keep stepping at full speed.
         """
+        active_n = self._active_workers
         if target_steps <= 0:
             raise ValueError("target_steps must be positive")
-        if any(obs is None for obs in self._current_obs):
+        if any(self._current_obs[s] is None for s in range(active_n)):
             raise RuntimeError("Sts2VecEnv.reset() must be called before collect_async_rollout()")
 
         spec_lock = threading.Lock()
@@ -696,10 +815,10 @@ class Sts2VecEnv:
                 trans = self._coordinate_coop_reset(slot, next_spec)
                 self._current_obs[slot] = self._prepare_obs(trans)
 
-        futures = [self._pool.submit(worker_loop, slot) for slot in range(self.num_workers)]
+        futures = [self._pool.submit(worker_loop, slot) for slot in range(active_n)]
         served = 0
         coalesce_sec = max(0.0, batch_wait_ms / 1000.0)
-        target_batch = max(4, (self.num_workers * 3) // 4)
+        target_batch = max(4, (active_n * 3) // 4)
         allow_coop_tail = self.config.coop_players > 1
 
         try:
@@ -714,7 +833,7 @@ class Sts2VecEnv:
                 batch_items = [first]
                 if coalesce_sec > 0.0 and len(batch_items) < target_batch:
                     deadline = time.perf_counter() + coalesce_sec
-                    while len(batch_items) < self.num_workers:
+                    while len(batch_items) < active_n:
                         remaining = deadline - time.perf_counter()
                         if remaining <= 0.0:
                             break
@@ -722,7 +841,7 @@ class Sts2VecEnv:
                             batch_items.append(req_queue.get(timeout=remaining))
                         except queue.Empty:
                             break
-                while len(batch_items) < self.num_workers:
+                while len(batch_items) < active_n:
                     try:
                         batch_items.append(req_queue.get_nowait())
                     except queue.Empty:
@@ -750,11 +869,18 @@ class Sts2VecEnv:
             for fut in futures:
                 fut.result()
 
-        # Bootstrap value for every worker's current post-rollout state in one GPU batch.
-        last_feats = [self._current_obs[s][0] for s in range(self.num_workers)]  # type: ignore[index]
-        last_masks = [self._current_obs[s][1] for s in range(self.num_workers)]  # type: ignore[index]
+        # Bootstrap value for every active worker's current post-rollout state in one GPU batch.
+        import numpy as np
+
+        last_feats = [self._current_obs[s][0] for s in range(active_n)]  # type: ignore[index]
+        last_masks = [self._current_obs[s][1] for s in range(active_n)]  # type: ignore[index]
         last_out = infer_fn(last_feats, last_masks)
-        last_values = last_out[2]
+        active_last_vals = last_out[2]
+        if active_n == self.num_workers:
+            last_values = active_last_vals
+        else:
+            last_values = np.zeros((self.num_workers,), dtype=np.float32)
+            last_values[:active_n] = active_last_vals
         return last_values, completed_episodes, served
 
     def close(self) -> None:

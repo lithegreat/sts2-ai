@@ -81,6 +81,33 @@ class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
     ]
 
 
+class MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", wintypes.DWORD),
+        ("dwMemoryLoad", wintypes.DWORD),
+        ("ullTotalPhys", ctypes.c_uint64),
+        ("ullAvailPhys", ctypes.c_uint64),
+        ("ullTotalPageFile", ctypes.c_uint64),
+        ("ullAvailPageFile", ctypes.c_uint64),
+        ("ullTotalVirtual", ctypes.c_uint64),
+        ("ullAvailVirtual", ctypes.c_uint64),
+        ("ullAvailExtendedVirtual", ctypes.c_uint64),
+    ]
+
+
+def get_system_memory_gb() -> tuple[float, float]:
+    """Return (available_ram_gb, total_ram_gb) via Win32 GlobalMemoryStatusEx."""
+    if os.name != "nt":
+        return (16.0, 32.0)
+    stat = MEMORYSTATUSEX()
+    stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    if not kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+        return (16.0, 32.0)
+    gib = float(1024 ** 3)
+    return (stat.ullAvailPhys / gib, stat.ullTotalPhys / gib)
+
+
 class JobObject:
     """Kill-on-close Job Object. Closing the handle kills every process in the job."""
 

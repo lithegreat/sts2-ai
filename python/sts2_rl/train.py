@@ -114,6 +114,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--ascension", type=int, default=10)
     p.add_argument("--backend", choices=("godot", "headless-host"), default="godot", help="Worker backend: godot or pure-.NET headless-host.")
     p.add_argument("--num-workers", type=int, default=6)
+    p.add_argument("--auto-workers", action="store_true", help="Dynamically scale active workers based on free system RAM between updates.")
+    p.add_argument("--min-workers", type=int, default=8, help="Minimum active workers when --auto-workers is enabled.")
+    p.add_argument("--min-free-ram-gb", type=float, default=4.0, help="Free RAM reserve (GiB) before --auto-workers scales down.")
     p.add_argument("--coop-players", type=int, default=1, help="1=singleplayer, 2..4=local ENet self-play co-op rooms.")
     p.add_argument("--coop-base-port", type=int, default=34500, help="Starting localhost UDP port for co-op rooms.")
     p.add_argument("--rollout-steps", type=int, default=128)
@@ -371,6 +374,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         hard_seed_prob=args.hard_seed_prob,
         hard_floor_threshold=args.hard_floor_threshold,
         backend=args.backend,
+        auto_workers=args.auto_workers,
+        min_workers=args.min_workers,
+        min_free_ram_gb=args.min_free_ram_gb,
         reward=reward_cfg,
     )
 
@@ -519,7 +525,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                         episodes_completed += len(update_episodes)
 
                     # Sync latest learner weights -> actor_model while no worker is reading it,
+                    # optionally auto-tune active worker count based on live free RAM,
                     # then immediately overlap next rollout collection with this update's GPU training!
+                    if args.auto_workers and (update % 3 == 0):
+                        vec_env.auto_tune_workers()
                     next_slot = 1 - cur_slot
                     if update < args.total_updates and not stop_requested and not will_eval_this_update:
                         _sync_actor_weights()
@@ -528,6 +537,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         )
                     cur_slot = next_slot
                 elif use_async:
+                    if args.auto_workers and (update % 3 == 0):
+                        vec_env.auto_tune_workers()
                     active_buffer = buf_slots[0]
                     last_values, update_episodes, steps_collected, rollout_sec = (
                         _collect_async_into(buf_slots[0])
@@ -694,6 +705,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "max_floor_100": max_floor,
                     "win_rate_100": round(win_rate, 4),
                     "stalled_in_update": stalled_recent,
+                    "active_workers": vec_env.active_workers,
                     "vram_allocated_mb": round(vram_mb, 1),
                     "ppg_aux_value_loss": round(ppg_metrics.aux_value_loss, 5) if ppg_metrics is not None else None,
                     "ppg_clone_kl": round(ppg_metrics.clone_kl, 6) if ppg_metrics is not None else None,
@@ -717,6 +729,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 writer.add_scalar("rollout/max_floor_100", max_floor, total_env_steps)
                 writer.add_scalar("rollout/win_rate_100", win_rate, total_env_steps)
                 writer.add_scalar("system/vram_allocated_mb", vram_mb, total_env_steps)
+                writer.add_scalar("system/active_workers", vec_env.active_workers, total_env_steps)
 
                 ppg_tag = (
                     f" | PPG(n={ppg_metrics.samples_used} v={ppg_metrics.aux_value_loss:.4f} kl={ppg_metrics.clone_kl:.4f})"
