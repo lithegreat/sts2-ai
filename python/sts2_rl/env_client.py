@@ -1,4 +1,4 @@
-"""Full-run RL environment client over persistent loopback TCP (protocol v2)."""
+"""Full-run RL environment client over persistent loopback TCP (protocol v3)."""
 
 from __future__ import annotations
 

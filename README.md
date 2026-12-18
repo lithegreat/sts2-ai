@@ -5,7 +5,7 @@
 ## 核心特性
 
 - **严格 POMDP 公平观测**：只提取玩家 UI 可见的白名单状态，Actor 与 Critic 共享完全一致的观测张量；不读取 RNG、抽牌顺序、未揭示事件或未来掉落。
-- **跨语言二进制线协议与零拷贝特征流**：C#（.NET 9）与 Python（3.12）共享版本化 Schema（`schemas/observation_v1.json`、`observation_v2.json`、`observation_v3.json`，含当前幕 Boss 遭遇 ID、敌人多意图位掩码与事件选项语义特征）与紧凑二进制帧协议，支持由 `Sts2Rl.Bridge` 直接流式传输原生 C# 58 维特征张量，消除 Python GIL 瓶颈。
+- **跨语言二进制线协议与零拷贝特征流**：C#（.NET 9）与 Python（3.12）共享版本化 Schema（`schemas/observation_v3.json`，含当前幕 Boss 遭遇 ID、敌人多意图位掩码与事件选项语义特征）与紧凑二进制帧协议，支持由 `Sts2Rl.HeadlessHost` / `Sts2Rl.Bridge` 直接流式传输原生 C# 58 维特征张量，消除 Python GIL 瓶颈。
 - **Entity-Token Transformer + 多任务辅助头 + PPO/PPG**：基于 `F.scaled_dot_product_attention` 与 `bf16` 混合精度训练，内置动作掩码、GAE、EMA、PopArt 价值归一化、多任务辅助预测头（整局胜率 `P(win)`、战后血量比例、预计剩余层数）、长度分桶（length-bucketing）、结构化实体先验（`schemas/entity_priors_v1.json`）、困难训练种子回放（hard-seed replay）、分遭遇战损归因与 `A0→A20` 自动进阶爬梯评估（`sts2_rl.eval --ascension-ladder`）、显存预算保护（`--max-vram-fraction`）、课程学习热启动（`--init-weights`）及可选 Steam 好友实时状态展示（`--steam-presence`）。
 - **零外部依赖玩家 Mod（`Sts2AiAutoPlay`）**：将训练好的模型导出为 `.s2m`（v2 FP16，兼容 v1），在纯 .NET 9 SIMD 引擎中本地推理（无需 Python / PyTorch / CUDA），HUD 直观显示 `Win %` / `Est.HP` / 剩余层数与本地化操作建议，支持单人与多人联机协作。
 

@@ -1,7 +1,7 @@
-"""Versioned, deterministic observation protocol (schema v2).
+"""Versioned, deterministic observation protocol (schema v3).
 
 This module is the Python half of the strict POMDP boundary. Only fields listed
-in ``schemas/observation_v2.json`` exist here. Hidden state (RNG, seeds, draw
+in ``schemas/observation_v3.json`` exist here. Hidden state (RNG, seeds, draw
 order, unrevealed events/drops, future intents) has no representation at all.
 """
 

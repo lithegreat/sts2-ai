@@ -59,7 +59,6 @@ internal static class BridgeServer
             session.Registry.SetCanonicalCardClasses(projector.CanonicalCardClasses, "sts2rl:v3-card-token");
 
             long totalDecisions = 0;
-            long totalProjections = 0;
             int wins = 0;
             int losses = 0;
             int aborts = 0;
@@ -85,7 +84,7 @@ internal static class BridgeServer
                     MaxPolicyDecisions = 2000,
                 };
                 var rng = new Random(seedStart + ep * 1337 + 7);
-                var policy = new BenchPolicy(projector, rng, () => { totalDecisions++; totalProjections++; });
+                var policy = new BenchPolicy(projector, rng, () => { totalDecisions++; });
                 EpisodeResult res = session.RunEpisode(spec, policy, epOpts);
                 switch (res.Outcome)
                 {
