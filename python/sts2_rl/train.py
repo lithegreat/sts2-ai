@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import logging
 import random
@@ -10,6 +11,7 @@ import signal
 import statistics
 import time
 from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 from typing import Sequence
@@ -24,11 +26,13 @@ from .observation import RunOutcome
 from .ppo import (
     ExponentialMovingAverage,
     PPOConfig,
+    PpgReplayBuffer,
     RolloutBuffer,
     VariableRolloutBuffer,
     check_vram_budget,
     cosine_schedule,
     load_checkpoint,
+    ppg_auxiliary_update,
     ppo_update,
     save_checkpoint,
     select_actions,
@@ -91,6 +95,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--no-bf16", action="store_true")
     p.add_argument("--sync-rollout", action="store_true", help="Use lockstep sync stepping instead of async micro-batched rollout.")
+    p.add_argument("--no-double-buffer", action="store_true", help="Disable overlapping rollout collection with GPU training.")
+    p.add_argument("--ppg-every", type=int, default=8, help="Run PPG auxiliary value+clone phase every N updates (0 disables).")
+    p.add_argument("--ppg-epochs", type=int, default=4)
+    p.add_argument("--ppg-minibatch-size", type=int, default=256)
+    p.add_argument("--ppg-beta-clone", type=float, default=1.0)
+    p.add_argument("--ppg-replay-rollouts", type=int, default=8)
     p.add_argument("--max-vram-fraction", type=float, default=0.75)
     return p
 
@@ -143,6 +153,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         ema_decay=args.ema_decay,
         use_bf16=not args.no_bf16,
         max_vram_fraction=args.max_vram_fraction,
+        ppg_every=args.ppg_every,
+        ppg_epochs=args.ppg_epochs,
+        ppg_minibatch_size=args.ppg_minibatch_size,
+        ppg_beta_clone=args.ppg_beta_clone,
+        ppg_replay_rollouts=args.ppg_replay_rollouts,
     )
     ppo_cfg.validate()
 
@@ -241,16 +256,72 @@ def main(argv: Sequence[str] | None = None) -> int:
     writer = SummaryWriter(log_dir=str(tb_dir))
     recent_episodes: deque[EpisodeSummary] = deque(maxlen=100)
     use_async = not args.sync_rollout
-    buffer: RolloutBuffer | VariableRolloutBuffer = (
-        VariableRolloutBuffer(args.num_workers)
-        if use_async
-        else RolloutBuffer(ppo_cfg.rollout_steps, args.num_workers)
-    )
+    use_double_buffer = use_async and (not args.no_double_buffer)
     target_rollout_steps = args.num_workers * ppo_cfg.rollout_steps
+
+    ppg_replay = (
+        PpgReplayBuffer(max_rollouts=ppo_cfg.ppg_replay_rollouts)
+        if ppo_cfg.ppg_every > 0
+        else None
+    )
+
+    actor_model: EntityTokenTransformer | None = None
+    actor_stream = None
+    if use_double_buffer:
+        actor_model = copy.deepcopy(model).to(device)
+        actor_model.eval()
+        for p in actor_model.parameters():
+            p.requires_grad_(False)
+        if device.type == "cuda":
+            actor_stream = torch.cuda.Stream(device=device)
+
+    buf_slots: list[VariableRolloutBuffer] = [
+        VariableRolloutBuffer(args.num_workers),
+        VariableRolloutBuffer(args.num_workers),
+    ]
+    sync_buffer = RolloutBuffer(ppo_cfg.rollout_steps, args.num_workers)
+    pipe_executor = (
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="sts2-pipe")
+        if use_double_buffer
+        else None
+    )
+
+    def _sync_actor_weights() -> None:
+        if actor_model is None:
+            return
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        actor_model.load_state_dict(model.state_dict())
+        actor_model.eval()
+
+    def _infer_actor(f: list, m: list) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        infer_net = actor_model if actor_model is not None else model
+        if actor_stream is not None:
+            with torch.cuda.stream(actor_stream):
+                return select_actions(
+                    infer_net, f, m, device=device, use_bf16=ppo_cfg.use_bf16, greedy=False
+                )
+        return select_actions(
+            infer_net, f, m, device=device, use_bf16=ppo_cfg.use_bf16, greedy=False
+        )
 
     with Sts2VecEnv(vec_cfg) as vec_env:
         obs_feats, obs_masks, _ = vec_env.reset()
         update = start_update
+
+        def _collect_async_into(buf: VariableRolloutBuffer) -> tuple[np.ndarray, list[EpisodeSummary], int, float]:
+            buf.reset()
+            t0 = time.perf_counter()
+            last_vals, eps, steps = vec_env.collect_async_rollout(
+                target_rollout_steps, buf, _infer_actor
+            )
+            return last_vals, eps, steps, time.perf_counter() - t0
+
+        pending_rollout: Future | None = None
+        cur_slot = 0
+        if use_double_buffer and pipe_executor is not None and update < args.total_updates:
+            _sync_actor_weights()
+            pending_rollout = pipe_executor.submit(_collect_async_into, buf_slots[cur_slot])
 
         try:
             while update < args.total_updates and not stop_requested:
@@ -265,30 +336,52 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 _set_optimizer_lr(optimizer, current_lr)
 
-                buffer.reset()
                 update_episodes: list[EpisodeSummary] = []
+                will_eval_this_update = (
+                    args.eval_every > 0
+                    and (update % args.eval_every == 0)
+                    and not stop_requested
+                )
 
-                t_rollout_start = time.perf_counter()
-                if use_async:
-                    assert isinstance(buffer, VariableRolloutBuffer)
-                    last_values, update_episodes, steps_collected = vec_env.collect_async_rollout(
-                        target_rollout_steps,
-                        buffer,
-                        lambda f, m: select_actions(
-                            model,
-                            f,
-                            m,
-                            device=device,
-                            use_bf16=ppo_cfg.use_bf16,
-                            greedy=False,
-                        ),
+                active_buffer: RolloutBuffer | VariableRolloutBuffer
+                if use_double_buffer and pipe_executor is not None:
+                    if pending_rollout is None:
+                        _sync_actor_weights()
+                        pending_rollout = pipe_executor.submit(
+                            _collect_async_into, buf_slots[cur_slot]
+                        )
+                    last_values, update_episodes, steps_collected, rollout_sec = (
+                        pending_rollout.result()
+                    )
+                    pending_rollout = None
+                    active_buffer = buf_slots[cur_slot]
+                    total_env_steps += steps_collected
+                    if update_episodes:
+                        recent_episodes.extend(update_episodes)
+                        episodes_completed += len(update_episodes)
+
+                    # Sync latest learner weights -> actor_model while no worker is reading it,
+                    # then immediately overlap next rollout collection with this update's GPU training!
+                    next_slot = 1 - cur_slot
+                    if update < args.total_updates and not stop_requested and not will_eval_this_update:
+                        _sync_actor_weights()
+                        pending_rollout = pipe_executor.submit(
+                            _collect_async_into, buf_slots[next_slot]
+                        )
+                    cur_slot = next_slot
+                elif use_async:
+                    active_buffer = buf_slots[0]
+                    last_values, update_episodes, steps_collected, rollout_sec = (
+                        _collect_async_into(buf_slots[0])
                     )
                     total_env_steps += steps_collected
                     if update_episodes:
                         recent_episodes.extend(update_episodes)
                         episodes_completed += len(update_episodes)
                 else:
-                    assert isinstance(buffer, RolloutBuffer)
+                    sync_buffer.reset()
+                    active_buffer = sync_buffer
+                    t_rollout_start = time.perf_counter()
                     for _step in range(ppo_cfg.rollout_steps):
                         actions, log_probs, values = select_actions(
                             model,
@@ -299,7 +392,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                             greedy=False,
                         )
                         step_res = vec_env.step(actions.tolist())
-                        buffer.add(
+                        sync_buffer.add(
                             features=obs_feats,
                             action_masks=obs_masks,
                             actions=actions,
@@ -316,7 +409,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                             update_episodes.extend(step_res.completed_episodes)
                             recent_episodes.extend(step_res.completed_episodes)
                             episodes_completed += len(step_res.completed_episodes)
-                    # Bootstrap value for final state.
                     _, _, last_values = select_actions(
                         model,
                         obs_feats,
@@ -325,13 +417,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                         use_bf16=ppo_cfg.use_bf16,
                         greedy=False,
                     )
+                    rollout_sec = time.perf_counter() - t_rollout_start
 
-                rollout_sec = time.perf_counter() - t_rollout_start
-                buffer.compute_gae(
+                active_buffer.compute_gae(
                     last_values,
                     gamma=ppo_cfg.gamma,
                     gae_lambda=ppo_cfg.gae_lambda,
                 )
+
+                if ppg_replay is not None:
+                    flat_f, flat_m, _, _, _, _, flat_ret = active_buffer.flatten()
+                    ppg_replay.add_rollout(flat_f, flat_m, flat_ret)
 
                 vram_pre = check_vram_budget(
                     device, max_fraction=ppo_cfg.max_vram_fraction, enforce=True
@@ -341,15 +437,36 @@ def main(argv: Sequence[str] | None = None) -> int:
                 metrics = ppo_update(
                     model,
                     optimizer,
-                    buffer,
+                    active_buffer,
                     ppo_cfg,
                     device=device,
                     ent_coef=current_ent,
                     ema=ema,
                 )
+
+                ppg_metrics = None
+                if (
+                    ppg_replay is not None
+                    and ppo_cfg.ppg_every > 0
+                    and (update % ppo_cfg.ppg_every == 0)
+                    and len(ppg_replay) > 0
+                ):
+                    _set_optimizer_lr(optimizer, current_lr * 0.5)
+                    ppg_metrics = ppg_auxiliary_update(
+                        model,
+                        optimizer,
+                        ppg_replay,
+                        ppo_cfg,
+                        device=device,
+                        ema=ema,
+                    )
+                    _set_optimizer_lr(optimizer, current_lr)
+                    writer.add_scalar("ppg/aux_value_loss", ppg_metrics.aux_value_loss, total_env_steps)
+                    writer.add_scalar("ppg/clone_kl", ppg_metrics.clone_kl, total_env_steps)
+
                 train_sec = time.perf_counter() - t_train_start
                 update_sec = time.perf_counter() - t_update_start
-                sps = (args.num_workers * ppo_cfg.rollout_steps) / max(rollout_sec, 1e-6)
+                sps = target_rollout_steps / max(update_sec, 1e-6)
 
                 # Aggregate episode statistics.
                 ep_source = list(recent_episodes) if recent_episodes else update_episodes
@@ -395,6 +512,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "win_rate_100": round(win_rate, 4),
                     "stalled_in_update": stalled_recent,
                     "vram_allocated_mb": round(vram_mb, 1),
+                    "ppg_aux_value_loss": round(ppg_metrics.aux_value_loss, 5) if ppg_metrics is not None else None,
+                    "ppg_clone_kl": round(ppg_metrics.clone_kl, 6) if ppg_metrics is not None else None,
                 }
                 _append_jsonl(metrics_path, record)
 
@@ -413,8 +532,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 writer.add_scalar("rollout/win_rate_100", win_rate, total_env_steps)
                 writer.add_scalar("system/vram_allocated_mb", vram_mb, total_env_steps)
 
+                ppg_tag = (
+                    f" | PPG(n={ppg_metrics.samples_used} v={ppg_metrics.aux_value_loss:.4f} kl={ppg_metrics.clone_kl:.4f})"
+                    if ppg_metrics is not None
+                    else ""
+                )
                 logger.info(
-                    "Upd %d/%d | steps=%d (%.1f sps, roll=%.1fs tr=%.2fs) | eps=%d fl=%.2f(max=%d) wr=%.1f%% rew=%.2f | pg=%.4f vf=%.4f ent=%.3f kl=%.4f ev=%.3f",
+                    "Upd %d/%d | steps=%d (%.1f sps, roll=%.1fs tr=%.2fs) | eps=%d fl=%.2f(max=%d) wr=%.1f%% rew=%.2f | pg=%.4f vf=%.4f ent=%.3f kl=%.4f ev=%.3f%s",
                     update,
                     args.total_updates,
                     total_env_steps,
@@ -431,6 +555,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     metrics.entropy,
                     metrics.approx_kl,
                     metrics.explained_variance,
+                    ppg_tag,
                 )
 
                 # Periodic checkpointing.
@@ -534,6 +659,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                         )
                         logger.info("New best checkpoint saved (score=%.3f)", best_eval_score)
         finally:
+            if pending_rollout is not None:
+                try:
+                    pending_rollout.result(timeout=60.0)
+                except Exception:
+                    pass
+            if pipe_executor is not None:
+                pipe_executor.shutdown(wait=True, cancel_futures=True)
             writer.flush()
             writer.close()
 

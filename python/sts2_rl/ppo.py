@@ -48,6 +48,11 @@ class PPOConfig:
     ema_decay: float = 0.995
     use_bf16: bool = True
     max_vram_fraction: float = 0.75
+    ppg_every: int = 8
+    ppg_epochs: int = 4
+    ppg_minibatch_size: int = 256
+    ppg_beta_clone: float = 1.0
+    ppg_replay_rollouts: int = 8
 
     def validate(self) -> None:
         if self.rollout_steps <= 0:
@@ -705,6 +710,175 @@ def ppo_update(
     )
 
 
+@dataclass(frozen=True)
+class PPGUpdateMetrics:
+    aux_value_loss: float
+    clone_kl: float
+    total_loss: float
+    samples_used: int
+    epochs_run: int
+
+
+class PpgReplayBuffer:
+    """Bounded CPU ring buffer storing recent policy rollouts for PPG auxiliary phase."""
+
+    def __init__(self, max_rollouts: int = 8) -> None:
+        if max_rollouts <= 0:
+            raise ValueError("max_rollouts must be positive")
+        self.max_rollouts = max_rollouts
+        self._chunks: list[tuple[list[FeatureBatch], list[tuple[bool, ...]], np.ndarray]] = []
+
+    def add_rollout(
+        self,
+        features: list[FeatureBatch],
+        action_masks: list[tuple[bool, ...]],
+        returns: np.ndarray,
+    ) -> None:
+        self._chunks.append((list(features), list(action_masks), np.array(returns, dtype=np.float32, copy=True)))
+        if len(self._chunks) > self.max_rollouts:
+            self._chunks.pop(0)
+
+    def clear(self) -> None:
+        self._chunks.clear()
+
+    def __len__(self) -> int:
+        return sum(len(chunk[0]) for chunk in self._chunks)
+
+    def all_data(self) -> tuple[list[FeatureBatch], list[tuple[bool, ...]], np.ndarray]:
+        feats: list[FeatureBatch] = []
+        masks: list[tuple[bool, ...]] = []
+        rets: list[np.ndarray] = []
+        for f, m, r in self._chunks:
+            feats.extend(f)
+            masks.extend(m)
+            rets.append(r)
+        if not rets:
+            return [], [], np.empty((0,), dtype=np.float32)
+        return feats, masks, np.concatenate(rets, axis=0)
+
+
+def ppg_auxiliary_update(
+    model: EntityTokenTransformer,
+    optimizer: torch.optim.Optimizer,
+    replay: PpgReplayBuffer,
+    config: PPOConfig,
+    *,
+    device: torch.device,
+    ema: ExponentialMovingAverage | None = None,
+) -> PPGUpdateMetrics:
+    """Phasic Policy Gradient (PPG) auxiliary value + masked KL distillation phase.
+
+    Reuses idle GPU compute across recent rollouts to dramatically improve value
+    accuracy and shared Entity-Token Transformer representations without drifting
+    the policy distribution or changing the 5.23M player-mod architecture.
+    """
+    feats, masks, returns_np = replay.all_data()
+    total_samples = len(feats)
+    if total_samples == 0:
+        raise RuntimeError("PpgReplayBuffer is empty")
+
+    autocast_enabled = config.use_bf16 and device.type == "cuda"
+    mb_size = max(1, config.ppg_minibatch_size)
+
+    # 1. Snapshot frozen target policy distributions pi_old(a|s) before aux updates.
+    model.eval()
+    p_old_chunks: list[torch.Tensor] = []
+    log_p_old_chunks: list[torch.Tensor] = []
+    with torch.no_grad():
+        for start in range(0, total_samples, mb_size):
+            end = min(start + mb_size, total_samples)
+            batch_inputs = collate_feature_batches(
+                feats[start:end], masks[start:end], device=device
+            )
+            mb_amask = batch_inputs.pop("action_mask")
+            with torch.amp.autocast(
+                device_type=device.type,
+                dtype=torch.bfloat16,
+                enabled=autocast_enabled,
+            ):
+                pv = model(**batch_inputs, action_mask=mb_amask)
+            safe_logits = torch.where(
+                mb_amask,
+                pv.logits.float(),
+                torch.full_like(pv.logits.float(), float("-inf")),
+            )
+            log_p = F.log_softmax(safe_logits, dim=-1)
+            p = torch.where(mb_amask, torch.exp(log_p), torch.zeros_like(log_p))
+            p_old_chunks.append(p.cpu())
+            log_p_old_chunks.append(log_p.cpu())
+
+    p_old_all = torch.cat(p_old_chunks, dim=0)
+    log_p_old_all = torch.cat(log_p_old_chunks, dim=0)
+    returns_all = torch.from_numpy(returns_np)
+
+    # 2. Auxiliary value regression + behavioral-cloning KL anchor.
+    model.train()
+    val_losses: list[float] = []
+    kl_losses: list[float] = []
+    tot_losses: list[float] = []
+    indices = np.arange(total_samples)
+
+    for _epoch in range(config.ppg_epochs):
+        np.random.shuffle(indices)
+        for start in range(0, total_samples, mb_size):
+            mb_idx = indices[start : start + mb_size]
+            mb_feats = [feats[i] for i in mb_idx]
+            mb_masks = [masks[i] for i in mb_idx]
+            batch_inputs = collate_feature_batches(mb_feats, mb_masks, device=device)
+            mb_amask = batch_inputs.pop("action_mask")
+
+            idx_t = torch.from_numpy(mb_idx)
+            mb_p_old = p_old_all[idx_t].to(device=device, non_blocking=True)
+            mb_log_p_old = log_p_old_all[idx_t].to(device=device, non_blocking=True)
+            mb_returns = returns_all[idx_t].to(device=device, non_blocking=True)
+
+            optimizer.zero_grad(set_to_none=True)
+            with torch.amp.autocast(
+                device_type=device.type,
+                dtype=torch.bfloat16,
+                enabled=autocast_enabled,
+            ):
+                pv = model(**batch_inputs, action_mask=mb_amask)
+
+            safe_logits = torch.where(
+                mb_amask,
+                pv.logits.float(),
+                torch.full_like(pv.logits.float(), float("-inf")),
+            )
+            log_p_new = F.log_softmax(safe_logits, dim=-1)
+            kl_terms = torch.where(
+                mb_amask & (mb_p_old > 0.0),
+                mb_p_old * (mb_log_p_old - log_p_new),
+                torch.zeros_like(mb_p_old),
+            )
+            kl_loss = kl_terms.sum(dim=-1).mean()
+            aux_v_loss = 0.5 * (pv.value.float() - mb_returns).pow(2).mean()
+            loss = aux_v_loss + config.ppg_beta_clone * kl_loss
+
+            if not torch.isfinite(loss):
+                raise RuntimeError(
+                    f"Non-finite PPG aux loss: v={aux_v_loss.item()}, kl={kl_loss.item()}"
+                )
+
+            loss.backward()
+            nn.utils.clip_grad_norm_(model.parameters(), config.max_grad_norm)
+            optimizer.step()
+            if ema is not None:
+                ema.update(model)
+
+            val_losses.append(float(aux_v_loss.item()))
+            kl_losses.append(float(kl_loss.item()))
+            tot_losses.append(float(loss.item()))
+
+    return PPGUpdateMetrics(
+        aux_value_loss=float(np.mean(val_losses)),
+        clone_kl=float(np.mean(kl_losses)),
+        total_loss=float(np.mean(tot_losses)),
+        samples_used=total_samples,
+        epochs_run=config.ppg_epochs,
+    )
+
+
 def save_checkpoint(
     path: Path,
     *,
@@ -771,8 +945,10 @@ def cosine_schedule(initial: float, final: float, progress: float) -> float:
 
 __all__ = [
     "ExponentialMovingAverage",
+    "PPGUpdateMetrics",
     "PPOConfig",
     "PPOUpdateMetrics",
+    "PpgReplayBuffer",
     "RolloutBuffer",
     "VRAMStatus",
     "VariableRolloutBuffer",
@@ -781,6 +957,7 @@ __all__ = [
     "cosine_schedule",
     "load_checkpoint",
     "masked_categorical_stats",
+    "ppg_auxiliary_update",
     "ppo_update",
     "save_checkpoint",
     "select_actions",

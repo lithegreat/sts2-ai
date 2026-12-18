@@ -18,12 +18,14 @@ from sts2_rl.observation import RunOutcome, ScreenKind, encode_observation
 from sts2_rl.ppo import (
     ExponentialMovingAverage,
     PPOConfig,
+    PpgReplayBuffer,
     RolloutBuffer,
     VariableRolloutBuffer,
     check_vram_budget,
     collate_feature_batches,
     load_checkpoint,
     masked_categorical_stats,
+    ppg_auxiliary_update,
     ppo_update,
     save_checkpoint,
     select_actions,
@@ -392,3 +394,23 @@ def test_async_rollout_decouples_straggler_and_updates_ppo() -> None:
         metrics = ppo_update(model, opt, buf, ppo_cfg, device=device)
         assert np.isfinite(metrics.policy_loss)
         assert np.isfinite(metrics.value_loss)
+
+        # Verify PPG auxiliary value + masked KL behavioral-cloning phase.
+        replay = PpgReplayBuffer(max_rollouts=2)
+        flat_f, flat_m, _, _, _, _, flat_ret = buf.flatten()
+        replay.add_rollout(flat_f, flat_m, flat_ret)
+        replay.add_rollout(flat_f, flat_m, flat_ret)
+        replay.add_rollout(flat_f, flat_m, flat_ret)
+        assert len(replay) == 32  # ring buffer evicted oldest rollout
+        ppg_cfg = PPOConfig(
+            rollout_steps=8,
+            ppg_epochs=2,
+            ppg_minibatch_size=16,
+            ppg_beta_clone=1.0,
+            use_bf16=False,
+        )
+        ppg_m = ppg_auxiliary_update(model, opt, replay, ppg_cfg, device=device)
+        assert np.isfinite(ppg_m.aux_value_loss)
+        assert np.isfinite(ppg_m.clone_kl)
+        assert ppg_m.clone_kl >= -1e-5
+        assert ppg_m.samples_used == 32

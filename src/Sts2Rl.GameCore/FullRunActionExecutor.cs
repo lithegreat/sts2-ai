@@ -103,7 +103,7 @@ public static class FullRunActionExecutor
             if (state.ConfirmActionAsync != null)
             {
                 await state.ConfirmActionAsync();
-                await NextProcessFramesAsync(2);
+                await NextProcessFramesAsync(1);
                 await WaitForQueueDrainAsync(timeoutSec);
                 return;
             }
@@ -165,7 +165,7 @@ public static class FullRunActionExecutor
                 throw new InvalidOperationException($"Option slot {optionSlot} ({binding.Label}) is not executable.");
             }
             await binding.ExecuteAsync();
-            await NextProcessFramesAsync(2);
+            await NextProcessFramesAsync(1);
             await WaitForQueueDrainAsync(timeoutSec);
             return;
         }
@@ -215,13 +215,7 @@ public static class FullRunActionExecutor
             return true;
         }
         IOverlayScreen? top = NOverlayStack.Instance?.Peek();
-        return top is NDeckUpgradeSelectScreen
-            or NDeckTransformSelectScreen
-            or NDeckEnchantSelectScreen
-            or NDeckCardSelectScreen
-            or NSimpleCardSelectScreen
-            or NChooseACardSelectionScreen
-            or NChooseABundleSelectionScreen
+        return top is ICardSelectionScreen
             or NCardRewardSelectionScreen
             or NChooseARelicSelection;
     }

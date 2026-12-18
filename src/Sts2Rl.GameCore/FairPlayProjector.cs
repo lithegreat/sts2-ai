@@ -343,13 +343,7 @@ public sealed class FairPlayProjector
                 return ScreenKind.Reward;
             }
 
-            if (topOverlay is NDeckUpgradeSelectScreen
-                or NDeckTransformSelectScreen
-                or NDeckEnchantSelectScreen
-                or NDeckCardSelectScreen
-                or NSimpleCardSelectScreen
-                or NChooseACardSelectionScreen
-                or NChooseABundleSelectionScreen)
+            if (topOverlay is ICardSelectionScreen)
             {
                 contextId = ResolveCardSelectOverlayContext(topOverlay);
                 ProjectCardSelectOverlay(
@@ -793,10 +787,9 @@ public sealed class FairPlayProjector
                 UiAnchor = captured,
                 ExecuteAsync = () =>
                 {
-                    if (grid != null && captured is NGridCardHolder gridHolder &&
-                        screen is (NSimpleCardSelectScreen or NDeckTransformSelectScreen))
+                    if (grid != null && screen is NCardGridSelectionScreen)
                     {
-                        grid.EmitSignal(NCardGrid.SignalName.HolderPressed, gridHolder);
+                        grid.EmitSignal(NCardGrid.SignalName.HolderPressed, captured);
                     }
                     else
                     {
