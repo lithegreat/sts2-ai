@@ -14,6 +14,7 @@ using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Potions;
+using MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent;
 using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Localization.DynamicVars;
@@ -62,6 +63,10 @@ public sealed class FairPlayProjector
         typeof(NPlayerHand).GetField("_selectedCards", NonPublicInstance);
     private static readonly FieldInfo? HandPrefsField =
         typeof(NPlayerHand).GetField("_prefs", NonPublicInstance);
+    private static readonly FieldInfo? RewardsSkippedButtonsField =
+        typeof(NRewardsScreen).GetField("_skippedRewardButtons", NonPublicInstance);
+    private static readonly FieldInfo? CrystalSphereEntityField =
+        typeof(NCrystalSphereScreen).GetField("_entity", NonPublicInstance);
 
     private readonly VocabTable _vocab;
 
@@ -497,6 +502,7 @@ public sealed class FairPlayProjector
     private void ProjectRewardsScreen(NRewardsScreen screen, Player localPlayer, List<OptionBinding> options)
     {
         bool hasPotionSlot = localPlayer.HasOpenPotionSlots;
+        List<Control>? skippedButtons = RewardsSkippedButtonsField?.GetValue(screen) as List<Control>;
         foreach (NRewardButton button in UiTreeHelper.FindAll<NRewardButton>(screen))
         {
             if (options.Count >= ObservationLimits.MaxChoices)
@@ -512,7 +518,10 @@ public sealed class FairPlayProjector
             OptionKind kind = OptionKind.Proceed;
             ushort entityId = 0;
             int amount = 0;
-            bool enabled = button.IsEnabled;
+            // Once the agent opens a CardReward and explicitly skips it, disable reopening that same
+            // skipped button so stochastic exploration never bounces CardReward <-> Skip into a stall.
+            bool alreadySkipped = skippedButtons != null && skippedButtons.Contains(button);
+            bool enabled = button.IsEnabled && !alreadySkipped;
             string label = reward?.GetType().Name ?? "Reward";
 
             if (reward is CardReward)
@@ -675,6 +684,12 @@ public sealed class FairPlayProjector
                     return Task.CompletedTask;
                 }
             });
+            return;
+        }
+
+        // Do not expose hidden cells once DivinationCount reaches 0 while finishing animation runs.
+        if (CrystalSphereEntityField?.GetValue(screen) is CrystalSphereMinigame minigame && minigame.DivinationCount <= 0)
+        {
             return;
         }
 
@@ -1342,7 +1357,7 @@ public sealed class FairPlayProjector
                 continue;
             }
 
-            bool enabled = !button.Option.IsLocked;
+            bool enabled = button.IsEnabled && !button.Option.IsLocked;
             OptionKind kind = button.Option.IsProceed ? OptionKind.Proceed : OptionKind.EventOption;
             ushort eventId = button.Event != null ? VocabId(button.Event.Id) : (ushort)0;
             NEventOptionButton captured = button;

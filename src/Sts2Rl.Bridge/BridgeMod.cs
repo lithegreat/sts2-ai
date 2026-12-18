@@ -337,11 +337,19 @@ public static class BridgeMod
     {
         var tree = (SceneTree)Engine.GetMainLoop();
         Log($"PUMP_START main_thread={Environment.CurrentManagedThreadId}");
+        int idleFrames = 0;
         while (true)
         {
             FullRunHarness.PumpLobby();
+            bool handledAny = false;
             while (Queue.TryDequeue(out PendingCommand? item))
             {
+                handledAny = true;
+                idleFrames = 0;
+                if (FullRunHarness.IsNonInteractive && Engine.MaxFps != 0)
+                {
+                    Engine.MaxFps = 0;
+                }
                 byte[] reply;
                 try
                 {
@@ -353,6 +361,21 @@ public static class BridgeMod
                     reply = ErrorReply($"{ex.GetType().Name}: {ex.Message}");
                 }
                 item.Reply.TrySetResult(reply);
+            }
+
+            // Two-stage idle FPS throttle: zero wake latency during rapid stepping,
+            // then drops idle headless processes to 20 FPS during GPU updates / evals to save CPU.
+            if (!handledAny && FullRunHarness.IsNonInteractive)
+            {
+                idleFrames++;
+                if (idleFrames == 4 && Engine.MaxFps != 120)
+                {
+                    Engine.MaxFps = 120;
+                }
+                else if (idleFrames == 16 && Engine.MaxFps != 20)
+                {
+                    Engine.MaxFps = 20;
+                }
             }
             await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
         }

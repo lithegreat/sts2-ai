@@ -39,7 +39,7 @@ class RewardConfig:
     stall_penalty: float = -8.0
     max_steps_per_episode: int = 2000
     max_identical_state_streak: int = 20
-    max_noncombat_screen_steps: int = 25
+    max_noncombat_screen_steps: int = 40
     max_cycle_hits: int = 6
 
 

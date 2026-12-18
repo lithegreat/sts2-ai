@@ -107,6 +107,7 @@ internal static class FullRunHarness
         }
     }
 
+    public static bool IsNonInteractive => _nonInteractive;
     public static VocabTable? Vocab { get; private set; }
 
     public static void Initialize(VocabTable vocab)
