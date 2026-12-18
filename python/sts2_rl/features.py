@@ -11,6 +11,7 @@ from __future__ import annotations
 import struct
 from collections import deque
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from .action_mask import HAND_SLOTS, POTION_SLOTS, SELECT_OPTION_SLOTS
@@ -146,6 +147,7 @@ class _MapTopology:
     downstream_shops: tuple[int, ...]
 
 
+@lru_cache(maxsize=256)
 def _compute_map_topology(map_state: MapState) -> _MapTopology:
     n = len(map_state.nodes)
     if n == 0:

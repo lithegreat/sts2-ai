@@ -89,26 +89,46 @@ internal static class FullRunHarness
         _lastState = null;
         _stepsExecuted = 0;
 
-        // Cleanly return to main menu if a prior run is still active.
+        // Fast in-place run cleanup: avoids unloading run assets + instantiating MainMenu
+        // on every episode reset while keeping Act 1 / character assets hot in PreloadManager.
         if (RunManager.Instance.IsInProgress || NRun.Instance != null)
         {
-            await NGame.Instance.ReturnToMainMenu();
-            await FullRunActionExecutor.NextProcessFramesAsync(3);
+            RunManager.Instance.CleanUp();
+            await FullRunActionExecutor.NextProcessFramesAsync(1);
         }
 
         CharacterModel character = ResolveCharacter(characterKey);
         var unlockState = new UnlockState(SaveManager.Instance.Progress);
         var player = Player.CreateForNewRun(character, unlockState, 1UL);
 
-        await NGame.Instance.StartNewSingleplayerRun(
-            player,
-            shouldSave: false,
-            ActModel.GetDefaultList(),
-            Array.Empty<ModifierModel>(),
-            seed,
-            GameMode.Standard,
-            isCustomGame: false,
-            ascensionLevel: ascensionLevel);
+        try
+        {
+            await NGame.Instance.StartNewSingleplayerRun(
+                player,
+                shouldSave: false,
+                ActModel.GetDefaultList(),
+                Array.Empty<ModifierModel>(),
+                seed,
+                GameMode.Standard,
+                isCustomGame: false,
+                ascensionLevel: ascensionLevel);
+        }
+        catch
+        {
+            // Defensive fallback to full MainMenu roundtrip if fast cleanup ever hits an edge state.
+            await NGame.Instance.ReturnToMainMenu();
+            await FullRunActionExecutor.NextProcessFramesAsync(2);
+            player = Player.CreateForNewRun(character, unlockState, 1UL);
+            await NGame.Instance.StartNewSingleplayerRun(
+                player,
+                shouldSave: false,
+                ActModel.GetDefaultList(),
+                Array.Empty<ModifierModel>(),
+                seed,
+                GameMode.Standard,
+                isCustomGame: false,
+                ascensionLevel: ascensionLevel);
+        }
 
         if (mode == 1)
         {

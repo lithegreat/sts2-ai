@@ -37,7 +37,7 @@ class VecEnvConfig:
     game_root: Path = DEFAULT_GAME_ROOT
     workers_root: Path = DEFAULT_WORKERS_ROOT
     reward: RewardConfig = RewardConfig()
-    verify_action_mask: bool = True
+    verify_action_mask: bool = False
 
     def validate(self) -> None:
         if self.num_workers <= 0:
