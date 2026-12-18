@@ -16,6 +16,14 @@
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Sts2Rl.Contracts\Sts2Rl.Contracts.csproj" />
+    <ProjectReference Include="..\Sts2Rl.GameCore\Sts2Rl.GameCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Sts2Rl.Bridge.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\schemas\vocab_v1.json" Link="vocab_v1.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <Reference Include="sts2">
       <HintPath>$(GameDataDir)sts2.dll</HintPath>
       <Private>false</Private>

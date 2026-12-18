@@ -8,6 +8,8 @@ using System.Threading.Tasks;
 using Godot;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Nodes;
+using Sts2Rl.Contracts.Observation;
+using Sts2Rl.Contracts.Vocab;
 using Environment = System.Environment;
 using FileAccess = System.IO.FileAccess;
 using FileMode = System.IO.FileMode;
@@ -19,14 +21,14 @@ using Path = System.IO.Path;
 namespace Sts2Rl.Bridge;
 
 /// <summary>
-/// Phase 2A feasibility bridge. Not the final RL bridge: it only proves isolated startup,
-/// watchdog shutdown and loopback binary IPC + real-combat action throughput.
+/// Phase 2B full-run RL bridge mod (protocol v2).
+/// Serves S2RL v2 ObservationFrames and authoritative 539-bit action masks over loopback TCP.
 /// </summary>
 [ModInitializer(nameof(Init))]
 public static class BridgeMod
 {
-    private const uint FrameMagic = 0x4C523253; // "S2RL" little endian bytes (53 32 52 4C)
-    private const ushort ProtocolVersion = 1;
+    private const uint FrameMagic = 0x4C523253; // "S2RL" little endian
+    private const ushort ProtocolVersion = ObservationEncoder.ProtocolVersion; // 2
 
     private static readonly object LogLock = new();
     private static string _logPath = "";
@@ -47,7 +49,13 @@ public static class BridgeMod
         {
             _logPath = Environment.GetEnvironmentVariable("STS2RL_BRIDGE_LOG")
                 ?? Path.Combine(AppContext.BaseDirectory, "sts2rl_bridge.log");
-            Log($"INIT pid={Environment.ProcessId} exe={OS.GetExecutablePath()} user_data={ProjectSettings.GlobalizePath("user://")} args={string.Join(' ', OS.GetCmdlineArgs())}");
+            string modDir = Path.GetDirectoryName(typeof(BridgeMod).Assembly.Location) ?? AppContext.BaseDirectory;
+            string vocabPath = Environment.GetEnvironmentVariable("STS2RL_VOCAB_PATH")
+                ?? Path.Combine(modDir, "vocab_v1.json");
+            VocabTable vocab = VocabTable.LoadFromFile(vocabPath);
+            FullRunHarness.Initialize(vocab);
+
+            Log($"INIT v{ProtocolVersion} pid={Environment.ProcessId} vocab={vocab.VocabSize} exe={OS.GetExecutablePath()} user_data={ProjectSettings.GlobalizePath("user://")}");
             StartWatchdog();
             Callable.From(() => { _ = MainThreadPump(); }).CallDeferred();
             StartListener();
@@ -352,7 +360,8 @@ public static class BridgeMod
             {
                 bool startupDone = NGame.Instance != null && NGame.Instance.GameStartupComplete.IsCompleted;
                 bool mainMenu = NGame.Instance?.MainMenu != null;
-                string status = $"pid={Environment.ProcessId} startup_done={(startupDone ? 1 : 0)} main_menu={(mainMenu ? 1 : 0)} port={_port} user_data={ProjectSettings.GlobalizePath("user://")}";
+                int vocabSize = FullRunHarness.Vocab?.VocabSize ?? 0;
+                string status = $"pid={Environment.ProcessId} protocol={ProtocolVersion} vocab={vocabSize} startup_done={(startupDone ? 1 : 0)} main_menu={(mainMenu ? 1 : 0)} port={_port}";
                 await Task.CompletedTask;
                 return TextReply(status, 0);
             }
@@ -373,54 +382,55 @@ public static class BridgeMod
                 await Task.CompletedTask;
                 return TextReply("shutting_down", 0);
             }
-            case 3: // START_COMBAT [seed_len u16][seed utf8]
-            {
-                if (payload.Length < 4)
-                {
-                    return ErrorReply("START_COMBAT payload too short");
-                }
-                int seedLen = BitConverter.ToUInt16(payload, 1);
-                if (seedLen <= 0 || payload.Length < 3 + seedLen)
-                {
-                    return ErrorReply($"START_COMBAT bad seed length {seedLen}");
-                }
-                string seed = Encoding.UTF8.GetString(payload, 3, seedLen);
-                Log($"CMD_START_COMBAT seed={seed}");
-                byte[] status = await CombatHarness.StartCombatAsync(seed);
-                Log("CMD_START_COMBAT_DONE");
-                return status;
-            }
-            case 4: // STEP_ACTION [kind u8]
-            {
-                if (payload.Length < 2)
-                {
-                    return ErrorReply("STEP_ACTION missing kind");
-                }
-                return await CombatHarness.StepActionAsync(payload[1]);
-            }
             case 5: // SET_OPTIONS [nonInteractive u8][prefFastMode u8]
             {
                 if (payload.Length < 3)
                 {
                     return ErrorReply("SET_OPTIONS payload too short");
                 }
-                CombatHarness.SetOptions(payload[1] != 0, payload[2]);
+                FullRunHarness.SetOptions(payload[1] != 0, payload[2]);
                 Log($"CMD_SET_OPTIONS non_interactive={payload[1]} fast_mode_pref={payload[2]}");
                 return TextReply("options_set", 0);
             }
-            case 6: // GET_STATUS
+            case 10: // RESET_RUN [char_len u16][char utf8][ascension u8][mode u8][seed_len u16][seed utf8]
             {
-                return CombatHarness.OkStatus(2);
-            }
-            case 7: // SET_TEST_MODE [enabled u8]
-            {
-                if (payload.Length < 2)
+                if (payload.Length < 7)
                 {
-                    return ErrorReply("SET_TEST_MODE payload too short");
+                    return ErrorReply("RESET_RUN payload too short");
                 }
-                MegaCrit.Sts2.Core.TestSupport.TestMode.IsOn = payload[1] != 0;
-                Log($"CMD_SET_TEST_MODE enabled={MegaCrit.Sts2.Core.TestSupport.TestMode.IsOn}");
-                return TextReply($"test_mode={MegaCrit.Sts2.Core.TestSupport.TestMode.IsOn}", 0);
+                int pos = 1;
+                int charLen = BitConverter.ToUInt16(payload, pos);
+                pos += 2;
+                if (charLen <= 0 || pos + charLen + 4 > payload.Length)
+                {
+                    return ErrorReply("RESET_RUN invalid character length");
+                }
+                string charKey = Encoding.UTF8.GetString(payload, pos, charLen);
+                pos += charLen;
+                byte ascension = payload[pos++];
+                byte mode = payload[pos++];
+                int seedLen = BitConverter.ToUInt16(payload, pos);
+                pos += 2;
+                if (seedLen <= 0 || pos + seedLen > payload.Length)
+                {
+                    return ErrorReply("RESET_RUN invalid seed length");
+                }
+                string seed = Encoding.UTF8.GetString(payload, pos, seedLen);
+                Log($"CMD_RESET_RUN char={charKey} asc={ascension} mode={mode} seed={seed}");
+                return await FullRunHarness.ResetRunAsync(charKey, ascension, mode, seed);
+            }
+            case 11: // GET_OBSERVATION
+            {
+                return await FullRunHarness.GetObservationAsync();
+            }
+            case 12: // STEP_ACTION [action_id u16]
+            {
+                if (payload.Length < 3)
+                {
+                    return ErrorReply("STEP_ACTION payload too short");
+                }
+                ushort actionId = BitConverter.ToUInt16(payload, 1);
+                return await FullRunHarness.StepActionAsync(actionId);
             }
             default:
                 return ErrorReply($"unknown opcode {opcode}");

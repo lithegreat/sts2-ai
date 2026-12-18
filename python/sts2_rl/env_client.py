@@ -1,0 +1,235 @@
+"""Full-run RL environment client over persistent loopback TCP (protocol v2)."""
+
+from __future__ import annotations
+
+import struct
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from .action_mask import ACTION_COUNT, ACTION_MASK_BYTES
+from .observation import ObservationSnapshot, RunOutcome, ScreenKind, decode_observation
+from .runtime_isolation import (
+    DEFAULT_GAME_ROOT,
+    DEFAULT_WORKERS_ROOT,
+    BridgeClient,
+    JobObject,
+    WorkerPaths,
+    launch_worker,
+    prepare_worker,
+    wait_for_port,
+)
+
+# Transition reply header (little-endian):
+# [status:u8][flags:u8][outcome:u8][screen_kind:u8]
+# [hp:i32][max_hp:i32][gold:i32][total_floor:u16][alive_enemies:u16][total_enemy_hp:i32][steps:u32]
+# [mask_len:u16]
+_TRANSITION_HEADER = struct.Struct("<BBBBiiiHHiIH")
+_OBS_LEN = struct.Struct("<I")
+
+
+@dataclass(frozen=True)
+class Transition:
+    observation: ObservationSnapshot
+    obs_frame: bytes
+    action_mask: tuple[bool, ...]
+    action_mask_bytes: bytes
+    is_decision_ready: bool
+    is_run_over: bool
+    in_combat: bool
+    non_interactive: bool
+    outcome: RunOutcome
+    screen_kind: ScreenKind
+    hp: int
+    max_hp: int
+    gold: int
+    total_floor: int
+    alive_enemies: int
+    total_enemy_hp: int
+    steps_executed: int
+
+
+def unpack_action_mask(mask_bytes: bytes) -> tuple[bool, ...]:
+    if len(mask_bytes) != ACTION_MASK_BYTES:
+        raise ValueError(f"expected {ACTION_MASK_BYTES} mask bytes, got {len(mask_bytes)}")
+    return tuple(bool(mask_bytes[i // 8] & (1 << (i % 8))) for i in range(ACTION_COUNT))
+
+
+def parse_transition_reply(reply: bytes) -> Transition:
+    if not reply:
+        raise RuntimeError("empty bridge reply")
+    if reply[0] != 0:
+        raise RuntimeError(f"bridge error: {reply[1:].decode('utf-8', 'replace')}")
+    if len(reply) < _TRANSITION_HEADER.size:
+        raise RuntimeError(f"truncated transition header: {len(reply)} bytes")
+
+    (
+        _status,
+        flags,
+        outcome_raw,
+        screen_raw,
+        hp,
+        max_hp,
+        gold,
+        total_floor,
+        alive_enemies,
+        total_enemy_hp,
+        steps_executed,
+        mask_len,
+    ) = _TRANSITION_HEADER.unpack_from(reply, 0)
+
+    offset = _TRANSITION_HEADER.size
+    if mask_len != ACTION_MASK_BYTES or offset + mask_len + _OBS_LEN.size > len(reply):
+        raise RuntimeError(f"invalid transition mask length: {mask_len}")
+    mask_bytes = reply[offset : offset + mask_len]
+    offset += mask_len
+
+    (obs_len,) = _OBS_LEN.unpack_from(reply, offset)
+    offset += _OBS_LEN.size
+    if offset + obs_len != len(reply):
+        raise RuntimeError(
+            f"transition observation length mismatch: expected {offset + obs_len}, got {len(reply)}"
+        )
+    obs_frame = reply[offset : offset + obs_len]
+    observation = decode_observation(obs_frame)
+
+    return Transition(
+        observation=observation,
+        obs_frame=obs_frame,
+        action_mask=unpack_action_mask(mask_bytes),
+        action_mask_bytes=mask_bytes,
+        is_decision_ready=bool(flags & 1),
+        is_run_over=bool(flags & 2),
+        in_combat=bool(flags & 4),
+        non_interactive=bool(flags & 8),
+        outcome=RunOutcome(outcome_raw),
+        screen_kind=ScreenKind(screen_raw),
+        hp=hp,
+        max_hp=max_hp,
+        gold=gold,
+        total_floor=total_floor,
+        alive_enemies=alive_enemies,
+        total_enemy_hp=total_enemy_hp,
+        steps_executed=steps_executed,
+    )
+
+
+class Sts2WorkerEnv:
+    """Single isolated headless STS2 worker speaking S2RL protocol v2."""
+
+    def __init__(
+        self,
+        worker_id: int = 0,
+        *,
+        game_root: Path = DEFAULT_GAME_ROOT,
+        workers_root: Path = DEFAULT_WORKERS_ROOT,
+        fps_limit: int = 0,
+        startup_timeout: float = 90.0,
+        step_timeout: float = 120.0,
+        job: JobObject | None = None,
+    ) -> None:
+        self.worker_id = worker_id
+        self.paths: WorkerPaths = prepare_worker(
+            worker_id, workers_root=workers_root, clean=True, fps_limit=fps_limit
+        )
+        self._owns_job = job is None
+        self._job = job if job is not None else JobObject()
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._stdout_file = None
+        self._client: BridgeClient | None = None
+
+        try:
+            self._proc, self._stdout_file = launch_worker(
+                self.paths, game_root=game_root, job=self._job, fps_limit=fps_limit
+            )
+            port = wait_for_port(self.paths, self._proc, timeout=startup_timeout)
+            self._client = BridgeClient(port, timeout=step_timeout)
+            self._wait_ready(startup_timeout)
+            self.set_options(non_interactive=True, fast_mode_pref=2)
+        except Exception:
+            self.close()
+            raise
+
+    def _wait_ready(self, timeout: float) -> None:
+        assert self._client is not None
+        deadline = time.perf_counter() + timeout
+        while True:
+            text = self._client.ping()
+            if "startup_done=1" in text and "main_menu=1" in text:
+                return
+            if time.perf_counter() > deadline:
+                raise TimeoutError(f"worker {self.worker_id} not ready: {text}")
+            time.sleep(0.05)
+
+    def ping(self) -> str:
+        assert self._client is not None
+        return self._client.ping()
+
+    def set_options(self, *, non_interactive: bool = True, fast_mode_pref: int = 2) -> None:
+        assert self._client is not None
+        self._client.read_text(5, bytes([1 if non_interactive else 0, fast_mode_pref]))
+
+    def reset(
+        self,
+        *,
+        seed: str,
+        character: str = "IRONCLAD",
+        ascension: int = 10,
+        debug_combat: bool = False,
+    ) -> Transition:
+        assert self._client is not None
+        char_bytes = character.encode("utf-8")
+        seed_bytes = seed.encode("utf-8")
+        payload = (
+            b"\x0a"
+            + struct.pack("<H", len(char_bytes))
+            + char_bytes
+            + bytes([ascension & 0xFF, 1 if debug_combat else 0])
+            + struct.pack("<H", len(seed_bytes))
+            + seed_bytes
+        )
+        return parse_transition_reply(self._client.command(payload))
+
+    def get_observation(self) -> Transition:
+        assert self._client is not None
+        return parse_transition_reply(self._client.command(b"\x0b"))
+
+    def step(self, action_id: int) -> Transition:
+        assert self._client is not None
+        if action_id < 0 or action_id >= ACTION_COUNT:
+            raise ValueError(f"action_id {action_id} out of [0, {ACTION_COUNT - 1}]")
+        payload = b"\x0c" + struct.pack("<H", action_id)
+        return parse_transition_reply(self._client.command(payload))
+
+    def close(self) -> None:
+        if self._client is not None:
+            try:
+                self._client.command(b"\x02")
+            except Exception:
+                pass
+            self._client.close()
+            self._client = None
+
+        if self._proc is not None:
+            if self._proc.poll() is None:
+                try:
+                    self._proc.wait(timeout=8.0)
+                except subprocess.TimeoutExpired:
+                    self._proc.kill()
+                    self._proc.wait(timeout=5.0)
+            self._proc = None
+
+        if self._stdout_file is not None and not self._stdout_file.closed:
+            self._stdout_file.close()
+            self._stdout_file = None
+
+        if self._owns_job and self._job is not None:
+            self._job.close()
+            self._job = None
+
+    def __enter__(self) -> "Sts2WorkerEnv":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()

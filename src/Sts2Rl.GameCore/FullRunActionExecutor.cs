@@ -9,6 +9,8 @@ using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes.Events;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Runs;
 using Sts2Rl.Contracts.Observation;
 
@@ -21,6 +23,48 @@ namespace Sts2Rl.GameCore;
 /// </summary>
 public static class FullRunActionExecutor
 {
+    /// <summary>
+    /// Advances non-decision dialogue UI (such as Ancient Event intro dialogue) so the
+    /// agent does not waste decision steps clicking flavor text.
+    /// </summary>
+    public static bool TryAdvanceNonDecisionUi()
+    {
+        Node? root = (Engine.GetMainLoop() as SceneTree)?.Root;
+        Node? eventRoom = root?.GetNodeOrNull("/root/Game/RootSceneContainer/Run/RoomContainer/EventRoom");
+        if (eventRoom == null || !GodotObject.IsInstanceValid(eventRoom))
+        {
+            return false;
+        }
+
+        NAncientEventLayout? ancientLayout = UiTreeHelper.FindFirst<NAncientEventLayout>(eventRoom);
+        if (ancientLayout == null || !GodotObject.IsInstanceValid(ancientLayout))
+        {
+            return false;
+        }
+
+        bool hasEnabledOption = false;
+        foreach (NEventOptionButton btn in UiTreeHelper.FindAll<NEventOptionButton>(ancientLayout))
+        {
+            if (btn.IsVisibleInTree() && btn.IsEnabled && !btn.Option.IsLocked)
+            {
+                hasEnabledOption = true;
+                break;
+            }
+        }
+        if (hasEnabledOption)
+        {
+            return false;
+        }
+
+        NButton? dialogueHitbox = ancientLayout.GetNodeOrNull<NButton>("%DialogueHitbox");
+        if (dialogueHitbox != null && dialogueHitbox.Visible && dialogueHitbox.IsEnabled)
+        {
+            dialogueHitbox.EmitSignal(NClickableControl.SignalName.Released, dialogueHitbox);
+            return true;
+        }
+
+        return false;
+    }
     public static async Task ExecuteActionAsync(
         ProjectedDecisionState state,
         int actionId,

@@ -309,10 +309,17 @@ public sealed class FairPlayProjector
             return ScreenKind.GameOver;
         }
 
-        // 2. Overlay stack screens (highest interactive priority).
+        // 2. Overlay stack screens (highest interactive priority, except when MapScreen is already open over NRewardsScreen).
+        NMapScreen? mapScreen = NMapScreen.Instance;
+        bool mapScreenReady = mapScreen != null
+            && GodotObject.IsInstanceValid(mapScreen)
+            && mapScreen.IsOpen
+            && mapScreen.IsVisibleInTree()
+            && mapScreen.IsTravelEnabled;
+
         if (topOverlay != null)
         {
-            if (topOverlay is NRewardsScreen rewardsScreen)
+            if (topOverlay is NRewardsScreen rewardsScreen && !mapScreenReady)
             {
                 contextId = _vocab.GetId("SCREEN_CONTEXT.REWARD");
                 ProjectRewardsScreen(rewardsScreen, localPlayer, options);
@@ -369,9 +376,8 @@ public sealed class FairPlayProjector
             return ScreenKind.CardSelect;
         }
 
-        // 4. Open map screen.
-        NMapScreen? mapScreen = NMapScreen.Instance;
-        if (mapScreen != null && GodotObject.IsInstanceValid(mapScreen) && mapScreen.IsOpen)
+        // 4. Open and travelable map screen.
+        if (mapScreenReady && mapScreen != null)
         {
             contextId = _vocab.GetId("SCREEN_CONTEXT.MAP");
             ProjectMapScreen(mapScreen, runState, localPlayer, coordToCanonicalIndex, options);
@@ -804,7 +810,7 @@ public sealed class FairPlayProjector
 
         List<NMapPoint> allPoints = UiTreeHelper.FindAll<NMapPoint>(mapScreen);
         var enabledPoints = allPoints
-            .Where(mp => mp.IsVisibleInTree() && mp.IsEnabled)
+            .Where(mp => mp.IsVisibleInTree() && (mp.State == MapPointState.Travelable || mp.IsEnabled))
             .OrderBy(mp => mp.Point.coord.row)
             .ThenBy(mp => mp.Point.coord.col)
             .ToList();
@@ -821,6 +827,7 @@ public sealed class FairPlayProjector
             }
 
             NMapPoint captured = mapPoint;
+            NMapScreen capturedScreen = mapScreen;
             options.Add(new OptionBinding
             {
                 Token = new OptionToken
@@ -834,8 +841,8 @@ public sealed class FairPlayProjector
                 UiAnchor = captured,
                 ExecuteAsync = () =>
                 {
-                    // Clicking NMapPoint routes through VoteForMapCoordAction for both SP & MP.
-                    captured.ForceClick();
+                    // Routes through VoteForMapCoordAction for both singleplayer & multiplayer co-op.
+                    capturedScreen.OnMapPointSelectedLocally(captured);
                     return Task.CompletedTask;
                 }
             });
@@ -1057,6 +1064,31 @@ public sealed class FairPlayProjector
                     return Task.CompletedTask;
                 }
             });
+        }
+
+        // Custom events such as FakeMerchant expose NProceedButton instead of NEventOptionButton.
+        if (options.Count == 0)
+        {
+            NProceedButton? proceed = UiTreeHelper.FindFirst<NProceedButton>(eventRoom);
+            if (proceed != null && proceed.IsVisibleInTree() && proceed.IsEnabled)
+            {
+                NProceedButton capturedProceed = proceed;
+                options.Add(new OptionBinding
+                {
+                    Token = new OptionToken
+                    {
+                        OptionKind = OptionKind.Proceed,
+                        Enabled = 1
+                    },
+                    Label = "EventProceed",
+                    UiAnchor = capturedProceed,
+                    ExecuteAsync = () =>
+                    {
+                        capturedProceed.ForceClick();
+                        return Task.CompletedTask;
+                    }
+                });
+            }
         }
     }
 
@@ -1467,6 +1499,10 @@ public sealed class FairPlayProjector
         var pointList = new List<MapPoint>();
         var seenCoords = new HashSet<MapCoord>();
 
+        if (actMap.StartingMapPoint != null && seenCoords.Add(actMap.StartingMapPoint.coord))
+        {
+            pointList.Add(actMap.StartingMapPoint);
+        }
         foreach (MapPoint pt in actMap.GetAllMapPoints())
         {
             if (seenCoords.Add(pt.coord))

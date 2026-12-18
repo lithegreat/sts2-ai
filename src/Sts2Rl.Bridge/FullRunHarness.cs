@@ -1,0 +1,248 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Threading.Tasks;
+using Godot;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Helpers;
+using MegaCrit.Sts2.Core.Map;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Characters;
+using MegaCrit.Sts2.Core.Models.Encounters;
+using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Rooms;
+using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Saves;
+using MegaCrit.Sts2.Core.Settings;
+using MegaCrit.Sts2.Core.Unlocks;
+using Sts2Rl.Contracts.Observation;
+using Sts2Rl.Contracts.Vocab;
+using Sts2Rl.GameCore;
+
+namespace Sts2Rl.Bridge;
+
+/// <summary>
+/// Full-run and debug-combat RL harness backed by shared Sts2Rl.GameCore.
+/// Supports all 6 STS2 characters, Ascension levels, full episode resets, and
+/// emits binary v2 ObservationFrames + authoritative 539-bit action masks.
+/// </summary>
+internal static class FullRunHarness
+{
+    private static volatile bool _nonInteractive;
+    private static bool _hooked;
+    private static uint _stepsExecuted;
+    private static FairPlayProjector? _projector;
+    private static ProjectedDecisionState? _lastState;
+
+    public static VocabTable? Vocab { get; private set; }
+
+    public static void Initialize(VocabTable vocab)
+    {
+        Vocab = vocab;
+        _projector = new FairPlayProjector(vocab);
+        EnsureHook();
+    }
+
+    public static void EnsureHook()
+    {
+        if (_hooked)
+        {
+            return;
+        }
+        _hooked = true;
+        NonInteractiveMode.AutoSlayerCheck = () => _nonInteractive;
+    }
+
+    public static void SetOptions(bool nonInteractive, int prefFastMode)
+    {
+        EnsureHook();
+        _nonInteractive = nonInteractive;
+        SaveManager.Instance.SetFtuesEnabled(enabled: false);
+        SaveManager.Instance.PrefsSave.FastMode = prefFastMode switch
+        {
+            1 => FastModeType.Fast,
+            2 => FastModeType.Instant,
+            _ => FastModeType.Normal,
+        };
+    }
+
+    public static async Task<byte[]> ResetRunAsync(
+        string characterKey,
+        byte ascensionLevel,
+        byte mode,
+        string seed)
+    {
+        EnsureHook();
+        if (NGame.Instance == null)
+        {
+            throw new InvalidOperationException("NGame.Instance is null.");
+        }
+
+        _lastState = null;
+        _stepsExecuted = 0;
+
+        // Cleanly return to main menu if a prior run is still active.
+        if (RunManager.Instance.IsInProgress || NRun.Instance != null)
+        {
+            await NGame.Instance.ReturnToMainMenu();
+            await FullRunActionExecutor.NextProcessFramesAsync(3);
+        }
+
+        CharacterModel character = ResolveCharacter(characterKey);
+        var unlockState = new UnlockState(SaveManager.Instance.Progress);
+        var player = Player.CreateForNewRun(character, unlockState, 1UL);
+
+        await NGame.Instance.StartNewSingleplayerRun(
+            player,
+            shouldSave: false,
+            ActModel.GetDefaultList(),
+            Array.Empty<ModifierModel>(),
+            seed,
+            GameMode.Standard,
+            isCustomGame: false,
+            ascensionLevel: ascensionLevel);
+
+        if (mode == 1)
+        {
+            // Debug combat mode: jump directly into an Act 1 monster encounter.
+            await RunManager.Instance.EnterRoomDebug(
+                RoomType.Monster,
+                MapPointType.Monster,
+                ModelDb.Encounter<CultistsNormal>().ToMutable(),
+                showTransition: false);
+        }
+
+        ProjectedDecisionState state = await WaitForDecisionStateAsync(45.0);
+        _lastState = state;
+        return BuildTransitionReply(state);
+    }
+
+    public static async Task<byte[]> GetObservationAsync()
+    {
+        ProjectedDecisionState state = await WaitForDecisionStateAsync(30.0);
+        _lastState = state;
+        return BuildTransitionReply(state);
+    }
+
+    public static async Task<byte[]> StepActionAsync(int actionId)
+    {
+        ProjectedDecisionState state = _lastState ?? await WaitForDecisionStateAsync(30.0);
+        if (state.IsRunOver)
+        {
+            return BuildTransitionReply(state);
+        }
+
+        // Re-project if cached state is stale before executing.
+        ProjectedDecisionState? fresh = _projector?.TryProjectCurrentState();
+        if (fresh != null && (fresh.IsDecisionReady || fresh.IsRunOver))
+        {
+            state = fresh;
+        }
+        if (state.IsRunOver)
+        {
+            _lastState = state;
+            return BuildTransitionReply(state);
+        }
+
+        await FullRunActionExecutor.ExecuteActionAsync(state, actionId, timeoutSec: 45.0);
+        _stepsExecuted++;
+
+        ProjectedDecisionState nextState = await WaitForDecisionStateAsync(45.0);
+        _lastState = nextState;
+        return BuildTransitionReply(nextState);
+    }
+
+    private static async Task<ProjectedDecisionState> WaitForDecisionStateAsync(double timeoutSec)
+    {
+        FairPlayProjector projector = _projector
+            ?? throw new InvalidOperationException("FullRunHarness not initialized with VocabTable.");
+        SceneTree tree = (SceneTree)Engine.GetMainLoop();
+        var sw = Stopwatch.StartNew();
+
+        ProjectedDecisionState? lastProjected = null;
+        int frameCounter = 0;
+        while (true)
+        {
+            ProjectedDecisionState? projected = projector.TryProjectCurrentState();
+            if (projected != null)
+            {
+                lastProjected = projected;
+                if (projected.IsRunOver || projected.IsDecisionReady)
+                {
+                    return projected;
+                }
+            }
+
+            if (frameCounter % 4 == 0)
+            {
+                FullRunActionExecutor.TryAdvanceNonDecisionUi();
+            }
+            frameCounter++;
+
+            if (sw.Elapsed.TotalSeconds > timeoutSec)
+            {
+                RunState? rs = RunManager.Instance.DebugOnlyGetState();
+                string roomName = rs?.CurrentRoom?.GetType().Name ?? "null";
+                string overlayName = MegaCrit.Sts2.Core.Nodes.Screens.Overlays.NOverlayStack.Instance?.Peek()?.GetType().Name ?? "none";
+                bool mapOpen = MegaCrit.Sts2.Core.Nodes.Screens.Map.NMapScreen.Instance?.IsOpen ?? false;
+                bool mapTravel = MegaCrit.Sts2.Core.Nodes.Screens.Map.NMapScreen.Instance?.IsTravelEnabled ?? false;
+                string diag = lastProjected != null
+                    ? $"screen={lastProjected.Snapshot.Summary.ScreenKind} room={roomName} overlay={overlayName} mapOpen={mapOpen} mapTravel={mapTravel} options={lastProjected.Options.Count} combat={CombatManager.Instance.IsInProgress} ready={lastProjected.IsDecisionReady}"
+                    : $"no RunState (room={roomName} overlay={overlayName})";
+                throw new TimeoutException($"Timed out waiting for decision-ready state after {timeoutSec:F1}s ({diag}).");
+            }
+
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+    }
+
+    private static byte[] BuildTransitionReply(ProjectedDecisionState state)
+    {
+        byte[] obsFrame = ObservationEncoder.Encode(state.Snapshot);
+        byte[] maskBytes = ActionSpace.PackMask(state.AuthoritativeActionMask);
+
+        byte flags = 0;
+        if (state.IsDecisionReady) flags |= 1;
+        if (state.IsRunOver) flags |= 2;
+        if (CombatManager.Instance.IsInProgress) flags |= 4;
+        if (_nonInteractive) flags |= 8;
+
+        // Compact binary Transition Reply:
+        // [status:u8=0][flags:u8][outcome:u8][screen_kind:u8]
+        // [hp:i32][max_hp:i32][gold:i32][total_floor:u16][alive_enemies:u16][total_enemy_hp:i32][steps:u32]
+        // [mask_len:u16][mask_bytes][obs_frame_len:u32][obs_frame_bytes]
+        using var ms = new MemoryStream(34 + maskBytes.Length + obsFrame.Length);
+        using (var bw = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true))
+        {
+            bw.Write((byte)0);
+            bw.Write(flags);
+            bw.Write((byte)state.Outcome);
+            bw.Write((byte)state.Snapshot.Summary.ScreenKind);
+            bw.Write(state.LocalPlayerHp);
+            bw.Write(state.LocalPlayerMaxHp);
+            bw.Write(state.LocalPlayerGold);
+            bw.Write((ushort)Math.Clamp(state.TotalFloor, 0, ushort.MaxValue));
+            bw.Write((ushort)Math.Clamp(state.AliveEnemies, 0, ushort.MaxValue));
+            bw.Write(state.TotalEnemyHp);
+            bw.Write(_stepsExecuted);
+            bw.Write((ushort)maskBytes.Length);
+            bw.Write(maskBytes);
+            bw.Write((uint)obsFrame.Length);
+            bw.Write(obsFrame);
+        }
+        return ms.ToArray();
+    }
+
+    private static CharacterModel ResolveCharacter(string key) => key.Trim().ToUpperInvariant() switch
+    {
+        "IRONCLAD" or "CHARACTER.IRONCLAD" => ModelDb.Character<Ironclad>(),
+        "SILENT" or "CHARACTER.SILENT" => ModelDb.Character<Silent>(),
+        "DEFECT" or "CHARACTER.DEFECT" => ModelDb.Character<Defect>(),
+        "NECROBINDER" or "CHARACTER.NECROBINDER" => ModelDb.Character<Necrobinder>(),
+        "REGENT" or "CHARACTER.REGENT" => ModelDb.Character<Regent>(),
+        "FOOL" or "CHARACTER.FOOL" => ModelDb.Character<Fool>(),
+        _ => throw new ArgumentException($"Unsupported character '{key}'.", nameof(key))
+    };
+}

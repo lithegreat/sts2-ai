@@ -1,0 +1,15 @@
+{
+  "id": "Sts2Rl.Bridge",
+  "name": "STS2 RL Bridge",
+  "author": "ss_ai",
+  "description": "Headless full-run RL bridge (protocol v2, multi-character & co-op aware).",
+  "version": "0.2.0",
+  "has_pck": false,
+  "has_dll": true,
+  "extra_dlls": [
+    "Sts2Rl.Contracts.dll",
+    "Sts2Rl.GameCore.dll"
+  ],
+  "affects_gameplay": false,
+  "min_game_version": "0.0.0"
+}
