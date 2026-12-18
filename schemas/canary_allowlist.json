@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "blocked_tokens": [
+    "seed",
+    "rng",
+    "random",
+    "roll",
+    "hash",
+    "guid",
+    "uuid",
+    "future",
+    "hidden",
+    "unrevealed",
+    "next_intent",
+    "next_move",
+    "ai_state",
+    "draw_order",
+    "instance_id"
+  ],
+  "allowed": [],
+  "token_notes": {
+    "seed": "Run/eval seeds are managed outside the observation protocol and are never serialized.",
+    "rng": "RNG state and call counters are hidden and must not cross the fair-play boundary.",
+    "random": "Random state, random rolls and shuffled orders are hidden; only deterministic UI previews are encoded.",
+    "roll": "Monster AI rolls and random outcomes are hidden.",
+    "hash": "No object or state hashes are serialized.",
+    "guid": "No internal GUIDs; entities use current-frame canonical local indices or versioned numeric ids.",
+    "uuid": "Same as guid.",
+    "future": "Future floors, drops, shop stock and unrevealed event outcomes are hidden.",
+    "hidden": "Hidden information is never a serialized field; unknown visible states use the Unknown enum placeholder.",
+    "unrevealed": "Unrevealed events and drops are not encoded.",
+    "next_intent": "Only the currently displayed UI intent is encoded; there is no separate next-intent field.",
+    "next_move": "Underlying monster AI move identifiers are hidden unless reflected by the visible intent.",
+    "ai_state": "Monster AI state machines are hidden.",
+    "draw_order": "Draw pile order is hidden; only total count plus a canonical multiset are encoded.",
+    "instance_id": "Internal instance identities are never encoded."
+  }
+}

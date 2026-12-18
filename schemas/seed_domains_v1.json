@@ -1,0 +1,13 @@
+{
+  "name": "sts2rl.seed_domains",
+  "version": 1,
+  "seed_bits": 32,
+  "domain_bit": 31,
+  "index_bits": 31,
+  "domains": {
+    "Training": { "bit": 0, "seed_range": [0, 2147483647] },
+    "Evaluation": { "bit": 1, "seed_range": [2147483648, 4294967295] }
+  },
+  "rule": "seed = (domain_bit << 31) | index, with 0 <= index < 2^31. Training and Evaluation ranges are disjoint by the top bit.",
+  "eval_set_size": 256
+}

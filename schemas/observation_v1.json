@@ -1,0 +1,268 @@
+{
+  "name": "sts2rl.observation",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "magic_ascii": "S2RL",
+  "header_bytes": 8,
+  "frame": {
+    "layout": "magic[4] | protocol_version:u16 | header_flags:u16 | payload_length:u32 | payload",
+    "header_fields_bytes": 8,
+    "length_prefix_bytes": 4,
+    "max_payload_bytes": 65536,
+    "payload_section_order": ["summary", "player", "combat", "map", "choices"]
+  },
+  "payload_rules": {
+    "primitive_endianness": "little",
+    "array_prefix": "u16 element count before every variable-length array",
+    "fixed_order": "fields inside every section and token are emitted exactly in the order listed below",
+    "booleans": "encoded as u8 values 0 or 1",
+    "no_strings": "payload contains fixed numeric identifiers and counts only; no internal object identity is encoded"
+  },
+  "endianness": "little",
+  "visibility_basis": "Only information visible to a human player on the current screen may be encoded. Hidden state is never a field in this schema.",
+  "limits": {
+    "max_hand_cards": 10,
+    "max_draw_entries": 256,
+    "max_draw_cards": 1024,
+    "max_pile_cards": 256,
+    "max_enemies": 12,
+    "max_powers": 64,
+    "max_potions": 12,
+    "max_relics": 64,
+    "max_map_nodes": 128,
+    "max_map_edges": 512,
+    "max_choices": 64
+  },
+  "enums": {
+    "ScreenKind": {
+      "Combat": 0,
+      "Map": 1,
+      "Event": 2,
+      "Shop": 3,
+      "Reward": 4,
+      "RestSite": 5,
+      "CardSelect": 6,
+      "GameOver": 7
+    },
+    "RunOutcome": {
+      "None": 0,
+      "Victory": 1,
+      "Defeat": 2,
+      "Abandoned": 3
+    },
+    "CardCostKind": {
+      "Normal": 0,
+      "X": 1,
+      "Unplayable": 2
+    },
+    "CardTargetKind": {
+      "None": 0,
+      "Enemy": 1,
+      "Ally": 2,
+      "Self": 3,
+      "AllEnemies": 4,
+      "AllAllies": 5,
+      "Other": 6
+    },
+    "VisibleIntentKind": {
+      "Unknown": 0,
+      "Attack": 1,
+      "Defend": 2,
+      "Buff": 3,
+      "Debuff": 4,
+      "Escape": 5,
+      "Heal": 6,
+      "Summon": 7,
+      "Sleep": 8,
+      "Stun": 9,
+      "StatusCard": 10,
+      "DeathBlow": 11
+    },
+    "MapNodeKind": {
+      "Unknown": 0,
+      "Monster": 1,
+      "Elite": 2,
+      "Boss": 3,
+      "RestSite": 4,
+      "Shop": 5,
+      "Treasure": 6,
+      "Event": 7
+    },
+    "OptionKind": {
+      "Proceed": 0,
+      "Skip": 1,
+      "Leave": 2,
+      "EventOption": 3,
+      "CardReward": 4,
+      "RelicReward": 5,
+      "PotionReward": 6,
+      "GoldReward": 7,
+      "ShopCard": 8,
+      "ShopRelic": 9,
+      "ShopPotion": 10,
+      "ShopCardRemoval": 11,
+      "RestOption": 12,
+      "CardSelectChoice": 13,
+      "Confirm": 14
+    }
+  },
+  "token_layouts": {
+    "PowerToken": [
+      { "name": "power_id", "type": "u16" },
+      { "name": "amount", "type": "i32" },
+      { "name": "display_amount", "type": "i32" }
+    ],
+    "RelicToken": [
+      { "name": "relic_id", "type": "u16" },
+      { "name": "stack_count", "type": "i32" },
+      { "name": "counter", "type": "i32" },
+      { "name": "used_up", "type": "u8" }
+    ],
+    "CardToken": [
+      { "name": "card_id", "type": "u16" },
+      { "name": "upgrade_level", "type": "u8" },
+      { "name": "cost_kind", "type": "u8" },
+      { "name": "cost", "type": "i16" },
+      { "name": "target_kind", "type": "u8" },
+      { "name": "playable", "type": "u8" },
+      { "name": "preview_damage", "type": "i32" },
+      { "name": "preview_block", "type": "i32" },
+      { "name": "preview_hits", "type": "u8" },
+      { "name": "flags", "type": "u32" },
+      { "name": "enchantment_id", "type": "u16" },
+      { "name": "affliction_id", "type": "u16" }
+    ],
+    "DrawPileEntry": [
+      { "name": "card_id", "type": "u16" },
+      { "name": "upgrade_level", "type": "u8" },
+      { "name": "count", "type": "u16" }
+    ],
+    "VisibleIntent": [
+      { "name": "kind", "type": "u8" },
+      { "name": "damage", "type": "i32" },
+      { "name": "hits", "type": "u8" },
+      { "name": "block", "type": "i32" }
+    ],
+    "EnemyToken": [
+      { "name": "monster_id", "type": "u16" },
+      { "name": "hp", "type": "i32" },
+      { "name": "max_hp", "type": "i32" },
+      { "name": "block", "type": "i32" },
+      { "name": "powers", "type": "PowerToken[]" },
+      { "name": "visible_intent", "type": "VisibleIntent" }
+    ],
+    "MapNodeToken": [
+      { "name": "col", "type": "u8" },
+      { "name": "row", "type": "u8" },
+      { "name": "kind", "type": "u8" },
+      { "name": "visited", "type": "u8" }
+    ],
+    "MapEdge": [
+      { "name": "from_local", "type": "u16" },
+      { "name": "to_local", "type": "u16" }
+    ],
+    "OptionToken": [
+      { "name": "option_kind", "type": "u8" },
+      { "name": "entity_id", "type": "u16" },
+      { "name": "upgrade_level", "type": "u8" },
+      { "name": "price", "type": "i32" },
+      { "name": "enabled", "type": "u8" },
+      { "name": "amount", "type": "i32" }
+    ]
+  },
+  "sections": [
+    {
+      "name": "header",
+      "fields": [
+        { "name": "magic", "type": "u8[4]", "constant_ascii": "S2RL" },
+        { "name": "protocol_version", "type": "u16", "constant": 1 },
+        { "name": "header_flags", "type": "u16", "constant": 0 }
+      ]
+    },
+    {
+      "name": "summary",
+      "fields": [
+        { "name": "screen_kind", "type": "ScreenKind", "source": "visible current screen" },
+        { "name": "act_index", "type": "u8", "source": "visible act indicator" },
+        { "name": "ascension_level", "type": "u8", "source": "run setup / visible HUD" },
+        { "name": "run_outcome", "type": "RunOutcome", "source": "visible only at run end; None otherwise" },
+        { "name": "act_floor", "type": "u16", "source": "visible floor indicator" },
+        { "name": "total_floor", "type": "u16", "source": "visible floor/history indicator" },
+        { "name": "context_id", "type": "u16", "source": "visible event/shop/reward screen identity; 0 if none" }
+      ]
+    },
+    {
+      "name": "player",
+      "fields": [
+        { "name": "character_id", "type": "u16", "source": "visible character identity" },
+        { "name": "hp", "type": "i32", "source": "visible HP" },
+        { "name": "max_hp", "type": "i32", "source": "visible max HP" },
+        { "name": "block", "type": "i32", "source": "visible block" },
+        { "name": "energy", "type": "i32", "source": "visible energy" },
+        { "name": "max_energy", "type": "i32", "source": "visible max energy" },
+        { "name": "stars", "type": "i32", "source": "visible star resource" },
+        { "name": "gold", "type": "i32", "source": "visible gold" },
+        { "name": "potion_slots", "type": "u16[]", "source": "visible potion bar, slot order preserved; 0 empty" },
+        { "name": "powers", "type": "PowerToken[]", "source": "visible powers only; canonical sorted" },
+        { "name": "relics", "type": "RelicToken[]", "source": "visible relic bar incl. visible counters; canonical sorted" }
+      ]
+    },
+    {
+      "name": "combat",
+      "fields": [
+        { "name": "turn_number", "type": "i32", "source": "elapsed combat turns; 0 outside combat" },
+        { "name": "round_number", "type": "i32", "source": "elapsed combat rounds; 0 outside combat" },
+        { "name": "hand", "type": "CardToken[]", "source": "current UI hand order preserved" },
+        { "name": "draw_pile", "type": "DrawPileEntry[]", "source": "count + unordered multiset, grouped and canonical sorted; order discarded" },
+        { "name": "discard_pile", "type": "CardToken[]", "source": "visible full card content, canonical sorted" },
+        { "name": "exhaust_pile", "type": "CardToken[]", "source": "visible full card content, canonical sorted" },
+        { "name": "enemies", "type": "EnemyToken[]", "source": "visible enemies in UI slot order" }
+      ]
+    },
+    {
+      "name": "map",
+      "fields": [
+        { "name": "nodes", "type": "MapNodeToken[]", "source": "visible map topology; local index is post-sort list position" },
+        { "name": "edges", "type": "MapEdge[]", "source": "visible map links as local indices; canonical sorted" },
+        { "name": "current_node", "type": "u16", "source": "visible current node local index; 65535 if none" }
+      ]
+    },
+    {
+      "name": "choices",
+      "fields": [
+        { "name": "options", "type": "OptionToken[]", "source": "currently revealed options/prices/items in UI order" }
+      ]
+    }
+  ],
+  "canonicalization": {
+    "hand": "preserve UI order",
+    "draw_pile": "group by (card_id, upgrade_level), sum count, sort ascending by (card_id, upgrade_level); total count is the visible draw pile count; never encode order",
+    "discard_pile": "sort ascending by card_key",
+    "exhaust_pile": "sort ascending by card_key",
+    "card_key": ["card_id", "upgrade_level", "cost_kind", "cost", "target_kind", "playable", "preview_damage", "preview_block", "preview_hits", "flags", "enchantment_id", "affliction_id"],
+    "power_key": ["power_id", "amount", "display_amount"],
+    "relic_key": ["relic_id", "stack_count", "counter", "used_up"],
+    "enemies": "preserve UI slot order; each enemy power list canonical sorted; Unknown intent has zero damage/hits/block",
+    "map_nodes": "sort ascending by (row, col, kind, visited); remap edges and current_node to new local indices; sort/deduplicate edges by (from_local, to_local)",
+    "choices": "preserve UI option order",
+    "local_identity": "entities are referenced by current-frame canonical local index or versioned numeric id; no internal object identity is encoded"
+  },
+  "action_space": {
+    "action_count": 415,
+    "mask_bytes": 52,
+    "bit_order": "little-endian within each byte: action i is byte i//8, bit i%8",
+    "hand_slots": 10,
+    "potion_slots": 12,
+    "target_slots": 13,
+    "select_option_slots": 128,
+    "end_turn_or_confirm": 0,
+    "start_play_card": 1,
+    "play_card_span": 130,
+    "start_use_potion": 131,
+    "use_potion_span": 156,
+    "start_select_option": 287,
+    "select_option_span": 128,
+    "target_slot_zero": "no explicit target",
+    "target_slot_enemy_zero_based": "target_slot = 1 + enemy_local_index"
+  }
+}
