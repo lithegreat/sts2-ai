@@ -118,17 +118,18 @@ public static class FeatureExtractor
 
     private sealed class Builder
     {
-        public readonly List<float[]> Rows = new(64);
-        public readonly List<int> Types = new(64);
-        public readonly List<int> Primaries = new(64);
-        public readonly List<int> Secondaries = new(64);
-        public readonly List<int> Tertiaries = new(64);
-        public readonly List<int> Owners = new(64);
-        public readonly List<int> Slots = new(64);
-        public readonly List<int> Subtypes = new(64);
+        public readonly float[] FlatRows = new float[FeatureSequence.MaxTokens * FeatureSequence.FeatureDim];
+        public readonly int[] Types = new int[FeatureSequence.MaxTokens];
+        public readonly int[] Primaries = new int[FeatureSequence.MaxTokens];
+        public readonly int[] Secondaries = new int[FeatureSequence.MaxTokens];
+        public readonly int[] Tertiaries = new int[FeatureSequence.MaxTokens];
+        public readonly int[] Owners = new int[FeatureSequence.MaxTokens];
+        public readonly int[] Slots = new int[FeatureSequence.MaxTokens];
+        public readonly int[] Subtypes = new int[FeatureSequence.MaxTokens];
+        public int Count;
 
-        public int Add(
-            float[] row,
+        public Span<float> Reserve(
+            out int idx,
             int tokenType,
             int primaryId = 0,
             int secondaryId = 0,
@@ -137,16 +138,20 @@ public static class FeatureExtractor
             int slotId = 0,
             int subtypeId = 0)
         {
-            int idx = Types.Count;
-            Rows.Add(row);
-            Types.Add(tokenType);
-            Primaries.Add(ClampVocab(primaryId));
-            Secondaries.Add(ClampVocab(secondaryId));
-            Tertiaries.Add(ClampVocab(tertiaryId));
-            Owners.Add(Math.Clamp(ownerId, 0, FeatureSequence.NOwnerSlots - 1));
-            Slots.Add(Math.Clamp(slotId, 0, FeatureSequence.NSlotIds - 1));
-            Subtypes.Add(Math.Clamp(subtypeId, 0, FeatureSequence.NSubtypeIds - 1));
-            return idx;
+            idx = Count++;
+            if (idx >= FeatureSequence.MaxTokens)
+            {
+                throw new InvalidOperationException(
+                    $"Visible state produced more than {FeatureSequence.MaxTokens} entity tokens.");
+            }
+            Types[idx] = tokenType;
+            Primaries[idx] = ClampVocab(primaryId);
+            Secondaries[idx] = ClampVocab(secondaryId);
+            Tertiaries[idx] = ClampVocab(tertiaryId);
+            Owners[idx] = Math.Clamp(ownerId, 0, FeatureSequence.NOwnerSlots - 1);
+            Slots[idx] = Math.Clamp(slotId, 0, FeatureSequence.NSlotIds - 1);
+            Subtypes[idx] = Math.Clamp(subtypeId, 0, FeatureSequence.NSubtypeIds - 1);
+            return FlatRows.AsSpan(idx * FeatureSequence.FeatureDim, FeatureSequence.FeatureDim);
         }
     }
 
@@ -409,30 +414,28 @@ public static class FeatureExtractor
             AddMapNode(b, c.Map.Nodes[i], i, topo, c.Summary);
         }
 
-        int count = b.Types.Count;
-        if (count > FeatureSequence.MaxTokens)
-        {
-            throw new InvalidOperationException(
-                $"Visible state produced {count} entity tokens; max is {FeatureSequence.MaxTokens}.");
-        }
-
+        int count = b.Count;
         float[] flat = new float[count * FeatureSequence.FeatureDim];
-        for (int i = 0; i < count; i++)
+        Buffer.BlockCopy(b.FlatRows, 0, flat, 0, flat.Length * sizeof(float));
+
+        static int[] SliceInt(int[] src, int n)
         {
-            Array.Copy(b.Rows[i], 0, flat, i * FeatureSequence.FeatureDim, FeatureSequence.FeatureDim);
+            int[] dst = new int[n];
+            Buffer.BlockCopy(src, 0, dst, 0, n * sizeof(int));
+            return dst;
         }
 
         return new FeatureSequence
         {
             TokenCount = count,
             TokenFeatures = flat,
-            TokenTypes = b.Types.ToArray(),
-            PrimaryIds = b.Primaries.ToArray(),
-            SecondaryIds = b.Secondaries.ToArray(),
-            TertiaryIds = b.Tertiaries.ToArray(),
-            OwnerIds = b.Owners.ToArray(),
-            SlotIds = b.Slots.ToArray(),
-            SubtypeIds = b.Subtypes.ToArray(),
+            TokenTypes = SliceInt(b.Types, count),
+            PrimaryIds = SliceInt(b.Primaries, count),
+            SecondaryIds = SliceInt(b.Secondaries, count),
+            TertiaryIds = SliceInt(b.Tertiaries, count),
+            OwnerIds = SliceInt(b.Owners, count),
+            SlotIds = SliceInt(b.Slots, count),
+            SubtypeIds = SliceInt(b.Subtypes, count),
             HandTokenIndices = handIdx,
             PotionTokenIndices = potionIdx,
             EnemyTokenIndices = enemyIdx,
@@ -444,7 +447,14 @@ public static class FeatureExtractor
     private static void AddPlayer(
         Builder b, SummaryState summary, PlayerState player, int turnNumber, int roundNumber)
     {
-        float[] f = new float[FeatureSequence.FeatureDim];
+        Span<float> f = b.Reserve(
+            out _,
+            FeatureSequence.TokenPlayer,
+            primaryId: player.CharacterId,
+            secondaryId: summary.ContextId,
+            tertiaryId: summary.BossEncounterId,
+            ownerId: FeatureSequence.OwnerPlayer,
+            subtypeId: (int)summary.ScreenKind);
         f[IdxHpRatio] = player.MaxHp > 0 ? (float)player.Hp / player.MaxHp : 0f;
         f[IdxHpScaled] = player.Hp / 100f;
         f[IdxMaxHpScaled] = player.MaxHp / 100f;
@@ -468,75 +478,63 @@ public static class FeatureExtractor
         f[IdxSelectedCountScaled] = summary.SelectedCount / 10f;
         f[IdxPlayerCountScaled] = summary.PlayerCount / 4f;
         f[IdxIsPlayerFlag] = 1f;
-        b.Add(
-            f,
-            FeatureSequence.TokenPlayer,
-            primaryId: player.CharacterId,
-            secondaryId: summary.ContextId,
-            tertiaryId: summary.BossEncounterId,
-            ownerId: FeatureSequence.OwnerPlayer,
-            subtypeId: (int)summary.ScreenKind);
     }
 
     private static void AddPower(Builder b, PowerToken power, int ownerId)
     {
-        float[] f = new float[FeatureSequence.FeatureDim];
+        Span<float> f = b.Reserve(out _, FeatureSequence.TokenPower, primaryId: power.PowerId, ownerId: ownerId);
         f[IdxAmountScaled] = power.Amount / 100f;
         f[IdxDisplayAmountScaled] = power.DisplayAmount / 100f;
-        b.Add(f, FeatureSequence.TokenPower, primaryId: power.PowerId, ownerId: ownerId);
     }
 
     private static void AddRelic(Builder b, RelicToken relic)
     {
-        float[] f = new float[FeatureSequence.FeatureDim];
+        Span<float> f = b.Reserve(out _, FeatureSequence.TokenRelic, primaryId: relic.RelicId, ownerId: FeatureSequence.OwnerPlayer);
         f[IdxStackOrCountScaled] = relic.StackCount / 100f;
         f[IdxCounterScaled] = relic.Counter / 100f;
         f[IdxUsedUpOrVisited] = relic.UsedUp;
-        b.Add(f, FeatureSequence.TokenRelic, primaryId: relic.RelicId, ownerId: FeatureSequence.OwnerPlayer);
     }
 
     private static int AddPotion(Builder b, PotionToken potion, int slotIndex)
     {
-        float[] f = new float[FeatureSequence.FeatureDim];
-        f[IdxPlayableOrEnabled] = potion.Usable;
-        f[IdxSelectedOrDiscardable] = potion.Discardable;
-        return b.Add(
-            f,
+        Span<float> f = b.Reserve(
+            out int idx,
             FeatureSequence.TokenPotion,
             primaryId: potion.PotionId,
             ownerId: FeatureSequence.OwnerPlayer,
             slotId: 1 + slotIndex,
             subtypeId: (int)potion.TargetKind);
+        f[IdxPlayableOrEnabled] = potion.Usable;
+        f[IdxSelectedOrDiscardable] = potion.Discardable;
+        return idx;
     }
 
     private static void AddOrb(Builder b, OrbToken orb, int slotIndex)
     {
-        float[] f = new float[FeatureSequence.FeatureDim];
-        f[IdxAmountScaled] = orb.PassiveValue / 100f;
-        f[IdxDisplayAmountScaled] = orb.EvokeValue / 100f;
-        b.Add(
-            f,
+        Span<float> f = b.Reserve(
+            out _,
             FeatureSequence.TokenOrb,
             primaryId: orb.OrbId,
             ownerId: FeatureSequence.OwnerPlayer,
             slotId: 1 + slotIndex);
+        f[IdxAmountScaled] = orb.PassiveValue / 100f;
+        f[IdxDisplayAmountScaled] = orb.EvokeValue / 100f;
     }
 
     private static int AddAlly(Builder b, AllyToken ally, int allyIndex)
     {
         int owner = FeatureSequence.OwnerAllyBase + allyIndex;
-        float[] f = new float[FeatureSequence.FeatureDim];
+        Span<float> f = b.Reserve(
+            out int idx,
+            FeatureSequence.TokenAlly,
+            primaryId: ally.MonsterId,
+            ownerId: owner,
+            slotId: 1 + allyIndex);
         f[IdxHpRatio] = ally.MaxHp > 0 ? (float)ally.Hp / ally.MaxHp : 0f;
         f[IdxHpScaled] = ally.Hp / 100f;
         f[IdxMaxHpScaled] = ally.MaxHp / 100f;
         f[IdxBlockScaled] = ally.Block / 100f;
         f[IdxIsPlayerFlag] = ally.IsPlayer;
-        int idx = b.Add(
-            f,
-            FeatureSequence.TokenAlly,
-            primaryId: ally.MonsterId,
-            ownerId: owner,
-            slotId: 1 + allyIndex);
         foreach (PowerToken power in ally.Powers)
         {
             AddPower(b, power, owner);
@@ -547,12 +545,18 @@ public static class FeatureExtractor
     private static int AddEnemy(Builder b, EnemyToken enemy, int enemyIndex)
     {
         int owner = FeatureSequence.OwnerEnemyBase + enemyIndex;
-        float[] f = new float[FeatureSequence.FeatureDim];
+        VisibleIntent intent = enemy.VisibleIntent;
+        Span<float> f = b.Reserve(
+            out int idx,
+            FeatureSequence.TokenEnemy,
+            primaryId: enemy.MonsterId,
+            ownerId: owner,
+            slotId: 1 + enemyIndex,
+            subtypeId: 8 + (int)intent.Kind);
         f[IdxHpRatio] = enemy.MaxHp > 0 ? (float)enemy.Hp / enemy.MaxHp : 0f;
         f[IdxHpScaled] = enemy.Hp / 100f;
         f[IdxMaxHpScaled] = enemy.MaxHp / 100f;
         f[IdxBlockScaled] = enemy.Block / 100f;
-        VisibleIntent intent = enemy.VisibleIntent;
         f[IdxIntentDamageScaled] = intent.Damage / 100f;
         f[IdxIntentHitsScaled] = intent.Hits / 10f;
         f[IdxIntentBlockScaled] = intent.Block / 100f;
@@ -561,13 +565,6 @@ public static class FeatureExtractor
         f[IdxIntentHasDefend] = (iflags & (1 << (int)VisibleIntentKind.Defend)) != 0 ? 1f : 0f;
         f[IdxIntentHasBuff] = (iflags & ((1 << (int)VisibleIntentKind.Buff) | (1 << (int)VisibleIntentKind.Heal) | (1 << (int)VisibleIntentKind.Summon))) != 0 ? 1f : 0f;
         f[IdxIntentHasDebuff] = (iflags & ((1 << (int)VisibleIntentKind.Debuff) | (1 << (int)VisibleIntentKind.StatusCard))) != 0 ? 1f : 0f;
-        int idx = b.Add(
-            f,
-            FeatureSequence.TokenEnemy,
-            primaryId: enemy.MonsterId,
-            ownerId: owner,
-            slotId: 1 + enemyIndex,
-            subtypeId: 8 + (int)intent.Kind);
         foreach (PowerToken power in enemy.Powers)
         {
             AddPower(b, power, owner);
@@ -577,7 +574,15 @@ public static class FeatureExtractor
 
     private static int AddCard(Builder b, CardToken card, int tokenType, int slotId = 0)
     {
-        float[] f = new float[FeatureSequence.FeatureDim];
+        Span<float> f = b.Reserve(
+            out int idx,
+            tokenType,
+            primaryId: card.CardId,
+            secondaryId: card.EnchantmentId,
+            tertiaryId: card.AfflictionId,
+            ownerId: FeatureSequence.OwnerPlayer,
+            slotId: slotId,
+            subtypeId: (int)card.TargetKind);
         f[IdxUpgradeOrCountScaled] = card.UpgradeLevel / 10f;
         f[IdxCostKindScaled] = (int)card.CostKind / 2f;
         f[IdxCostScaled] = card.Cost / 10f;
@@ -586,30 +591,21 @@ public static class FeatureExtractor
         f[IdxPreviewBlockScaled] = card.PreviewBlock / 100f;
         f[IdxPreviewHitsScaled] = card.PreviewHits / 10f;
         f[IdxFlagsScaled] = card.Flags / 1000f;
-        return b.Add(
-            f,
-            tokenType,
-            primaryId: card.CardId,
-            secondaryId: card.EnchantmentId,
-            tertiaryId: card.AfflictionId,
-            ownerId: FeatureSequence.OwnerPlayer,
-            slotId: slotId,
-            subtypeId: (int)card.TargetKind);
+        return idx;
     }
 
     private static void AddDrawEntry(Builder b, DrawPileEntry entry)
     {
-        float[] f = new float[FeatureSequence.FeatureDim];
-        f[IdxUpgradeOrCountScaled] = entry.UpgradeLevel / 10f;
-        f[IdxStackOrCountScaled] = entry.Count / 1024f;
-        b.Add(
-            f,
+        Span<float> f = b.Reserve(
+            out _,
             FeatureSequence.TokenDrawEntry,
             primaryId: entry.CardId,
             ownerId: FeatureSequence.OwnerPlayer);
+        f[IdxUpgradeOrCountScaled] = entry.UpgradeLevel / 10f;
+        f[IdxStackOrCountScaled] = entry.Count / 1024f;
     }
 
-    private static void FillMapNodeFeatures(float[] f, MapNodeToken node, int nodeIdx, MapTopology topo)
+    private static void FillMapNodeFeatures(Span<float> f, MapNodeToken node, int nodeIdx, MapTopology topo)
     {
         f[IdxMapColScaled] = node.Col / 7f;
         f[IdxMapRowScaled] = node.Row / 16f;
@@ -627,7 +623,14 @@ public static class FeatureExtractor
     private static int AddOption(
         Builder b, OptionToken option, int optionIndex, MapState map, MapTopology topo)
     {
-        float[] f = new float[FeatureSequence.FeatureDim];
+        Span<float> f = b.Reserve(
+            out int idx,
+            FeatureSequence.TokenOption,
+            primaryId: option.EntityId,
+            secondaryId: option.EnchantmentId,
+            ownerId: FeatureSequence.OwnerGlobal,
+            slotId: 1 + optionIndex,
+            subtypeId: (int)option.OptionKind);
         f[IdxUpgradeOrCountScaled] = option.UpgradeLevel / 10f;
         f[IdxPlayableOrEnabled] = option.Enabled;
         f[IdxPriceScaled] = option.Price / 1000f;
@@ -643,28 +646,20 @@ public static class FeatureExtractor
         {
             FillMapNodeFeatures(f, map.Nodes[option.Amount], option.Amount, topo);
         }
-        return b.Add(
-            f,
-            FeatureSequence.TokenOption,
-            primaryId: option.EntityId,
-            secondaryId: option.EnchantmentId,
-            ownerId: FeatureSequence.OwnerGlobal,
-            slotId: 1 + optionIndex,
-            subtypeId: (int)option.OptionKind);
+        return idx;
     }
 
     private static void AddMapNode(
         Builder b, MapNodeToken node, int nodeIdx, MapTopology topo, SummaryState summary)
     {
-        float[] f = new float[FeatureSequence.FeatureDim];
-        FillMapNodeFeatures(f, node, nodeIdx, topo);
-        b.Add(
-            f,
+        Span<float> f = b.Reserve(
+            out _,
             FeatureSequence.TokenMapNode,
             primaryId: node.Kind == MapNodeKind.Boss ? summary.BossEncounterId : 0,
             secondaryId: node.Kind == MapNodeKind.Boss ? summary.SecondBossEncounterId : 0,
             ownerId: FeatureSequence.OwnerGlobal,
             slotId: 1 + nodeIdx,
             subtypeId: 20 + (int)node.Kind);
+        FillMapNodeFeatures(f, node, nodeIdx, topo);
     }
 }

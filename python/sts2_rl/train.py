@@ -124,6 +124,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-lr", type=float, default=3e-5)
     p.add_argument("--gamma", type=float, default=0.9985)
     p.add_argument("--gae-lambda", type=float, default=0.95)
+    p.add_argument("--no-macro-micro-gae", action="store_true", help="Disable Semi-MDP Macro/Micro dual-stream GAE.")
+    p.add_argument("--macro-gae-lambda", type=float, default=0.99, help="GAE lambda for out-of-combat strategic Macro stream.")
+    p.add_argument("--combat-temperature", type=float, default=1.0, help="Behavior sampling temperature inside combat (<1.0 = more decisive).")
+    p.add_argument("--max-mb-tokens", type=int, default=98304, help="Max padded tokens per GPU minibatch to prevent VRAM spills on late-game decks.")
     p.add_argument("--ent-coef", type=float, default=0.015)
     p.add_argument("--ent-coef-final", type=float, default=0.005)
     p.add_argument("--strategic-ent-mult", type=float, default=1.5, help="Entropy multiplier on strategic non-combat screens.")
@@ -197,6 +201,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         rollout_steps=args.rollout_steps,
         gamma=args.gamma,
         gae_lambda=args.gae_lambda,
+        macro_micro_gae=not args.no_macro_micro_gae,
+        macro_gae_lambda=args.macro_gae_lambda,
+        combat_temperature=args.combat_temperature,
+        max_mb_tokens=args.max_mb_tokens,
         ppo_epochs=args.ppo_epochs,
         minibatch_size=args.minibatch_size,
         learning_rate=args.lr,
@@ -435,6 +443,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     device=device,
                     use_bf16=ppo_cfg.use_bf16,
                     greedy=False,
+                    combat_temperature=ppo_cfg.combat_temperature,
                     popart=infer_popart,
                     return_max_probs=True,
                 )
@@ -445,6 +454,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             device=device,
             use_bf16=ppo_cfg.use_bf16,
             greedy=False,
+            combat_temperature=ppo_cfg.combat_temperature,
             popart=infer_popart,
             return_max_probs=True,
         )
@@ -581,6 +591,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     last_values,
                     gamma=ppo_cfg.gamma,
                     gae_lambda=ppo_cfg.gae_lambda,
+                    macro_micro=ppo_cfg.macro_micro_gae,
+                    macro_gae_lambda=ppo_cfg.macro_gae_lambda,
                 )
 
                 if ppg_replay is not None:

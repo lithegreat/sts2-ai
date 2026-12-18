@@ -269,44 +269,44 @@ class FastFeatureBatch:
 
 
 def decode_fast_features(buf: bytes | memoryview) -> tuple[FastFeatureBatch, int]:
-    """Decode binary FeatureSequence emitted by C# FullRunHarness.PackFastFeatures."""
+    """Decode binary FeatureSequence emitted by C# FullRunHarness.PackFastFeatures (zero-copy views)."""
     import numpy as np
 
-    mv = memoryview(buf)
-    if len(mv) < 4:
-        raise ValueError(f"fast feature buffer too short: {len(mv)}")
-    n, act_index, _reserved = struct.unpack_from("<HBB", mv, 0)
+    raw = buf if isinstance(buf, bytes) else bytes(buf)
+    if len(raw) < 4:
+        raise ValueError(f"fast feature buffer too short: {len(raw)}")
+    n, act_index, _reserved = struct.unpack_from("<HBB", raw, 0)
     if n <= 0 or n > MAX_TOKENS:
         raise FeatureLimitError(f"fast feature token count {n} out of [1, {MAX_TOKENS}]")
 
     ptr_total = HAND_SLOTS + POTION_SLOTS + MAX_ENEMIES + MAX_ALLIES + SELECT_OPTION_SLOTS
     expected = 4 + n * FEATURE_DIM * 4 + n * 4 + n * 6 + ptr_total * 2
-    if len(mv) != expected:
-        raise ValueError(f"fast feature buffer size mismatch: got {len(mv)}, expected {expected}")
+    if len(raw) != expected:
+        raise ValueError(f"fast feature buffer size mismatch: got {len(raw)}, expected {expected}")
 
     off = 4
     feat_bytes = n * FEATURE_DIM * 4
-    token_features = np.frombuffer(mv[off : off + feat_bytes], dtype="<f4").reshape(n, FEATURE_DIM).copy()
+    token_features = np.frombuffer(raw, dtype="<f4", count=n * FEATURE_DIM, offset=off).reshape(n, FEATURE_DIM)
     off += feat_bytes
 
-    token_types = np.frombuffer(mv[off : off + n], dtype=np.uint8).copy()
+    token_types = np.frombuffer(raw, dtype=np.uint8, count=n, offset=off)
     off += n
-    owner_ids = np.frombuffer(mv[off : off + n], dtype=np.uint8).copy()
+    owner_ids = np.frombuffer(raw, dtype=np.uint8, count=n, offset=off)
     off += n
-    slot_ids = np.frombuffer(mv[off : off + n], dtype=np.uint8).copy()
+    slot_ids = np.frombuffer(raw, dtype=np.uint8, count=n, offset=off)
     off += n
-    subtype_ids = np.frombuffer(mv[off : off + n], dtype=np.uint8).copy()
+    subtype_ids = np.frombuffer(raw, dtype=np.uint8, count=n, offset=off)
     off += n
 
     u16_bytes = n * 2
-    primary_ids = np.frombuffer(mv[off : off + u16_bytes], dtype="<u2").copy()
+    primary_ids = np.frombuffer(raw, dtype="<u2", count=n, offset=off)
     off += u16_bytes
-    secondary_ids = np.frombuffer(mv[off : off + u16_bytes], dtype="<u2").copy()
+    secondary_ids = np.frombuffer(raw, dtype="<u2", count=n, offset=off)
     off += u16_bytes
-    tertiary_ids = np.frombuffer(mv[off : off + u16_bytes], dtype="<u2").copy()
+    tertiary_ids = np.frombuffer(raw, dtype="<u2", count=n, offset=off)
     off += u16_bytes
 
-    ptrs = np.frombuffer(mv[off : off + ptr_total * 2], dtype="<i2").copy()
+    ptrs = np.frombuffer(raw, dtype="<i2", count=ptr_total, offset=off)
     p0 = 0
     p1 = p0 + HAND_SLOTS
     p2 = p1 + POTION_SLOTS

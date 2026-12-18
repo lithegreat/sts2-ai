@@ -853,3 +853,87 @@ def test_tier1_confidence_filter_strategic_entropy_shaping_anneal_and_kl_lr() ->
     assert np.isfinite(metrics.policy_loss) and np.isfinite(metrics.value_loss)
     # 10 strategic steps are 100% kept + ~20% of 40 confident combat steps -> kept_fraction around 0.2..0.6.
     assert 0.2 <= metrics.kept_fraction < 0.75
+
+
+def test_macro_micro_gae_token_budget_minibatches_and_combat_temperature() -> None:
+    from sts2_rl.ppo import _compute_trajectory_gae, _length_bucketed_minibatches
+
+    # 1. Macro/Micro Semi-MDP GAE propagates terminal victory across a 30-step combat far better than flat GAE.
+    # Step 0: strategic CardReward (in_combat=False)
+    # Steps 1..30: 30-step combat (in_combat=True, r=0)
+    # Step 31: strategic Victory step (in_combat=False, r=50, terminated=True)
+    n = 32
+    vals = np.zeros((n,), dtype=np.float32)
+    rews = np.zeros((n,), dtype=np.float32)
+    rews[-1] = 50.0
+    terms = np.zeros((n,), dtype=np.bool_)
+    terms[-1] = True
+    truncs = np.zeros((n,), dtype=np.bool_)
+    in_combat = np.zeros((n,), dtype=np.bool_)
+    in_combat[1:31] = True
+
+    adv_flat = _compute_trajectory_gae(
+        vals, rews, terms, truncs, 0.0, gamma=0.9985, gae_lambda=0.95, in_combat=in_combat, macro_micro=False
+    )
+    adv_mm = _compute_trajectory_gae(
+        vals, rews, terms, truncs, 0.0, gamma=0.9985, gae_lambda=0.95,
+        in_combat=in_combat, macro_micro=True, macro_gae_lambda=0.99,
+    )
+    # Under flat GAE, step 0 decays by 0.95^31 (~0.20x); under Macro/Micro GAE, step 0 decays only by gamma^31 * 0.99 (~0.94x).
+    assert adv_mm[0] > 40.0
+    assert adv_mm[0] > 3.5 * adv_flat[0]
+    # Micro combat step 30 bootstraps cleanly on V(step 31) = 0 (not leaking step 31's strategic reward backward).
+    assert abs(float(adv_mm[30])) < 1e-5
+
+    # 2. Token-budgeted minibatches strictly enforce padded token cap while covering all indices once.
+    counts = np.asarray([60] * 100 + [320] * 100, dtype=np.int32)
+    budget = 16000
+    mbs = _length_bucketed_minibatches(counts, mb_size=256, max_mb_tokens=budget)
+    assert sorted(np.concatenate(mbs).tolist()) == list(range(200))
+    for mb in mbs:
+        assert len(mb) * int(counts[mb].max()) <= budget
+
+    # 3. Per-screen combat_temperature sharpens combat sampling while leaving strategic screens at T=1.0.
+    combat_obs = create_visible_base()
+    map_obs = replace(
+        combat_obs,
+        summary=replace(combat_obs.summary, screen_kind=ScreenKind.MAP),
+        choices=replace(combat_obs.choices, options=()),
+    )
+    c_feat, m_feat = extract_features(combat_obs), extract_features(map_obs)
+    c_mask = build_action_mask(combat_obs)
+    m_mask = tuple([True, True] + [False] * (len(c_mask) - 2))
+    model = EntityTokenTransformer(ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16))
+    _, _, _, mp_t1 = select_actions(
+        model, [c_feat, m_feat], [c_mask, m_mask], device=torch.device("cpu"),
+        use_bf16=False, temperature=1.0, combat_temperature=1.0, return_max_probs=True,
+    )
+    _, _, _, mp_t05 = select_actions(
+        model, [c_feat, m_feat], [c_mask, m_mask], device=torch.device("cpu"),
+        use_bf16=False, temperature=1.0, combat_temperature=0.5, return_max_probs=True,
+    )
+    assert mp_t05[0] >= mp_t1[0] - 1e-6  # Combat sharpened
+    assert mp_t05[1] == pytest.approx(mp_t1[1], abs=1e-6)  # Strategic screen untouched
+
+
+def test_steam_presence_concise_formatting() -> None:
+    from sts2_rl.steam_presence import format_training_presence
+
+    # Startup state: concise, no jargon.
+    act0, detail0, status0 = format_training_presence(ascension=0, update=0)
+    assert act0 == "OVERGROWTH"
+    assert detail0 == "0 · AI训练中"
+    assert "准备中" in status0
+
+    # Climbing into Act 2 / Act 3: Act updates automatically, no Upd/sps jargon.
+    act2, detail2, _ = format_training_presence(ascension=0, update=50, mean_floor=15.3, max_floor=25)
+    assert act2 == "HIVE"
+    assert detail2 == "0 · AI训练中 · 最高25层(均15层)"
+    assert "Upd" not in detail2 and "sps" not in detail2
+
+    act3, detail3, _ = format_training_presence(
+        ascension=10, update=150, mean_floor=28.4, max_floor=48, win_rate=0.35, coop_players=2
+    )
+    assert act3 == "GLORY"
+    assert detail3 == "10 · 2人联机AI训练中 · 胜率35% · 最高48层"
+

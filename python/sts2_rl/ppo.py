@@ -33,6 +33,10 @@ class PPOConfig:
     rollout_steps: int = 128
     gamma: float = 0.9985
     gae_lambda: float = 0.95
+    macro_micro_gae: bool = True
+    macro_gae_lambda: float = 0.99
+    combat_temperature: float = 1.0
+    max_mb_tokens: int = 98304
     ppo_epochs: int = 4
     minibatch_size: int = 64
     learning_rate: float = 3e-4
@@ -232,7 +236,7 @@ def masked_categorical_stats(
     action_mask: torch.Tensor,
     actions: torch.Tensor | None = None,
     *,
-    temperature: float = 1.0,
+    temperature: float | torch.Tensor = 1.0,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Numerically stable float32 masked Categorical sampling / log_prob / entropy.
 
@@ -243,7 +247,14 @@ def masked_categorical_stats(
         raise ValueError("every state must have at least one legal action")
 
     logits_f32 = logits.float()
-    if temperature != 1.0:
+    if isinstance(temperature, torch.Tensor):
+        temp_t = temperature.to(device=logits_f32.device, dtype=torch.float32)
+        if temp_t.ndim == 1:
+            temp_t = temp_t.unsqueeze(-1)
+        if not bool((temp_t > 0.0).all()):
+            raise ValueError("temperature must be positive")
+        logits_f32 = logits_f32 / temp_t
+    elif temperature != 1.0:
         if temperature <= 0.0:
             raise ValueError("temperature must be positive")
         logits_f32 = logits_f32 / temperature
@@ -289,11 +300,13 @@ def _length_bucketed_minibatches(
     token_counts: np.ndarray,
     mb_size: int,
     *,
+    max_mb_tokens: int | None = None,
     noise_scale: float = 8.0,
 ) -> list[np.ndarray]:
-    """Partition sample indices into length-grouped minibatches with stochastic jitter.
+    """Partition sample indices into length-grouped minibatches with optional padded-token budget.
 
-    Preserves SGD mixing across epochs while slashing O(L^2) attention padding FLOPs & VRAM.
+    Preserves SGD mixing across epochs while slashing O(L^2) attention padding FLOPs & preventing
+    late-game long-deck minibatches from exceeding VRAM into WDDM shared system RAM.
     """
     n = int(len(token_counts))
     if n == 0:
@@ -301,7 +314,24 @@ def _length_bucketed_minibatches(
     mb = max(1, int(mb_size))
     jitter = np.random.uniform(-noise_scale, noise_scale, size=n).astype(np.float32)
     order = np.argsort(token_counts.astype(np.float32) + jitter, kind="mergesort")
-    batches = [order[start : start + mb] for start in range(0, n, mb)]
+    if max_mb_tokens is None or max_mb_tokens <= 0:
+        batches = [order[start : start + mb] for start in range(0, n, mb)]
+    else:
+        budget = int(max_mb_tokens)
+        batches = []
+        start = 0
+        while start < n:
+            cur_max_len = int(token_counts[order[start]])
+            end = start + 1
+            limit = min(n, start + mb)
+            while end < limit:
+                cand_max = max(cur_max_len, int(token_counts[order[end]]))
+                if (end - start + 1) * cand_max > budget:
+                    break
+                cur_max_len = cand_max
+                end += 1
+            batches.append(order[start:end])
+            start = end
     random.shuffle(batches)
     return batches
 
@@ -444,6 +474,7 @@ def select_actions(
     use_bf16: bool = True,
     greedy: bool = False,
     temperature: float = 1.0,
+    combat_temperature: float = 1.0,
     popart: PopArtNormalizer | None = None,
     return_max_probs: bool = False,
 ) -> tuple[np.ndarray, ...]:
@@ -464,6 +495,17 @@ def select_actions(
         safe_logits = torch.where(
             amask, pv.logits.float(), torch.full_like(pv.logits.float(), float("-inf"))
         )
+        eff_temp: float | torch.Tensor = temperature
+        if not greedy and combat_temperature != temperature:
+            if combat_temperature <= 0.0:
+                raise ValueError("combat_temperature must be positive")
+            is_combat = inputs["subtype_id"][:, 0] == int(ScreenKind.COMBAT)
+            eff_temp = torch.where(
+                is_combat,
+                torch.full((len(batches),), float(combat_temperature), device=device, dtype=torch.float32),
+                torch.full((len(batches),), float(temperature), device=device, dtype=torch.float32),
+            )
+
         if greedy:
             actions = safe_logits.argmax(dim=-1)
             _, log_probs, _ = masked_categorical_stats(
@@ -471,7 +513,7 @@ def select_actions(
             )
         else:
             actions, log_probs, _ = masked_categorical_stats(
-                pv.logits, amask, actions=None, temperature=temperature
+                pv.logits, amask, actions=None, temperature=eff_temp
             )
 
         vals = pv.value.float()
@@ -481,14 +523,116 @@ def select_actions(
         log_probs_np = log_probs.cpu().numpy().astype(np.float32)
         vals_np = vals.cpu().numpy().astype(np.float32)
         if return_max_probs:
-            eff_temp = 1.0 if greedy else temperature
-            probs_all = F.softmax(safe_logits / eff_temp, dim=-1)
+            if greedy:
+                probs_all = F.softmax(safe_logits, dim=-1)
+            elif isinstance(eff_temp, torch.Tensor):
+                probs_all = F.softmax(safe_logits / eff_temp.unsqueeze(-1), dim=-1)
+            else:
+                probs_all = F.softmax(safe_logits / eff_temp, dim=-1)
             max_probs_np = probs_all.max(dim=-1).values.cpu().numpy().astype(np.float32)
             return actions_np, log_probs_np, vals_np, max_probs_np
         return actions_np, log_probs_np, vals_np
     finally:
         if was_training:
             model.train()
+
+
+def _compute_trajectory_gae(
+    vals: np.ndarray,
+    rews: np.ndarray,
+    terms: np.ndarray,
+    truncs: np.ndarray,
+    last_val: float,
+    *,
+    gamma: float,
+    gae_lambda: float,
+    in_combat: np.ndarray | None = None,
+    macro_micro: bool = False,
+    macro_gae_lambda: float = 0.99,
+) -> np.ndarray:
+    """Compute exact flat or Semi-MDP Macro/Micro GAE for one worker's contiguous trajectory."""
+    n = int(len(vals))
+    adv = np.zeros((n,), dtype=np.float32)
+    if n == 0:
+        return adv
+
+    use_mm = (
+        macro_micro
+        and in_combat is not None
+        and bool(in_combat.any())
+        and not bool(in_combat.all())
+    )
+    if not use_mm:
+        last_gae = 0.0
+        for t in reversed(range(n)):
+            next_v = float(last_val) if t == n - 1 else float(vals[t + 1])
+            done = bool(terms[t] or truncs[t])
+            non_terminal = 0.0 if terms[t] else 1.0
+            non_done = 0.0 if done else 1.0
+            bootstrap_v = float(vals[t]) if (truncs[t] and not terms[t]) else next_v
+            delta = float(rews[t]) + gamma * bootstrap_v * non_terminal - float(vals[t])
+            last_gae = delta + gamma * gae_lambda * non_done * last_gae
+            adv[t] = last_gae
+        return adv
+
+    assert in_combat is not None
+    # 1. Micro stream (in-combat steps): per-combat GAE whose trace stops at the end of each combat,
+    #    bootstrapping V of the first post-combat state (or 0 if defeated in combat).
+    micro_gae = 0.0
+    for t in reversed(range(n)):
+        if not in_combat[t]:
+            micro_gae = 0.0
+            continue
+        next_v = float(last_val) if t == n - 1 else float(vals[t + 1])
+        done = bool(terms[t] or truncs[t])
+        non_terminal = 0.0 if terms[t] else 1.0
+        bootstrap_v = float(vals[t]) if (truncs[t] and not terms[t]) else next_v
+        delta = float(rews[t]) + gamma * bootstrap_v * non_terminal - float(vals[t])
+        continues_combat = (t < n - 1) and (not done) and bool(in_combat[t + 1])
+        micro_gae = delta + (gamma * gae_lambda * micro_gae if continues_combat else 0.0)
+        adv[t] = micro_gae
+
+    # 2. Macro stream (out-of-combat strategic steps): Semi-MDP option GAE spanning across entire
+    #    combats so boss/victory credit flows directly back to early card/relic/map choices.
+    macro_indices = [t for t in range(n) if not in_combat[t]]
+    macro_gae = 0.0
+    for m in reversed(range(len(macro_indices))):
+        t = macro_indices[m]
+        next_macro = macro_indices[m + 1] if m + 1 < len(macro_indices) else n
+
+        # Accumulate discounted option return until next_macro, terminal/truncation, or rollout end.
+        opt_return = 0.0
+        g_pow = 1.0
+        ended_term = False
+        ended_trunc = False
+        end_k = next_macro - 1
+        for k in range(t, next_macro):
+            opt_return += g_pow * float(rews[k])
+            g_pow *= gamma
+            if terms[k]:
+                ended_term = True
+                end_k = k
+                break
+            if truncs[k]:
+                ended_trunc = True
+                end_k = k
+                break
+
+        if ended_term:
+            delta = opt_return - float(vals[t])
+            macro_gae = delta
+        elif ended_trunc:
+            delta = opt_return + g_pow * float(vals[end_k]) - float(vals[t])
+            macro_gae = delta
+        elif next_macro == n:
+            delta = opt_return + g_pow * float(last_val) - float(vals[t])
+            macro_gae = delta
+        else:
+            delta = opt_return + g_pow * float(vals[next_macro]) - float(vals[t])
+            macro_gae = delta + g_pow * macro_gae_lambda * macro_gae
+        adv[t] = macro_gae
+
+    return adv
 
 
 class RolloutBuffer:
@@ -594,28 +738,26 @@ class RolloutBuffer:
         *,
         gamma: float,
         gae_lambda: float,
+        macro_micro: bool = False,
+        macro_gae_lambda: float = 0.99,
     ) -> None:
         if self.ptr != self.rollout_steps:
             raise RuntimeError(
                 f"compute_gae called with ptr={self.ptr}, expected {self.rollout_steps}"
             )
-        last_gae = np.zeros((self.num_workers,), dtype=np.float32)
-        for t in reversed(range(self.rollout_steps)):
-            if t == self.rollout_steps - 1:
-                next_val = last_values
-            else:
-                next_val = self.values[t + 1]
-            # True terminal states cut bootstrapping; truncated episodes cut GAE propagation
-            # at the auto-reset boundary because step t+1 belongs to a fresh episode.
-            done = self.terminated[t] | self.truncated[t]
-            non_terminal = (~self.terminated[t]).astype(np.float32)
-            non_done = (~done).astype(np.float32)
-            # For truncated-but-not-terminated episodes, bootstrap with self.values[t]
-            # (or 0 if terminal) so reset-state values from a new episode do not leak in.
-            bootstrap_val = np.where(self.truncated[t] & (~self.terminated[t]), self.values[t], next_val)
-            delta = self.rewards[t] + gamma * bootstrap_val * non_terminal - self.values[t]
-            last_gae = delta + gamma * gae_lambda * non_done * last_gae
-            self.advantages[t] = last_gae
+        for w in range(self.num_workers):
+            self.advantages[:, w] = _compute_trajectory_gae(
+                self.values[:, w],
+                self.rewards[:, w],
+                self.terminated[:, w],
+                self.truncated[:, w],
+                float(last_values[w]),
+                gamma=gamma,
+                gae_lambda=gae_lambda,
+                in_combat=self.in_combat[:, w],
+                macro_micro=macro_micro,
+                macro_gae_lambda=macro_gae_lambda,
+            )
         self.returns = self.advantages + self.values
         self._compute_aux_targets()
 
@@ -805,6 +947,8 @@ class VariableRolloutBuffer:
         *,
         gamma: float,
         gae_lambda: float,
+        macro_micro: bool = False,
+        macro_gae_lambda: float = 0.99,
     ) -> None:
         adv_chunks: list[np.ndarray] = []
         ret_chunks: list[np.ndarray] = []
@@ -822,6 +966,7 @@ class VariableRolloutBuffer:
             rews = np.asarray(self.worker_rewards[w], dtype=np.float32)
             terms = np.asarray(self.worker_terminated[w], dtype=np.bool_)
             truncs = np.asarray(self.worker_truncated[w], dtype=np.bool_)
+            in_cb_np = np.asarray(self.worker_in_combat[w], dtype=np.bool_)
             floors = self.worker_floors[w]
             in_cb = self.worker_in_combat[w]
             cb_clr = self.worker_combat_cleared[w]
@@ -829,7 +974,18 @@ class VariableRolloutBuffer:
             vics = self.worker_victory[w]
             fin_fl = self.worker_final_floors[w]
 
-            adv = np.zeros((n,), dtype=np.float32)
+            adv = _compute_trajectory_gae(
+                vals,
+                rews,
+                terms,
+                truncs,
+                float(last_values[w]),
+                gamma=gamma,
+                gae_lambda=gae_lambda,
+                in_combat=in_cb_np,
+                macro_micro=macro_micro,
+                macro_gae_lambda=macro_gae_lambda,
+            )
             win_t = np.zeros((n,), dtype=np.float32)
             win_m = np.zeros((n,), dtype=np.float32)
             hp_t = np.zeros((n,), dtype=np.float32)
@@ -837,22 +993,12 @@ class VariableRolloutBuffer:
             fl_t = np.zeros((n,), dtype=np.float32)
             fl_m = np.zeros((n,), dtype=np.float32)
 
-            last_gae = 0.0
             has_term = False
             ep_win = 0.0
             ep_final_floor = 0
             has_combat_hp = False
             combat_hp = 0.0
             for t in reversed(range(n)):
-                next_val = float(last_values[w]) if t == n - 1 else float(vals[t + 1])
-                done = bool(terms[t] or truncs[t])
-                non_terminal = 0.0 if terms[t] else 1.0
-                non_done = 0.0 if done else 1.0
-                bootstrap_val = float(vals[t]) if (truncs[t] and not terms[t]) else next_val
-                delta = float(rews[t]) + gamma * bootstrap_val * non_terminal - float(vals[t])
-                last_gae = delta + gamma * gae_lambda * non_done * last_gae
-                adv[t] = last_gae
-
                 if terms[t]:
                     has_term = True
                     ep_win = 1.0 if vics[t] else 0.0
@@ -1122,7 +1268,11 @@ def ppo_update(
     for _epoch in range(config.ppo_epochs):
         epochs_run += 1
         epoch_kls: list[float] = []
-        minibatches = _length_bucketed_minibatches(token_counts, config.minibatch_size)
+        minibatches = _length_bucketed_minibatches(
+            token_counts,
+            config.minibatch_size,
+            max_mb_tokens=config.max_mb_tokens,
+        )
 
         for mb_idx in minibatches:
             local_max_len = int(token_counts[mb_idx].max())
@@ -1318,14 +1468,15 @@ def ppg_auxiliary_update(
     cpu_inputs = collate_feature_batches(feats, masks, device="cpu")
     cpu_amask = cpu_inputs.pop("action_mask")
 
-    # 1. Snapshot frozen target policy distributions pi_old(a|s) before aux updates (sorted by length).
+    # 1. Snapshot frozen target policy distributions pi_old(a|s) before aux updates (token-budgeted).
     model.eval()
     p_old_all = torch.empty((total_samples, ACTION_COUNT), dtype=torch.float32)
     log_p_old_all = torch.empty((total_samples, ACTION_COUNT), dtype=torch.float32)
-    sorted_order = np.argsort(token_counts, kind="mergesort")
-    with torch.no_grad():
-        for start in range(0, total_samples, mb_size):
-            mb_idx = sorted_order[start : start + mb_size]
+    snap_batches = _length_bucketed_minibatches(
+        token_counts, mb_size, max_mb_tokens=config.max_mb_tokens, noise_scale=0.0
+    )
+    with torch.inference_mode():
+        for mb_idx in snap_batches:
             local_max_len = int(token_counts[mb_idx].max())
             idx_t = torch.from_numpy(mb_idx)
             batch_inputs = _slice_trimmed_batch(cpu_inputs, idx_t, local_max_len, device=device)
@@ -1350,14 +1501,16 @@ def ppg_auxiliary_update(
     if popart is not None:
         returns_all = popart.normalize(returns_all)
 
-    # 2. Auxiliary value regression + behavioral-cloning KL anchor with length-bucketed minibatches.
+    # 2. Auxiliary value regression + behavioral-cloning KL anchor with token-budgeted minibatches.
     model.train()
     val_losses: list[float] = []
     kl_losses: list[float] = []
     tot_losses: list[float] = []
 
     for _epoch in range(config.ppg_epochs):
-        minibatches = _length_bucketed_minibatches(token_counts, mb_size)
+        minibatches = _length_bucketed_minibatches(
+            token_counts, mb_size, max_mb_tokens=config.max_mb_tokens
+        )
         for mb_idx in minibatches:
             local_max_len = int(token_counts[mb_idx].max())
             idx_t = torch.from_numpy(mb_idx)

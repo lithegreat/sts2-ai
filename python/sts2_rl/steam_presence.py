@@ -47,6 +47,42 @@ def _is_pid_alive(pid: int) -> bool:
         return False
 
 
+def _act_entry_for_floor(max_floor: int) -> str:
+    if max_floor >= 34:
+        return "GLORY"
+    if max_floor >= 18:
+        return "HIVE"
+    return "OVERGROWTH"
+
+
+def format_training_presence(
+    *,
+    ascension: int = 0,
+    update: int = 0,
+    mean_floor: float = 0.0,
+    max_floor: int = 0,
+    win_rate: float = 0.0,
+    coop_players: int = 1,
+    custom_tag: str = "AI训练中",
+) -> tuple[str, str, str]:
+    """Return concise, human-friendly (act_entry, ascension_detail, status_line) for Steam Friends."""
+    mode_tag = f"{coop_players}人联机{custom_tag}" if coop_players > 1 else custom_tag
+    act_entry = _act_entry_for_floor(max_floor)
+
+    if update <= 0 and max_floor <= 0:
+        detail = f"{ascension} · {mode_tag}"
+        status_line = f"{mode_tag} · A{ascension} 准备中"
+    elif win_rate > 0.0:
+        wr_pct = int(round(win_rate * 100.0))
+        detail = f"{ascension} · {mode_tag} · 胜率{wr_pct}% · 最高{max_floor}层"
+        status_line = f"{mode_tag} · A{ascension} · 胜率{wr_pct}% · 均{mean_floor:.0f}/最高{max_floor}层"
+    else:
+        detail = f"{ascension} · {mode_tag} · 最高{max_floor}层(均{mean_floor:.0f}层)"
+        status_line = f"{mode_tag} · A{ascension} · 均{mean_floor:.0f}/最高{max_floor}层"
+
+    return act_entry, detail, status_line
+
+
 class SteamPresenceClient:
     """Thin ctypes wrapper around steam_api64.dll ISteamFriends Rich Presence."""
 
@@ -132,25 +168,29 @@ class SteamPresenceClient:
         update: int = 0,
         mean_floor: float = 0.0,
         max_floor: int = 0,
+        win_rate: float = 0.0,
         sps: float = 0.0,
         coop_players: int = 1,
         custom_tag: str = "AI训练中",
     ) -> None:
+        del sps  # Kept in signature for caller compatibility; omitted from Steam Friends text for clarity.
         if not self._initialized or self._dll is None:
             return
 
-        mode_tag = f"{coop_players}P联机{custom_tag}" if coop_players > 1 else custom_tag
-        if update > 0:
-            detail = f"{ascension} | {mode_tag} Upd{update} 均层{mean_floor:.1f} 最高{max_floor} ({sps:.0f}sps)"
-            status_line = f"{mode_tag} | {character} A{ascension} | Upd {update} | 均层 {mean_floor:.1f} 最高 {max_floor}"
-        else:
-            detail = f"{ascension} | {mode_tag} 启动中..."
-            status_line = f"{mode_tag} | {character} A{ascension} | 启动中..."
+        act_entry, detail, status_line = format_training_presence(
+            ascension=ascension,
+            update=update,
+            mean_floor=mean_floor,
+            max_floor=max_floor,
+            win_rate=win_rate,
+            coop_players=coop_players,
+            custom_tag=custom_tag,
+        )
 
         # Use STS2's registered #IN_RUN Steam Rich Presence token so friends see
-        # "Playing Slay the Spire 2" + live AI training progress inside %Ascension%.
+        # "Playing Slay the Spire 2" + live AI progress cleanly inside %Ascension%.
         self.set_kv("Character", character.upper())
-        self.set_kv("Act", "OVERGROWTH")
+        self.set_kv("Act", act_entry)
         self.set_kv("Ascension", detail)
         self.set_kv("status", status_line)
         self.set_kv("steam_display", "#IN_RUN")
@@ -244,7 +284,7 @@ class SteamPresenceThread:
                         update=int(m.get("update", 0)),
                         mean_floor=float(m.get("mean_floor_100", 0.0)),
                         max_floor=int(m.get("max_floor_100", 0)),
-                        sps=float(m.get("steps_per_sec", 0.0)),
+                        win_rate=float(m.get("win_rate_100", 0.0)),
                         coop_players=self.coop_players,
                         custom_tag=self.custom_tag,
                     )
@@ -321,7 +361,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     update=int(m.get("update", 0)),
                     mean_floor=float(m.get("mean_floor_100", 0.0)),
                     max_floor=int(m.get("max_floor_100", 0)),
-                    sps=float(m.get("steps_per_sec", 0.0)),
+                    win_rate=float(m.get("win_rate_100", 0.0)),
                     coop_players=args.coop_players,
                     custom_tag=args.tag,
                 )
