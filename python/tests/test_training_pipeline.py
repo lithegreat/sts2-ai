@@ -464,14 +464,15 @@ def test_coop_self_play_group_handshake_and_async_rollout() -> None:
         assert {h[2][0] for h in hosts} == {35000, 35001}
         assert {j[2][0] for j in joins} == {35000, 35001}
 
-        # Collect 24 async steps across 2 co-op rooms (forces multiple coordinated room resets!).
+        # Collect >= 24 async steps across 2 co-op rooms (co-op tail sync may add a few steps
+        # so no peer is stranded mid-EndTurn/MapVote at rollout end).
         last_vals, eps, collected = env.collect_async_rollout(
             24,
             buf,
             lambda f, m: select_actions(model, f, m, device=device, use_bf16=False),
             batch_wait_ms=0.5,
         )
-        assert collected == 24
+        assert collected >= 24
         assert len(eps) >= 4
         for ep in eps:
             assert domain_of(ep.seed) == SeedDomain.TRAINING
