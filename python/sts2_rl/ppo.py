@@ -48,9 +48,9 @@ class PPOConfig:
     ema_decay: float = 0.995
     use_bf16: bool = True
     max_vram_fraction: float = 0.75
-    ppg_every: int = 8
+    ppg_every: int = 16
     ppg_epochs: int = 4
-    ppg_minibatch_size: int = 256
+    ppg_minibatch_size: int = 1024
     ppg_beta_clone: float = 1.0
     ppg_replay_rollouts: int = 8
 
@@ -97,9 +97,17 @@ def check_vram_budget(
     allocated_bytes = torch.cuda.memory_allocated(idx)
     reserved_bytes = torch.cuda.memory_reserved(idx)
     budget_bytes = int(total_bytes * max_fraction)
+    # If external Windows apps momentarily spike system-wide VRAM while our own allocation is small,
+    # flush PyTorch's caching allocator before evaluating OOM risk.
+    if allocated_bytes <= budget_bytes and used_bytes > int(total_bytes * 0.92):
+        torch.cuda.empty_cache()
+        free_bytes, total_bytes = torch.cuda.mem_get_info(idx)
+        used_bytes = total_bytes - free_bytes
+        allocated_bytes = torch.cuda.memory_allocated(idx)
+        reserved_bytes = torch.cuda.memory_reserved(idx)
     used_fraction = used_bytes / max(total_bytes, 1)
-    # Check both process reserved memory and total GPU occupancy.
-    within_budget = (allocated_bytes <= budget_bytes) and (used_bytes <= int(total_bytes * 0.92))
+    # Enforce strict per-process budget, and only abort for external VRAM pressure when <256 MiB remains.
+    within_budget = (allocated_bytes <= budget_bytes) and (free_bytes >= 256 * 1024 * 1024)
     status = VRAMStatus(
         device_name=torch.cuda.get_device_name(idx),
         free_bytes=free_bytes,

@@ -221,7 +221,11 @@ class Sts2WorkerEnv:
             port = wait_for_port(self.paths, self._proc, timeout=startup_timeout)
             self._client = BridgeClient(port, timeout=step_timeout)
             self._wait_ready(startup_timeout)
-            self.set_options(non_interactive=True, fast_mode_pref=2)
+            self.set_options(
+                non_interactive=True,
+                fast_mode_pref=2,
+                compact_obs_hash=not self.decode_obs,
+            )
         except Exception:
             self.close()
             raise
@@ -241,9 +245,20 @@ class Sts2WorkerEnv:
         assert self._client is not None
         return self._client.ping()
 
-    def set_options(self, *, non_interactive: bool = True, fast_mode_pref: int = 2) -> None:
+    def set_options(
+        self,
+        *,
+        non_interactive: bool = True,
+        fast_mode_pref: int = 2,
+        compact_obs_hash: bool = False,
+        auto_skip_forced: bool = True,
+    ) -> None:
         assert self._client is not None
-        self._client.read_text(5, bytes([1 if non_interactive else 0, fast_mode_pref]))
+        options_flags = (1 if compact_obs_hash else 0) | (0 if auto_skip_forced else 2)
+        self._client.read_text(
+            5,
+            bytes([1 if non_interactive else 0, fast_mode_pref, options_flags]),
+        )
 
     def reset(
         self,

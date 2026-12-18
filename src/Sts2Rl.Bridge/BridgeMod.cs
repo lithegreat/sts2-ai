@@ -389,14 +389,15 @@ public static class BridgeMod
                 await Task.CompletedTask;
                 return TextReply("shutting_down", 0);
             }
-            case 5: // SET_OPTIONS [nonInteractive u8][prefFastMode u8]
+            case 5: // SET_OPTIONS [nonInteractive u8][prefFastMode u8][optional optionsFlags u8]
             {
                 if (payload.Length < 3)
                 {
                     return ErrorReply("SET_OPTIONS payload too short");
                 }
-                FullRunHarness.SetOptions(payload[1] != 0, payload[2]);
-                Log($"CMD_SET_OPTIONS non_interactive={payload[1]} fast_mode_pref={payload[2]}");
+                byte optionsFlags = payload.Length >= 4 ? payload[3] : (byte)0;
+                FullRunHarness.SetOptions(payload[1] != 0, payload[2], optionsFlags);
+                Log($"CMD_SET_OPTIONS non_interactive={payload[1]} fast_mode_pref={payload[2]} flags={optionsFlags}");
                 return TextReply("options_set", 0);
             }
             case 10: // RESET_RUN [char_len u16][char utf8][ascension u8][mode u8][seed_len u16][seed utf8]

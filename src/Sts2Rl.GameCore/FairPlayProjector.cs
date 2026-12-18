@@ -57,6 +57,10 @@ public sealed class FairPlayProjector
     private static readonly ConcurrentDictionary<Type, FieldInfo?> PrefsFields = new();
     private static readonly FieldInfo? ChooseACardOpenedTicksField =
         typeof(NChooseACardSelectionScreen).GetField("_openedTicks", NonPublicInstance);
+    private static readonly FieldInfo? HandSelectedCardsField =
+        typeof(NPlayerHand).GetField("_selectedCards", NonPublicInstance);
+    private static readonly FieldInfo? HandPrefsField =
+        typeof(NPlayerHand).GetField("_prefs", NonPublicInstance);
 
     private readonly VocabTable _vocab;
 
@@ -415,7 +419,7 @@ public sealed class FairPlayProjector
             contextId = handNode.CurrentMode == NPlayerHand.Mode.UpgradeSelect
                 ? _vocab.GetId("CARD_SELECT_CONTEXT.TO_UPGRADE")
                 : _vocab.GetId("CARD_SELECT_CONTEXT.FROM_HAND");
-            ProjectHandSelection(handNode, options, ref selectMin, ref selectedCount, ref confirmActionAsync);
+            ProjectHandSelection(handNode, options, ref selectMin, ref selectMax, ref selectedCount, ref confirmActionAsync);
             isDecisionReady = options.Any(o => o.Token.Enabled == 1) || confirmActionAsync != null;
             return ScreenKind.CardSelect;
         }
@@ -909,12 +913,37 @@ public sealed class FairPlayProjector
         NPlayerHand hand,
         List<OptionBinding> options,
         ref byte selectMin,
+        ref byte selectMax,
         ref byte selectedCount,
         ref Func<Task>? confirmActionAsync)
     {
+        int currentSelected = 0;
+        if (HandSelectedCardsField?.GetValue(hand) is List<CardModel> handSelected)
+        {
+            currentSelected = handSelected.Count;
+        }
+        int prefsMinSelect = 0;
+        int prefsMaxSelect = 0;
+        if (HandPrefsField?.GetValue(hand) is CardSelectorPrefs handPrefs)
+        {
+            prefsMinSelect = handPrefs.MinSelect;
+            prefsMaxSelect = handPrefs.MaxSelect;
+        }
+
+        selectedCount = (byte)Math.Clamp(currentSelected, 0, byte.MaxValue);
+        selectMax = (byte)Math.Clamp(prefsMaxSelect, 0, byte.MaxValue);
+
+        NConfirmButton? confirm = UiTreeHelper.FindAll<NConfirmButton>(hand)
+            .FirstOrDefault(b => b.IsVisibleInTree() && b.IsEnabled);
+
+        // When MaxSelect cards are already selected and Confirm is enabled (e.g. Armaments, True Grit),
+        // clicking another hand card swaps the selected card back into hand causing an A<->B loop;
+        // disable further card clicks so the agent confirms cleanly.
+        bool selectionCapReached = confirm != null && prefsMaxSelect > 0 && currentSelected >= prefsMaxSelect;
+
         foreach (NHandCardHolder holder in hand.ActiveHolders)
         {
-            if (options.Count >= ObservationLimits.MaxChoices)
+            if (options.Count >= ObservationLimits.MaxChoices - 1)
             {
                 break;
             }
@@ -932,7 +961,7 @@ public sealed class FairPlayProjector
                     OptionKind = OptionKind.CardSelectChoice,
                     EntityId = VocabId(card.Id),
                     UpgradeLevel = (byte)Math.Clamp(card.CurrentUpgradeLevel, 0, byte.MaxValue),
-                    Enabled = 1,
+                    Enabled = selectionCapReached ? (byte)0 : (byte)1,
                     EnchantmentId = card.Enchantment != null ? VocabId(card.Enchantment.Id) : (ushort)0
                 },
                 Label = card.Id.Entry,
@@ -945,12 +974,9 @@ public sealed class FairPlayProjector
             });
         }
 
-        NConfirmButton? confirm = UiTreeHelper.FindAll<NConfirmButton>(hand)
-            .FirstOrDefault(b => b.IsVisibleInTree() && b.IsEnabled);
         if (confirm != null)
         {
-            selectMin = 0;
-            selectedCount = 0;
+            selectMin = (byte)Math.Clamp(Math.Min(prefsMinSelect, selectedCount), 0, byte.MaxValue);
             NConfirmButton capturedConfirm = confirm;
             confirmActionAsync = () =>
             {
@@ -974,8 +1000,7 @@ public sealed class FairPlayProjector
         }
         else
         {
-            selectMin = 1;
-            selectedCount = 0;
+            selectMin = (byte)Math.Clamp(Math.Max(selectedCount + 1, prefsMinSelect), 1, byte.MaxValue);
         }
     }
 
