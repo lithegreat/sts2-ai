@@ -39,6 +39,7 @@ from .ppo import (
 )
 from .reward import EpisodeSummary, RewardConfig
 from .seeds import SeedDomain, evaluation_seeds
+from .steam_presence import SteamPresenceThread
 from .vec_env import Sts2VecEnv, VecEnvConfig
 
 logger = logging.getLogger(__name__)
@@ -97,6 +98,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-steps-per-episode", type=int, default=2000)
     p.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--no-bf16", action="store_true")
+    p.add_argument("--steam-presence", action="store_true", help="Show live AI training status in Steam Friends (AppID 2868840).")
     p.add_argument("--sync-rollout", action="store_true", help="Use lockstep sync stepping instead of async micro-batched rollout.")
     p.add_argument("--no-double-buffer", action="store_true", help="Disable overlapping rollout collection with GPU training.")
     p.add_argument("--ppg-every", type=int, default=8, help="Run PPG auxiliary value+clone phase every N updates (0 disables).")
@@ -268,6 +270,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     writer = SummaryWriter(log_dir=str(tb_dir))
+    steam_rp: SteamPresenceThread | None = None
+    if args.steam_presence:
+        steam_rp = SteamPresenceThread(
+            run_dir=run_dir,
+            character=characters[0],
+            ascension=args.ascension,
+            coop_players=args.coop_players,
+        )
+        steam_rp.start()
     recent_episodes: deque[EpisodeSummary] = deque(maxlen=100)
     use_async = not args.sync_rollout
     use_double_buffer = use_async and (not args.no_double_buffer)
@@ -680,6 +691,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     pass
             if pipe_executor is not None:
                 pipe_executor.shutdown(wait=True, cancel_futures=True)
+            if steam_rp is not None:
+                steam_rp.stop()
             writer.flush()
             writer.close()
 
