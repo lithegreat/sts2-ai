@@ -200,6 +200,4 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 ## 六、延伸阅读
 
 - 项目总览与命令速查：[README.md](../README.md)
-- 观测协议与防泄漏技术规范：[PHASE1_CONTRACT.md](./PHASE1_CONTRACT.md)
-- 环境侦察与游戏程序集调研：[PHASE0_RECON.md](./PHASE0_RECON.md)
 - AI 编程代理开发指引：[AGENTS.md](../AGENTS.md)

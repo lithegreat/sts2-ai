@@ -29,8 +29,7 @@
 ├── scripts/
 │   └── package_player_mod.ps1 # 一键构建 Mod、导出 model.s2m 并生成安装包
 └── docs/
-    ├── PHASE0_RECON.md        # 环境侦察与游戏程序集事实
-    └── PHASE1_CONTRACT.md     # 观测协议与防泄漏契约说明
+    └── GUIDE.md               # 项目介绍、上手教学与训练/评估指南
 ```
 
 ## 环境要求
@@ -88,6 +87,4 @@ dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Re
 ## 延伸文档
 
 - 面向人类的介绍与上手教学：[docs/GUIDE.md](./docs/GUIDE.md)
-- 架构与环境侦察：[docs/PHASE0_RECON.md](./docs/PHASE0_RECON.md)
-- 观测协议与防泄漏契约：[docs/PHASE1_CONTRACT.md](./docs/PHASE1_CONTRACT.md)
 - AI 编程代理指引：[AGENTS.md](./AGENTS.md)
