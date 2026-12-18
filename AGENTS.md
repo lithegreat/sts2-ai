@@ -1,0 +1,62 @@
+# AGENTS.md
+
+本文件面向在本仓库工作的 AI 编程代理，采用**渐进式披露（Progressive Disclosure）**组织：
+- **第 0 层（常驻必读）**：不可违背的系统不变量与核心验证命令。
+- **第 1 层（按任务路由）**：根据当前任务定位需要深入的模块，避免无关上下文加载。
+- **第 2 层（按需深读）**：仅在修改对应子系统前，按指引阅读 Schema、契约文档与专项测试。
+
+---
+
+## 第 0 层：核心不变量（Always-On）
+
+在任何改动中都必须满足以下硬约束：
+
+1. **严格 POMDP（零隐藏状态泄漏）**
+   - 观测只允许包含玩家 UI 可见的白名单字段；Actor 与 Critic 必须共享同一份观测输入。
+   - 严禁序列化或泄露 `Rng`、种子、抽牌堆顺序、未揭示事件、未来掉落、怪物 `NextMove` 内部状态或对象哈希/GUID。
+   - 抽牌堆必须规范化为按 `(card_id, upgrade_level)` 合并排序的多重集；`Unknown` 意图必须将数值归零。
+2. **C# / Python 契约强一致**
+   - 凡涉及观测字段、二进制线协议、动作空间、特征或推理权重格式（`.s2m`）的修改，必须同时保持 `schemas/`、`src/Sts2Rl.Contracts/`、`src/Sts2Rl.Inference/` 与 `python/sts2_rl/` 一致，并通过跨端一致性测试。
+3. **种子域物理隔离**
+   - 训练种子 `[0, 0x7FFFFFFF]` 与评估种子 `[0x80000000, 0xFFFFFFFF]` 严格互斥；评估集不得进入训练采样。
+4. **运行环境与安全边界**
+   - Windows 11 原生环境，PowerShell 7，使用 Windows 路径分隔符；.NET SDK 锁定为 `global.json` 中的 `9.0.321`。
+   - 严禁向游戏原始安装目录或用户个人 Steam 存档写入任何测试/训练文件；无头 Worker 必须使用隔离目录并具备防孤儿机制。
+
+### 核心验证命令
+
+```powershell
+# Python 测试（cwd: D:\ss_ai\python）
+$env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
+& 'D:\ss_ai\.venv\Scripts\python.exe' -m pytest -q
+
+# C# 契约测试（cwd: D:\ss_ai）
+$env:DOTNET_NOLOGO = '1'; $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Release
+```
+
+---
+
+## 第 1 层：按任务路由（Task Routing）
+
+仅根据你的当前任务阅读对应行所列的入口文件，无需通读全仓：
+
+| 任务领域 | 关注目录 / 核心入口 | 修改前必读（第 2 层） | 最小验证范围 |
+|---|---|---|---|
+| **观测协议 / 线协议 / 动作空间** | `schemas/`、`src/Sts2Rl.Contracts/`、`python/sts2_rl/observation.py`、`protocol.py`、`action_mask.py` | `docs/PHASE1_CONTRACT.md`、`schemas/observation_v2.json`、`schemas/canary_allowlist.json` | C# `Sts2Rl.Tests` + `pytest tests/test_observation_contract.py tests/test_protocol.py tests/test_action_mask.py tests/test_hidden_state_invariance.py tests/test_canonical_draw_pile.py tests/test_canary_audit.py` |
+| **游戏状态提取 / 无头 Worker** | `src/Sts2Rl.GameCore/`、`src/Sts2Rl.Bridge/`、`python/sts2_rl/env_client.py`、`vec_env.py`、`runtime_isolation.py` | `docs/PHASE0_RECON.md`（已核实 `sts2.dll` API 列表） | `dotnet build src/Sts2Rl.Bridge/Sts2Rl.Bridge.csproj -c Release` + `pytest tests/test_env_client.py` |
+| **模型 / 特征 / PPO 训练与评估** | `python/sts2_rl/features.py`、`model.py`、`ppo.py`、`reward.py`、`train.py`、`eval.py`、`seeds.py` | `docs/PHASE1_CONTRACT.md`（第 3 节） | `pytest tests/test_model.py tests/test_training_pipeline.py tests/test_seeds.py` |
+| **纯 .NET 推理引擎 / 模型导出** | `src/Sts2Rl.Inference/`、`python/sts2_rl/export_model.py` | 对应权重格式实现与 `python/tests/test_inference_parity.py` | `dotnet build src/Sts2Rl.Inference/Sts2Rl.Inference.csproj -c Release` + `pytest tests/test_inference_parity.py` |
+| **玩家端 Mod（HUD / 自动游玩）** | `src/Sts2Rl.PlayerMod/`、`scripts/package_player_mod.ps1` | `scripts/package_player_mod.ps1`（产物清单与安装布局） | `dotnet build src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.csproj -c Release` |
+| **静态词表导出** | `src/Sts2Rl.VocabExporter/`、`schemas/vocab_v1.json`、`python/sts2_rl/vocab.py` | `schemas/vocab_v1.json` | `pytest tests/test_vocab.py` |
+
+---
+
+## 第 2 层：按需深读指引（On-Demand Deep Context）
+
+只有在触及以下边界时，才加载对应深层文档：
+
+- **查 `sts2.dll` 已核实 API、游戏启动参数与宿主约束**：阅读 `docs/PHASE0_RECON.md`。未在程序集元数据中核实的 API 不要凭空假设。
+- **改观测字段、防泄漏规则或 Canary 审计**：阅读 `docs/PHASE1_CONTRACT.md` 与 `schemas/canary_allowlist.json`。新增任何字段前，先确认不会触发 Canary 关键词或破坏 Hidden-State Invariance。
+- **改模型结构或特征维度**：检查 `python/sts2_rl/features.py`、`model.py`、`export_model.py` 与 `src/Sts2Rl.Inference/` 的同步关系，确保 `test_inference_parity.py` 通过。
+- **新增或修改测试**：优先在现有测试文件中补充最小聚焦用例；不要生成临时规划 Markdown 文件，并在任务结束前清理临时产物。

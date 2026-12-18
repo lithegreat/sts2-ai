@@ -1,0 +1,181 @@
+# 《杀戮尖塔 2》深度强化学习项目介绍与上手教学
+
+这份文档面向**人类读者**（无论你是想在游戏里直接体验 AI 助手的玩家，还是想了解强化学习架构、自己动手训练模型的开发者），用尽量通俗的方式讲清楚这个项目是什么、为什么这样设计，以及如何一步步跑起来。
+
+---
+
+## 一、这个项目是什么？
+
+简单来说，`sts2-rl` 做了两件事：
+
+1. **训练一个“不作弊”的 AI 玩家**：通过启动多个无头（无界面）的《杀戮尖塔 2》游戏进程，让神经网络在大量对局中通过强化学习（PPO）自己学会打牌、选路线、买东西、喝药水。
+2. **把它变成一个开箱即用的游戏 Mod（`Sts2AiAutoPlay`）**：把训练好的模型压缩成一个约 10 MB 的 `.s2m` 文件，放进纯 .NET 9 编写的推理引擎里。普通玩家装上 Mod 就能用，**不需要安装 Python、PyTorch 或显卡驱动**，支持单人也支持多人联机。
+
+---
+
+## 二、整体工作原理（从训练到进游戏）
+
+整个系统分为**训练阶段**和**游玩阶段**：
+
+```text
+【训练阶段（Python + .NET 9 无头游戏）】
+  多个无头游戏 Worker (SlayTheSpire2.exe --headless + Sts2Rl.Bridge)
+        │  ① 只提取玩家肉眼可见的牌面/血量/意图/地图（严格公平）
+        │  ② 打包成紧凑二进制帧，通过本地 TCP 发送
+        ▼
+  Python 训练主进程 (Entity-Token Transformer + PPO + CUDA bf16)
+        │  ③ 输出合法动作概率，把动作 ID 发回游戏执行
+        │  ④ 收集对局经验，更新神经网络权重，保存 checkpoint.pt
+        ▼
+  导出模型 (export_model.py) ──► model.s2m (FP16 权重)
+
+【游玩阶段（纯 .NET 9 游戏内 Mod）】
+  Sts2AiAutoPlay.dll + Sts2Rl.Inference.dll + model.s2m
+        └──► 在游戏进程内直接用 CPU SIMD 推理（约十几毫秒一步）
+             提供悬浮概率提示（Advisor）或全自动游玩（AutoPlay）
+```
+
+---
+
+## 三、三个核心设计理念（为什么这么做？）
+
+### 1. 严格 POMDP（绝不作弊的公平 AI）
+很多游戏 AI 会直接读内存里的随机数种子或抽牌堆顺序，这相当于“开透视”。本项目从协议层就做了物理隔离：
+- **抽牌堆只看“有哪些牌、各几张”**，顺序会被彻底打平排序，AI 永远不知道下一张抽什么。
+- **不读取 RNG 状态、未揭示事件、未来掉落、怪物内部状态机**，并且有自动化测试（Hidden-State Invariance、Canary 审计）持续把关。
+- **Actor 和 Critic 看到完全一样的信息**，保证 AI 学到的是人类也能理解的真实策略。
+
+### 2. Entity-Token Transformer（把游戏元素当成“词元”）
+《杀戮尖塔》里手牌数量、敌人数量、遗物数量每回合都在变化。因此模型没有用固定长度的扁平向量，而是把**玩家、每张手牌、抽牌堆条目、每个敌人、能力、遗物、药水、选项、地图节点**各自编码成一个 Token，交给 Transformer 去做自注意力交互——就像大语言模型理解句子一样理解当前战局。
+
+### 3. 纯 .NET 9 SIMD 推理（零依赖分发）
+训练需要 Python 和 NVIDIA GPU，但推理不需要。项目用 C# 重新实现了一套与 PyTorch 数值对齐的推理引擎（`Sts2Rl.Inference`），因此打包出来的玩家 Mod 只有几个 DLL 和一个 `model.s2m`，双击脚本就能装进游戏。
+
+---
+
+## 四、保姆级上手教程
+
+### 场景 A：我想在游戏里直接体验 AI 助手 / 自动游玩
+
+#### 第 1 步：打包 Mod
+在项目根目录 `D:\ss_ai` 打开 PowerShell 7，运行：
+
+```powershell
+# 使用默认初始化权重测试打包（或通过 -CheckpointPath 指定你训练好的 .pt 模型）
+.\scripts\package_player_mod.ps1 -Dtype fp16
+```
+
+脚本会自动完成三件事：编译 `Sts2AiAutoPlay`、导出 `model.s2m`、在 `dist\Sts2AiAutoPlay\` 生成一键安装脚本。
+
+#### 第 2 步：安装到游戏
+进入 `dist\Sts2AiAutoPlay\`，双击运行 `Install_Sts2AiAutoPlay.bat`。它会自动查找 Steam 下的《杀戮尖塔 2》目录并将 Mod 复制到 `mods\Sts2AiAutoPlay\`。
+
+#### 第 3 步：进游戏体验
+启动游戏，在设置中启用 Mod。对局中可使用以下热键：
+
+| 热键 | 功能 | 说明 |
+|---|---|---|
+| `F8` | 切换模式 | 在 **OFF（暂停）** / **ADVISOR（军师提示）** / **AUTO COMBAT（自动战斗）** / **AUTO FULL RUN（全程托管）** 之间循环 |
+| `F9` | 切换速度 | 调整自动出牌间隔（`0.15s` / `0.45s` / `0.90s`） |
+| `F10` | 折叠面板 | 展开或收起屏幕上的 AI HUD 面板 |
+
+> 小贴士：新手推荐先用 **ADVISOR** 模式，AI 会在手牌、选项和地图节点上方显示推荐概率和当前局势评分 `V`，既能参考思路又能自己决策。
+
+---
+
+### 场景 B：我想自己跑测试、训练和评估 AI
+
+#### 第 1 步：准备环境
+确保本机已安装：
+- Windows 11 + PowerShell 7
+- .NET 9 SDK（`9.0.321`，仓库内 `global.json` 已锁定）
+- Python 3.12 与支持 CUDA 的 NVIDIA 显卡
+
+创建虚拟环境并安装依赖：
+
+```powershell
+py -3.12 -m venv .venv
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
+& .\.venv\Scripts\python.exe -m pip install --upgrade pip
+& .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
+& .\.venv\Scripts\python.exe -m pip install numpy pytest tensorboard
+```
+
+#### 第 2 步：运行测试，确认环境健康
+```powershell
+# 1. 运行 Python 单元测试（含防泄漏、模型、推理对齐测试）
+$env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
+Push-Location python
+& 'D:\ss_ai\.venv\Scripts\python.exe' -m pytest -q
+Pop-Location
+
+# 2. 运行 C# 契约测试
+$env:DOTNET_NOLOGO = '1'; $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Release
+```
+
+两套测试全部通过后，说明协议、模型和本地工具链已经就绪。
+
+#### 第 3 步：启动 PPO 训练
+在 `D:\ss_ai\python` 目录下运行（以铁甲战士、进阶 10、6 个并行无头 Worker 为例）：
+
+```powershell
+$env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
+$env:PYTHONPATH = 'D:\ss_ai\python'
+& 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.train `
+    --characters IRONCLAD `
+    --ascension 10 `
+    --num-workers 6 `
+    --total-updates 1000 `
+    --save-every 20 `
+    --eval-every 50
+```
+
+常用参数说明：
+- `--resume <checkpoint.pt>`：从上次中断的检查点继续训练。
+- `--num-workers`：并行无头游戏数量（可根据 CPU 核心数与内存适当增减）。
+- `--max-vram-fraction 0.75`：限制 PyTorch 显存使用比例，避免爆显存。
+- `--no-bf16`：如果显卡不支持 `bfloat16`，可加此参数关闭。
+
+#### 第 4 步：离线评估模型
+训练完成后，可用独立评估种子集测试胜率与表现（默认使用贪心策略 `--temperature 0.0` 和 EMA 权重）：
+
+```powershell
+$env:PYTHONPATH = 'D:\ss_ai\python'
+& 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.eval `
+    --checkpoint <path\to\checkpoint.pt> `
+    --character IRONCLAD `
+    --ascension 10 `
+    --num-episodes 16 `
+    --num-workers 4
+```
+
+#### 第 5 步：将训练好的模型导出给玩家 Mod
+```powershell
+.\scripts\package_player_mod.ps1 -CheckpointPath <path\to\checkpoint.pt> -Dtype fp16
+```
+
+然后重新运行 `dist\Sts2AiAutoPlay\Install_Sts2AiAutoPlay.bat` 即可把新大脑装进游戏。
+
+---
+
+## 五、常见问题（FAQ）
+
+**Q1：训练会弄乱我的 Steam 个人存档吗？**  
+不会。无头 Worker 运行在隔离的 `runtime/` 工作目录中，不会向游戏原始安装目录或个人 Steam 存档写入任何内容。
+
+**Q2：多人联机时开 Mod 会出问题吗？**  
+`Sts2AiAutoPlay` 使用官方联机同步接口（`ActionQueueSynchronizer`、`VoteForMapCoordAction`、`MerchantSynchronizer`），且只控制本地玩家自己的操作。
+
+**Q3：为什么评估种子和训练种子要分开？**  
+如果 AI 在训练时背熟了某些固定种子，评估分数就会虚高。项目在底层把种子空间按最高位一分为二（训练 `[0, 0x7FFFFFFF]`，评估 `[0x80000000, 0xFFFFFFFF]`），确保评估结果真实反映泛化能力。
+
+---
+
+## 六、延伸阅读
+
+- 项目总览与命令速查：[README.md](../README.md)
+- 观测协议与防泄漏技术规范：[PHASE1_CONTRACT.md](./PHASE1_CONTRACT.md)
+- 环境侦察与游戏程序集调研：[PHASE0_RECON.md](./PHASE0_RECON.md)
+- AI 编程代理开发指引：[AGENTS.md](../AGENTS.md)
