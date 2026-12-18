@@ -723,7 +723,7 @@ class Sts2VecEnv:
             tuple[Any, Any, Any],
         ],
         *,
-        batch_wait_ms: float = 1.5,
+        batch_wait_ms: float = 2.5,
     ) -> tuple[Any, list[EpisodeSummary], int]:
         """Collect exactly ``target_steps`` on-policy transitions without lockstep straggler waits.
 

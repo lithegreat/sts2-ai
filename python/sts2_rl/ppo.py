@@ -6,6 +6,7 @@ import copy
 import math
 import os
 import random
+import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Sequence
@@ -138,6 +139,33 @@ def check_vram_budget(
     return status
 
 
+_INFER_STAGE_MAX_B = 96
+_INFER_STAGE_LOCAL = threading.local()
+
+
+def _get_infer_stage() -> dict[str, np.ndarray]:
+    stage: dict[str, np.ndarray] | None = getattr(_INFER_STAGE_LOCAL, "stage", None)
+    if stage is None:
+        stage = {
+            "feat": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS, FEATURE_DIM), dtype=np.float32),
+            "type": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
+            "prim": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
+            "sec": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
+            "tert": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
+            "owner": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
+            "slot": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
+            "sub": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
+            "tmask": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.bool_),
+            "hand": np.full((_INFER_STAGE_MAX_B, HAND_SLOTS), -1, dtype=np.int64),
+            "pot": np.full((_INFER_STAGE_MAX_B, POTION_SLOTS), -1, dtype=np.int64),
+            "enemy": np.full((_INFER_STAGE_MAX_B, MAX_ENEMIES), -1, dtype=np.int64),
+            "ally": np.full((_INFER_STAGE_MAX_B, MAX_ALLIES), -1, dtype=np.int64),
+            "opt": np.full((_INFER_STAGE_MAX_B, SELECT_OPTION_SLOTS), -1, dtype=np.int64),
+        }
+        _INFER_STAGE_LOCAL.stage = stage
+    return stage
+
+
 def collate_feature_batches(
     batches: Sequence[FeatureBatch | FastFeatureBatch],
     action_masks: Sequence[Any] | None = None,
@@ -153,21 +181,41 @@ def collate_feature_batches(
     if max_len <= 0 or max_len > MAX_TOKENS:
         raise FeatureLimitError(f"max token count {max_len} is outside [1, {MAX_TOKENS}]")
 
-    feat_np = np.zeros((bsz, max_len, FEATURE_DIM), dtype=np.float32)
-    type_np = np.zeros((bsz, max_len), dtype=np.int64)
-    prim_np = np.zeros((bsz, max_len), dtype=np.int64)
-    sec_np = np.zeros((bsz, max_len), dtype=np.int64)
-    tert_np = np.zeros((bsz, max_len), dtype=np.int64)
-    owner_np = np.zeros((bsz, max_len), dtype=np.int64)
-    slot_np = np.zeros((bsz, max_len), dtype=np.int64)
-    sub_np = np.zeros((bsz, max_len), dtype=np.int64)
-    tmask_np = np.zeros((bsz, max_len), dtype=np.bool_)
-
-    hand_np = np.full((bsz, HAND_SLOTS), -1, dtype=np.int64)
-    pot_np = np.full((bsz, POTION_SLOTS), -1, dtype=np.int64)
-    enemy_np = np.full((bsz, MAX_ENEMIES), -1, dtype=np.int64)
-    ally_np = np.full((bsz, MAX_ALLIES), -1, dtype=np.int64)
-    opt_np = np.full((bsz, SELECT_OPTION_SLOTS), -1, dtype=np.int64)
+    dev = torch.device(device)
+    reuse_stage = dev.type == "cuda" and bsz <= _INFER_STAGE_MAX_B
+    if reuse_stage:
+        st = _get_infer_stage()
+        feat_np = st["feat"][:bsz, :max_len, :]
+        type_np = st["type"][:bsz, :max_len]
+        prim_np = st["prim"][:bsz, :max_len]
+        sec_np = st["sec"][:bsz, :max_len]
+        tert_np = st["tert"][:bsz, :max_len]
+        owner_np = st["owner"][:bsz, :max_len]
+        slot_np = st["slot"][:bsz, :max_len]
+        sub_np = st["sub"][:bsz, :max_len]
+        tmask_np = st["tmask"][:bsz, :max_len]
+        hand_np = st["hand"][:bsz]
+        pot_np = st["pot"][:bsz]
+        enemy_np = st["enemy"][:bsz]
+        ally_np = st["ally"][:bsz]
+        opt_np = st["opt"][:bsz]
+        # Zero padding tails only; valid prefix [0..n) is overwritten below.
+        tmask_np.fill(False)
+    else:
+        feat_np = np.zeros((bsz, max_len, FEATURE_DIM), dtype=np.float32)
+        type_np = np.zeros((bsz, max_len), dtype=np.int32)
+        prim_np = np.zeros((bsz, max_len), dtype=np.int32)
+        sec_np = np.zeros((bsz, max_len), dtype=np.int32)
+        tert_np = np.zeros((bsz, max_len), dtype=np.int32)
+        owner_np = np.zeros((bsz, max_len), dtype=np.int32)
+        slot_np = np.zeros((bsz, max_len), dtype=np.int32)
+        sub_np = np.zeros((bsz, max_len), dtype=np.int32)
+        tmask_np = np.zeros((bsz, max_len), dtype=np.bool_)
+        hand_np = np.full((bsz, HAND_SLOTS), -1, dtype=np.int64)
+        pot_np = np.full((bsz, POTION_SLOTS), -1, dtype=np.int64)
+        enemy_np = np.full((bsz, MAX_ENEMIES), -1, dtype=np.int64)
+        ally_np = np.full((bsz, MAX_ALLIES), -1, dtype=np.int64)
+        opt_np = np.full((bsz, SELECT_OPTION_SLOTS), -1, dtype=np.int64)
 
     for i, b in enumerate(batches):
         n = b.token_count
@@ -185,18 +233,28 @@ def collate_feature_batches(
         slot_np[i, :n] = b.slot_ids
         sub_np[i, :n] = b.subtype_ids
         tmask_np[i, :n] = True
+        if reuse_stage and n < max_len:
+            feat_np[i, n:, :] = 0.0
+            type_np[i, n:] = 0
+            prim_np[i, n:] = 0
+            sec_np[i, n:] = 0
+            tert_np[i, n:] = 0
+            owner_np[i, n:] = 0
+            slot_np[i, n:] = 0
+            sub_np[i, n:] = 0
         hand_np[i] = b.hand_token_indices
         pot_np[i] = b.potion_token_indices
         enemy_np[i] = b.enemy_token_indices
         ally_np[i] = b.ally_token_indices
         opt_np[i] = b.option_token_indices
 
-    dev = torch.device(device)
     # Only pay OS page-lock overhead for large training batches; small actor inference
-    # microbatches are faster without per-call pin_memory allocation.
-    use_pin = dev.type == "cuda" and bsz >= 64
+    # microbatches reuse thread-local staging and copy synchronously into fresh GPU tensors.
+    use_pin = dev.type == "cuda" and (not reuse_stage) and bsz >= 128
 
     def _to_dev(arr: np.ndarray) -> torch.Tensor:
+        if not arr.flags.c_contiguous:
+            arr = np.ascontiguousarray(arr)
         t = torch.from_numpy(arr)
         if use_pin:
             t = t.pin_memory()
@@ -1238,6 +1296,14 @@ def ppo_update(
         1.0,
     ).astype(np.float32)
     ent_weights_all = torch.from_numpy(ent_weights_np).to(device=device)
+    use_combat_temp = config.combat_temperature != 1.0
+    behavior_temps_all = (
+        torch.from_numpy(
+            np.where(is_strategic_np, 1.0, float(config.combat_temperature)).astype(np.float32)
+        ).to(device=device)
+        if use_combat_temp
+        else None
+    )
     win_t_all = torch.from_numpy(win_t_np).to(device=device)
     win_m_all = torch.from_numpy(win_m_np).to(device=device)
     hp_t_all = torch.from_numpy(hp_t_np).to(device=device)
@@ -1295,9 +1361,19 @@ def ppo_update(
                 pv = model(**batch_inputs, action_mask=mb_amask)
 
             # Policy & value losses in float32 for numerical stability.
-            _, new_log_probs, entropy = masked_categorical_stats(
-                pv.logits, mb_amask, actions=mb_actions
-            )
+            # Match behavior temperature on new_log_probs so ratio==1.0 and approx_kl==0.0 at
+            # epoch 0 (no fake KL bias from combat_temperature < 1.0), while keeping entropy on T=1.0.
+            if behavior_temps_all is not None:
+                _, new_log_probs, _ = masked_categorical_stats(
+                    pv.logits, mb_amask, actions=mb_actions, temperature=behavior_temps_all[idx_t]
+                )
+                _, _, entropy = masked_categorical_stats(
+                    pv.logits, mb_amask, actions=mb_actions, temperature=1.0
+                )
+            else:
+                _, new_log_probs, entropy = masked_categorical_stats(
+                    pv.logits, mb_amask, actions=mb_actions
+                )
             log_ratio = new_log_probs - mb_old_log_probs
             ratio = torch.exp(log_ratio.clamp(-20.0, 20.0))
 
