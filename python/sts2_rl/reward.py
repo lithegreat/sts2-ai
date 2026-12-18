@@ -6,6 +6,7 @@ without accessing any hidden game state.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 
 from .env_client import Transition
@@ -14,23 +15,25 @@ from .observation import RunOutcome, ScreenKind
 
 @dataclass(frozen=True)
 class RewardConfig:
-    victory_reward: float = 20.0
-    defeat_penalty: float = -5.0
-    abandoned_penalty: float = -5.0
-    floor_advance_reward: float = 1.0
-    act_advance_bonus: float = 1.5
-    combat_clear_reward: float = 0.8
-    enemy_kill_reward: float = 0.15
-    enemy_damage_coef: float = 0.005
+    victory_reward: float = 30.0
+    defeat_penalty: float = -1.0
+    abandoned_penalty: float = -2.0
+    floor_advance_reward: float = 1.5
+    act_advance_bonus: float = 6.0
+    combat_clear_reward: float = 1.0
+    enemy_kill_reward: float = 0.20
+    enemy_damage_coef: float = 0.006
     enemy_damage_cap: int = 200
-    hp_loss_ratio_coef: float = -1.8
-    hp_gain_ratio_coef: float = 0.6
-    max_hp_gain_coef: float = 0.015
+    hp_loss_ratio_coef: float = -1.5
+    hp_gain_ratio_coef: float = 0.5
+    max_hp_gain_coef: float = 0.02
     gold_gain_coef: float = 0.001
     step_penalty: float = -0.002
-    stall_penalty: float = -1.0
+    stall_penalty: float = -8.0
     max_steps_per_episode: int = 2000
-    max_identical_state_streak: int = 25
+    max_identical_state_streak: int = 20
+    max_noncombat_screen_steps: int = 25
+    max_cycle_hits: int = 6
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,9 @@ class EpisodeTracker:
         self.total_reward: float = 0.0
         self.combats_cleared: int = 0
         self.identical_streak: int = 0
+        self.noncombat_screen_steps: int = 0
+        self.cycle_hits: int = 0
+        self._recent_frames: deque[bytes] = deque(maxlen=6)
         self.max_floor_seen: int = 0
         self.max_act_seen: int = 0
 
@@ -95,6 +101,10 @@ class EpisodeTracker:
         self.total_reward = 0.0
         self.combats_cleared = 0
         self.identical_streak = 0
+        self.noncombat_screen_steps = 0
+        self.cycle_hits = 0
+        self._recent_frames.clear()
+        self._recent_frames.append(initial.obs_frame)
         self.max_floor_seen = initial.total_floor
         self.max_act_seen = (
             initial.act_index
@@ -114,6 +124,25 @@ class EpisodeTracker:
             self.identical_streak += 1
         else:
             self.identical_streak = 0
+
+        # Detect A<->B toggle loops and prolonged stalling on non-combat menus (e.g. CARD_SELECT).
+        if (
+            not curr.is_run_over
+            and curr.screen_kind != ScreenKind.COMBAT
+            and curr.screen_kind == prev.screen_kind
+            and curr.total_floor == prev.total_floor
+        ):
+            self.noncombat_screen_steps += 1
+            if curr.obs_frame in self._recent_frames:
+                self.cycle_hits += 1
+            else:
+                self.cycle_hits = max(0, self.cycle_hits - 1)
+        else:
+            self.noncombat_screen_steps = 0
+            self.cycle_hits = 0
+            if curr.screen_kind != prev.screen_kind or curr.total_floor != prev.total_floor:
+                self._recent_frames.clear()
+        self._recent_frames.append(curr.obs_frame)
 
         reward = cfg.step_penalty
         combat_cleared = False
@@ -174,7 +203,11 @@ class EpisodeTracker:
             elif curr.outcome == RunOutcome.ABANDONED:
                 reward += cfg.abandoned_penalty
 
-        stalled = (not terminated) and (self.identical_streak >= cfg.max_identical_state_streak)
+        stalled = (not terminated) and (
+            self.identical_streak >= cfg.max_identical_state_streak
+            or self.noncombat_screen_steps >= cfg.max_noncombat_screen_steps
+            or self.cycle_hits >= cfg.max_cycle_hits
+        )
         truncated = (not terminated) and (
             stalled or self.steps >= cfg.max_steps_per_episode
         )

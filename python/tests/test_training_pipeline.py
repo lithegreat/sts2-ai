@@ -139,7 +139,8 @@ def test_reward_shaping_progress_combat_and_anti_heal_loop() -> None:
 
 
 def test_reward_stall_detection() -> None:
-    cfg = RewardConfig(max_identical_state_streak=3)
+    cfg = RewardConfig(max_identical_state_streak=3, max_cycle_hits=3, max_noncombat_screen_steps=10)
+    assert cfg.stall_penalty < cfg.defeat_penalty  # Stalling must never beat dying honestly.
     tracker = EpisodeTracker(0, cfg)
     same = _make_transition(hp=80, total_floor=1)
     tracker.reset(same, seed=1, character="IRONCLAD", ascension=10)
@@ -150,6 +151,15 @@ def test_reward_stall_detection() -> None:
     assert not r1.stalled and not r2.stalled
     assert r3.stalled and r3.truncated and not r3.terminated
     assert r3.reward == pytest.approx(cfg.step_penalty + cfg.stall_penalty, abs=1e-6)
+
+    # Verify A <-> B toggle loop on CARD_SELECT is caught and penalized strictly worse than defeat.
+    a = _make_transition(hp=80, total_floor=5, in_combat=False, screen_kind=ScreenKind.CARD_SELECT, turn_number=1)
+    b = _make_transition(hp=80, total_floor=5, in_combat=False, screen_kind=ScreenKind.CARD_SELECT, turn_number=2)
+    tracker.reset(a, seed=2, character="IRONCLAD", ascension=10)
+    results = [tracker.step(b), tracker.step(a), tracker.step(b), tracker.step(a)]
+    assert any(r.stalled and r.truncated for r in results)
+    stalled_res = next(r for r in results if r.stalled)
+    assert stalled_res.reward < cfg.defeat_penalty
 
 
 def test_masked_categorical_and_ppo_update_and_atomic_checkpoint(tmp_path: Path) -> None:

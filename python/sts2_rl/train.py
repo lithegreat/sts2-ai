@@ -70,7 +70,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=Path(r"D:\ss_ai\artifacts\runs\ironclad_a10"),
         help="Directory for checkpoints, metrics.jsonl, and TensorBoard logs.",
     )
-    p.add_argument("--resume", type=Path, default=None, help="Checkpoint path to resume from.")
+    p.add_argument("--resume", type=Path, default=None, help="Checkpoint path to resume from (restores optimizer & step counter).")
+    p.add_argument("--init-weights", type=Path, default=None, help="Warm-start model weights from a checkpoint for a new curriculum stage (fresh optimizer & counters).")
     p.add_argument("--characters", type=str, default="IRONCLAD", help="Comma-separated characters.")
     p.add_argument("--ascension", type=int, default=10)
     p.add_argument("--num-workers", type=int, default=6)
@@ -205,6 +206,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             total_env_steps,
             episodes_completed,
             seed_cursor,
+        )
+    elif args.init_weights is not None:
+        ckpt = load_checkpoint(args.init_weights, map_location=device)
+        weights = ckpt.get("ema_state") or ckpt["model_state"]
+        model.load_state_dict(weights)
+        ema = ExponentialMovingAverage(model, decay=ppo_cfg.ema_decay)
+        logger.info(
+            "Warm-started model weights from %s (fresh curriculum stage at update=0)",
+            args.init_weights,
         )
 
     logger.info(
