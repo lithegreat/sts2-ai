@@ -5,8 +5,8 @@
 ## 核心特性
 
 - **严格 POMDP 公平观测**：只提取玩家 UI 可见的白名单状态，Actor 与 Critic 共享完全一致的观测张量；不读取 RNG、抽牌顺序、未揭示事件或未来掉落。
-- **跨语言二进制线协议**：C#（.NET 9）与 Python（3.12）共享版本化 Schema（`schemas/observation_v1.json`、`observation_v2.json`）与紧凑二进制帧协议，热路径零 JSON 序列化。
-- **Entity-Token Transformer + PPO**：基于 `F.scaled_dot_product_attention` 与 `bf16` 混合精度训练，配合动作掩码、GAE、EMA 与多进程无头游戏 Worker。
+- **跨语言二进制线协议与零拷贝特征流**：C#（.NET 9）与 Python（3.12）共享版本化 Schema（`schemas/observation_v1.json`、`observation_v2.json`）与紧凑二进制帧协议，支持由 `Sts2Rl.Bridge` 直接流式传输原生 C# 特征张量，消除 Python GIL 瓶颈。
+- **Entity-Token Transformer + PPO**：基于 `F.scaled_dot_product_attention` 与 `bf16` 混合精度训练，配合动作掩码、GAE、EMA、显存预算保护（`--max-vram-fraction`）、课程学习热启动（`--init-weights`）及可选 Steam 好友实时状态展示（`--steam-presence`）。
 - **零外部依赖玩家 Mod（`Sts2AiAutoPlay`）**：将训练好的模型导出为 `.s2m`（FP16），在纯 .NET 9 SIMD 引擎中本地推理（无需 Python / PyTorch / CUDA），支持单人与多人联机协作。
 
 ## 目录结构
@@ -16,7 +16,7 @@
 ├── src/
 │   ├── Sts2Rl.Contracts/      # 观测快照 DTO、二进制编解码、动作空间与种子域契约
 │   ├── Sts2Rl.GameCore/       # 游戏状态提取（FairPlayProjection）、动作执行与核心适配
-│   ├── Sts2Rl.Bridge/         # 无头游戏 Worker 桥接 Mod（TCP 通信、进程防孤儿）
+│   ├── Sts2Rl.Bridge/         # 无头游戏 Worker 桥接 Mod（TCP 通信、零拷贝原生特征流、防孤儿、训练专用加速补丁）
 │   ├── Sts2Rl.Inference/      # 纯 .NET 9 SIMD 神经网络推理引擎（读取 .s2m 权重）
 │   ├── Sts2Rl.PlayerMod/      # 玩家端 Mod（Sts2AiAutoPlay：HUD、热键、Advisor/AutoPlay）
 │   └── Sts2Rl.VocabExporter/  # 游戏静态词表导出工具（生成 vocab_v1.json）

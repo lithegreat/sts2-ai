@@ -133,9 +133,11 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 ```
 
 常用参数说明：
-- `--resume <checkpoint.pt>`：从上次中断的检查点继续训练。
+- `--resume <checkpoint.pt>`：从上次中断的检查点恢复训练（保留优化器状态与步数）。
+- `--init-weights <checkpoint.pt>`：仅加载模型权重进行热启动（重置优化器与计数器），适用于课程学习阶段切换（例如从 A0 迁移到 A10）。
 - `--num-workers`：并行无头游戏数量（可根据 CPU 核心数与内存适当增减）。
-- `--max-vram-fraction 0.75`：限制 PyTorch 显存使用比例，避免爆显存。
+- `--max-vram-fraction 0.75`：强制限制 PyTorch 显存预算比例，超出前自动保护。
+- `--steam-presence`：在 Steam 好友列表中实时展示当前 AI 训练进度（AppID 2868840）。
 - `--no-bf16`：如果显卡不支持 `bfloat16`，可加此参数关闭。
 
 #### 第 4 步：离线评估模型
@@ -170,6 +172,9 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 
 **Q3：为什么评估种子和训练种子要分开？**  
 如果 AI 在训练时背熟了某些固定种子，评估分数就会虚高。项目在底层把种子空间按最高位一分为二（训练 `[0, 0x7FFFFFFF]`，评估 `[0x80000000, 0xFFFFFFFF]`），确保评估结果真实反映泛化能力。
+
+**Q4：无头训练时为什么比正常玩游戏快很多？会不会改动游戏规则或影响玩家 Mod？**  
+不会改动任何游戏规则，也不会影响玩家端 Mod。无头桥接层 `Sts2Rl.Bridge` 一方面通过原生 C# 零拷贝特征流减少 Python 侧解码开销，另一方面内置了训练专用的视觉延迟补丁（`TrainingSpeedPatches.cs`），仅在无头训练时跳过打击顿帧（`NHitStop.DoHitStop`，同时避免其重置 `Engine.TimeScale`）以及选牌/宝箱界面的防误触冷却（`_openedTicks`）。该补丁永远不会被 `Sts2AiAutoPlay` 加载。
 
 ---
 
