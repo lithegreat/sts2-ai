@@ -31,6 +31,7 @@ from .ppo import (
     PpgReplayBuffer,
     RolloutBuffer,
     VariableRolloutBuffer,
+    adapt_learning_rate,
     check_vram_budget,
     cosine_schedule,
     load_checkpoint,
@@ -111,6 +112,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--init-weights", type=Path, default=None, help="Warm-start model weights from a checkpoint for a new curriculum stage (fresh optimizer & counters).")
     p.add_argument("--characters", type=str, default="IRONCLAD", help="Comma-separated characters.")
     p.add_argument("--ascension", type=int, default=10)
+    p.add_argument("--backend", choices=("godot", "headless-host"), default="godot", help="Worker backend: godot or pure-.NET headless-host.")
     p.add_argument("--num-workers", type=int, default=6)
     p.add_argument("--coop-players", type=int, default=1, help="1=singleplayer, 2..4=local ENet self-play co-op rooms.")
     p.add_argument("--coop-base-port", type=int, default=34500, help="Starting localhost UDP port for co-op rooms.")
@@ -124,6 +126,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--gae-lambda", type=float, default=0.95)
     p.add_argument("--ent-coef", type=float, default=0.015)
     p.add_argument("--ent-coef-final", type=float, default=0.005)
+    p.add_argument("--strategic-ent-mult", type=float, default=1.5, help="Entropy multiplier on strategic non-combat screens.")
+    p.add_argument("--confident-threshold", type=float, default=0.92, help="State-only max_prob threshold for combat confidence filtering.")
+    p.add_argument("--confident-keep-prob", type=float, default=0.25, help="Keep fraction for confident combat states (1.0 disables; strategic screens always 100%% kept).")
+    p.add_argument("--shaping-min-scale", type=float, default=0.25, help="Final multiplier for intermediate reward shaping annealing.")
+    p.add_argument("--kl-lr-target", type=float, default=0.0, help="If >0, adapt LR dynamically to keep approx_kl near this target.")
     p.add_argument("--ema-decay", type=float, default=0.995)
     p.add_argument("--seed-start", type=int, default=0)
     p.add_argument("--torch-seed", type=int, default=42)
@@ -196,6 +203,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         min_learning_rate=args.min_lr,
         ent_coef=args.ent_coef,
         ent_coef_final=args.ent_coef_final,
+        strategic_ent_mult=args.strategic_ent_mult,
+        confident_threshold=args.confident_threshold,
+        confident_keep_prob=args.confident_keep_prob,
+        kl_lr_target=args.kl_lr_target if args.kl_lr_target > 0.0 else None,
         ema_decay=args.ema_decay,
         use_bf16=not args.no_bf16,
         max_vram_fraction=args.max_vram_fraction,
@@ -351,6 +362,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         coop_base_port=args.coop_base_port,
         hard_seed_prob=args.hard_seed_prob,
         hard_floor_threshold=args.hard_floor_threshold,
+        backend=args.backend,
         reward=reward_cfg,
     )
 
@@ -411,7 +423,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else None
         )
 
-    def _infer_actor(f: list, m: list) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def _infer_actor(f: list, m: list) -> tuple[np.ndarray, ...]:
         infer_net = actor_model if actor_model is not None else model
         infer_popart = actor_popart if actor_model is not None else popart
         if actor_stream is not None:
@@ -424,6 +436,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     use_bf16=ppo_cfg.use_bf16,
                     greedy=False,
                     popart=infer_popart,
+                    return_max_probs=True,
                 )
         return select_actions(
             infer_net,
@@ -433,6 +446,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             use_bf16=ppo_cfg.use_bf16,
             greedy=False,
             popart=infer_popart,
+            return_max_probs=True,
         )
 
     with Sts2VecEnv(vec_cfg) as vec_env:
@@ -454,16 +468,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             pending_rollout = pipe_executor.submit(_collect_async_into, buf_slots[cur_slot])
 
         try:
+            adaptive_lr = ppo_cfg.learning_rate
             while update < args.total_updates and not stop_requested:
                 update += 1
                 t_update_start = time.perf_counter()
                 progress = (update - 1) / max(args.total_updates - 1, 1)
-                current_lr = cosine_schedule(
+                sched_lr = cosine_schedule(
                     ppo_cfg.learning_rate, ppo_cfg.min_learning_rate, progress
                 )
+                current_lr = min(adaptive_lr, sched_lr) if ppo_cfg.kl_lr_target is not None else sched_lr
                 current_ent = cosine_schedule(
                     ppo_cfg.ent_coef, ppo_cfg.ent_coef_final, progress
                 )
+                current_shaping = cosine_schedule(1.0, args.shaping_min_scale, progress)
+                vec_env.set_shaping_scale(current_shaping)
                 _set_optimizer_lr(optimizer, current_lr)
 
                 update_episodes: list[EpisodeSummary] = []
@@ -513,7 +531,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     active_buffer = sync_buffer
                     t_rollout_start = time.perf_counter()
                     for _step in range(ppo_cfg.rollout_steps):
-                        actions, log_probs, values = select_actions(
+                        actions, log_probs, values, max_probs = select_actions(
                             model,
                             obs_feats,
                             obs_masks,
@@ -521,6 +539,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                             use_bf16=ppo_cfg.use_bf16,
                             greedy=False,
                             popart=popart,
+                            return_max_probs=True,
                         )
                         step_res = vec_env.step(actions.tolist())
                         sync_buffer.add(
@@ -538,6 +557,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                             post_hp_ratios=[m.post_hp_ratio for m in step_res.aux_meta] if step_res.aux_meta else None,
                             victory=[m.victory for m in step_res.aux_meta] if step_res.aux_meta else None,
                             final_floors=[m.final_floor for m in step_res.aux_meta] if step_res.aux_meta else None,
+                            max_probs=max_probs,
                         )
                         obs_feats = step_res.features
                         obs_masks = step_res.action_masks
@@ -582,6 +602,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                     ema=ema,
                     popart=popart,
                 )
+                if ppo_cfg.kl_lr_target is not None:
+                    adaptive_lr = adapt_learning_rate(
+                        current_lr,
+                        metrics.approx_kl,
+                        ppo_cfg.kl_lr_target,
+                        min_lr=ppo_cfg.min_learning_rate,
+                        max_lr=ppo_cfg.learning_rate,
+                    )
 
                 ppg_metrics = None
                 if (
@@ -641,6 +669,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "policy_loss": round(metrics.policy_loss, 5),
                     "value_loss": round(metrics.value_loss, 5),
                     "aux_loss": round(metrics.aux_loss, 5),
+                    "kept_fraction": round(metrics.kept_fraction, 4),
+                    "shaping_scale": round(current_shaping, 4),
                     "entropy": round(metrics.entropy, 5),
                     "approx_kl": round(metrics.approx_kl, 6),
                     "clip_fraction": round(metrics.clip_fraction, 4),
@@ -661,6 +691,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 writer.add_scalar("train/policy_loss", metrics.policy_loss, total_env_steps)
                 writer.add_scalar("train/value_loss", metrics.value_loss, total_env_steps)
                 writer.add_scalar("train/aux_loss", metrics.aux_loss, total_env_steps)
+                writer.add_scalar("train/kept_fraction", metrics.kept_fraction, total_env_steps)
+                writer.add_scalar("train/shaping_scale", current_shaping, total_env_steps)
                 writer.add_scalar("train/entropy", metrics.entropy, total_env_steps)
                 writer.add_scalar("train/approx_kl", metrics.approx_kl, total_env_steps)
                 writer.add_scalar("train/clip_fraction", metrics.clip_fraction, total_env_steps)
@@ -752,6 +784,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         worker_id_offset=100,
                         device=device,
                         use_bf16=ppo_cfg.use_bf16,
+                        backend=args.backend,
                         greedy=True,
                         reward_config=reward_cfg,
                     )

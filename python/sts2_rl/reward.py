@@ -15,16 +15,16 @@ from .observation import OptionKind, RunOutcome, ScreenKind
 
 @dataclass(frozen=True)
 class RewardConfig:
-    victory_reward: float = 30.0
-    defeat_penalty: float = -1.0
-    abandoned_penalty: float = -2.0
+    victory_reward: float = 50.0
+    defeat_penalty: float = -3.0
+    abandoned_penalty: float = -4.0
     floor_advance_reward: float = 1.5
-    act_advance_bonus: float = 6.0
+    act_advance_bonus: float = 10.0
     combat_clear_reward: float = 1.0
     enemy_kill_reward: float = 0.20
     enemy_damage_coef: float = 0.006
     enemy_damage_cap: int = 200
-    hp_loss_ratio_coef: float = -1.5
+    hp_loss_ratio_coef: float = -2.0
     hp_gain_ratio_coef: float = 0.5
     max_hp_gain_coef: float = 0.02
     gold_gain_coef: float = 0.006
@@ -34,13 +34,14 @@ class RewardConfig:
     card_gain_baseline_deck: int = 10
     card_gain_soft_cap: int = 18
     card_upgrade_reward: float = 0.18
-    skip_free_reward_penalty: float = -0.40
+    skip_free_reward_penalty: float = -1.50
     step_penalty: float = -0.002
     stall_penalty: float = -8.0
     max_steps_per_episode: int = 2000
     max_identical_state_streak: int = 20
     max_noncombat_screen_steps: int = 40
     max_cycle_hits: int = 6
+    shaping_scale: float = 1.0
 
 
 def _extract_telemetry(tr: Transition) -> tuple[int, int, int, int, bool]:
@@ -130,6 +131,7 @@ class EpisodeTracker:
     def __init__(self, worker_id: int, config: RewardConfig | None = None) -> None:
         self.worker_id = worker_id
         self.config = config or RewardConfig()
+        self._shaping_scale: float = float(self.config.shaping_scale)
         self.seed: int = 0
         self.character: str = "IRONCLAD"
         self.ascension: int = 10
@@ -158,6 +160,9 @@ class EpisodeTracker:
         self._combat_start_floor: int = 0
         self._combat_start_act: int = 0
         self._combat_steps: int = 0
+
+    def set_shaping_scale(self, scale: float) -> None:
+        self._shaping_scale = max(0.0, float(scale))
 
     def _begin_combat(self, tr: Transition, act_index: int) -> None:
         self._combat_active = True
@@ -264,11 +269,12 @@ class EpisodeTracker:
 
         # Apply step penalty only in combat so non-combat looting/shopping/selection is never rushed.
         reward = cfg.step_penalty if (prev.in_combat or curr.in_combat) else 0.0
+        shaping = self._shaping_scale
         combat_cleared = False
 
         # Floor & act progression (monotonic watermarks prevent double-counting).
         if curr.total_floor > self.max_floor_seen:
-            reward += cfg.floor_advance_reward * (curr.total_floor - self.max_floor_seen)
+            reward += shaping * cfg.floor_advance_reward * (curr.total_floor - self.max_floor_seen)
             self.max_floor_seen = curr.total_floor
 
         prev_act = (
@@ -282,7 +288,7 @@ class EpisodeTracker:
             else curr.observation.summary.act_index
         )
         if curr_act > self.max_act_seen:
-            reward += cfg.act_advance_bonus * (curr_act - self.max_act_seen)
+            reward += shaping * cfg.act_advance_bonus * (curr_act - self.max_act_seen)
             self.max_act_seen = curr_act
 
         # Loot & progression shaping (zero-bloat, monotonic watermarks, anti-farm).
@@ -304,11 +310,11 @@ class EpisodeTracker:
             self._free_rewards_skipped += 1
 
         if curr_relics > self.max_relics_seen:
-            reward += cfg.relic_gain_reward * (curr_relics - self.max_relics_seen)
+            reward += shaping * cfg.relic_gain_reward * (curr_relics - self.max_relics_seen)
             self.max_relics_seen = curr_relics
 
         if curr_upg > self.max_upgrades_seen:
-            reward += cfg.card_upgrade_reward * (curr_upg - self.max_upgrades_seen)
+            reward += shaping * cfg.card_upgrade_reward * (curr_upg - self.max_upgrades_seen)
             self.max_upgrades_seen = curr_upg
 
         if curr_deck > self.max_deck_seen:
@@ -318,11 +324,11 @@ class EpisodeTracker:
                 for k in range(self.max_deck_seen + 1, upper + 1):
                     if k > cfg.card_gain_baseline_deck:
                         weight = (cfg.card_gain_soft_cap - k + 1) / span
-                        reward += cfg.card_gain_base_reward * weight
+                        reward += shaping * cfg.card_gain_base_reward * weight
             self.max_deck_seen = curr_deck
 
         if curr_pots > self._last_potion_count and curr.total_floor != self._potion_reward_floor:
-            reward += cfg.potion_gain_reward
+            reward += shaping * cfg.potion_gain_reward
             self._potion_reward_floor = curr.total_floor
         self._last_potion_count = curr_pots
         self._prev_unclaimed_free_reward = curr_unclaimed_free
@@ -338,10 +344,10 @@ class EpisodeTracker:
                 self._combat_context_id = _extract_context_id(curr)
             damage_dealt = prev.total_enemy_hp - curr.total_enemy_hp
             if damage_dealt > 0:
-                reward += cfg.enemy_damage_coef * min(damage_dealt, cfg.enemy_damage_cap)
+                reward += shaping * cfg.enemy_damage_coef * min(damage_dealt, cfg.enemy_damage_cap)
             enemies_killed = prev.alive_enemies - curr.alive_enemies
             if enemies_killed > 0:
-                reward += cfg.enemy_kill_reward * enemies_killed
+                reward += shaping * cfg.enemy_kill_reward * enemies_killed
         elif prev.in_combat and curr.in_combat and curr.total_floor != prev.total_floor:
             self._close_combat(hp_after=prev.hp, cleared=True, died=False)
             self._begin_combat(curr, curr_act)
@@ -351,7 +357,7 @@ class EpisodeTracker:
         ):
             combat_cleared = True
             self.combats_cleared += 1
-            reward += cfg.combat_clear_reward
+            reward += shaping * cfg.combat_clear_reward
             self._combat_steps += 1
             self._close_combat(hp_after=curr.hp, cleared=True, died=False)
 
@@ -365,11 +371,11 @@ class EpisodeTracker:
             reward += cfg.hp_gain_ratio_coef * delta_ratio
 
         if curr.max_hp > prev.max_hp:
-            reward += cfg.max_hp_gain_coef * (curr.max_hp - prev.max_hp)
+            reward += shaping * cfg.max_hp_gain_coef * (curr.max_hp - prev.max_hp)
 
         # Gold gain (spending gold is neutral).
         if curr.gold > prev.gold:
-            reward += cfg.gold_gain_coef * (curr.gold - prev.gold)
+            reward += shaping * cfg.gold_gain_coef * (curr.gold - prev.gold)
 
         # Terminal outcomes.
         terminated = bool(curr.is_run_over)

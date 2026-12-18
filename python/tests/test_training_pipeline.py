@@ -785,3 +785,71 @@ def test_aux_heads_supervised_loss_and_encounter_diagnostics_and_ladder() -> Non
     diag = ladder.levels[2].report.encounter_breakdown[0]
     assert diag.deaths == 2 and diag.death_rate == pytest.approx(1.0)
     assert aggregate_encounter_diagnostics(ladder.levels[0].report.episodes)[0].mean_hp_loss == pytest.approx(16.0)
+
+
+def test_tier1_confidence_filter_strategic_entropy_shaping_anneal_and_kl_lr() -> None:
+    from sts2_rl.ppo import adapt_learning_rate
+
+    # 1. Adaptive KL learning-rate controller clamps cleanly in both directions.
+    assert adapt_learning_rate(2e-4, approx_kl=0.02, target_kl=0.008, min_lr=3e-5, max_lr=3e-4) == pytest.approx(2e-4 * 0.85)
+    assert adapt_learning_rate(2e-4, approx_kl=0.002, target_kl=0.008, min_lr=3e-5, max_lr=3e-4) == pytest.approx(2e-4 * 1.10)
+    assert adapt_learning_rate(3e-5, approx_kl=0.05, target_kl=0.008, min_lr=3e-5, max_lr=3e-4) == pytest.approx(3e-5)
+    assert adapt_learning_rate(3e-4, approx_kl=0.001, target_kl=0.008, min_lr=3e-5, max_lr=3e-4) == pytest.approx(3e-4)
+
+    # 2. Reward shaping annealing scales intermediate floor/combat shaping but preserves terminal victory.
+    cfg = RewardConfig()
+    tr_full = EpisodeTracker(0, cfg)
+    tr_annealed = EpisodeTracker(1, cfg)
+    tr_annealed.set_shaping_scale(0.25)
+    t0 = _make_transition(hp=80, max_hp=80, total_floor=1, in_combat=True, alive_enemies=1, total_enemy_hp=20)
+    t1 = _make_transition(
+        hp=80, max_hp=80, total_floor=2, in_combat=False, alive_enemies=0, total_enemy_hp=0,
+        is_run_over=True, outcome=RunOutcome.VICTORY, screen_kind=ScreenKind.GAME_OVER,
+    )
+    tr_full.reset(t0, seed=1, character="IRONCLAD", ascension=0)
+    tr_annealed.reset(t0, seed=1, character="IRONCLAD", ascension=0)
+    r_full = tr_full.step(t1).reward
+    r_ann = tr_annealed.step(t1).reward
+    expected_diff = 0.75 * (cfg.floor_advance_reward + cfg.combat_clear_reward)
+    assert (r_full - r_ann) == pytest.approx(expected_diff, abs=1e-6)
+
+    # 3. Unbiased state-only confidence filter drops confident combat steps while keeping 100% of strategic steps.
+    np.random.seed(0)
+    combat_obs = create_visible_base()
+    map_obs = replace(
+        combat_obs,
+        summary=replace(combat_obs.summary, screen_kind=ScreenKind.MAP),
+        choices=replace(combat_obs.choices, options=()),
+    )
+    combat_feat = extract_features(combat_obs)
+    map_feat = extract_features(map_obs)
+    combat_mask = build_action_mask(combat_obs)
+    map_mask = tuple([True] + [False] * (len(combat_mask) - 1))
+
+    buf = VariableRolloutBuffer(num_workers=2)
+    for _ in range(40):
+        buf.add_step(0, feature=combat_feat, action_mask=combat_mask, action=0, log_prob=-0.05,
+                     value=0.1, reward=0.1, terminated=False, truncated=False, max_prob=0.98)
+    for _ in range(10):
+        buf.add_step(1, feature=map_feat, action_mask=map_mask, action=0, log_prob=-0.05,
+                     value=0.1, reward=0.1, terminated=False, truncated=False, max_prob=0.99)
+    buf.compute_gae(np.zeros((2,), dtype=np.float32), gamma=0.99, gae_lambda=0.95)
+
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16)
+    ).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    ppo_cfg = PPOConfig(
+        rollout_steps=16,
+        ppo_epochs=1,
+        minibatch_size=16,
+        strategic_ent_mult=1.5,
+        confident_threshold=0.92,
+        confident_keep_prob=0.2,
+        use_bf16=False,
+    )
+    metrics = ppo_update(model, opt, buf, ppo_cfg, device=device)
+    assert np.isfinite(metrics.policy_loss) and np.isfinite(metrics.value_loss)
+    # 10 strategic steps are 100% kept + ~20% of 40 confident combat steps -> kept_fraction around 0.2..0.6.
+    assert 0.2 <= metrics.kept_fraction < 0.75

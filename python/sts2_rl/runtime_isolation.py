@@ -31,6 +31,10 @@ WORKSPACE = Path(r"D:\ss_ai")
 DEFAULT_RUNTIME = WORKSPACE / "runtime"
 DEFAULT_GAME_ROOT = DEFAULT_RUNTIME / "game"
 DEFAULT_WORKERS_ROOT = DEFAULT_RUNTIME / "workers"
+DEFAULT_HEADLESS_HOST_EXE = (
+    WORKSPACE / "src" / "Sts2Rl.HeadlessHost" / "bin" / "Release" / "net9.0" / "Sts2Rl.HeadlessHost.exe"
+)
+DEFAULT_HEADLESS_GAME_DIR = WORKSPACE / "third_party" / "spirenet" / "host" / "game"
 
 CREATE_NO_WINDOW = 0x08000000
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
@@ -220,6 +224,59 @@ def isolated_env(paths: WorkerPaths, *, parent_pid: int | None = None, watch_std
     env["STS2RL_BRIDGE_PORT_FILE"] = str(paths.bridge_port)
     env["STS2RL_WORKER_ID"] = str(paths.worker_id)
     return env
+
+
+def prepare_headless_host_worker(
+    worker_id: int,
+    *,
+    workers_root: Path = DEFAULT_WORKERS_ROOT,
+    clean: bool = True,
+) -> WorkerPaths:
+    paths = worker_paths(worker_id, workers_root)
+    if clean:
+        _rmtree(paths.root)
+    paths.root.mkdir(parents=True, exist_ok=True)
+    paths.temp.mkdir(parents=True, exist_ok=True)
+    return paths
+
+
+def launch_headless_host(
+    paths: WorkerPaths,
+    *,
+    exe_path: Path = DEFAULT_HEADLESS_HOST_EXE,
+    game_dir: Path = DEFAULT_HEADLESS_GAME_DIR,
+    job: JobObject | None = None,
+    parent_pid: int | None = None,
+    watch_stdin: bool = True,
+) -> tuple[subprocess.Popen[bytes], object]:
+    if not exe_path.exists():
+        raise FileNotFoundError(exe_path)
+    if not (game_dir / "sts2.dll").exists():
+        raise FileNotFoundError(game_dir / "sts2.dll")
+    env = isolated_env(paths, parent_pid=parent_pid, watch_stdin=watch_stdin)
+    env["SPIREHOST_GAME_DIR"] = str(game_dir)
+    # Low-memory .NET 9 GC profile (~140 MiB/worker) matching SpireHost linux_lowmem/windows settings.
+    env["DOTNET_gcServer"] = "0"
+    env["DOTNET_gcConcurrent"] = "0"
+    env["DOTNET_GCConserveMemory"] = "9"
+    env["DOTNET_PROCESSOR_COUNT"] = "1"
+    env["DOTNET_EnableDiagnostics"] = "0"
+
+    args = [str(exe_path), "--game-dir", str(game_dir)]
+    paths.stdout_log.parent.mkdir(parents=True, exist_ok=True)
+    stdout_file = open(paths.stdout_log, "wb")
+    proc = subprocess.Popen(
+        args,
+        cwd=str(paths.root),
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=stdout_file,
+        stderr=subprocess.STDOUT,
+        creationflags=CREATE_NO_WINDOW,
+    )
+    if job is not None:
+        job.assign(int(proc._handle))
+    return proc, stdout_file
 
 
 def launch_worker(

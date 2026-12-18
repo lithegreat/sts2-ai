@@ -16,6 +16,7 @@ obj/
 
 # Local game runtime copy, isolated workers, decomp scratch & generated artifacts
 runtime/
+third_party/
 .tools/
 artifacts/
 dist/

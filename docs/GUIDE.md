@@ -139,7 +139,8 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 常用参数说明：
 - `--resume <checkpoint.pt>`：从上次中断的检查点恢复训练（保留优化器状态与步数）。
 - `--init-weights <checkpoint.pt>`：仅加载模型权重进行热启动（重置优化器与计数器），适用于课程学习阶段切换（例如从 A0 迁移到 A10）。
-- `--num-workers`：并行无头游戏数量（可根据 CPU 核心数与内存适当增减）。
+- `--backend headless-host`（默认 `godot`）：切换到基于 `SpireHost.Core` + `SpireHost.Driver.*` 的纯 .NET 9 无 Godot 高速无头后端（单 Worker 仅 ~145 MiB 内存，单机可开 32+ 并发，吞吐较 Godot 后端提升一个数量级，且完全复用同一套 v3 观测协议与 58 维特征）。
+- `--num-workers`：并行无头游戏数量（`godot` 后端建议 6–16，`headless-host` 后端可轻松开到 24–48）。
 - `--hard-seed-prob 0.25` / `--hard-floor-threshold 14`：按概率回放高楼层惜败的**训练种子**（不影响评估种子隔离），加速攻克难点。
 - `--no-popart` / `--no-entity-priors` / `--prior-blend`：控制 PopArt 自适应价值归一化与结构化实体先验初始化（`schemas/entity_priors_v1.json`）。
 - `--max-vram-fraction 0.75`：强制限制 PyTorch 显存预算比例，超出前自动保护。

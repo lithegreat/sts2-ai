@@ -39,6 +39,7 @@ class VecEnvConfig:
     coop_base_port: int = 34500
     hard_seed_prob: float = 0.0
     hard_floor_threshold: int = 14
+    backend: str = "godot"
     game_root: Path = DEFAULT_GAME_ROOT
     workers_root: Path = DEFAULT_WORKERS_ROOT
     reward: RewardConfig = RewardConfig()
@@ -154,6 +155,7 @@ class Sts2VecEnv:
     def _default_worker_factory(self, worker_id: int) -> Sts2WorkerEnv:
         return Sts2WorkerEnv(
             worker_id=worker_id,
+            backend=self.config.backend,
             game_root=self.config.game_root,
             workers_root=self.config.workers_root,
             fps_limit=self.config.fps_limit,
@@ -170,6 +172,10 @@ class Sts2VecEnv:
     @property
     def seed_cursor(self) -> int:
         return self._seed_cursor
+
+    def set_shaping_scale(self, scale: float) -> None:
+        for tracker in self._trackers:
+            tracker.set_shaping_scale(scale)
 
     def _next_episode_spec(self) -> tuple[int, str]:
         if self._hard_seeds is not None:
@@ -650,7 +656,7 @@ class Sts2VecEnv:
                 ev.wait()
                 if not holder:
                     break
-                action, log_prob, value = holder[0]
+                action, log_prob, value, max_prob = holder[0]
 
                 with reserve_lock:
                     group_in_step[group_id] += 1
@@ -679,6 +685,7 @@ class Sts2VecEnv:
                     post_hp_ratio=aux.post_hp_ratio,
                     victory=aux.victory,
                     final_floor=aux.final_floor,
+                    max_prob=float(max_prob),
                 )
                 if ep is not None:
                     with ep_lock:
@@ -692,7 +699,7 @@ class Sts2VecEnv:
         futures = [self._pool.submit(worker_loop, slot) for slot in range(self.num_workers)]
         served = 0
         coalesce_sec = max(0.0, batch_wait_ms / 1000.0)
-        target_batch = max(2, self.num_workers // 2)
+        target_batch = max(4, (self.num_workers * 3) // 4)
         allow_coop_tail = self.config.coop_players > 1
 
         try:
@@ -723,9 +730,12 @@ class Sts2VecEnv:
 
                 feats = [item[1] for item in batch_items]
                 masks = [item[2] for item in batch_items]
-                actions, log_probs, values = infer_fn(feats, masks)
+                infer_out = infer_fn(feats, masks)
+                actions, log_probs, values = infer_out[0], infer_out[1], infer_out[2]
+                max_probs = infer_out[3] if len(infer_out) >= 4 else None
                 for idx, item in enumerate(batch_items):
-                    item[4].append((int(actions[idx]), float(log_probs[idx]), float(values[idx])))
+                    mp = float(max_probs[idx]) if max_probs is not None else 0.0
+                    item[4].append((int(actions[idx]), float(log_probs[idx]), float(values[idx]), mp))
                     item[3].set()
                 served += len(batch_items)
         except Exception:
@@ -743,7 +753,8 @@ class Sts2VecEnv:
         # Bootstrap value for every worker's current post-rollout state in one GPU batch.
         last_feats = [self._current_obs[s][0] for s in range(self.num_workers)]  # type: ignore[index]
         last_masks = [self._current_obs[s][1] for s in range(self.num_workers)]  # type: ignore[index]
-        _, _, last_values = infer_fn(last_feats, last_masks)
+        last_out = infer_fn(last_feats, last_masks)
+        last_values = last_out[2]
         return last_values, completed_episodes, served
 
     def close(self) -> None:

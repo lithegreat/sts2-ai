@@ -186,6 +186,7 @@ def evaluate_policy(
     greedy: bool = True,
     temperature: float = 1.0,
     fps_limit: int = 0,
+    backend: str = "godot",
     reward_config: RewardConfig | None = None,
     game_root: Path = DEFAULT_GAME_ROOT,
     workers_root: Path = DEFAULT_WORKERS_ROOT,
@@ -217,6 +218,7 @@ def evaluate_policy(
             def _make(wid: int) -> Sts2WorkerEnv:
                 return Sts2WorkerEnv(
                     worker_id=wid,
+                    backend=backend,
                     game_root=game_root,
                     workers_root=workers_root,
                     fps_limit=fps_limit,
@@ -374,6 +376,7 @@ def evaluate_ascension_ladder(
     greedy: bool = True,
     temperature: float = 1.0,
     fps_limit: int = 0,
+    backend: str = "godot",
     reward_config: RewardConfig | None = None,
     game_root: Path = DEFAULT_GAME_ROOT,
     workers_root: Path = DEFAULT_WORKERS_ROOT,
@@ -403,6 +406,7 @@ def evaluate_ascension_ladder(
             greedy=greedy,
             temperature=temperature,
             fps_limit=fps_limit,
+            backend=backend,
             reward_config=reward_config,
             game_root=game_root,
             workers_root=workers_root,
@@ -460,6 +464,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--use-raw-model", action="store_true", help="Evaluate raw weights instead of EMA.")
     p.add_argument("--character", type=str, default="IRONCLAD")
     p.add_argument("--ascension", type=int, default=10)
+    p.add_argument("--backend", choices=("godot", "headless-host"), default="godot")
     p.add_argument("--ascension-ladder", action="store_true", help="Run A0->A20 auto-ascension ladder.")
     p.add_argument("--ascension-start", type=int, default=0)
     p.add_argument("--ascension-max", type=int, default=20)
@@ -512,6 +517,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             worker_id_offset=args.worker_id_offset,
             device=device,
             use_bf16=not args.no_bf16,
+            backend=args.backend,
             greedy=greedy,
             temperature=1.0 if greedy else args.temperature,
         )
@@ -539,6 +545,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         worker_id_offset=args.worker_id_offset,
         device=device,
         use_bf16=not args.no_bf16,
+        backend=args.backend,
         greedy=greedy,
         temperature=1.0 if greedy else args.temperature,
     )

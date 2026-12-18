@@ -15,11 +15,15 @@ from .features import FastFeatureBatch, decode_fast_features
 from .observation import ObservationSnapshot, RunOutcome, ScreenKind, decode_observation
 from .runtime_isolation import (
     DEFAULT_GAME_ROOT,
+    DEFAULT_HEADLESS_GAME_DIR,
+    DEFAULT_HEADLESS_HOST_EXE,
     DEFAULT_WORKERS_ROOT,
     BridgeClient,
     JobObject,
     WorkerPaths,
+    launch_headless_host,
     launch_worker,
+    prepare_headless_host_worker,
     prepare_worker,
     wait_for_port,
 )
@@ -189,24 +193,32 @@ def parse_transition_reply(reply: bytes, *, decode_obs: bool = True) -> Transiti
 
 
 class Sts2WorkerEnv:
-    """Single isolated headless STS2 worker speaking S2RL protocol v2."""
+    """Single isolated headless STS2 worker speaking S2RL protocol v3."""
 
     def __init__(
         self,
         worker_id: int = 0,
         *,
+        backend: str = "godot",
         game_root: Path = DEFAULT_GAME_ROOT,
         workers_root: Path = DEFAULT_WORKERS_ROOT,
+        headless_host_exe: Path = DEFAULT_HEADLESS_HOST_EXE,
+        headless_game_dir: Path = DEFAULT_HEADLESS_GAME_DIR,
         fps_limit: int = 0,
         startup_timeout: float = 90.0,
         step_timeout: float = 120.0,
         job: JobObject | None = None,
         decode_obs: bool = True,
     ) -> None:
+        if backend not in ("godot", "headless-host"):
+            raise ValueError(f"unsupported worker backend: {backend!r}")
         self.worker_id = worker_id
+        self.backend = backend
         self.decode_obs = decode_obs
-        self.paths: WorkerPaths = prepare_worker(
-            worker_id, workers_root=workers_root, clean=True, fps_limit=fps_limit
+        self.paths: WorkerPaths = (
+            prepare_headless_host_worker(worker_id, workers_root=workers_root, clean=True)
+            if backend == "headless-host"
+            else prepare_worker(worker_id, workers_root=workers_root, clean=True, fps_limit=fps_limit)
         )
         self._owns_job = job is None
         self._job = job if job is not None else JobObject()
@@ -215,9 +227,17 @@ class Sts2WorkerEnv:
         self._client: BridgeClient | None = None
 
         try:
-            self._proc, self._stdout_file = launch_worker(
-                self.paths, game_root=game_root, job=self._job, fps_limit=fps_limit
-            )
+            if backend == "headless-host":
+                self._proc, self._stdout_file = launch_headless_host(
+                    self.paths,
+                    exe_path=headless_host_exe,
+                    game_dir=headless_game_dir,
+                    job=self._job,
+                )
+            else:
+                self._proc, self._stdout_file = launch_worker(
+                    self.paths, game_root=game_root, job=self._job, fps_limit=fps_limit
+                )
             port = wait_for_port(self.paths, self._proc, timeout=startup_timeout)
             self._client = BridgeClient(port, timeout=step_timeout)
             self._wait_ready(startup_timeout)

@@ -23,7 +23,7 @@ from .action_mask import (
 )
 from .features import FEATURE_DIM, MAX_TOKENS, FastFeatureBatch, FeatureBatch, FeatureLimitError
 from .model import EntityTokenTransformer, ModelConfig
-from .observation import MAX_ALLIES, MAX_ENEMIES
+from .observation import MAX_ALLIES, MAX_ENEMIES, ScreenKind
 
 NEG_INF_MASK = -1e9
 
@@ -44,6 +44,10 @@ class PPOConfig:
     aux_coef: float = 0.1
     ent_coef: float = 0.015
     ent_coef_final: float = 0.005
+    strategic_ent_mult: float = 1.5
+    confident_threshold: float = 0.92
+    confident_keep_prob: float = 0.25
+    kl_lr_target: float | None = None
     max_grad_norm: float = 0.5
     target_kl: float | None = 0.03
     ema_decay: float = 0.995
@@ -183,21 +187,32 @@ def collate_feature_batches(
         ally_np[i] = b.ally_token_indices
         opt_np[i] = b.option_token_indices
 
+    dev = torch.device(device)
+    # Only pay OS page-lock overhead for large training batches; small actor inference
+    # microbatches are faster without per-call pin_memory allocation.
+    use_pin = dev.type == "cuda" and bsz >= 64
+
+    def _to_dev(arr: np.ndarray) -> torch.Tensor:
+        t = torch.from_numpy(arr)
+        if use_pin:
+            t = t.pin_memory()
+        return t.to(device=dev, non_blocking=use_pin)
+
     out: dict[str, torch.Tensor] = {
-        "token_features": torch.from_numpy(feat_np).to(device=device, non_blocking=True),
-        "token_type": torch.from_numpy(type_np).to(device=device, non_blocking=True),
-        "primary_id": torch.from_numpy(prim_np).to(device=device, non_blocking=True),
-        "secondary_id": torch.from_numpy(sec_np).to(device=device, non_blocking=True),
-        "tertiary_id": torch.from_numpy(tert_np).to(device=device, non_blocking=True),
-        "owner_id": torch.from_numpy(owner_np).to(device=device, non_blocking=True),
-        "slot_id": torch.from_numpy(slot_np).to(device=device, non_blocking=True),
-        "subtype_id": torch.from_numpy(sub_np).to(device=device, non_blocking=True),
-        "token_mask": torch.from_numpy(tmask_np).to(device=device, non_blocking=True),
-        "hand_token_idx": torch.from_numpy(hand_np).to(device=device, non_blocking=True),
-        "potion_token_idx": torch.from_numpy(pot_np).to(device=device, non_blocking=True),
-        "enemy_token_idx": torch.from_numpy(enemy_np).to(device=device, non_blocking=True),
-        "ally_token_idx": torch.from_numpy(ally_np).to(device=device, non_blocking=True),
-        "option_token_idx": torch.from_numpy(opt_np).to(device=device, non_blocking=True),
+        "token_features": _to_dev(feat_np),
+        "token_type": _to_dev(type_np),
+        "primary_id": _to_dev(prim_np),
+        "secondary_id": _to_dev(sec_np),
+        "tertiary_id": _to_dev(tert_np),
+        "owner_id": _to_dev(owner_np),
+        "slot_id": _to_dev(slot_np),
+        "subtype_id": _to_dev(sub_np),
+        "token_mask": _to_dev(tmask_np),
+        "hand_token_idx": _to_dev(hand_np),
+        "potion_token_idx": _to_dev(pot_np),
+        "enemy_token_idx": _to_dev(enemy_np),
+        "ally_token_idx": _to_dev(ally_np),
+        "option_token_idx": _to_dev(opt_np),
     }
     if action_masks is not None:
         if len(action_masks) != bsz:
@@ -208,7 +223,7 @@ def collate_feature_batches(
             amask_np = np.asarray(action_masks, dtype=np.bool_)
         if amask_np.shape != (bsz, ACTION_COUNT):
             raise ValueError(f"action_masks must have shape ({bsz}, {ACTION_COUNT})")
-        out["action_mask"] = torch.from_numpy(amask_np).to(device=device, non_blocking=True)
+        out["action_mask"] = _to_dev(amask_np)
     return out
 
 
@@ -419,7 +434,7 @@ class PopArtNormalizer:
         return obj
 
 
-@torch.no_grad()
+@torch.inference_mode()
 def select_actions(
     model: EntityTokenTransformer,
     batches: Sequence[FeatureBatch],
@@ -430,8 +445,9 @@ def select_actions(
     greedy: bool = False,
     temperature: float = 1.0,
     popart: PopArtNormalizer | None = None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Run batched inference to select actions, log_probs, and state values."""
+    return_max_probs: bool = False,
+) -> tuple[np.ndarray, ...]:
+    """Run batched inference to select actions, log_probs, state values (and optional state-only max_probs)."""
     was_training = model.training
     model.eval()
     try:
@@ -445,10 +461,10 @@ def select_actions(
         ):
             pv = model(**inputs, action_mask=amask)
 
+        safe_logits = torch.where(
+            amask, pv.logits.float(), torch.full_like(pv.logits.float(), float("-inf"))
+        )
         if greedy:
-            safe_logits = torch.where(
-                amask, pv.logits.float(), torch.full_like(pv.logits.float(), float("-inf"))
-            )
             actions = safe_logits.argmax(dim=-1)
             _, log_probs, _ = masked_categorical_stats(
                 pv.logits, amask, actions=actions, temperature=1.0
@@ -461,11 +477,15 @@ def select_actions(
         vals = pv.value.float()
         if popart is not None:
             vals = popart.denormalize(vals)
-        return (
-            actions.cpu().numpy().astype(np.int64),
-            log_probs.cpu().numpy().astype(np.float32),
-            vals.cpu().numpy().astype(np.float32),
-        )
+        actions_np = actions.cpu().numpy().astype(np.int64)
+        log_probs_np = log_probs.cpu().numpy().astype(np.float32)
+        vals_np = vals.cpu().numpy().astype(np.float32)
+        if return_max_probs:
+            eff_temp = 1.0 if greedy else temperature
+            probs_all = F.softmax(safe_logits / eff_temp, dim=-1)
+            max_probs_np = probs_all.max(dim=-1).values.cpu().numpy().astype(np.float32)
+            return actions_np, log_probs_np, vals_np, max_probs_np
+        return actions_np, log_probs_np, vals_np
     finally:
         if was_training:
             model.train()
@@ -493,6 +513,7 @@ class RolloutBuffer:
         self.post_hp_ratios = np.zeros((rollout_steps, num_workers), dtype=np.float32)
         self.victory = np.zeros((rollout_steps, num_workers), dtype=np.bool_)
         self.final_floors = np.zeros((rollout_steps, num_workers), dtype=np.int32)
+        self.max_probs = np.zeros((rollout_steps, num_workers), dtype=np.float32)
 
         self.advantages = np.zeros((rollout_steps, num_workers), dtype=np.float32)
         self.returns = np.zeros((rollout_steps, num_workers), dtype=np.float32)
@@ -525,6 +546,7 @@ class RolloutBuffer:
         post_hp_ratios: Sequence[float] | None = None,
         victory: Sequence[bool] | None = None,
         final_floors: Sequence[int] | None = None,
+        max_probs: Sequence[float] | None = None,
     ) -> None:
         if self.ptr >= self.rollout_steps:
             raise RuntimeError("RolloutBuffer is full")
@@ -560,6 +582,10 @@ class RolloutBuffer:
             self.final_floors[self.ptr] = np.asarray(final_floors, dtype=np.int32)
         else:
             self.final_floors[self.ptr] = 0
+        if max_probs is not None:
+            self.max_probs[self.ptr] = np.asarray(max_probs, dtype=np.float32)
+        else:
+            self.max_probs[self.ptr] = 0.0
         self.ptr += 1
 
     def compute_gae(
@@ -649,6 +675,9 @@ class RolloutBuffer:
             self.aux_rem_floors_masks.reshape(-1),
         )
 
+    def flatten_max_probs(self) -> np.ndarray:
+        return self.max_probs.reshape(-1)
+
     def flatten(
         self,
     ) -> tuple[
@@ -698,6 +727,7 @@ class VariableRolloutBuffer:
         self.worker_post_hp_ratios: list[list[float]] = [[] for _ in range(num_workers)]
         self.worker_victory: list[list[bool]] = [[] for _ in range(num_workers)]
         self.worker_final_floors: list[list[int]] = [[] for _ in range(num_workers)]
+        self.worker_max_probs: list[list[float]] = [[] for _ in range(num_workers)]
         self._flat_advantages: np.ndarray = np.empty((0,), dtype=np.float32)
         self._flat_returns: np.ndarray = np.empty((0,), dtype=np.float32)
         self._flat_aux_win_t: np.ndarray = np.empty((0,), dtype=np.float32)
@@ -723,6 +753,7 @@ class VariableRolloutBuffer:
             self.worker_post_hp_ratios[w].clear()
             self.worker_victory[w].clear()
             self.worker_final_floors[w].clear()
+            self.worker_max_probs[w].clear()
         self._flat_advantages = np.empty((0,), dtype=np.float32)
         self._flat_returns = np.empty((0,), dtype=np.float32)
         self._flat_aux_win_t = np.empty((0,), dtype=np.float32)
@@ -750,6 +781,7 @@ class VariableRolloutBuffer:
         post_hp_ratio: float = 0.0,
         victory: bool = False,
         final_floor: int = 0,
+        max_prob: float = 0.0,
     ) -> None:
         self.worker_features[worker_slot].append(feature)
         self.worker_masks[worker_slot].append(action_mask)
@@ -765,6 +797,7 @@ class VariableRolloutBuffer:
         self.worker_post_hp_ratios[worker_slot].append(float(post_hp_ratio))
         self.worker_victory[worker_slot].append(bool(victory))
         self.worker_final_floors[worker_slot].append(int(final_floor))
+        self.worker_max_probs[worker_slot].append(float(max_prob))
 
     def compute_gae(
         self,
@@ -879,6 +912,12 @@ class VariableRolloutBuffer:
             self._flat_aux_fl_m,
         )
 
+    def flatten_max_probs(self) -> np.ndarray:
+        flat_mp: list[float] = []
+        for w in range(self.num_workers):
+            flat_mp.extend(self.worker_max_probs[w])
+        return np.asarray(flat_mp, dtype=np.float32)
+
     def flatten(
         self,
     ) -> tuple[
@@ -951,6 +990,7 @@ class PPOUpdateMetrics:
     explained_variance: float
     epochs_run: int
     aux_loss: float = 0.0
+    kept_fraction: float = 1.0
 
 
 def ppo_update(
@@ -996,6 +1036,44 @@ def ppo_update(
         extra_heads = [ema.shadow.value_head] if ema is not None else None  # type: ignore[union-attr]
         popart.update_and_preserve(returns_np, model.value_head, extra_heads=extra_heads)
 
+    # Identify strategic screens (Map, Event, Shop, Reward, RestSite, CardSelect) from Token 0 subtype_id.
+    is_strategic_np = np.asarray(
+        [int(f.subtype_ids[0]) != int(ScreenKind.COMBAT) for f in flat_features],
+        dtype=np.bool_,
+    )
+    max_probs_np = buffer.flatten_max_probs()
+    win_t_np, win_m_np, hp_t_np, hp_m_np, fl_t_np, fl_m_np = buffer.flatten_aux()
+
+    # Unbiased state-only confidence filter (spirenet S48 style):
+    # Strategic decisions are 100% exempt; confident non-strategic combat states (max_a pi(a|s) >= threshold)
+    # are subsampled to confident_keep_prob so learner compute focuses on critical turns & macro choices.
+    kept_fraction = 1.0
+    if 0.0 < config.confident_keep_prob < 1.0 and max_probs_np.shape[0] == total_samples:
+        confident_combat = (~is_strategic_np) & (max_probs_np >= config.confident_threshold)
+        if bool(confident_combat.any()):
+            keep_mask = (~confident_combat) | (
+                np.random.random(total_samples) < config.confident_keep_prob
+            )
+            if not bool(keep_mask.any()):
+                keep_mask[0] = True
+            keep_idx = np.nonzero(keep_mask)[0]
+            kept_fraction = float(len(keep_idx)) / float(total_samples)
+            if len(keep_idx) < total_samples:
+                flat_features = [flat_features[i] for i in keep_idx]
+                flat_masks = [flat_masks[i] for i in keep_idx]
+                actions_np = actions_np[keep_idx]
+                old_log_probs_np = old_log_probs_np[keep_idx]
+                old_values_np = old_values_np[keep_idx]
+                norm_adv_np = norm_adv_np[keep_idx]
+                returns_np = returns_np[keep_idx]
+                is_strategic_np = is_strategic_np[keep_idx]
+                win_t_np = win_t_np[keep_idx]
+                win_m_np = win_m_np[keep_idx]
+                hp_t_np = hp_t_np[keep_idx]
+                hp_m_np = hp_m_np[keep_idx]
+                fl_t_np = fl_t_np[keep_idx]
+                fl_m_np = fl_m_np[keep_idx]
+
     token_counts = np.asarray([int(f.token_count) for f in flat_features], dtype=np.int32)
 
     # Pre-collate ONCE on device, then slice length-bucketed minibatches trimmed to each
@@ -1008,7 +1086,12 @@ def ppo_update(
     old_values_all = torch.from_numpy(old_values_np).to(device=device)
     advantages_all = torch.from_numpy(norm_adv_np.astype(np.float32)).to(device=device)
     returns_all = torch.from_numpy(returns_np.astype(np.float32)).to(device=device)
-    win_t_np, win_m_np, hp_t_np, hp_m_np, fl_t_np, fl_m_np = buffer.flatten_aux()
+    ent_weights_np = np.where(
+        is_strategic_np,
+        float(config.strategic_ent_mult),
+        1.0,
+    ).astype(np.float32)
+    ent_weights_all = torch.from_numpy(ent_weights_np).to(device=device)
     win_t_all = torch.from_numpy(win_t_np).to(device=device)
     win_m_all = torch.from_numpy(win_m_np).to(device=device)
     hp_t_all = torch.from_numpy(hp_t_np).to(device=device)
@@ -1108,11 +1191,12 @@ def ppo_update(
                         aux_loss = aux_loss + (mse_fl * mb_fl_m).sum() / mb_fl_m.sum().clamp_min(1.0)
 
             entropy_mean = entropy.mean()
+            weighted_entropy = (entropy * ent_weights_all[idx_t]).mean()
             loss = (
                 pg_loss
                 + config.vf_coef * v_loss
                 + config.aux_coef * aux_loss
-                - effective_ent_coef * entropy_mean
+                - effective_ent_coef * weighted_entropy
             )
 
             if not torch.isfinite(loss):
@@ -1156,6 +1240,7 @@ def ppo_update(
         explained_variance=explained_var,
         epochs_run=epochs_run,
         aux_loss=float(np.mean(aux_losses)) if aux_losses else 0.0,
+        kept_fraction=kept_fraction,
     )
 
 
@@ -1393,6 +1478,24 @@ def cosine_schedule(initial: float, final: float, progress: float) -> float:
     return final + 0.5 * (initial - final) * (1.0 + math.cos(math.pi * p))
 
 
+def adapt_learning_rate(
+    current_lr: float,
+    approx_kl: float,
+    target_kl: float,
+    *,
+    min_lr: float,
+    max_lr: float,
+) -> float:
+    """Adaptive KL learning-rate controller (spirenet kl_lr_target style)."""
+    if target_kl <= 0.0:
+        return current_lr
+    if approx_kl > 1.5 * target_kl:
+        return max(min_lr, current_lr * 0.85)
+    if approx_kl < 0.5 * target_kl:
+        return min(max_lr, current_lr * 1.10)
+    return min(max_lr, max(min_lr, current_lr))
+
+
 __all__ = [
     "ExponentialMovingAverage",
     "PPGUpdateMetrics",
@@ -1402,6 +1505,7 @@ __all__ = [
     "RolloutBuffer",
     "VRAMStatus",
     "VariableRolloutBuffer",
+    "adapt_learning_rate",
     "check_vram_budget",
     "collate_feature_batches",
     "cosine_schedule",

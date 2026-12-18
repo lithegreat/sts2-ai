@@ -162,12 +162,56 @@ public static class FeatureExtractor
         public int[] DownstreamShops = Array.Empty<int>();
     }
 
+    [ThreadStatic]
+    private static ulong _cachedMapKey;
+    [ThreadStatic]
+    private static int _cachedMapNodes;
+    [ThreadStatic]
+    private static int _cachedMapEdges;
+    [ThreadStatic]
+    private static ushort _cachedMapCurrent;
+    [ThreadStatic]
+    private static MapTopology? _cachedMapTopology;
+
     private static int ClampVocab(int id)
         => (id >= 0 && id < FeatureSequence.VocabCapacity) ? id : FeatureSequence.UnknownId;
+
+    private static ulong ComputeMapFingerprint(MapState map)
+    {
+        ulong h = 14695981039346656037UL;
+        const ulong prime = 1099511628211UL;
+        h = (h ^ map.CurrentNode) * prime;
+        h = (h ^ (uint)map.Nodes.Count) * prime;
+        h = (h ^ (uint)map.Edges.Count) * prime;
+        for (int i = 0; i < map.Nodes.Count; i++)
+        {
+            MapNodeToken n = map.Nodes[i];
+            uint packed = (uint)n.Col | ((uint)n.Row << 8) | ((uint)n.Kind << 16) | ((uint)n.Visited << 24);
+            h = (h ^ packed) * prime;
+        }
+        for (int i = 0; i < map.Edges.Count; i++)
+        {
+            MapEdge e = map.Edges[i];
+            uint packed = (uint)e.FromLocal | ((uint)e.ToLocal << 16);
+            h = (h ^ packed) * prime;
+        }
+        return h;
+    }
 
     private static MapTopology ComputeMapTopology(MapState map)
     {
         int n = map.Nodes.Count;
+        int eCount = map.Edges.Count;
+        ulong fp = ComputeMapFingerprint(map);
+        if (_cachedMapTopology != null &&
+            _cachedMapKey == fp &&
+            _cachedMapNodes == n &&
+            _cachedMapEdges == eCount &&
+            _cachedMapCurrent == map.CurrentNode)
+        {
+            return _cachedMapTopology;
+        }
+
         var topo = new MapTopology
         {
             IsCurrent = new float[n],
@@ -181,6 +225,11 @@ public static class FeatureExtractor
         };
         if (n == 0)
         {
+            _cachedMapKey = fp;
+            _cachedMapNodes = 0;
+            _cachedMapEdges = eCount;
+            _cachedMapCurrent = map.CurrentNode;
+            _cachedMapTopology = topo;
             return topo;
         }
 
@@ -273,6 +322,11 @@ public static class FeatureExtractor
             topo.DownstreamShops[start] = shops;
         }
 
+        _cachedMapKey = fp;
+        _cachedMapNodes = n;
+        _cachedMapEdges = eCount;
+        _cachedMapCurrent = map.CurrentNode;
+        _cachedMapTopology = topo;
         return topo;
     }
 

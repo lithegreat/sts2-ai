@@ -16,8 +16,9 @@
 ├── src/
 │   ├── Sts2Rl.Contracts/      # 观测快照 DTO、二进制编解码、动作空间与种子域契约
 │   ├── Sts2Rl.GameCore/       # 游戏状态提取（FairPlayProjection）、动作执行与核心适配
-│   ├── Sts2Rl.Bridge/         # 无头游戏 Worker 桥接 Mod（TCP 通信、零拷贝原生特征流、防孤儿、VFX/顿帧跳过与两段式空闲帧率节流）
-│   ├── Sts2Rl.Inference/      # 纯 .NET 9 SIMD 神经网络推理引擎（读取 .s2m 权重）
+│   ├── Sts2Rl.Bridge/         # Godot 无头游戏 Worker 桥接 Mod（TCP 通信、零拷贝原生特征流、防孤儿、VFX/顿帧/录像/存档跳过）
+│   ├── Sts2Rl.HeadlessHost/   # 纯 .NET 9 无 Godot 高速无头宿主（基于 MIT 许可 SpireHost.Core+Driver，~145 MiB/worker）
+│   ├── Sts2Rl.Inference/      # 纯 .NET 9 SIMD 神经网络推理引擎（读取 .s2m 权重）与玩家端 UXGuard
 │   ├── Sts2Rl.PlayerMod/      # 玩家端 Mod（Sts2AiAutoPlay：HUD、热键、Advisor/AutoPlay）
 │   └── Sts2Rl.VocabExporter/  # 游戏静态词表导出工具（生成 vocab_v1.json）
 ├── python/
