@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from .model import EntityTokenTransformer, ModelConfig
-from .ppo import load_checkpoint
+from .ppo import PopArtNormalizer, load_checkpoint
 
 S2AI_MAGIC = b"S2AI"
 S2AI_VERSION = 1
@@ -158,6 +158,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             else ckpt["ema_state"]
         )
         model.load_state_dict(weights)
+        popart_state = ckpt.get("extra", {}).get("popart_state") or ckpt.get("popart_state")
+        if popart_state is not None:
+            PopArtNormalizer.from_state_dict(popart_state).fold_into_linear(model.value_head)
     else:
         torch.manual_seed(0)
         model = EntityTokenTransformer(ModelConfig())

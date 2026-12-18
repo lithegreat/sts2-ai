@@ -26,6 +26,7 @@ using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Events;
+using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.RestSite;
 using MegaCrit.Sts2.Core.Nodes.Rewards;
@@ -387,6 +388,14 @@ public sealed class FairPlayProjector
                 return ScreenKind.Reward;
             }
 
+            if (topOverlay is NCrystalSphereScreen crystalScreen)
+            {
+                contextId = _vocab.GetId("EVENT.CRYSTAL_SPHERE");
+                ProjectCrystalSphereScreen(crystalScreen, options);
+                isDecisionReady = options.Any(o => o.Token.Enabled == 1);
+                return ScreenKind.Event;
+            }
+
             if (topOverlay is ICardSelectionScreen)
             {
                 contextId = ResolveCardSelectOverlayContext(topOverlay);
@@ -634,6 +643,64 @@ public sealed class FairPlayProjector
                     Enabled = 1
                 },
                 Label = typeName,
+                UiAnchor = captured,
+                ExecuteAsync = () =>
+                {
+                    captured.ForceClick();
+                    return Task.CompletedTask;
+                }
+            });
+        }
+    }
+
+    private void ProjectCrystalSphereScreen(NCrystalSphereScreen screen, List<OptionBinding> options)
+    {
+        NProceedButton? proceed = screen.GetNodeOrNull<NProceedButton>("%ProceedButton")
+            ?? UiTreeHelper.FindFirst<NProceedButton>(screen);
+        if (proceed != null && proceed.IsVisibleInTree() && proceed.IsEnabled)
+        {
+            NProceedButton capturedProceed = proceed;
+            options.Add(new OptionBinding
+            {
+                Token = new OptionToken
+                {
+                    OptionKind = OptionKind.Proceed,
+                    Enabled = 1
+                },
+                Label = "CrystalSphereProceed",
+                UiAnchor = capturedProceed,
+                ExecuteAsync = () =>
+                {
+                    capturedProceed.ForceClick();
+                    return Task.CompletedTask;
+                }
+            });
+            return;
+        }
+
+        int idx = 0;
+        foreach (NCrystalSphereCell cell in UiTreeHelper.FindAll<NCrystalSphereCell>(screen))
+        {
+            if (options.Count >= ObservationLimits.MaxChoices)
+            {
+                break;
+            }
+            if (!cell.IsVisibleInTree() || !cell.IsEnabled || !cell.Entity.IsHidden)
+            {
+                continue;
+            }
+            NCrystalSphereCell captured = cell;
+            int cellIdx = idx++;
+            options.Add(new OptionBinding
+            {
+                Token = new OptionToken
+                {
+                    OptionKind = OptionKind.EventOption,
+                    EntityId = _vocab.GetId("EVENT.CRYSTAL_SPHERE"),
+                    Enabled = 1,
+                    Amount = cellIdx
+                },
+                Label = $"CrystalCell[{cellIdx}]",
                 UiAnchor = captured,
                 ExecuteAsync = () =>
                 {

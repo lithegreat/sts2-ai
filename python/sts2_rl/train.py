@@ -20,12 +20,14 @@ import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
+from .entity_priors import DEFAULT_PRIORS_PATH, DEFAULT_VOCAB_PATH, apply_entity_priors
 from .eval import evaluate_policy
 from .model import EntityTokenTransformer, ModelConfig
 from .observation import RunOutcome
 from .ppo import (
     ExponentialMovingAverage,
     PPOConfig,
+    PopArtNormalizer,
     PpgReplayBuffer,
     RolloutBuffer,
     VariableRolloutBuffer,
@@ -103,9 +105,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-double-buffer", action="store_true", help="Disable overlapping rollout collection with GPU training.")
     p.add_argument("--ppg-every", type=int, default=16, help="Run PPG auxiliary value+clone phase every N updates (0 disables).")
     p.add_argument("--ppg-epochs", type=int, default=4)
-    p.add_argument("--ppg-minibatch-size", type=int, default=1024)
+    p.add_argument("--ppg-minibatch-size", type=int, default=512)
     p.add_argument("--ppg-beta-clone", type=float, default=1.0)
-    p.add_argument("--ppg-replay-rollouts", type=int, default=8)
+    p.add_argument("--ppg-replay-rollouts", type=int, default=4)
+    p.add_argument("--no-popart", action="store_true", help="Disable PopArt adaptive value normalization.")
+    p.add_argument("--hard-seed-prob", type=float, default=0.25, help="Probability of replaying near-miss high-floor TRAINING seeds.")
+    p.add_argument("--hard-floor-threshold", type=int, default=14, help="Minimum floor reached for a defeat seed to enter prioritized pool.")
+    p.add_argument("--no-entity-priors", action="store_true", help="Disable structured entity prior initialization on fresh runs.")
+    p.add_argument("--prior-blend", type=float, default=0.0, help="Optional >0 blend factor to inject entity priors even on --resume/--init-weights.")
     p.add_argument("--max-vram-fraction", type=float, default=0.75)
     return p
 
@@ -181,6 +188,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     episodes_completed = 0
     seed_cursor = args.seed_start
     best_eval_score = float("-inf")
+    popart: PopArtNormalizer | None = None if args.no_popart else PopArtNormalizer()
 
     if args.resume is not None:
         ckpt = load_checkpoint(args.resume, map_location=device)
@@ -195,6 +203,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         episodes_completed = int(ckpt.get("episodes_completed", 0))
         seed_cursor = int(ckpt.get("seed_cursor", args.seed_start))
         best_eval_score = float(ckpt.get("best_eval_score", float("-inf")))
+        saved_popart = ckpt.get("extra", {}).get("popart_state")
+        if saved_popart is not None and popart is not None:
+            popart = PopArtNormalizer.from_state_dict(saved_popart)
+        if args.prior_blend > 0.0 and DEFAULT_PRIORS_PATH.exists():
+            n_priors = apply_entity_priors(
+                model,
+                vocab_path=DEFAULT_VOCAB_PATH,
+                priors_path=DEFAULT_PRIORS_PATH,
+                blend=args.prior_blend,
+            )
+            apply_entity_priors(
+                ema.shadow,
+                vocab_path=DEFAULT_VOCAB_PATH,
+                priors_path=DEFAULT_PRIORS_PATH,
+                blend=args.prior_blend,
+            )
+            logger.info("Blended %d structured entity priors (blend=%.2f) into resumed weights", n_priors, args.prior_blend)
         if ckpt.get("py_random_state") is not None:
             random.setstate(ckpt["py_random_state"])
         if ckpt.get("np_random_state") is not None:
@@ -213,11 +238,31 @@ def main(argv: Sequence[str] | None = None) -> int:
         ckpt = load_checkpoint(args.init_weights, map_location=device)
         weights = ckpt.get("ema_state") or ckpt["model_state"]
         model.load_state_dict(weights)
+        saved_popart = ckpt.get("extra", {}).get("popart_state")
+        if saved_popart is not None:
+            PopArtNormalizer.from_state_dict(saved_popart).fold_into_linear(model.value_head)
+        if args.prior_blend > 0.0 and DEFAULT_PRIORS_PATH.exists():
+            n_priors = apply_entity_priors(
+                model,
+                vocab_path=DEFAULT_VOCAB_PATH,
+                priors_path=DEFAULT_PRIORS_PATH,
+                blend=args.prior_blend,
+            )
+            logger.info("Blended %d structured entity priors (blend=%.2f)", n_priors, args.prior_blend)
         ema = ExponentialMovingAverage(model, decay=ppo_cfg.ema_decay)
         logger.info(
             "Warm-started model weights from %s (fresh curriculum stage at update=0)",
             args.init_weights,
         )
+    elif not args.no_entity_priors and DEFAULT_PRIORS_PATH.exists():
+        n_priors = apply_entity_priors(
+            model,
+            vocab_path=DEFAULT_VOCAB_PATH,
+            priors_path=DEFAULT_PRIORS_PATH,
+            blend=0.85,
+        )
+        ema = ExponentialMovingAverage(model, decay=ppo_cfg.ema_decay)
+        logger.info("Initialized %d entity embeddings with structured STS2 priors", n_priors)
 
     logger.info(
         "Model parameters: %s | workers=%d | rollout=%d (%d samples/update) | bf16=%s | chars=%s A%d",
@@ -266,6 +311,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         ascension=args.ascension,
         coop_players=args.coop_players,
         coop_base_port=args.coop_base_port,
+        hard_seed_prob=args.hard_seed_prob,
+        hard_floor_threshold=args.hard_floor_threshold,
         reward=reward_cfg,
     )
 
@@ -291,6 +338,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     actor_model: EntityTokenTransformer | None = None
+    actor_popart: PopArtNormalizer | None = None
     actor_stream = None
     if use_double_buffer:
         actor_model = copy.deepcopy(model).to(device)
@@ -312,22 +360,41 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     def _sync_actor_weights() -> None:
+        nonlocal actor_popart
         if actor_model is None:
             return
         if device.type == "cuda":
             torch.cuda.synchronize(device)
         actor_model.load_state_dict(model.state_dict())
         actor_model.eval()
+        actor_popart = (
+            PopArtNormalizer.from_state_dict(popart.state_dict())
+            if popart is not None
+            else None
+        )
 
     def _infer_actor(f: list, m: list) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         infer_net = actor_model if actor_model is not None else model
+        infer_popart = actor_popart if actor_model is not None else popart
         if actor_stream is not None:
             with torch.cuda.stream(actor_stream):
                 return select_actions(
-                    infer_net, f, m, device=device, use_bf16=ppo_cfg.use_bf16, greedy=False
+                    infer_net,
+                    f,
+                    m,
+                    device=device,
+                    use_bf16=ppo_cfg.use_bf16,
+                    greedy=False,
+                    popart=infer_popart,
                 )
         return select_actions(
-            infer_net, f, m, device=device, use_bf16=ppo_cfg.use_bf16, greedy=False
+            infer_net,
+            f,
+            m,
+            device=device,
+            use_bf16=ppo_cfg.use_bf16,
+            greedy=False,
+            popart=infer_popart,
         )
 
     with Sts2VecEnv(vec_cfg) as vec_env:
@@ -415,6 +482,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                             device=device,
                             use_bf16=ppo_cfg.use_bf16,
                             greedy=False,
+                            popart=popart,
                         )
                         step_res = vec_env.step(actions.tolist())
                         sync_buffer.add(
@@ -441,6 +509,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         device=device,
                         use_bf16=ppo_cfg.use_bf16,
                         greedy=False,
+                        popart=popart,
                     )
                     rollout_sec = time.perf_counter() - t_rollout_start
 
@@ -467,6 +536,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     device=device,
                     ent_coef=current_ent,
                     ema=ema,
+                    popart=popart,
                 )
 
                 ppg_metrics = None
@@ -484,6 +554,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         ppo_cfg,
                         device=device,
                         ema=ema,
+                        popart=popart,
                     )
                     _set_optimizer_lr(optimizer, current_lr)
                     writer.add_scalar("ppg/aux_value_loss", ppg_metrics.aux_value_loss, total_env_steps)
@@ -585,6 +656,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
                 # Periodic checkpointing.
                 if update % args.save_every == 0 or update == args.total_updates or stop_requested:
+                    ckpt_extra = {
+                        "characters": list(characters),
+                        "ascension": args.ascension,
+                        "popart_state": popart.state_dict() if popart is not None else None,
+                    }
                     latest_path = ckpt_dir / "latest.pt"
                     save_checkpoint(
                         latest_path,
@@ -597,7 +673,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         episodes_completed=episodes_completed,
                         seed_cursor=vec_env.seed_cursor,
                         best_eval_score=best_eval_score,
-                        extra={"characters": list(characters), "ascension": args.ascension},
+                        extra=ckpt_extra,
                     )
                     if update % (args.save_every * 5) == 0:
                         save_checkpoint(
@@ -611,7 +687,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                             episodes_completed=episodes_completed,
                             seed_cursor=vec_env.seed_cursor,
                             best_eval_score=best_eval_score,
-                            extra={"characters": list(characters), "ascension": args.ascension},
+                            extra=ckpt_extra,
                         )
 
                 # Periodic isolated evaluation on SeedDomain.EVALUATION.
@@ -680,6 +756,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                                 "ascension": args.ascension,
                                 "eval_win_rate": eval_report.win_rate,
                                 "eval_mean_floor": eval_report.mean_floor,
+                                "popart_state": popart.state_dict() if popart is not None else None,
                             },
                         )
                         logger.info("New best checkpoint saved (score=%.3f)", best_eval_score)

@@ -422,6 +422,25 @@ internal static class FullRunHarness
     {
         actionId = -1;
         bool[] mask = state.AuthoritativeActionMask;
+
+        // Strictly free GoldReward on REWARD screen is 100% dominating with zero downside/overlay;
+        // auto-claiming it inside C# saves 1 TCP roundtrip + GPU inference per combat.
+        if (state.Snapshot.Summary.ScreenKind == ScreenKind.Reward)
+        {
+            for (int i = 0; i < state.Options.Count; i++)
+            {
+                int slotAction = ActionSpace.SelectOptionStart + i;
+                if (state.Options[i].Token.OptionKind == OptionKind.GoldReward
+                    && state.Options[i].Token.Enabled == 1
+                    && slotAction < mask.Length
+                    && mask[slotAction])
+                {
+                    actionId = slotAction;
+                    return true;
+                }
+            }
+        }
+
         int first = -1;
         int second = -1;
         int count = 0;

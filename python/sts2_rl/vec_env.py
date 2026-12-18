@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import random
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +18,7 @@ from .features import FastFeatureBatch, FeatureBatch, extract_features
 from .observation import RunOutcome, ScreenKind
 from .reward import EpisodeSummary, EpisodeTracker, RewardConfig
 from .runtime_isolation import DEFAULT_GAME_ROOT, DEFAULT_WORKERS_ROOT, JobObject
-from .seeds import SeedDomain, domain_of, make_seed
+from .seeds import PrioritizedTrainingSeedSampler, SeedDomain, domain_of, make_seed
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,8 @@ class VecEnvConfig:
     worker_id_offset: int = 0
     coop_players: int = 1
     coop_base_port: int = 34500
+    hard_seed_prob: float = 0.0
+    hard_floor_threshold: int = 14
     game_root: Path = DEFAULT_GAME_ROOT
     workers_root: Path = DEFAULT_WORKERS_ROOT
     reward: RewardConfig = RewardConfig()
@@ -88,6 +91,16 @@ class Sts2VecEnv:
         self.config = config
         self._seed_cursor = config.seed_start
         self._char_cursor = 0
+        self._seed_rng = random.Random(config.seed_start + 1337)
+        self._hard_seed_lock = threading.Lock()
+        self._hard_seeds: PrioritizedTrainingSeedSampler | None = (
+            PrioritizedTrainingSeedSampler(
+                hard_seed_prob=config.hard_seed_prob,
+                hard_floor_threshold=config.hard_floor_threshold,
+            )
+            if config.hard_seed_prob > 0.0 and config.seed_domain == SeedDomain.TRAINING
+            else None
+        )
         self._restarts = [0] * config.num_workers
         self._trackers = [
             EpisodeTracker(config.worker_id_offset + i, config.reward)
@@ -148,6 +161,11 @@ class Sts2VecEnv:
         return self._seed_cursor
 
     def _next_episode_spec(self) -> tuple[int, str]:
+        if self._hard_seeds is not None:
+            with self._hard_seed_lock:
+                hard = self._hard_seeds.sample_hard(self._seed_rng)
+            if hard is not None:
+                return hard
         seed = make_seed(self.config.seed_domain, self._seed_cursor)
         if domain_of(seed) != self.config.seed_domain:
             raise RuntimeError(
@@ -453,6 +471,15 @@ class Sts2VecEnv:
         completed: EpisodeSummary | None = None
         if terminated or truncated:
             completed = tracker.build_summary(truncated=truncated, stalled=stalled)
+            if self._hard_seeds is not None:
+                with self._hard_seed_lock:
+                    self._hard_seeds.record_episode(
+                        seed=completed.seed,
+                        character=completed.character,
+                        final_floor=completed.final_floor,
+                        is_victory=completed.outcome == RunOutcome.VICTORY,
+                        stalled=completed.stalled,
+                    )
             if stalled:
                 logger.warning(
                     "Worker %d stalled/faulted at floor=%d screen=%s steps=%d (seed=%d); resetting",

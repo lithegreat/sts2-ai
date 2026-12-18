@@ -625,3 +625,82 @@ def test_coop_self_play_group_handshake_and_async_rollout() -> None:
         metrics = ppo_update(model, opt, buf, ppo_cfg, device=device)
         assert np.isfinite(metrics.policy_loss)
         assert np.isfinite(metrics.value_loss)
+
+
+def test_length_bucketed_minibatches_and_popart_and_priors_and_hard_seeds() -> None:
+    import json
+    import random as _random
+    from sts2_rl.entity_priors import DEFAULT_PRIORS_PATH, DEFAULT_VOCAB_PATH, apply_entity_priors
+    from sts2_rl.ppo import PopArtNormalizer, _length_bucketed_minibatches
+    from sts2_rl.seeds import PrioritizedTrainingSeedSampler, SeedDomainError
+
+    # 1. Length-bucketed minibatching covers every index once and shrinks per-batch padding.
+    lengths = np.asarray([30] * 64 + [160] * 64, dtype=np.int32)
+    mbs = _length_bucketed_minibatches(lengths, mb_size=32, noise_scale=2.0)
+    flat_idx = np.concatenate(mbs)
+    assert sorted(flat_idx.tolist()) == list(range(128))
+    mean_padded_len = float(np.mean([int(lengths[mb].max()) for mb in mbs]))
+    assert mean_padded_len < 120.0  # Much lower than 160 under unbucketed mixing.
+
+    # 2. PopArt preserves exact unnormalized predictions before/after update and folds cleanly for .s2m.
+    torch.manual_seed(7)
+    head = torch.nn.Linear(32, 1)
+    ema_head = torch.nn.Linear(32, 1)
+    ema_head.load_state_dict(head.state_dict())
+    x = torch.randn(16, 32)
+    popart = PopArtNormalizer()
+    with torch.no_grad():
+        before = popart.denormalize(head(x).squeeze(-1))
+        ema_before = popart.denormalize(ema_head(x).squeeze(-1))
+    returns = np.linspace(5.0, 55.0, 64, dtype=np.float32)
+    popart.update_and_preserve(returns, head, extra_heads=[ema_head])
+    with torch.no_grad():
+        after = popart.denormalize(head(x).squeeze(-1))
+        ema_after = popart.denormalize(ema_head(x).squeeze(-1))
+    assert torch.allclose(before, after, atol=1e-5)
+    assert torch.allclose(ema_before, ema_after, atol=1e-5)
+
+    # Fold into linear for .s2m export and confirm direct head(x) matches denormalized values.
+    restored = PopArtNormalizer.from_state_dict(popart.state_dict())
+    restored.fold_into_linear(head)
+    with torch.no_grad():
+        folded = head(x).squeeze(-1)
+    assert torch.allclose(after, folded, atol=1e-5)
+
+    # 3. PrioritizedTrainingSeedSampler enforces SeedDomain.TRAINING and caps replays per seed.
+    sampler = PrioritizedTrainingSeedSampler(
+        hard_seed_prob=0.89, hard_floor_threshold=14, min_pool_size=2, max_replays_per_seed=2
+    )
+    with pytest.raises(SeedDomainError):
+        sampler.record_episode(
+            seed=evaluation_seeds(1)[0], character="IRONCLAD", final_floor=17, is_victory=False, stalled=False
+        )
+    t_seeds = training_seeds(3, start=10)
+    sampler.record_episode(seed=t_seeds[0], character="IRONCLAD", final_floor=16, is_victory=False, stalled=False)
+    sampler.record_episode(seed=t_seeds[1], character="IRONCLAD", final_floor=20, is_victory=False, stalled=False)
+    sampler.record_episode(seed=t_seeds[2], character="IRONCLAD", final_floor=8, is_victory=False, stalled=False)
+    assert sampler.pool_size == 2  # Floor 8 below threshold ignored.
+    rng = _random.Random(42)
+    replays: list[int] = []
+    for _ in range(30):
+        pick = sampler.sample_hard(rng)
+        if pick is not None:
+            assert domain_of(pick[0]) == SeedDomain.TRAINING
+            replays.append(pick[0])
+    assert len(replays) >= 2 and all(replays.count(s) <= 2 for s in set(replays))
+
+    # 4. Structured entity priors give higher cosine similarity to functionally similar cards.
+    if DEFAULT_PRIORS_PATH.exists():
+        vocab_raw = json.loads(DEFAULT_VOCAB_PATH.read_text(encoding="utf-8"))
+        entries = vocab_raw["entries"]
+        key_to_id = {str(k): i for i, k in enumerate(entries)} if isinstance(entries, list) else {str(k): int(v) for k, v in entries.items()}
+        tiny = EntityTokenTransformer(ModelConfig(d_model=128, n_layers=1, n_heads=2, ffn_dim=256, pointer_dim=64))
+        updated = apply_entity_priors(tiny, vocab_path=DEFAULT_VOCAB_PATH, priors_path=DEFAULT_PRIORS_PATH, blend=1.0)
+        assert updated > 1400
+        assert float(tiny.entity_embedding.weight[0].abs().sum().item()) == 0.0
+        w = tiny.entity_embedding.weight.detach()
+        cos = torch.nn.functional.cosine_similarity
+        s_strike = w[key_to_id["CARD.STRIKE_IRONCLAD"]].unsqueeze(0)
+        s_twin = w[key_to_id["CARD.TWIN_STRIKE"]].unsqueeze(0)
+        s_defend = w[key_to_id["CARD.DEFEND_IRONCLAD"]].unsqueeze(0)
+        assert float(cos(s_strike, s_twin).item()) > float(cos(s_strike, s_defend).item())

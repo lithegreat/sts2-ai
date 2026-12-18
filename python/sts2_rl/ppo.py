@@ -50,9 +50,9 @@ class PPOConfig:
     max_vram_fraction: float = 0.75
     ppg_every: int = 16
     ppg_epochs: int = 4
-    ppg_minibatch_size: int = 1024
+    ppg_minibatch_size: int = 512
     ppg_beta_clone: float = 1.0
-    ppg_replay_rollouts: int = 8
+    ppg_replay_rollouts: int = 4
 
     def validate(self) -> None:
         if self.rollout_steps <= 0:
@@ -254,6 +254,170 @@ def masked_categorical_stats(
     return actions, chosen_log_prob, entropy
 
 
+_SEQ_TENSOR_KEYS = frozenset(
+    {
+        "token_features",
+        "token_type",
+        "primary_id",
+        "secondary_id",
+        "tertiary_id",
+        "owner_id",
+        "slot_id",
+        "subtype_id",
+        "token_mask",
+    }
+)
+
+
+def _length_bucketed_minibatches(
+    token_counts: np.ndarray,
+    mb_size: int,
+    *,
+    noise_scale: float = 8.0,
+) -> list[np.ndarray]:
+    """Partition sample indices into length-grouped minibatches with stochastic jitter.
+
+    Preserves SGD mixing across epochs while slashing O(L^2) attention padding FLOPs & VRAM.
+    """
+    n = int(len(token_counts))
+    if n == 0:
+        return []
+    mb = max(1, int(mb_size))
+    jitter = np.random.uniform(-noise_scale, noise_scale, size=n).astype(np.float32)
+    order = np.argsort(token_counts.astype(np.float32) + jitter, kind="mergesort")
+    batches = [order[start : start + mb] for start in range(0, n, mb)]
+    random.shuffle(batches)
+    return batches
+
+
+def _slice_trimmed_batch(
+    all_inputs: dict[str, torch.Tensor],
+    idx_t: torch.Tensor,
+    max_len: int,
+    *,
+    device: torch.device | None = None,
+) -> dict[str, torch.Tensor]:
+    """Index minibatch rows and trim sequence tensors to the minibatch's local max token length."""
+    out: dict[str, torch.Tensor] = {}
+    for k, v in all_inputs.items():
+        sliced = v[idx_t, :max_len] if k in _SEQ_TENSOR_KEYS else v[idx_t]
+        if device is not None and sliced.device != device:
+            sliced = sliced.to(device=device, non_blocking=True)
+        out[k] = sliced
+    return out
+
+
+class PopArtNormalizer:
+    """Preserving Outputs Precisely while Adaptively Rescaling Targets (van Hasselt et al., 2016).
+
+    Keeps value_head gradients O(1) across Act 1 / Act 2 / Act 3 return scales while keeping
+    unnormalized value predictions invariant on every stat update and foldable into .s2m export.
+    """
+
+    def __init__(
+        self,
+        *,
+        mean: float = 0.0,
+        std: float = 1.0,
+        beta: float = 0.05,
+        min_std: float = 1e-2,
+        max_std: float = 1e3,
+        initialized: bool = False,
+    ) -> None:
+        self.mean = float(mean)
+        self.std = float(max(min_std, min(max_std, std)))
+        self.second_moment = self.mean * self.mean + self.std * self.std
+        self.beta = float(beta)
+        self.min_std = float(min_std)
+        self.max_std = float(max_std)
+        self.initialized = bool(initialized)
+
+    def normalize(self, x: torch.Tensor) -> torch.Tensor:
+        return (x - self.mean) / self.std
+
+    def denormalize(self, x: torch.Tensor) -> torch.Tensor:
+        return x * self.std + self.mean
+
+    @torch.no_grad()
+    def update_and_preserve(
+        self,
+        returns: np.ndarray | torch.Tensor,
+        value_head: nn.Linear,
+        *,
+        extra_heads: Sequence[nn.Linear] | None = None,
+    ) -> None:
+        if isinstance(returns, torch.Tensor):
+            arr = returns.detach().float().cpu().numpy()
+        else:
+            arr = np.asarray(returns, dtype=np.float32)
+        if arr.size == 0:
+            return
+
+        old_mean = self.mean
+        old_std = self.std
+
+        batch_mean = float(np.mean(arr))
+        batch_sq = float(np.mean(arr * arr))
+
+        if not self.initialized:
+            new_mean = batch_mean
+            new_sq = batch_sq
+            self.initialized = True
+        else:
+            b = self.beta
+            new_mean = (1.0 - b) * self.mean + b * batch_mean
+            new_sq = (1.0 - b) * self.second_moment + b * batch_sq
+
+        new_var = max(new_sq - new_mean * new_mean, self.min_std * self.min_std)
+        new_std = float(max(self.min_std, min(self.max_std, math.sqrt(new_var))))
+
+        self.mean = new_mean
+        self.second_moment = new_sq
+        self.std = new_std
+
+        scale = old_std / new_std
+        bias_shift = (old_mean - new_mean) / new_std
+        heads: list[nn.Linear] = [value_head]
+        if extra_heads:
+            heads.extend(extra_heads)
+        for head in heads:
+            head.weight.mul_(scale)
+            if head.bias is not None:
+                head.bias.mul_(scale).add_(bias_shift)
+
+    @torch.no_grad()
+    def fold_into_linear(self, value_head: nn.Linear) -> None:
+        """Fold (mean, std) into value_head so exported .s2m outputs true unnormalized values."""
+        value_head.weight.mul_(self.std)
+        if value_head.bias is not None:
+            value_head.bias.mul_(self.std).add_(self.mean)
+
+    def state_dict(self) -> dict[str, Any]:
+        return {
+            "mean": self.mean,
+            "std": self.std,
+            "second_moment": self.second_moment,
+            "beta": self.beta,
+            "min_std": self.min_std,
+            "max_std": self.max_std,
+            "initialized": self.initialized,
+        }
+
+    @classmethod
+    def from_state_dict(cls, data: dict[str, Any]) -> "PopArtNormalizer":
+        obj = cls(
+            mean=float(data.get("mean", 0.0)),
+            std=float(data.get("std", 1.0)),
+            beta=float(data.get("beta", 0.05)),
+            min_std=float(data.get("min_std", 1e-2)),
+            max_std=float(data.get("max_std", 1e3)),
+            initialized=bool(data.get("initialized", True)),
+        )
+        if "second_moment" in data:
+            obj.second_moment = float(data["second_moment"])
+        return obj
+
+
 @torch.no_grad()
 def select_actions(
     model: EntityTokenTransformer,
@@ -264,6 +428,7 @@ def select_actions(
     use_bf16: bool = True,
     greedy: bool = False,
     temperature: float = 1.0,
+    popart: PopArtNormalizer | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Run batched inference to select actions, log_probs, and state values."""
     was_training = model.training
@@ -292,10 +457,13 @@ def select_actions(
                 pv.logits, amask, actions=None, temperature=temperature
             )
 
+        vals = pv.value.float()
+        if popart is not None:
+            vals = popart.denormalize(vals)
         return (
             actions.cpu().numpy().astype(np.int64),
             log_probs.cpu().numpy().astype(np.float32),
-            pv.value.float().cpu().numpy().astype(np.float32),
+            vals.cpu().numpy().astype(np.float32),
         )
     finally:
         if was_training:
@@ -578,8 +746,9 @@ def ppo_update(
     device: torch.device,
     ent_coef: float | None = None,
     ema: ExponentialMovingAverage | None = None,
+    popart: PopArtNormalizer | None = None,
 ) -> PPOUpdateMetrics:
-    """Run clipped PPO minibatch updates with bf16 autocast and float32 policy math."""
+    """Run clipped PPO minibatch updates with bf16 autocast, length bucketing, and optional PopArt."""
     model.train()
     (
         flat_features,
@@ -599,7 +768,7 @@ def ppo_update(
     adv_std = float(advantages_np.std())
     norm_adv_np = (advantages_np - adv_mean) / (adv_std + 1e-8)
 
-    # Explained variance before update.
+    # Explained variance before update (in unnormalized return space).
     y_var = float(np.var(returns_np))
     explained_var = (
         float(1.0 - np.var(returns_np - old_values_np) / (y_var + 1e-8))
@@ -607,8 +776,14 @@ def ppo_update(
         else 0.0
     )
 
-    # Pre-collate the entire rollout ONCE on device (eliminates ~4x redundant Python->NumPy
-    # packing per update, releases the Python GIL, and cuts PPO update time by ~5-8x).
+    if popart is not None:
+        extra_heads = [ema.shadow.value_head] if ema is not None else None  # type: ignore[union-attr]
+        popart.update_and_preserve(returns_np, model.value_head, extra_heads=extra_heads)
+
+    token_counts = np.asarray([int(f.token_count) for f in flat_features], dtype=np.int32)
+
+    # Pre-collate ONCE on device, then slice length-bucketed minibatches trimmed to each
+    # minibatch's tight local max sequence length to slash O(L^2) padding FLOPs & VRAM.
     all_inputs = collate_feature_batches(flat_features, flat_masks, device=device)
     amask_all = all_inputs.pop("action_mask")
 
@@ -617,6 +792,12 @@ def ppo_update(
     old_values_all = torch.from_numpy(old_values_np).to(device=device)
     advantages_all = torch.from_numpy(norm_adv_np.astype(np.float32)).to(device=device)
     returns_all = torch.from_numpy(returns_np.astype(np.float32)).to(device=device)
+    if popart is not None:
+        target_returns_all = popart.normalize(returns_all)
+        target_old_values_all = popart.normalize(old_values_all)
+    else:
+        target_returns_all = returns_all
+        target_old_values_all = old_values_all
 
     effective_ent_coef = config.ent_coef if ent_coef is None else ent_coef
     autocast_enabled = config.use_bf16 and device.type == "cuda"
@@ -629,25 +810,24 @@ def ppo_update(
     clip_fracs: list[float] = []
     grad_norms: list[float] = []
 
-    indices = np.arange(total_samples)
     epochs_run = 0
 
     for _epoch in range(config.ppo_epochs):
         epochs_run += 1
-        np.random.shuffle(indices)
         epoch_kls: list[float] = []
+        minibatches = _length_bucketed_minibatches(token_counts, config.minibatch_size)
 
-        for start in range(0, total_samples, config.minibatch_size):
-            mb_idx = indices[start : start + config.minibatch_size]
+        for mb_idx in minibatches:
+            local_max_len = int(token_counts[mb_idx].max())
             idx_t = torch.from_numpy(mb_idx).to(device=device)
 
-            batch_inputs = {k: v[idx_t] for k, v in all_inputs.items()}
+            batch_inputs = _slice_trimmed_batch(all_inputs, idx_t, local_max_len)
             mb_amask = amask_all[idx_t]
             mb_actions = actions_all[idx_t]
             mb_old_log_probs = old_log_probs_all[idx_t]
-            mb_old_values = old_values_all[idx_t]
+            mb_old_values = target_old_values_all[idx_t]
             mb_adv = advantages_all[idx_t]
-            mb_returns = returns_all[idx_t]
+            mb_returns = target_returns_all[idx_t]
 
             optimizer.zero_grad(set_to_none=True)
             with torch.amp.autocast(
@@ -781,12 +961,11 @@ def ppg_auxiliary_update(
     *,
     device: torch.device,
     ema: ExponentialMovingAverage | None = None,
+    popart: PopArtNormalizer | None = None,
 ) -> PPGUpdateMetrics:
     """Phasic Policy Gradient (PPG) auxiliary value + masked KL distillation phase.
 
-    Reuses idle GPU compute across recent rollouts to dramatically improve value
-    accuracy and shared Entity-Token Transformer representations without drifting
-    the policy distribution or changing the 5.23M player-mod architecture.
+    Uses length-bucketed trimmed minibatches to prevent O(L^2) padding VRAM spikes.
     """
     feats, masks, returns_np = replay.all_data()
     total_samples = len(feats)
@@ -795,23 +974,24 @@ def ppg_auxiliary_update(
 
     autocast_enabled = config.use_bf16 and device.type == "cuda"
     mb_size = max(1, config.ppg_minibatch_size)
+    token_counts = np.asarray([int(f.token_count) for f in feats], dtype=np.int32)
 
-    # Pre-collate once on CPU so all snapshot + PPG epochs use fast tensor indexing.
+    # Pre-collate once on CPU; every GPU minibatch is length-bucketed and trimmed to local max_len.
     cpu_inputs = collate_feature_batches(feats, masks, device="cpu")
     cpu_amask = cpu_inputs.pop("action_mask")
 
-    # 1. Snapshot frozen target policy distributions pi_old(a|s) before aux updates.
+    # 1. Snapshot frozen target policy distributions pi_old(a|s) before aux updates (sorted by length).
     model.eval()
-    p_old_chunks: list[torch.Tensor] = []
-    log_p_old_chunks: list[torch.Tensor] = []
+    p_old_all = torch.empty((total_samples, ACTION_COUNT), dtype=torch.float32)
+    log_p_old_all = torch.empty((total_samples, ACTION_COUNT), dtype=torch.float32)
+    sorted_order = np.argsort(token_counts, kind="mergesort")
     with torch.no_grad():
         for start in range(0, total_samples, mb_size):
-            end = min(start + mb_size, total_samples)
-            batch_inputs = {
-                k: v[start:end].to(device=device, non_blocking=True)
-                for k, v in cpu_inputs.items()
-            }
-            mb_amask = cpu_amask[start:end].to(device=device, non_blocking=True)
+            mb_idx = sorted_order[start : start + mb_size]
+            local_max_len = int(token_counts[mb_idx].max())
+            idx_t = torch.from_numpy(mb_idx)
+            batch_inputs = _slice_trimmed_batch(cpu_inputs, idx_t, local_max_len, device=device)
+            mb_amask = cpu_amask[idx_t].to(device=device, non_blocking=True)
             with torch.amp.autocast(
                 device_type=device.type,
                 dtype=torch.bfloat16,
@@ -825,29 +1005,25 @@ def ppg_auxiliary_update(
             )
             log_p = F.log_softmax(safe_logits, dim=-1)
             p = torch.where(mb_amask, torch.exp(log_p), torch.zeros_like(log_p))
-            p_old_chunks.append(p.cpu())
-            log_p_old_chunks.append(log_p.cpu())
+            p_old_all[idx_t] = p.cpu()
+            log_p_old_all[idx_t] = log_p.cpu()
 
-    p_old_all = torch.cat(p_old_chunks, dim=0)
-    log_p_old_all = torch.cat(log_p_old_chunks, dim=0)
     returns_all = torch.from_numpy(returns_np)
+    if popart is not None:
+        returns_all = popart.normalize(returns_all)
 
-    # 2. Auxiliary value regression + behavioral-cloning KL anchor.
+    # 2. Auxiliary value regression + behavioral-cloning KL anchor with length-bucketed minibatches.
     model.train()
     val_losses: list[float] = []
     kl_losses: list[float] = []
     tot_losses: list[float] = []
-    indices = np.arange(total_samples)
 
     for _epoch in range(config.ppg_epochs):
-        np.random.shuffle(indices)
-        for start in range(0, total_samples, mb_size):
-            mb_idx = indices[start : start + mb_size]
+        minibatches = _length_bucketed_minibatches(token_counts, mb_size)
+        for mb_idx in minibatches:
+            local_max_len = int(token_counts[mb_idx].max())
             idx_t = torch.from_numpy(mb_idx)
-            batch_inputs = {
-                k: v[idx_t].to(device=device, non_blocking=True)
-                for k, v in cpu_inputs.items()
-            }
+            batch_inputs = _slice_trimmed_batch(cpu_inputs, idx_t, local_max_len, device=device)
             mb_amask = cpu_amask[idx_t].to(device=device, non_blocking=True)
             mb_p_old = p_old_all[idx_t].to(device=device, non_blocking=True)
             mb_log_p_old = log_p_old_all[idx_t].to(device=device, non_blocking=True)

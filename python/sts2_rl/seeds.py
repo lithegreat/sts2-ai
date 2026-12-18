@@ -88,3 +88,82 @@ def assert_disjoint_manifests(training: tuple[int, ...] | list[int],
     for seed in evaluation:
         if domain_of(seed) != SeedDomain.EVALUATION:
             raise SeedDomainError(f"non-evaluation seed in evaluation manifest: {seed}")
+
+
+class PrioritizedTrainingSeedSampler:
+    """Curriculum seed scheduler strictly within SeedDomain.TRAINING.
+
+    Replays recent near-miss high-floor defeat seeds (capped per seed to prevent
+    memorization) alongside fresh unseen training seeds to concentrate gradient
+    updates on late Act 1 / Boss / Act 2+ decisions.
+    """
+
+    def __init__(
+        self,
+        *,
+        hard_seed_prob: float = 0.25,
+        hard_floor_threshold: int = 14,
+        max_pool_size: int = 128,
+        min_pool_size: int = 8,
+        max_replays_per_seed: int = 3,
+    ) -> None:
+        if not 0.0 <= hard_seed_prob <= 0.9:
+            raise ValueError("hard_seed_prob must be in [0, 0.9]")
+        self.hard_seed_prob = float(hard_seed_prob)
+        self.hard_floor_threshold = int(hard_floor_threshold)
+        self.max_pool_size = max(1, int(max_pool_size))
+        self.min_pool_size = max(1, int(min_pool_size))
+        self.max_replays_per_seed = max(1, int(max_replays_per_seed))
+        # seed -> (character, weight, remaining_replays)
+        self._pool: dict[int, tuple[str, float, int]] = {}
+        self._replay_count: int = 0
+
+    def record_episode(
+        self,
+        *,
+        seed: int,
+        character: str,
+        final_floor: int,
+        is_victory: bool,
+        stalled: bool,
+    ) -> None:
+        if domain_of(seed) != SeedDomain.TRAINING:
+            raise SeedDomainError(f"refusing non-training seed {seed} in prioritized sampler")
+        if is_victory or stalled or final_floor < self.hard_floor_threshold:
+            if seed in self._pool and is_victory:
+                self._pool.pop(seed, None)
+            return
+        weight = float(max(1, final_floor - self.hard_floor_threshold + 1))
+        if seed in self._pool:
+            ch, old_w, rem = self._pool[seed]
+            self._pool[seed] = (ch, max(old_w, weight), rem)
+            return
+        if len(self._pool) >= self.max_pool_size:
+            oldest_key = next(iter(self._pool))
+            del self._pool[oldest_key]
+        self._pool[seed] = (character, weight, self.max_replays_per_seed)
+
+    def sample_hard(self, rng: object) -> tuple[int, str] | None:
+        """Return (seed, character) from the hard-seed pool or None to draw a fresh seed."""
+        if self.hard_seed_prob <= 0.0 or len(self._pool) < self.min_pool_size:
+            return None
+        if rng.random() >= self.hard_seed_prob:  # type: ignore[attr-defined]
+            return None
+        keys = list(self._pool.keys())
+        weights = [self._pool[k][1] for k in keys]
+        chosen = rng.choices(keys, weights=weights, k=1)[0]  # type: ignore[attr-defined]
+        ch, w, rem = self._pool[chosen]
+        if rem <= 1:
+            del self._pool[chosen]
+        else:
+            self._pool[chosen] = (ch, w, rem - 1)
+        self._replay_count += 1
+        return chosen, ch
+
+    @property
+    def pool_size(self) -> int:
+        return len(self._pool)
+
+    @property
+    def total_replays(self) -> int:
+        return self._replay_count
