@@ -139,7 +139,7 @@ def check_vram_budget(
     return status
 
 
-_INFER_STAGE_MAX_B = 96
+_INFER_STAGE_MAX_B = 128
 _INFER_STAGE_LOCAL = threading.local()
 
 
