@@ -31,10 +31,10 @@ def test_model_parameter_budget_and_shapes() -> None:
     assert model.config.d_model == 256
     assert model.config.n_layers == 4
     assert model.config.n_heads == 4
-    assert model.config.feature_dim == FEATURE_DIM == 49
+    assert model.config.feature_dim == FEATURE_DIM == 51
     assert model.config.n_token_types == N_TOKEN_TYPES == 14
     assert model.config.max_seq_len == MAX_TOKENS == 640
-    assert model.config.action_dim == 363
+    assert model.config.action_dim == 539
 
 
 def test_model_uses_sdpa_and_shared_trunk_entity_pointer_heads() -> None:
@@ -76,7 +76,7 @@ def test_action_masking_advisor_probabilities_and_deterministic_eval_output() ->
         first = model(**tensors, action_mask=action_mask)
         second = model(**tensors, action_mask=action_mask)
 
-    assert first.logits.shape == (1, 363)
+    assert first.logits.shape == (1, 539)
     assert first.value.shape == (1,)
     assert bool(torch.isfinite(first.logits[action_mask]).all())
     assert bool(torch.isneginf(first.logits[~action_mask]).all())
@@ -108,6 +108,7 @@ def test_padded_and_truncated_inputs_produce_identical_tensors() -> None:
         "hand_token_idx": tensors["hand_token_idx"],
         "potion_token_idx": tensors["potion_token_idx"],
         "enemy_token_idx": tensors["enemy_token_idx"],
+        "ally_token_idx": tensors["ally_token_idx"],
         "option_token_idx": tensors["option_token_idx"],
     }
     with torch.no_grad():

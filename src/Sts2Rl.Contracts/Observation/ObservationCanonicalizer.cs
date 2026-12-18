@@ -34,7 +34,8 @@ public static class ObservationCanonicalizer
         ContextId = source.ContextId,
         SelectMin = source.SelectMin,
         SelectMax = source.SelectMax,
-        SelectedCount = source.SelectedCount
+        SelectedCount = source.SelectedCount,
+        PlayerCount = source.PlayerCount
     };
 
     private static PlayerState ClonePlayer(PlayerState source)
@@ -237,6 +238,7 @@ public static class ObservationCanonicalizer
         return new AllyToken
         {
             MonsterId = source.MonsterId,
+            IsPlayer = RequireBool(source.IsPlayer, "ally.is_player"),
             Hp = source.Hp,
             MaxHp = source.MaxHp,
             Block = source.Block,

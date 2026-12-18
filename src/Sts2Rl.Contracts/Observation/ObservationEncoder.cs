@@ -54,6 +54,7 @@ public static class ObservationEncoder
         w.Write(s.Summary.SelectMin);
         w.Write(s.Summary.SelectMax);
         w.Write(s.Summary.SelectedCount);
+        w.Write(s.Summary.PlayerCount);
 
         // Section 2: player.
         w.Write(s.Player.CharacterId);
@@ -140,6 +141,7 @@ public static class ObservationEncoder
         foreach (var ally in s.Combat.Allies)
         {
             w.Write(ally.MonsterId);
+            w.Write(ally.IsPlayer);
             w.Write(ally.Hp);
             w.Write(ally.MaxHp);
             w.Write(ally.Block);

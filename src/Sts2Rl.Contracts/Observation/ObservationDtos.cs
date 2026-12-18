@@ -35,7 +35,8 @@ public enum CardTargetKind : byte
     Self = 3,
     AllEnemies = 4,
     AllAllies = 5,
-    Other = 6
+    Other = 6,
+    AnyPlayer = 7
 }
 
 public enum VisibleIntentKind : byte
@@ -126,6 +127,7 @@ public sealed class SummaryState
     public byte SelectMin { get; set; }
     public byte SelectMax { get; set; }
     public byte SelectedCount { get; set; }
+    public byte PlayerCount { get; set; } = 1;
 }
 
 public sealed class PlayerState
@@ -236,6 +238,7 @@ public sealed class VisibleIntent
 public sealed class AllyToken
 {
     public ushort MonsterId { get; set; }
+    public byte IsPlayer { get; set; }
     public int Hp { get; set; }
     public int MaxHp { get; set; }
     public int Block { get; set; }

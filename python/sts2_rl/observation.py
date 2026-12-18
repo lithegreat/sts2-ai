@@ -51,6 +51,7 @@ class CardTargetKind(IntEnum):
     ALL_ENEMIES = 4
     ALL_ALLIES = 5
     OTHER = 6
+    ANY_PLAYER = 7
 
 
 class VisibleIntentKind(IntEnum):
@@ -127,6 +128,7 @@ class SummaryState:
     select_min: int = 0
     select_max: int = 0
     selected_count: int = 0
+    player_count: int = 1
 
 
 @dataclass(frozen=True)
@@ -237,6 +239,7 @@ class VisibleIntent:
 @dataclass(frozen=True)
 class AllyToken:
     monster_id: int
+    is_player: int
     hp: int
     max_hp: int
     block: int
@@ -490,6 +493,7 @@ def _canonical_ally(ally: AllyToken, path: str) -> AllyToken:
     ))
     return AllyToken(
         monster_id=_u16(ally.monster_id, f"{path}.monster_id"),
+        is_player=_flag(ally.is_player, f"{path}.is_player"),
         hp=_i32(ally.hp, f"{path}.hp"),
         max_hp=_i32(ally.max_hp, f"{path}.max_hp"),
         block=_i32(ally.block, f"{path}.block"),
@@ -626,6 +630,7 @@ def canonicalize(obs: ObservationSnapshot) -> ObservationSnapshot:
         select_min=_u8(summary.select_min, "summary.select_min"),
         select_max=_u8(summary.select_max, "summary.select_max"),
         selected_count=_u8(summary.selected_count, "summary.selected_count"),
+        player_count=_u8(summary.player_count, "summary.player_count"),
     )
 
     potions_raw = _list(player.potion_slots, "player.potion_slots")
@@ -835,6 +840,7 @@ def encode_observation(obs: ObservationSnapshot) -> bytes:
     w.u8(c.summary.select_min)
     w.u8(c.summary.select_max)
     w.u8(c.summary.selected_count)
+    w.u8(c.summary.player_count)
 
     # Player
     p = c.player
@@ -894,6 +900,7 @@ def encode_observation(obs: ObservationSnapshot) -> bytes:
     w.u16(len(cb.allies))
     for ally in cb.allies:
         w.u16(ally.monster_id)
+        w.u8(ally.is_player)
         w.i32(ally.hp)
         w.i32(ally.max_hp)
         w.i32(ally.block)
@@ -988,6 +995,7 @@ def decode_observation(frame: bytes | bytearray | memoryview) -> ObservationSnap
         select_min=r.u8(),
         select_max=r.u8(),
         selected_count=r.u8(),
+        player_count=r.u8(),
     )
 
     character_id = r.u16()
@@ -1061,6 +1069,7 @@ def decode_observation(frame: bytes | bytearray | memoryview) -> ObservationSnap
     allies: list[AllyToken] = []
     for _ in range(ally_count):
         monster_id = r.u16()
+        is_player = r.u8()
         hp = r.i32()
         max_hp = r.i32()
         block = r.i32()
@@ -1068,6 +1077,7 @@ def decode_observation(frame: bytes | bytearray | memoryview) -> ObservationSnap
         ally_powers = tuple(_read_power(r) for _ in range(ally_power_count))
         allies.append(AllyToken(
             monster_id=monster_id,
+            is_player=is_player,
             hp=hp,
             max_hp=max_hp,
             block=block,

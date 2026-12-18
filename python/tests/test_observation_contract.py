@@ -135,25 +135,25 @@ def test_schema_sections_and_tokens_match_dataclasses() -> None:
 
 def test_schema_action_space_matches_python_constants() -> None:
     action_space = SCHEMA["action_space"]
-    assert action_space["action_count"] == ACTION_COUNT == 363
-    assert action_space["mask_bytes"] == ACTION_MASK_BYTES == 46
+    assert action_space["action_count"] == ACTION_COUNT == 539
+    assert action_space["mask_bytes"] == ACTION_MASK_BYTES == 68
     assert action_space["hand_slots"] == HAND_SLOTS == 10
     assert action_space["potion_slots"] == POTION_SLOTS == 12
-    assert action_space["target_slots"] == TARGET_SLOTS == 13
+    assert action_space["target_slots"] == TARGET_SLOTS == 21
     assert action_space["select_option_slots"] == SELECT_OPTION_SPAN == 64
     assert action_space["end_turn_or_confirm"] == END_TURN_OR_CONFIRM == 0
     assert action_space["start_play_card"] == PLAY_CARD_START == 1
-    assert action_space["play_card_span"] == PLAY_CARD_SPAN == 130
-    assert action_space["start_use_potion"] == USE_POTION_START == 131
-    assert action_space["use_potion_span"] == USE_POTION_SPAN == 156
-    assert action_space["start_discard_potion"] == DISCARD_POTION_START == 287
+    assert action_space["play_card_span"] == PLAY_CARD_SPAN == 210
+    assert action_space["start_use_potion"] == USE_POTION_START == 211
+    assert action_space["use_potion_span"] == USE_POTION_SPAN == 252
+    assert action_space["start_discard_potion"] == DISCARD_POTION_START == 463
     assert action_space["discard_potion_span"] == DISCARD_POTION_SPAN == 12
-    assert action_space["start_select_option"] == SELECT_OPTION_START == 299
+    assert action_space["start_select_option"] == SELECT_OPTION_START == 475
     assert SELECT_OPTION_START + SELECT_OPTION_SPAN == ACTION_COUNT
 
 
 def test_feature_dimension_matches_columns() -> None:
-    assert FEATURE_DIM == len(FEATURE_COLUMNS) == 49
+    assert FEATURE_DIM == len(FEATURE_COLUMNS) == 51
     assert len(set(FEATURE_COLUMNS)) == len(FEATURE_COLUMNS)
 
 

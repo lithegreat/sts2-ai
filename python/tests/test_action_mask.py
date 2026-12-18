@@ -7,10 +7,12 @@ import pytest
 from sts2_rl.action_mask import (
     ACTION_COUNT,
     ACTION_MASK_BYTES,
+    ALLY_TARGET_START,
     DISCARD_POTION_START,
     END_TURN_OR_CONFIRM,
     PLAY_CARD_START,
     SELECT_OPTION_START,
+    TARGET_SLOTS,
     action_mask_bytes,
     build_action_mask,
     discard_potion_action,
@@ -19,6 +21,7 @@ from sts2_rl.action_mask import (
     use_potion_action,
 )
 from sts2_rl.observation import (
+    AllyToken,
     CardTargetKind,
     ChoiceState,
     OptionKind,
@@ -36,28 +39,22 @@ def _true_indices(mask: tuple[bool, ...]) -> list[int]:
 
 def test_combat_mask_from_fixture() -> None:
     mask = build_action_mask(fs.create_visible_base())
-    assert len(mask) == ACTION_COUNT == 363
+    assert len(mask) == ACTION_COUNT == 539
     assert mask[END_TURN_OR_CONFIRM] is True
 
     # Hand 0 (Strike, enemy-targeted): only enemy targets 1 and 2 are legal.
-    assert [mask[play_card_action(0, t)] for t in range(13)] == [
-        False, True, True, False, False, False, False, False, False, False, False, False, False
-    ]
+    assert [t for t in range(TARGET_SLOTS) if mask[play_card_action(0, t)]] == [1, 2]
     # Hand 1 (Defend, self-targeted): only target slot 0 is legal.
-    assert [mask[play_card_action(1, t)] for t in range(13)] == [
-        True, False, False, False, False, False, False, False, False, False, False, False, False
-    ]
+    assert [t for t in range(TARGET_SLOTS) if mask[play_card_action(1, t)]] == [0]
     for hand_index in range(2, 10):
-        assert not any(mask[play_card_action(hand_index, t)] for t in range(13))
+        assert not any(mask[play_card_action(hand_index, t)] for t in range(TARGET_SLOTS))
 
     # Potion slot 0 holds enemy-targeted usable+discardable potion 2.
-    assert [mask[use_potion_action(0, t)] for t in range(13)] == [
-        False, True, True, False, False, False, False, False, False, False, False, False, False
-    ]
+    assert [t for t in range(TARGET_SLOTS) if mask[use_potion_action(0, t)]] == [1, 2]
     assert mask[discard_potion_action(0)] is True
     assert mask[discard_potion_action(1)] is False
     for slot in range(1, 12):
-        assert not any(mask[use_potion_action(slot, t)] for t in range(13))
+        assert not any(mask[use_potion_action(slot, t)] for t in range(TARGET_SLOTS))
 
     assert _true_indices(mask) == [
         END_TURN_OR_CONFIRM,
@@ -67,6 +64,38 @@ def test_combat_mask_from_fixture() -> None:
         use_potion_action(0, 1),
         use_potion_action(0, 2),
         discard_potion_action(0),
+    ]
+
+
+def test_multiplayer_ally_and_any_player_targeting() -> None:
+    base = fs.create_visible_base()
+    mp = dataclasses.replace(
+        base,
+        summary=dataclasses.replace(base.summary, player_count=3),
+        combat=dataclasses.replace(
+            base.combat,
+            allies=(
+                AllyToken(monster_id=2, is_player=1, hp=55, max_hp=70, block=0, powers=()),
+                AllyToken(monster_id=3, is_player=1, hp=40, max_hp=75, block=5, powers=()),
+            ),
+            hand=(
+                fs.card(16, target=CardTargetKind.ALLY, playable=1),
+                fs.card(17, target=CardTargetKind.ANY_PLAYER, playable=1),
+            ),
+        ),
+        player=dataclasses.replace(base.player, potion_slots=()),
+    )
+    mask = build_action_mask(mp)
+    # Ally card targets only ally 0 (slot 13) and ally 1 (slot 14).
+    assert [t for t in range(TARGET_SLOTS) if mask[play_card_action(0, t)]] == [
+        ALLY_TARGET_START,
+        ALLY_TARGET_START + 1,
+    ]
+    # AnyPlayer card targets self (slot 0) plus allies 0 and 1.
+    assert [t for t in range(TARGET_SLOTS) if mask[play_card_action(1, t)]] == [
+        0,
+        ALLY_TARGET_START,
+        ALLY_TARGET_START + 1,
     ]
 
 
@@ -134,22 +163,22 @@ def test_card_select_confirm_mask() -> None:
 
 def test_action_spans_and_bounds() -> None:
     assert play_card_action(0, 0) == 1
-    assert play_card_action(0, 12) == 13
-    assert play_card_action(9, 12) == 130
-    assert use_potion_action(0, 0) == 131
-    assert use_potion_action(11, 12) == 286
-    assert discard_potion_action(0) == 287 == DISCARD_POTION_START
-    assert discard_potion_action(11) == 298
-    assert select_option_action(0) == 299 == SELECT_OPTION_START
-    assert select_option_action(63) == 362
+    assert play_card_action(0, 20) == 21
+    assert play_card_action(9, 20) == 210
+    assert use_potion_action(0, 0) == 211
+    assert use_potion_action(11, 20) == 462
+    assert discard_potion_action(0) == 463 == DISCARD_POTION_START
+    assert discard_potion_action(11) == 474
+    assert select_option_action(0) == 475 == SELECT_OPTION_START
+    assert select_option_action(63) == 538
     assert play_card_action(0, 0) == PLAY_CARD_START
 
     for bad_call in (
         lambda: play_card_action(10, 0),
-        lambda: play_card_action(0, 13),
+        lambda: play_card_action(0, 21),
         lambda: play_card_action(-1, 0),
         lambda: use_potion_action(12, 0),
-        lambda: use_potion_action(0, 13),
+        lambda: use_potion_action(0, 21),
         lambda: discard_potion_action(12),
         lambda: discard_potion_action(-1),
         lambda: select_option_action(64),
@@ -163,16 +192,16 @@ def test_action_spans_and_bounds() -> None:
 def test_mask_packing_is_little_endian_bits() -> None:
     mask = build_action_mask(fs.create_visible_base())
     packed = action_mask_bytes(mask)
-    assert len(packed) == ACTION_MASK_BYTES == 46
+    assert len(packed) == ACTION_MASK_BYTES == 68
     unpacked = [
         bool(packed[index // 8] & (1 << (index % 8)))
         for index in range(ACTION_COUNT)
     ]
     assert unpacked == list(mask)
-    # 363 bits = 45 full bytes + 3 low bits in byte 45; top 5 bits must be zero.
-    assert packed[45] & 0xF8 == 0
+    # 539 bits = 67 full bytes + 3 low bits in byte 67; top 5 bits must be zero.
+    assert packed[67] & 0xF8 == 0
     assert packed[0] & 0x01  # action 0
     assert packed[play_card_action(0, 1) // 8] & (1 << (play_card_action(0, 1) % 8))
 
     with pytest.raises(ValueError):
-        action_mask_bytes([True] * 362)
+        action_mask_bytes([True] * 538)

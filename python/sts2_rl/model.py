@@ -30,7 +30,7 @@ from .features import (
     N_TOKEN_TYPES,
     VOCAB_CAPACITY,
 )
-from .observation import MAX_ENEMIES
+from .observation import MAX_ALLIES, MAX_ENEMIES
 
 
 @dataclass(frozen=True)
@@ -168,6 +168,7 @@ class EntityTokenTransformer(nn.Module):
         self.pointer_scale = 1.0 / math.sqrt(c.pointer_dim)
         self.no_target_key = nn.Linear(c.d_model, c.pointer_dim)
         self.enemy_target_key = nn.Linear(c.d_model, c.pointer_dim)
+        self.ally_target_key = nn.Linear(c.d_model, c.pointer_dim)
 
         self.card_query = nn.Linear(c.d_model, c.pointer_dim)
         self.card_bias = nn.Linear(c.d_model, 1)
@@ -192,6 +193,7 @@ class EntityTokenTransformer(nn.Module):
         hand_token_idx: torch.Tensor,
         potion_token_idx: torch.Tensor,
         enemy_token_idx: torch.Tensor,
+        ally_token_idx: torch.Tensor,
         option_token_idx: torch.Tensor,
         action_mask: torch.Tensor | None = None,
     ) -> PolicyValue:
@@ -218,6 +220,8 @@ class EntityTokenTransformer(nn.Module):
             raise ValueError(f"potion_token_idx must have shape [B, {POTION_SLOTS}]")
         if enemy_token_idx.shape != (batch, MAX_ENEMIES):
             raise ValueError(f"enemy_token_idx must have shape [B, {MAX_ENEMIES}]")
+        if ally_token_idx.shape != (batch, MAX_ALLIES):
+            raise ValueError(f"ally_token_idx must have shape [B, {MAX_ALLIES}]")
         if option_token_idx.shape != (batch, SELECT_OPTION_SLOTS):
             raise ValueError(f"option_token_idx must have shape [B, {SELECT_OPTION_SLOTS}]")
         if seq_len > self.config.max_seq_len:
@@ -268,9 +272,11 @@ class EntityTokenTransformer(nn.Module):
         end_turn_logit = self.end_turn_head(ctx)
 
         enemy_h, _ = _gather_entity_tokens(h, enemy_token_idx)
+        ally_h, _ = _gather_entity_tokens(h, ally_token_idx)
         no_target_k = self.no_target_key(ctx).unsqueeze(1)
         enemy_k = self.enemy_target_key(enemy_h)
-        target_k = torch.cat([no_target_k, enemy_k], dim=1)
+        ally_k = self.ally_target_key(ally_h)
+        target_k = torch.cat([no_target_k, enemy_k, ally_k], dim=1)
         assert target_k.shape[1] == TARGET_SLOTS
 
         hand_h, _ = _gather_entity_tokens(h, hand_token_idx)

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from .action_mask import HAND_SLOTS, POTION_SLOTS, SELECT_OPTION_SLOTS
 from .observation import (
+    MAX_ALLIES,
     MAX_ENEMIES,
     NO_MAP_NODE,
     AllyToken,
@@ -62,6 +63,8 @@ FEATURE_COLUMNS: tuple[str, ...] = (
     "select_min_scaled",
     "select_max_scaled",
     "selected_count_scaled",
+    "player_count_scaled",
+    "is_player_flag",
     "upgrade_or_count_scaled",
     "cost_kind_scaled",
     "cost_scaled",
@@ -246,6 +249,7 @@ class FeatureBatch:
     hand_token_indices: tuple[int, ...]
     potion_token_indices: tuple[int, ...]
     enemy_token_indices: tuple[int, ...]
+    ally_token_indices: tuple[int, ...]
     option_token_indices: tuple[int, ...]
 
     @property
@@ -265,10 +269,11 @@ class FeatureBatch:
         secondaries = struct.pack(f"<{n}H", *self.secondary_ids) if n else b""
         tertiaries = struct.pack(f"<{n}H", *self.tertiary_ids) if n else b""
         ptr_indices = struct.pack(
-            f"<{HAND_SLOTS + POTION_SLOTS + MAX_ENEMIES + SELECT_OPTION_SLOTS}h",
+            f"<{HAND_SLOTS + POTION_SLOTS + MAX_ENEMIES + MAX_ALLIES + SELECT_OPTION_SLOTS}h",
             *self.hand_token_indices,
             *self.potion_token_indices,
             *self.enemy_token_indices,
+            *self.ally_token_indices,
             *self.option_token_indices,
         )
         return (
@@ -321,6 +326,7 @@ class FeatureBatch:
         hand_idx = torch.tensor(self.hand_token_indices, dtype=torch.long, device=device)
         potion_idx = torch.tensor(self.potion_token_indices, dtype=torch.long, device=device)
         enemy_idx = torch.tensor(self.enemy_token_indices, dtype=torch.long, device=device)
+        ally_idx = torch.tensor(self.ally_token_indices, dtype=torch.long, device=device)
         option_idx = torch.tensor(self.option_token_indices, dtype=torch.long, device=device)
 
         return {
@@ -336,6 +342,7 @@ class FeatureBatch:
             "hand_token_idx": hand_idx,
             "potion_token_idx": potion_idx,
             "enemy_token_idx": enemy_idx,
+            "ally_token_idx": ally_idx,
             "option_token_idx": option_idx,
         }
 
@@ -419,6 +426,8 @@ def _add_player(
     f[IDX["select_min_scaled"]] = summary.select_min / 10.0
     f[IDX["select_max_scaled"]] = summary.select_max / 10.0
     f[IDX["selected_count_scaled"]] = summary.selected_count / 10.0
+    f[IDX["player_count_scaled"]] = summary.player_count / 4.0
+    f[IDX["is_player_flag"]] = 1.0
     b.add(
         f,
         TOKEN_PLAYER,
@@ -471,14 +480,15 @@ def _add_orb(b: _TokenBuilder, orb: OrbToken, slot_index: int) -> None:
     )
 
 
-def _add_ally(b: _TokenBuilder, ally: AllyToken, ally_index: int) -> None:
+def _add_ally(b: _TokenBuilder, ally: AllyToken, ally_index: int) -> int:
     owner = OWNER_ALLY_BASE + ally_index
     f = _vector()
     f[IDX["hp_ratio"]] = ally.hp / ally.max_hp if ally.max_hp > 0 else 0.0
     f[IDX["hp_scaled"]] = ally.hp / 100.0
     f[IDX["max_hp_scaled"]] = ally.max_hp / 100.0
     f[IDX["block_scaled"]] = ally.block / 100.0
-    b.add(
+    f[IDX["is_player_flag"]] = float(ally.is_player)
+    token_idx = b.add(
         f,
         TOKEN_ALLY,
         primary_id=ally.monster_id,
@@ -487,6 +497,7 @@ def _add_ally(b: _TokenBuilder, ally: AllyToken, ally_index: int) -> None:
     )
     for power in ally.powers:
         _add_power(b, power, owner)
+    return token_idx
 
 
 def _add_enemy(b: _TokenBuilder, enemy: EnemyToken, enemy_index: int) -> int:
@@ -622,6 +633,7 @@ def extract_features(obs: ObservationSnapshot) -> FeatureBatch:
     hand_indices = [-1] * HAND_SLOTS
     potion_indices = [-1] * POTION_SLOTS
     enemy_indices = [-1] * MAX_ENEMIES
+    ally_indices = [-1] * MAX_ALLIES
     option_indices = [-1] * SELECT_OPTION_SLOTS
 
     _add_player(b, c.summary, c.player, c.combat.turn_number, c.combat.round_number)
@@ -634,8 +646,8 @@ def extract_features(obs: ObservationSnapshot) -> FeatureBatch:
     for orb_slot, orb in enumerate(c.player.orbs):
         _add_orb(b, orb, orb_slot)
 
-    for ally_index, ally in enumerate(c.combat.allies):
-        _add_ally(b, ally, ally_index)
+    for ally_index, ally in enumerate(c.combat.allies[:MAX_ALLIES]):
+        ally_indices[ally_index] = _add_ally(b, ally, ally_index)
     for enemy_index, enemy in enumerate(c.combat.enemies[:MAX_ENEMIES]):
         enemy_indices[enemy_index] = _add_enemy(b, enemy, enemy_index)
 
@@ -672,5 +684,6 @@ def extract_features(obs: ObservationSnapshot) -> FeatureBatch:
         hand_token_indices=tuple(hand_indices),
         potion_token_indices=tuple(potion_indices),
         enemy_token_indices=tuple(enemy_indices),
+        ally_token_indices=tuple(ally_indices),
         option_token_indices=tuple(option_indices),
     )

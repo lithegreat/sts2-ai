@@ -66,7 +66,8 @@
       "Self": 3,
       "AllEnemies": 4,
       "AllAllies": 5,
-      "Other": 6
+      "Other": 6,
+      "AnyPlayer": 7
     },
     "VisibleIntentKind": {
       "Unknown": 0,
@@ -162,6 +163,7 @@
     ],
     "AllyToken": [
       { "name": "monster_id", "type": "u16" },
+      { "name": "is_player", "type": "u8" },
       { "name": "hp", "type": "i32" },
       { "name": "max_hp", "type": "i32" },
       { "name": "block", "type": "i32" },
@@ -217,7 +219,8 @@
         { "name": "context_id", "type": "u16", "source": "vocab id of visible event/ancient/encounter/card-select context; 0 if none" },
         { "name": "select_min", "type": "u8", "source": "minimum required selections in CardSelect; 0 otherwise" },
         { "name": "select_max", "type": "u8", "source": "maximum allowed selections in CardSelect; 0 otherwise" },
-        { "name": "selected_count", "type": "u8", "source": "currently selected count in CardSelect; 0 otherwise" }
+        { "name": "selected_count", "type": "u8", "source": "currently selected count in CardSelect; 0 otherwise" },
+        { "name": "player_count", "type": "u8", "source": "number of players in the run (1 singleplayer, 2..4 multiplayer co-op)" }
       ]
     },
     {
@@ -287,23 +290,26 @@
     "local_identity": "entities are referenced by current-frame canonical local index or versioned vocab numeric id; no internal object identity is encoded"
   },
   "action_space": {
-    "action_count": 363,
-    "mask_bytes": 46,
+    "action_count": 539,
+    "mask_bytes": 68,
     "bit_order": "little-endian within each byte: action i is byte i//8, bit i%8",
     "hand_slots": 10,
     "potion_slots": 12,
-    "target_slots": 13,
+    "target_slots": 21,
+    "enemy_target_start": 1,
+    "ally_target_start": 13,
     "select_option_slots": 64,
     "end_turn_or_confirm": 0,
     "start_play_card": 1,
-    "play_card_span": 130,
-    "start_use_potion": 131,
-    "use_potion_span": 156,
-    "start_discard_potion": 287,
+    "play_card_span": 210,
+    "start_use_potion": 211,
+    "use_potion_span": 252,
+    "start_discard_potion": 463,
     "discard_potion_span": 12,
-    "start_select_option": 299,
+    "start_select_option": 475,
     "select_option_span": 64,
-    "target_slot_zero": "no explicit target",
-    "target_slot_enemy_zero_based": "target_slot = 1 + enemy_local_index"
+    "target_slot_zero": "no explicit target or self",
+    "target_slot_enemy_zero_based": "target_slot = 1 + enemy_local_index (1..12)",
+    "target_slot_ally_zero_based": "target_slot = 13 + ally_local_index (13..20)"
   }
 }

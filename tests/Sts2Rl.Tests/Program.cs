@@ -225,8 +225,8 @@ internal static class Program
     {
         var snapshot = FixtureFactory.CreateVisibleBase();
         var mask = ActionSpace.BuildActionMask(snapshot);
-        Assert(mask.Length == ActionSpace.ActionCount && ActionSpace.ActionCount == 363,
-            "Action count must be 363.");
+        Assert(mask.Length == ActionSpace.ActionCount && ActionSpace.ActionCount == 539,
+            "Action count must be 539.");
         Assert(mask[ActionSpace.EndTurnOrConfirm], "EndTurn must be legal in combat.");
         Assert(mask[ActionSpace.PlayCard(0, 1)] && mask[ActionSpace.PlayCard(0, 2)],
             "Enemy-targeted card must target both enemies.");
@@ -236,8 +236,23 @@ internal static class Program
         Assert(mask[ActionSpace.DiscardPotion(0)] && !mask[ActionSpace.DiscardPotion(1)],
             "Only non-empty discardable potion slot may be discarded.");
         var packed = ActionSpace.PackMask(mask);
-        Assert(packed.Length == ActionSpace.MaskBytes && ActionSpace.MaskBytes == 46,
-            "Packed action mask must be 46 bytes.");
+        Assert(packed.Length == ActionSpace.MaskBytes && ActionSpace.MaskBytes == 68,
+            "Packed action mask must be 68 bytes.");
+
+        // Multiplayer co-op ally targeting check.
+        snapshot.Summary.PlayerCount = 2;
+        snapshot.Combat.Allies =
+        [
+            new AllyToken { MonsterId = 2, IsPlayer = 1, Hp = 50, MaxHp = 70, Block = 4 }
+        ];
+        snapshot.Combat.Hand.Add(FixtureFactory.Card(
+            16, upgrade: 0, costKind: CardCostKind.Normal, cost: 1, target: CardTargetKind.AnyPlayer,
+            playable: 1, previewDamage: 0, previewBlock: 6, previewHits: 0));
+        var mpMask = ActionSpace.BuildActionMask(snapshot);
+        Assert(mpMask[ActionSpace.PlayCard(2, 0)] && mpMask[ActionSpace.PlayCard(2, ActionSpace.AllyTargetStart)],
+            "AnyPlayer card in co-op must allow self (slot 0) and ally 0 (slot 13).");
+        Assert(!mpMask[ActionSpace.PlayCard(2, ActionSpace.AllyTargetStart + 1)],
+            "Non-existent ally slot must stay masked.");
     }
 
     private static void VocabV1Contract()
