@@ -1,0 +1,347 @@
+"""Unit tests for Phase 3 training pipeline (reward, ppo, vec_env, eval)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+from sts2_rl.action_mask import action_mask_bytes, build_action_mask
+from sts2_rl.env_client import Transition
+from sts2_rl.eval import evaluate_policy
+from sts2_rl.features import extract_features
+from sts2_rl.model import EntityTokenTransformer, ModelConfig
+from sts2_rl.observation import RunOutcome, ScreenKind, encode_observation
+from sts2_rl.ppo import (
+    ExponentialMovingAverage,
+    PPOConfig,
+    RolloutBuffer,
+    check_vram_budget,
+    collate_feature_batches,
+    load_checkpoint,
+    masked_categorical_stats,
+    ppo_update,
+    save_checkpoint,
+    select_actions,
+)
+from sts2_rl.reward import EpisodeTracker, RewardConfig
+from sts2_rl.seeds import SeedDomain, domain_of, evaluation_seeds, training_seeds
+from sts2_rl.vec_env import Sts2VecEnv, VecEnvConfig
+
+from fixture_support import create_visible_base
+
+
+def _make_transition(
+    *,
+    hp: int = 80,
+    max_hp: int = 80,
+    gold: int = 99,
+    total_floor: int = 1,
+    act_index: int = 0,
+    in_combat: bool = True,
+    alive_enemies: int = 2,
+    total_enemy_hp: int = 40,
+    is_run_over: bool = False,
+    outcome: RunOutcome = RunOutcome.NONE,
+    screen_kind: ScreenKind = ScreenKind.COMBAT,
+    turn_number: int = 1,
+) -> Transition:
+    base = create_visible_base()
+    obs = replace(
+        base,
+        summary=replace(
+            base.summary,
+            screen_kind=screen_kind,
+            act_index=act_index,
+            total_floor=total_floor,
+            run_outcome=outcome,
+        ),
+        player=replace(base.player, hp=hp, max_hp=max_hp, gold=gold),
+        combat=replace(base.combat, turn_number=turn_number),
+    )
+    frame = encode_observation(obs)
+    mask = build_action_mask(obs)
+    mask_bytes = action_mask_bytes(mask)
+    return Transition(
+        observation=obs,
+        obs_frame=frame,
+        action_mask=mask,
+        action_mask_bytes=mask_bytes,
+        is_decision_ready=not is_run_over,
+        is_run_over=is_run_over,
+        in_combat=in_combat,
+        non_interactive=True,
+        outcome=outcome,
+        screen_kind=screen_kind,
+        hp=hp,
+        max_hp=max_hp,
+        gold=gold,
+        total_floor=total_floor,
+        alive_enemies=alive_enemies,
+        total_enemy_hp=total_enemy_hp,
+        steps_executed=1,
+    )
+
+
+def test_reward_shaping_progress_combat_and_anti_heal_loop() -> None:
+    cfg = RewardConfig()
+    tracker = EpisodeTracker(0, cfg)
+    t0 = _make_transition(hp=80, max_hp=80, total_floor=1, alive_enemies=2, total_enemy_hp=40, turn_number=1)
+    tracker.reset(t0, seed=1, character="IRONCLAD", ascension=10)
+
+    # Deal 20 damage and kill 1 enemy while taking 10 damage.
+    t1 = _make_transition(hp=70, max_hp=80, total_floor=1, alive_enemies=1, total_enemy_hp=20, turn_number=2)
+    r1 = tracker.step(t1)
+    assert not r1.terminated and not r1.truncated
+    expected_r1 = (
+        cfg.step_penalty
+        + cfg.enemy_damage_coef * 20
+        + cfg.enemy_kill_reward * 1
+        + cfg.hp_loss_ratio_coef * (10 / 80)
+    )
+    assert r1.reward == pytest.approx(expected_r1, abs=1e-6)
+
+    # Healing back the same 10 HP must NOT yield net positive HP-farming profit.
+    t2 = _make_transition(hp=80, max_hp=80, total_floor=1, alive_enemies=1, total_enemy_hp=20, turn_number=3)
+    r2 = tracker.step(t2)
+    hp_roundtrip = cfg.hp_loss_ratio_coef * (10 / 80) + cfg.hp_gain_ratio_coef * (10 / 80)
+    assert hp_roundtrip < 0.0
+    assert r2.reward == pytest.approx(cfg.step_penalty + cfg.hp_gain_ratio_coef * (10 / 80), abs=1e-6)
+
+    # Clear combat and advance floor + act + victory.
+    t3 = _make_transition(
+        hp=80,
+        max_hp=80,
+        gold=129,
+        total_floor=2,
+        act_index=1,
+        in_combat=False,
+        alive_enemies=0,
+        total_enemy_hp=0,
+        is_run_over=True,
+        outcome=RunOutcome.VICTORY,
+        screen_kind=ScreenKind.GAME_OVER,
+    )
+    r3 = tracker.step(t3)
+    assert r3.terminated and not r3.truncated and r3.combat_cleared
+    assert r3.reward > cfg.victory_reward
+    summary = tracker.build_summary(truncated=False, stalled=False)
+    assert summary.combats_cleared == 1
+    assert summary.final_floor == 2
+    assert summary.final_act == 1
+    assert summary.outcome == RunOutcome.VICTORY
+
+
+def test_reward_stall_detection() -> None:
+    cfg = RewardConfig(max_identical_state_streak=3)
+    tracker = EpisodeTracker(0, cfg)
+    same = _make_transition(hp=80, total_floor=1)
+    tracker.reset(same, seed=1, character="IRONCLAD", ascension=10)
+
+    r1 = tracker.step(same)
+    r2 = tracker.step(same)
+    r3 = tracker.step(same)
+    assert not r1.stalled and not r2.stalled
+    assert r3.stalled and r3.truncated and not r3.terminated
+    assert r3.reward == pytest.approx(cfg.step_penalty + cfg.stall_penalty, abs=1e-6)
+
+
+def test_masked_categorical_and_ppo_update_and_atomic_checkpoint(tmp_path: Path) -> None:
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    vram = check_vram_budget(device, max_fraction=0.75, enforce=True)
+    if device.type == "cuda":
+        assert vram is not None and vram.within_budget
+
+    obs = create_visible_base()
+    feat = extract_features(obs)
+    mask = build_action_mask(obs)
+
+    # Verify masked categorical ignores extreme illegal logits cleanly.
+    raw_logits = torch.full((2, len(mask)), 1e6, device=device)
+    amask_t = torch.tensor([mask, mask], dtype=torch.bool, device=device)
+    raw_logits[amask_t] = 0.0
+    acts, lps, ent = masked_categorical_stats(raw_logits, amask_t)
+    assert torch.isfinite(lps).all()
+    assert torch.isfinite(ent).all()
+    assert bool(amask_t[0, acts[0]]) and bool(amask_t[1, acts[1]])
+
+    # Dynamic collation trims to exact batch max token count (< MAX_TOKENS).
+    collated = collate_feature_batches([feat, feat], [mask, mask], device=device)
+    assert collated["token_features"].shape == (2, feat.token_count, 51)
+
+    # Run a small rollout + GAE + PPO update + EMA + atomic checkpoint round-trip.
+    cfg = ModelConfig(d_model=64, n_layers=2, n_heads=4, ffn_dim=128, pointer_dim=32)
+    model = EntityTokenTransformer(cfg).to(device)
+    ema = ExponentialMovingAverage(model, decay=0.9)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    ppo_cfg = PPOConfig(
+        rollout_steps=4,
+        ppo_epochs=2,
+        minibatch_size=4,
+        use_bf16=(device.type == "cuda"),
+    )
+
+    buf = RolloutBuffer(rollout_steps=4, num_workers=2)
+    for step in range(4):
+        actions, log_probs, values = select_actions(
+            model, [feat, feat], [mask, mask], device=device, use_bf16=ppo_cfg.use_bf16
+        )
+        buf.add(
+            features=[feat, feat],
+            action_masks=[mask, mask],
+            actions=actions,
+            log_probs=log_probs,
+            values=values,
+            rewards=[0.5, -0.2],
+            terminated=[step == 2, False],
+            truncated=[False, step == 3],
+        )
+    buf.compute_gae(np.array([0.1, 0.2], dtype=np.float32), gamma=0.99, gae_lambda=0.95)
+    assert np.isfinite(buf.advantages).all()
+    assert np.isfinite(buf.returns).all()
+
+    before_param = next(model.parameters()).detach().clone()
+    before_ema = next(ema.shadow.parameters()).detach().clone()
+
+    metrics = ppo_update(model, opt, buf, ppo_cfg, device=device, ema=ema)
+    assert np.isfinite(metrics.policy_loss)
+    assert np.isfinite(metrics.value_loss)
+    assert np.isfinite(metrics.entropy)
+    assert not torch.equal(before_param, next(model.parameters()).detach())
+    assert not torch.equal(before_ema, next(ema.shadow.parameters()).detach())
+
+    ckpt_path = tmp_path / "latest.pt"
+    save_checkpoint(
+        ckpt_path,
+        model=model,
+        ema=ema,
+        optimizer=opt,
+        ppo_config=ppo_cfg,
+        update_count=7,
+        total_env_steps=56,
+        episodes_completed=3,
+        seed_cursor=12,
+        best_eval_score=4.5,
+    )
+    loaded = load_checkpoint(ckpt_path, map_location="cpu")
+    assert loaded["update_count"] == 7
+    assert loaded["seed_cursor"] == 12
+    assert loaded["ema_state"] is not None
+    # Verify no leftover temp files.
+    assert [p.name for p in tmp_path.iterdir()] == ["latest.pt"]
+
+
+class _MockWorker:
+    """In-memory deterministic fake STS2 worker for testing VecEnv and eval."""
+
+    def __init__(self, worker_id: int, *, crash_on_step: int | None = None) -> None:
+        self.worker_id = worker_id
+        self.crash_on_step = crash_on_step
+        self.closed = False
+        self.step_idx = 0
+        self.seed = ""
+
+    def reset(self, *, seed: str, character: str = "IRONCLAD", ascension: int = 10) -> Transition:
+        self.seed = seed
+        self.step_idx = 0
+        return _make_transition(hp=80, total_floor=1, turn_number=1)
+
+    def step(self, action_id: int) -> Transition:
+        self.step_idx += 1
+        if self.crash_on_step is not None and self.step_idx == self.crash_on_step:
+            self.crash_on_step = None
+            raise ConnectionResetError("simulated worker crash")
+        if self.step_idx >= 3:
+            return _make_transition(
+                hp=50,
+                total_floor=3,
+                in_combat=False,
+                alive_enemies=0,
+                total_enemy_hp=0,
+                is_run_over=True,
+                outcome=RunOutcome.VICTORY,
+                screen_kind=ScreenKind.GAME_OVER,
+                turn_number=self.step_idx + 1,
+            )
+        return _make_transition(
+            hp=80 - self.step_idx * 5,
+            total_floor=1 + self.step_idx,
+            turn_number=self.step_idx + 1,
+        )
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_vec_env_parallel_autoreset_fault_recovery_and_seed_isolation() -> None:
+    created: list[_MockWorker] = []
+
+    def factory(wid: int) -> _MockWorker:
+        # Crash worker 0 once on its very first step to verify auto-respawn.
+        crash = 1 if (wid == 0 and not any(w.worker_id == 0 for w in created)) else None
+        w = _MockWorker(wid, crash_on_step=crash)
+        created.append(w)
+        return w
+
+    cfg = VecEnvConfig(
+        num_workers=2,
+        seed_domain=SeedDomain.TRAINING,
+        seed_start=0,
+        characters=("IRONCLAD", "DEFECT"),
+    )
+    with Sts2VecEnv(cfg, worker_factory=factory) as env:  # type: ignore[arg-type]
+        # Reject EVALUATION seeds in a TRAINING vec env.
+        with pytest.raises(ValueError):
+            env.reset(explicit_seeds=evaluation_seeds(2))
+
+        feats, masks, _ = env.reset()
+        assert len(feats) == 2 and len(masks) == 2
+
+        completed = []
+        for _ in range(4):
+            res = env.step([0, 0])
+            completed.extend(res.completed_episodes)
+
+        # Worker 0 faulted & truncated on step 1 and respawned; Worker 1 finished victory on step 3.
+        assert len(created) == 3
+        assert any(ep.stalled and ep.truncated for ep in completed)
+        assert any(ep.outcome == RunOutcome.VICTORY for ep in completed)
+        for ep in completed:
+            assert domain_of(ep.seed) == SeedDomain.TRAINING
+
+    assert all(w.closed for w in created)
+
+
+def test_evaluate_policy_enforces_eval_domain_and_exact_manifest() -> None:
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16)
+    ).to(device)
+
+    # Training seeds must be rejected by evaluate_policy.
+    with pytest.raises(ValueError):
+        evaluate_policy(
+            model,
+            seeds=training_seeds(2),
+            device=device,
+            worker_factory=lambda wid: _MockWorker(wid),  # type: ignore[arg-type]
+        )
+
+    seeds = evaluation_seeds(count=5, start=10)
+    report = evaluate_policy(
+        model,
+        seeds=seeds,
+        num_workers=2,
+        device=device,
+        use_bf16=False,
+        greedy=True,
+        worker_factory=lambda wid: _MockWorker(wid),  # type: ignore[arg-type]
+    )
+    assert report.num_episodes == 5
+    assert [ep.seed for ep in report.episodes] == list(seeds)
+    assert report.win_rate == pytest.approx(1.0)
+    assert report.mean_floor == pytest.approx(3.0)
+    assert report.stalled_episodes == 0

@@ -1,0 +1,517 @@
+"""Full-run PPO training CLI for Slay the Spire 2 on RTX 5070 (bf16 + Entity-Pointer Transformer)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import random
+import signal
+import statistics
+import time
+from collections import deque
+from dataclasses import asdict
+from pathlib import Path
+from typing import Sequence
+
+import numpy as np
+import torch
+from torch.utils.tensorboard import SummaryWriter
+
+from .eval import evaluate_policy
+from .model import EntityTokenTransformer, ModelConfig
+from .observation import RunOutcome
+from .ppo import (
+    ExponentialMovingAverage,
+    PPOConfig,
+    RolloutBuffer,
+    check_vram_budget,
+    cosine_schedule,
+    load_checkpoint,
+    ppo_update,
+    save_checkpoint,
+    select_actions,
+)
+from .reward import EpisodeSummary, RewardConfig
+from .seeds import SeedDomain, evaluation_seeds
+from .vec_env import Sts2VecEnv, VecEnvConfig
+
+logger = logging.getLogger(__name__)
+
+
+def _seed_everything(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def _set_optimizer_lr(optimizer: torch.optim.Optimizer, lr: float) -> None:
+    for group in optimizer.param_groups:
+        group["lr"] = lr
+
+
+def _append_jsonl(path: Path, record: dict[str, object]) -> None:
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Train full-run STS2 RL policy with PPO on RTX 5070.")
+    p.add_argument(
+        "--run-dir",
+        type=Path,
+        default=Path(r"D:\ss_ai\artifacts\runs\ironclad_a10"),
+        help="Directory for checkpoints, metrics.jsonl, and TensorBoard logs.",
+    )
+    p.add_argument("--resume", type=Path, default=None, help="Checkpoint path to resume from.")
+    p.add_argument("--characters", type=str, default="IRONCLAD", help="Comma-separated characters.")
+    p.add_argument("--ascension", type=int, default=10)
+    p.add_argument("--num-workers", type=int, default=6)
+    p.add_argument("--rollout-steps", type=int, default=128)
+    p.add_argument("--total-updates", type=int, default=1000)
+    p.add_argument("--ppo-epochs", type=int, default=4)
+    p.add_argument("--minibatch-size", type=int, default=64)
+    p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--min-lr", type=float, default=3e-5)
+    p.add_argument("--gamma", type=float, default=0.995)
+    p.add_argument("--gae-lambda", type=float, default=0.95)
+    p.add_argument("--ent-coef", type=float, default=0.015)
+    p.add_argument("--ent-coef-final", type=float, default=0.005)
+    p.add_argument("--ema-decay", type=float, default=0.995)
+    p.add_argument("--seed-start", type=int, default=0)
+    p.add_argument("--torch-seed", type=int, default=42)
+    p.add_argument("--save-every", type=int, default=20)
+    p.add_argument("--eval-every", type=int, default=50, help="0 disables periodic evaluation.")
+    p.add_argument("--eval-episodes", type=int, default=8)
+    p.add_argument("--eval-workers", type=int, default=4)
+    p.add_argument("--max-steps-per-episode", type=int, default=2000)
+    p.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
+    p.add_argument("--no-bf16", action="store_true")
+    p.add_argument("--max-vram-fraction", type=float, default=0.75)
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+    args = build_arg_parser().parse_args(argv)
+    characters = tuple(c.strip().upper() for c in args.characters.split(",") if c.strip())
+    if not characters:
+        raise ValueError("--characters must specify at least one character")
+
+    run_dir: Path = args.run_dir
+    ckpt_dir = run_dir / "checkpoints"
+    tb_dir = run_dir / "tb"
+    metrics_path = run_dir / "metrics.jsonl"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+
+    device = torch.device(args.device)
+    if device.type == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+
+    vram_init = check_vram_budget(device, max_fraction=args.max_vram_fraction, enforce=True)
+    if vram_init is not None:
+        logger.info(
+            "GPU: %s | total=%.0f MiB | free=%.0f MiB | budget(%.0f%%)=%.0f MiB",
+            vram_init.device_name,
+            vram_init.total_bytes / (1024**2),
+            vram_init.free_bytes / (1024**2),
+            100.0 * args.max_vram_fraction,
+            vram_init.budget_bytes / (1024**2),
+        )
+
+    _seed_everything(args.torch_seed)
+
+    ppo_cfg = PPOConfig(
+        rollout_steps=args.rollout_steps,
+        gamma=args.gamma,
+        gae_lambda=args.gae_lambda,
+        ppo_epochs=args.ppo_epochs,
+        minibatch_size=args.minibatch_size,
+        learning_rate=args.lr,
+        min_learning_rate=args.min_lr,
+        ent_coef=args.ent_coef,
+        ent_coef_final=args.ent_coef_final,
+        ema_decay=args.ema_decay,
+        use_bf16=not args.no_bf16,
+        max_vram_fraction=args.max_vram_fraction,
+    )
+    ppo_cfg.validate()
+
+    model_cfg = ModelConfig()
+    model = EntityTokenTransformer(model_cfg).to(device)
+    ema = ExponentialMovingAverage(model, decay=ppo_cfg.ema_decay)
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=ppo_cfg.learning_rate,
+        weight_decay=ppo_cfg.weight_decay,
+        eps=1e-5,
+    )
+
+    start_update = 0
+    total_env_steps = 0
+    episodes_completed = 0
+    seed_cursor = args.seed_start
+    best_eval_score = float("-inf")
+
+    if args.resume is not None:
+        ckpt = load_checkpoint(args.resume, map_location=device)
+        model.load_state_dict(ckpt["model_state"])
+        if ckpt.get("ema_state") is not None:
+            ema.load_state_dict(ckpt["ema_state"])
+        else:
+            ema = ExponentialMovingAverage(model, decay=ppo_cfg.ema_decay)
+        optimizer.load_state_dict(ckpt["optimizer_state"])
+        start_update = int(ckpt.get("update_count", 0))
+        total_env_steps = int(ckpt.get("total_env_steps", 0))
+        episodes_completed = int(ckpt.get("episodes_completed", 0))
+        seed_cursor = int(ckpt.get("seed_cursor", args.seed_start))
+        best_eval_score = float(ckpt.get("best_eval_score", float("-inf")))
+        if ckpt.get("py_random_state") is not None:
+            random.setstate(ckpt["py_random_state"])
+        if ckpt.get("np_random_state") is not None:
+            np.random.set_state(ckpt["np_random_state"])
+        if ckpt.get("torch_cpu_state") is not None:
+            torch.set_rng_state(ckpt["torch_cpu_state"].cpu())
+        logger.info(
+            "Resumed from %s at update=%d env_steps=%d episodes=%d seed_cursor=%d",
+            args.resume,
+            start_update,
+            total_env_steps,
+            episodes_completed,
+            seed_cursor,
+        )
+
+    logger.info(
+        "Model parameters: %s | workers=%d | rollout=%d (%d samples/update) | bf16=%s | chars=%s A%d",
+        f"{model.parameter_count():,}",
+        args.num_workers,
+        ppo_cfg.rollout_steps,
+        args.num_workers * ppo_cfg.rollout_steps,
+        ppo_cfg.use_bf16 and device.type == "cuda",
+        ",".join(characters),
+        args.ascension,
+    )
+
+    # Save run configuration snapshot.
+    (run_dir / "config.json").write_text(
+        json.dumps(
+            {
+                "characters": list(characters),
+                "ascension": args.ascension,
+                "num_workers": args.num_workers,
+                "total_updates": args.total_updates,
+                "model_config": asdict(model_cfg),
+                "ppo_config": asdict(ppo_cfg),
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    stop_requested = False
+
+    def _handle_stop(signum: int, _frame: object) -> None:
+        nonlocal stop_requested
+        logger.warning("Received signal %d; finishing current update and saving checkpoint...", signum)
+        stop_requested = True
+
+    signal.signal(signal.SIGINT, _handle_stop)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _handle_stop)
+
+    reward_cfg = RewardConfig(max_steps_per_episode=args.max_steps_per_episode)
+    vec_cfg = VecEnvConfig(
+        num_workers=args.num_workers,
+        seed_domain=SeedDomain.TRAINING,
+        seed_start=seed_cursor,
+        characters=characters,
+        ascension=args.ascension,
+        reward=reward_cfg,
+    )
+
+    writer = SummaryWriter(log_dir=str(tb_dir))
+    recent_episodes: deque[EpisodeSummary] = deque(maxlen=100)
+    buffer = RolloutBuffer(ppo_cfg.rollout_steps, args.num_workers)
+
+    with Sts2VecEnv(vec_cfg) as vec_env:
+        obs_feats, obs_masks, _ = vec_env.reset()
+        update = start_update
+
+        try:
+            while update < args.total_updates and not stop_requested:
+                update += 1
+                t_update_start = time.perf_counter()
+                progress = (update - 1) / max(args.total_updates - 1, 1)
+                current_lr = cosine_schedule(
+                    ppo_cfg.learning_rate, ppo_cfg.min_learning_rate, progress
+                )
+                current_ent = cosine_schedule(
+                    ppo_cfg.ent_coef, ppo_cfg.ent_coef_final, progress
+                )
+                _set_optimizer_lr(optimizer, current_lr)
+
+                buffer.reset()
+                update_episodes: list[EpisodeSummary] = []
+
+                t_rollout_start = time.perf_counter()
+                for _step in range(ppo_cfg.rollout_steps):
+                    actions, log_probs, values = select_actions(
+                        model,
+                        obs_feats,
+                        obs_masks,
+                        device=device,
+                        use_bf16=ppo_cfg.use_bf16,
+                        greedy=False,
+                    )
+                    step_res = vec_env.step(actions.tolist())
+                    buffer.add(
+                        features=obs_feats,
+                        action_masks=obs_masks,
+                        actions=actions,
+                        log_probs=log_probs,
+                        values=values,
+                        rewards=step_res.rewards,
+                        terminated=step_res.terminated,
+                        truncated=step_res.truncated,
+                    )
+                    obs_feats = step_res.features
+                    obs_masks = step_res.action_masks
+                    total_env_steps += args.num_workers
+                    if step_res.completed_episodes:
+                        update_episodes.extend(step_res.completed_episodes)
+                        recent_episodes.extend(step_res.completed_episodes)
+                        episodes_completed += len(step_res.completed_episodes)
+
+                rollout_sec = time.perf_counter() - t_rollout_start
+
+                # Bootstrap value for final state.
+                _, _, last_values = select_actions(
+                    model,
+                    obs_feats,
+                    obs_masks,
+                    device=device,
+                    use_bf16=ppo_cfg.use_bf16,
+                    greedy=False,
+                )
+                buffer.compute_gae(
+                    last_values,
+                    gamma=ppo_cfg.gamma,
+                    gae_lambda=ppo_cfg.gae_lambda,
+                )
+
+                vram_pre = check_vram_budget(
+                    device, max_fraction=ppo_cfg.max_vram_fraction, enforce=True
+                )
+
+                t_train_start = time.perf_counter()
+                metrics = ppo_update(
+                    model,
+                    optimizer,
+                    buffer,
+                    ppo_cfg,
+                    device=device,
+                    ent_coef=current_ent,
+                    ema=ema,
+                )
+                train_sec = time.perf_counter() - t_train_start
+                update_sec = time.perf_counter() - t_update_start
+                sps = (args.num_workers * ppo_cfg.rollout_steps) / max(rollout_sec, 1e-6)
+
+                # Aggregate episode statistics.
+                ep_source = list(recent_episodes) if recent_episodes else update_episodes
+                mean_ep_reward = (
+                    statistics.fmean(e.total_reward for e in ep_source) if ep_source else 0.0
+                )
+                mean_floor = (
+                    statistics.fmean(e.final_floor for e in ep_source) if ep_source else 0.0
+                )
+                max_floor = max((e.final_floor for e in ep_source), default=0)
+                win_rate = (
+                    sum(1 for e in ep_source if e.outcome == RunOutcome.VICTORY) / len(ep_source)
+                    if ep_source
+                    else 0.0
+                )
+                stalled_recent = sum(1 for e in update_episodes if e.stalled)
+                vram_mb = (
+                    vram_pre.allocated_bytes / (1024**2) if vram_pre is not None else 0.0
+                )
+
+                record: dict[str, object] = {
+                    "update": update,
+                    "env_steps": total_env_steps,
+                    "episodes_completed": episodes_completed,
+                    "seed_cursor": vec_env.seed_cursor,
+                    "lr": current_lr,
+                    "ent_coef": current_ent,
+                    "rollout_sec": round(rollout_sec, 3),
+                    "train_sec": round(train_sec, 3),
+                    "update_sec": round(update_sec, 3),
+                    "steps_per_sec": round(sps, 2),
+                    "policy_loss": round(metrics.policy_loss, 5),
+                    "value_loss": round(metrics.value_loss, 5),
+                    "entropy": round(metrics.entropy, 5),
+                    "approx_kl": round(metrics.approx_kl, 6),
+                    "clip_fraction": round(metrics.clip_fraction, 4),
+                    "grad_norm": round(metrics.grad_norm, 4),
+                    "explained_variance": round(metrics.explained_variance, 4),
+                    "epochs_run": metrics.epochs_run,
+                    "mean_ep_reward_100": round(mean_ep_reward, 3),
+                    "mean_floor_100": round(mean_floor, 2),
+                    "max_floor_100": max_floor,
+                    "win_rate_100": round(win_rate, 4),
+                    "stalled_in_update": stalled_recent,
+                    "vram_allocated_mb": round(vram_mb, 1),
+                }
+                _append_jsonl(metrics_path, record)
+
+                writer.add_scalar("train/policy_loss", metrics.policy_loss, total_env_steps)
+                writer.add_scalar("train/value_loss", metrics.value_loss, total_env_steps)
+                writer.add_scalar("train/entropy", metrics.entropy, total_env_steps)
+                writer.add_scalar("train/approx_kl", metrics.approx_kl, total_env_steps)
+                writer.add_scalar("train/clip_fraction", metrics.clip_fraction, total_env_steps)
+                writer.add_scalar("train/grad_norm", metrics.grad_norm, total_env_steps)
+                writer.add_scalar("train/explained_variance", metrics.explained_variance, total_env_steps)
+                writer.add_scalar("train/lr", current_lr, total_env_steps)
+                writer.add_scalar("rollout/steps_per_sec", sps, total_env_steps)
+                writer.add_scalar("rollout/mean_ep_reward_100", mean_ep_reward, total_env_steps)
+                writer.add_scalar("rollout/mean_floor_100", mean_floor, total_env_steps)
+                writer.add_scalar("rollout/max_floor_100", max_floor, total_env_steps)
+                writer.add_scalar("rollout/win_rate_100", win_rate, total_env_steps)
+                writer.add_scalar("system/vram_allocated_mb", vram_mb, total_env_steps)
+
+                logger.info(
+                    "Upd %d/%d | steps=%d (%.1f sps, roll=%.1fs tr=%.2fs) | eps=%d fl=%.2f(max=%d) wr=%.1f%% rew=%.2f | pg=%.4f vf=%.4f ent=%.3f kl=%.4f ev=%.3f",
+                    update,
+                    args.total_updates,
+                    total_env_steps,
+                    sps,
+                    rollout_sec,
+                    train_sec,
+                    episodes_completed,
+                    mean_floor,
+                    max_floor,
+                    100.0 * win_rate,
+                    mean_ep_reward,
+                    metrics.policy_loss,
+                    metrics.value_loss,
+                    metrics.entropy,
+                    metrics.approx_kl,
+                    metrics.explained_variance,
+                )
+
+                # Periodic checkpointing.
+                if update % args.save_every == 0 or update == args.total_updates or stop_requested:
+                    latest_path = ckpt_dir / "latest.pt"
+                    save_checkpoint(
+                        latest_path,
+                        model=model,
+                        ema=ema,
+                        optimizer=optimizer,
+                        ppo_config=ppo_cfg,
+                        update_count=update,
+                        total_env_steps=total_env_steps,
+                        episodes_completed=episodes_completed,
+                        seed_cursor=vec_env.seed_cursor,
+                        best_eval_score=best_eval_score,
+                        extra={"characters": list(characters), "ascension": args.ascension},
+                    )
+                    if update % (args.save_every * 5) == 0:
+                        save_checkpoint(
+                            ckpt_dir / f"update_{update:06d}.pt",
+                            model=model,
+                            ema=ema,
+                            optimizer=optimizer,
+                            ppo_config=ppo_cfg,
+                            update_count=update,
+                            total_env_steps=total_env_steps,
+                            episodes_completed=episodes_completed,
+                            seed_cursor=vec_env.seed_cursor,
+                            best_eval_score=best_eval_score,
+                            extra={"characters": list(characters), "ascension": args.ascension},
+                        )
+
+                # Periodic isolated evaluation on SeedDomain.EVALUATION.
+                if (
+                    args.eval_every > 0
+                    and (update % args.eval_every == 0)
+                    and not stop_requested
+                ):
+                    eval_seeds = evaluation_seeds(count=args.eval_episodes, start=0)
+                    eval_report = evaluate_policy(
+                        ema.shadow,  # type: ignore[arg-type]
+                        seeds=eval_seeds,
+                        character=characters[0],
+                        ascension=args.ascension,
+                        num_workers=args.eval_workers,
+                        worker_id_offset=100,
+                        device=device,
+                        use_bf16=ppo_cfg.use_bf16,
+                        greedy=True,
+                        reward_config=reward_cfg,
+                    )
+                    eval_score = 100.0 * eval_report.win_rate + eval_report.mean_floor
+                    writer.add_scalar("eval/win_rate", eval_report.win_rate, total_env_steps)
+                    writer.add_scalar("eval/mean_floor", eval_report.mean_floor, total_env_steps)
+                    writer.add_scalar("eval/max_floor", eval_report.max_floor, total_env_steps)
+                    writer.add_scalar("eval/mean_reward", eval_report.mean_reward, total_env_steps)
+                    _append_jsonl(
+                        metrics_path,
+                        {
+                            "event": "eval",
+                            "update": update,
+                            "env_steps": total_env_steps,
+                            "win_rate": eval_report.win_rate,
+                            "mean_floor": eval_report.mean_floor,
+                            "median_floor": eval_report.median_floor,
+                            "max_floor": eval_report.max_floor,
+                            "mean_reward": eval_report.mean_reward,
+                            "stalled": eval_report.stalled_episodes,
+                            "elapsed_sec": round(eval_report.elapsed_sec, 2),
+                        },
+                    )
+                    logger.info(
+                        "EVAL @ upd %d: win_rate=%.1f%% mean_floor=%.2f max=%d mean_reward=%.2f (%.1fs)",
+                        update,
+                        100.0 * eval_report.win_rate,
+                        eval_report.mean_floor,
+                        eval_report.max_floor,
+                        eval_report.mean_reward,
+                        eval_report.elapsed_sec,
+                    )
+                    if eval_score > best_eval_score:
+                        best_eval_score = eval_score
+                        save_checkpoint(
+                            ckpt_dir / "best.pt",
+                            model=model,
+                            ema=ema,
+                            optimizer=optimizer,
+                            ppo_config=ppo_cfg,
+                            update_count=update,
+                            total_env_steps=total_env_steps,
+                            episodes_completed=episodes_completed,
+                            seed_cursor=vec_env.seed_cursor,
+                            best_eval_score=best_eval_score,
+                            extra={
+                                "characters": list(characters),
+                                "ascension": args.ascension,
+                                "eval_win_rate": eval_report.win_rate,
+                                "eval_mean_floor": eval_report.mean_floor,
+                            },
+                        )
+                        logger.info("New best checkpoint saved (score=%.3f)", best_eval_score)
+        finally:
+            writer.flush()
+            writer.close()
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -263,9 +263,11 @@ public static class BridgeMod
                 byte[] header = new byte[12];
                 while (true)
                 {
-                    if (!ReadExact(stream, header, 12, 5000))
+                    // Wait indefinitely between commands (PPO GPU updates, evals, or other
+                    // workers resetting can legitimately pause a worker for > 5 seconds).
+                    if (!ReadExact(stream, header, 12, -1))
                     {
-                        Log("IPC_CLIENT_EOF_OR_TIMEOUT");
+                        Log("IPC_CLIENT_EOF");
                         return;
                     }
                     uint magic = BitConverter.ToUInt32(header, 0);
@@ -278,7 +280,7 @@ public static class BridgeMod
                         return;
                     }
                     byte[] payload = new byte[payloadLen];
-                    if (!ReadExact(stream, payload, payload.Length, 5000))
+                    if (!ReadExact(stream, payload, payload.Length, 10_000))
                     {
                         Log("IPC_CLIENT_EOF_IN_PAYLOAD");
                         return;
@@ -313,7 +315,7 @@ public static class BridgeMod
         int offset = 0;
         while (offset < count)
         {
-            if (stream.Socket is { } socket && !socket.Poll(timeoutMs * 1000, SelectMode.SelectRead))
+            if (timeoutMs >= 0 && stream.Socket is { } socket && !socket.Poll(timeoutMs * 1000, SelectMode.SelectRead))
             {
                 return false;
             }

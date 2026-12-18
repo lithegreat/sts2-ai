@@ -371,7 +371,7 @@ public sealed class FairPlayProjector
             contextId = handNode.CurrentMode == NPlayerHand.Mode.UpgradeSelect
                 ? _vocab.GetId("CARD_SELECT_CONTEXT.TO_UPGRADE")
                 : _vocab.GetId("CARD_SELECT_CONTEXT.FROM_HAND");
-            ProjectHandSelection(handNode, options, ref confirmActionAsync);
+            ProjectHandSelection(handNode, options, ref selectMin, ref selectedCount, ref confirmActionAsync);
             isDecisionReady = options.Any(o => o.Token.Enabled == 1) || confirmActionAsync != null;
             return ScreenKind.CardSelect;
         }
@@ -403,7 +403,7 @@ public sealed class FairPlayProjector
         if (room is MerchantRoom)
         {
             contextId = _vocab.GetId("SCREEN_CONTEXT.SHOP");
-            ProjectMerchantRoom(options);
+            ProjectMerchantRoom(localPlayer, options);
             isDecisionReady = options.Any(o => o.Token.Enabled == 1);
             return ScreenKind.Shop;
         }
@@ -648,18 +648,57 @@ public sealed class FairPlayProjector
         ref byte selectedCount,
         ref Func<Task>? confirmActionAsync)
     {
-        // If preview container is visible with an enabled confirm button, expose Confirm.
-        Control? previewContainer = screen.GetNodeOrNull<Control>("%PreviewContainer");
-        NConfirmButton? previewConfirm = previewContainer?.Visible == true
-            ? previewContainer.GetNodeOrNull<NConfirmButton>("%PreviewConfirm")
-            : null;
-        NConfirmButton? mainConfirm = screen.GetNodeOrNull<NConfirmButton>("%Confirm");
-        NConfirmButton? activeConfirm = (previewConfirm != null && previewConfirm.IsEnabled)
-            ? previewConfirm
-            : (mainConfirm != null && mainConfirm.IsEnabled ? mainConfirm : null);
+        // Detect any visible preview container across upgrade / transform / enchant / deck-select overlays.
+        Control? visiblePreview = null;
+        foreach (string previewPath in new[]
+        {
+            "%PreviewContainer",
+            "%UpgradeSinglePreviewContainer",
+            "%UpgradeMultiPreviewContainer",
+            "%EnchantSinglePreviewContainer",
+            "%EnchantMultiPreviewContainer",
+        })
+        {
+            Control? candidate = screen.GetNodeOrNull<Control>(previewPath);
+            if (candidate != null && GodotObject.IsInstanceValid(candidate) && candidate.Visible)
+            {
+                visiblePreview = candidate;
+                break;
+            }
+        }
 
+        NConfirmButton? activeConfirm = null;
+        if (visiblePreview != null)
+        {
+            NConfirmButton? previewConfirm =
+                visiblePreview.GetNodeOrNull<NConfirmButton>("%PreviewConfirm")
+                ?? visiblePreview.GetNodeOrNull<NConfirmButton>("Confirm")
+                ?? UiTreeHelper.FindAll<NConfirmButton>(visiblePreview)
+                    .FirstOrDefault(b => b.IsVisibleInTree() && b.IsEnabled);
+            if (previewConfirm != null && previewConfirm.IsEnabled)
+            {
+                activeConfirm = previewConfirm;
+            }
+        }
+        else
+        {
+            NConfirmButton? mainConfirm =
+                screen.GetNodeOrNull<NConfirmButton>("%Confirm")
+                ?? screen.GetNodeOrNull<NConfirmButton>("Confirm")
+                ?? UiTreeHelper.FindAll<NConfirmButton>(screen)
+                    .FirstOrDefault(b => b.IsVisibleInTree() && b.IsEnabled);
+            if (mainConfirm != null && mainConfirm.IsEnabled)
+            {
+                activeConfirm = mainConfirm;
+            }
+        }
+
+        // Keep SelectMin / SelectedCount strictly aligned with ActionSpace.BuildActionMask:
+        // mask[0] (Confirm) is enabled iff SelectedCount >= SelectMin.
         if (activeConfirm != null)
         {
+            selectMin = 0;
+            selectedCount = 0;
             NConfirmButton capturedConfirm = activeConfirm;
             confirmActionAsync = () =>
             {
@@ -678,13 +717,50 @@ public sealed class FairPlayProjector
                 ExecuteAsync = confirmActionAsync
             });
         }
-
-        // If preview is open, user must confirm (not pick more cards).
-        if (previewContainer?.Visible == true && activeConfirm != null)
+        else
         {
-            selectMin = 0;
-            selectMax = 0;
+            selectMin = 1;
             selectedCount = 0;
+        }
+
+        // If preview container is open, user must confirm (do not click grid cards behind preview).
+        if (visiblePreview != null)
+        {
+            selectMax = 0;
+            return;
+        }
+
+        // Bundle selection screen exposes NCardBundle hitboxes instead of individual grid holders.
+        if (screen is NChooseABundleSelectionScreen)
+        {
+            foreach (NCardBundle bundle in UiTreeHelper.FindAll<NCardBundle>(screen))
+            {
+                if (options.Count >= ObservationLimits.MaxChoices)
+                {
+                    break;
+                }
+                if (!bundle.IsVisibleInTree() || bundle.Hitbox == null)
+                {
+                    continue;
+                }
+
+                NCardBundle capturedBundle = bundle;
+                options.Add(new OptionBinding
+                {
+                    Token = new OptionToken
+                    {
+                        OptionKind = OptionKind.CardSelectChoice,
+                        Enabled = 1
+                    },
+                    Label = "CardBundle",
+                    UiAnchor = capturedBundle.Hitbox,
+                    ExecuteAsync = () =>
+                    {
+                        capturedBundle.Hitbox.ForceClick();
+                        return Task.CompletedTask;
+                    }
+                });
+            }
             return;
         }
 
@@ -717,7 +793,8 @@ public sealed class FairPlayProjector
                 UiAnchor = captured,
                 ExecuteAsync = () =>
                 {
-                    if (grid != null && captured is NGridCardHolder gridHolder && screen is NSimpleCardSelectScreen)
+                    if (grid != null && captured is NGridCardHolder gridHolder &&
+                        screen is (NSimpleCardSelectScreen or NDeckTransformSelectScreen))
                     {
                         grid.EmitSignal(NCardGrid.SignalName.HolderPressed, gridHolder);
                     }
@@ -734,6 +811,8 @@ public sealed class FairPlayProjector
     private void ProjectHandSelection(
         NPlayerHand hand,
         List<OptionBinding> options,
+        ref byte selectMin,
+        ref byte selectedCount,
         ref Func<Task>? confirmActionAsync)
     {
         foreach (NHandCardHolder holder in hand.ActiveHolders)
@@ -773,6 +852,8 @@ public sealed class FairPlayProjector
             .FirstOrDefault(b => b.IsVisibleInTree() && b.IsEnabled);
         if (confirm != null)
         {
+            selectMin = 0;
+            selectedCount = 0;
             NConfirmButton capturedConfirm = confirm;
             confirmActionAsync = () =>
             {
@@ -793,6 +874,11 @@ public sealed class FairPlayProjector
                     ExecuteAsync = confirmActionAsync
                 });
             }
+        }
+        else
+        {
+            selectMin = 1;
+            selectedCount = 0;
         }
     }
 
@@ -849,7 +935,7 @@ public sealed class FairPlayProjector
         }
     }
 
-    private void ProjectMerchantRoom(List<OptionBinding> options)
+    private void ProjectMerchantRoom(Player localPlayer, List<OptionBinding> options)
     {
         NMerchantRoom? room = NMerchantRoom.Instance;
         if (room == null || !GodotObject.IsInstanceValid(room))
@@ -862,6 +948,7 @@ public sealed class FairPlayProjector
             room.OpenInventory();
         }
 
+        bool hasPotionSlot = localPlayer.HasOpenPotionSlots;
         foreach (NMerchantSlot slot in room.Inventory.GetAllSlots())
         {
             if (options.Count >= ObservationLimits.MaxChoices - 1)
@@ -879,6 +966,7 @@ public sealed class FairPlayProjector
             byte upgradeLevel = 0;
             ushort enchantmentId = 0;
             string label = entry.GetType().Name;
+            bool extraAllowed = true;
 
             if (entry is MerchantCardEntry cardEntry && cardEntry.CreationResult != null)
             {
@@ -900,6 +988,7 @@ public sealed class FairPlayProjector
                 kind = OptionKind.ShopPotion;
                 entityId = VocabId(potionEntry.Model.Id);
                 label = $"ShopPotion:{potionEntry.Model.Id.Entry}";
+                extraAllowed = hasPotionSlot;
             }
             else if (entry is MerchantCardRemovalEntry)
             {
@@ -911,7 +1000,7 @@ public sealed class FairPlayProjector
                 continue;
             }
 
-            bool enabled = entry.EnoughGold && entry.Id.HasValue;
+            bool enabled = extraAllowed && entry.EnoughGold && entry.Id.HasValue;
             MerchantEntry capturedEntry = entry;
             options.Add(new OptionBinding
             {
@@ -929,7 +1018,25 @@ public sealed class FairPlayProjector
                 ExecuteAsync = async () =>
                 {
                     // Synchronized purchase works identically in singleplayer and multiplayer co-op.
-                    await RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(capturedEntry);
+                    // Note: MerchantCardRemovalEntry (and relics like Astrolabe/Pandora-like effects)
+                    // may open an overlay card-selection screen and await its completion, so do not
+                    // deadlock waiting for purchaseTask once an overlay screen appears on NOverlayStack.
+                    IOverlayScreen? overlayBefore = NOverlayStack.Instance?.Peek();
+                    Task<bool> purchaseTask = RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(capturedEntry);
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    while (!purchaseTask.IsCompleted && sw.Elapsed.TotalSeconds < 10.0)
+                    {
+                        IOverlayScreen? overlayNow = NOverlayStack.Instance?.Peek();
+                        if (overlayNow != null && !ReferenceEquals(overlayNow, overlayBefore))
+                        {
+                            break;
+                        }
+                        await FullRunActionExecutor.NextProcessFramesAsync(1);
+                    }
+                    if (purchaseTask.IsCompleted)
+                    {
+                        await purchaseTask;
+                    }
                 }
             });
         }
@@ -945,18 +1052,18 @@ public sealed class FairPlayProjector
             },
             Label = "LeaveShop",
             UiAnchor = capturedRoom.ProceedButton,
-            ExecuteAsync = () =>
+            ExecuteAsync = async () =>
             {
                 NBackButton? back = UiTreeHelper.FindFirst<NBackButton>(capturedRoom);
                 if (back != null && back.IsVisibleInTree() && back.IsEnabled)
                 {
                     back.ForceClick();
+                    await FullRunActionExecutor.NextProcessFramesAsync(2);
                 }
                 if (capturedRoom.ProceedButton != null && capturedRoom.ProceedButton.IsEnabled)
                 {
                     capturedRoom.ProceedButton.ForceClick();
                 }
-                return Task.CompletedTask;
             }
         });
     }

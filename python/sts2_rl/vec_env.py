@@ -1,0 +1,379 @@
+"""Vectorized multi-worker headless STS2 environment with strict seed isolation."""
+
+from __future__ import annotations
+
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Sequence
+
+from .action_mask import ACTION_COUNT, build_action_mask
+from .env_client import Sts2WorkerEnv, Transition
+from .features import FeatureBatch, extract_features
+from .observation import RunOutcome, ScreenKind
+from .reward import EpisodeSummary, EpisodeTracker, RewardConfig
+from .runtime_isolation import DEFAULT_GAME_ROOT, DEFAULT_WORKERS_ROOT, JobObject
+from .seeds import SeedDomain, domain_of, make_seed
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class VecEnvConfig:
+    num_workers: int = 6
+    seed_domain: SeedDomain = SeedDomain.TRAINING
+    seed_start: int = 0
+    characters: tuple[str, ...] = ("IRONCLAD",)
+    ascension: int = 10
+    fps_limit: int = 0
+    startup_timeout: float = 90.0
+    step_timeout: float = 120.0
+    max_worker_restarts: int = 8
+    worker_id_offset: int = 0
+    game_root: Path = DEFAULT_GAME_ROOT
+    workers_root: Path = DEFAULT_WORKERS_ROOT
+    reward: RewardConfig = RewardConfig()
+    verify_action_mask: bool = True
+
+    def validate(self) -> None:
+        if self.num_workers <= 0:
+            raise ValueError("num_workers must be positive")
+        if not self.characters:
+            raise ValueError("characters must be non-empty")
+        if self.seed_start < 0:
+            raise ValueError("seed_start must be non-negative")
+
+
+@dataclass(frozen=True)
+class VecStepResult:
+    features: list[FeatureBatch]
+    action_masks: list[tuple[bool, ...]]
+    rewards: list[float]
+    terminated: list[bool]
+    truncated: list[bool]
+    completed_episodes: list[EpisodeSummary]
+    transitions: list[Transition]
+
+
+WorkerFactory = Callable[[int], Sts2WorkerEnv]
+
+
+class Sts2VecEnv:
+    """Concurrent multi-worker wrapper managing N isolated STS2 headless processes.
+
+    Each worker runs in its own isolated directory and loopback TCP bridge under a
+    single Windows JobObject (KILL_ON_JOB_CLOSE). Episodes automatically reset on
+    terminal/truncated transitions using strictly domain-isolated uint32 seeds.
+    """
+
+    def __init__(
+        self,
+        config: VecEnvConfig,
+        *,
+        worker_factory: WorkerFactory | None = None,
+    ) -> None:
+        config.validate()
+        self.config = config
+        self._seed_cursor = config.seed_start
+        self._char_cursor = 0
+        self._restarts = [0] * config.num_workers
+        self._trackers = [
+            EpisodeTracker(config.worker_id_offset + i, config.reward)
+            for i in range(config.num_workers)
+        ]
+        self._job: JobObject | None = None
+        self._pool = ThreadPoolExecutor(
+            max_workers=config.num_workers,
+            thread_name_prefix="sts2-vec",
+        )
+        self._workers: list[Sts2WorkerEnv | None] = [None] * config.num_workers
+        self._closed = False
+
+        if worker_factory is not None:
+            self._worker_factory = worker_factory
+        else:
+            self._job = JobObject()
+            self._worker_factory = self._default_worker_factory
+
+        try:
+            futures = [
+                self._pool.submit(self._worker_factory, config.worker_id_offset + i)
+                for i in range(config.num_workers)
+            ]
+            for i, fut in enumerate(futures):
+                self._workers[i] = fut.result()
+        except Exception:
+            self.close()
+            raise
+
+    def _default_worker_factory(self, worker_id: int) -> Sts2WorkerEnv:
+        return Sts2WorkerEnv(
+            worker_id=worker_id,
+            game_root=self.config.game_root,
+            workers_root=self.config.workers_root,
+            fps_limit=self.config.fps_limit,
+            startup_timeout=self.config.startup_timeout,
+            step_timeout=self.config.step_timeout,
+            job=self._job,
+        )
+
+    @property
+    def num_workers(self) -> int:
+        return self.config.num_workers
+
+    @property
+    def seed_cursor(self) -> int:
+        return self._seed_cursor
+
+    def _next_episode_spec(self) -> tuple[int, str]:
+        seed = make_seed(self.config.seed_domain, self._seed_cursor)
+        if domain_of(seed) != self.config.seed_domain:
+            raise RuntimeError(
+                f"seed {seed} violated domain {self.config.seed_domain.name}"
+            )
+        self._seed_cursor += 1
+        character = self.config.characters[self._char_cursor % len(self.config.characters)]
+        self._char_cursor += 1
+        return seed, character
+
+    def _prepare_obs(self, transition: Transition) -> tuple[FeatureBatch, tuple[bool, ...]]:
+        features = extract_features(transition.observation)
+        mask = transition.action_mask
+        if self.config.verify_action_mask and not transition.is_run_over:
+            expected = build_action_mask(transition.observation)
+            if mask != expected:
+                logger.warning(
+                    "Action mask mismatch on screen=%s floor=%d; using bridge mask",
+                    transition.screen_kind.name,
+                    transition.total_floor,
+                )
+        if not any(mask):
+            # Defensive fallback so Categorical never receives all -inf logits.
+            fallback = [False] * ACTION_COUNT
+            fallback[0] = True
+            mask = tuple(fallback)
+        return features, mask
+
+    def _respawn_worker(self, slot: int) -> Sts2WorkerEnv:
+        self._restarts[slot] += 1
+        if self._restarts[slot] > self.config.max_worker_restarts:
+            raise RuntimeError(
+                f"worker slot {slot} exceeded max_worker_restarts={self.config.max_worker_restarts}"
+            )
+        old = self._workers[slot]
+        self._workers[slot] = None
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                pass
+        worker_id = self.config.worker_id_offset + slot
+        logger.warning(
+            "Respawning worker slot=%d (worker_id=%d, restart=%d/%d)",
+            slot,
+            worker_id,
+            self._restarts[slot],
+            self.config.max_worker_restarts,
+        )
+        new_worker = self._worker_factory(worker_id)
+        self._workers[slot] = new_worker
+        return new_worker
+
+    def _reset_slot(self, slot: int, seed: int, character: str) -> Transition:
+        for attempt in range(2):
+            worker = self._workers[slot]
+            if worker is None:
+                worker = self._respawn_worker(slot)
+            try:
+                trans = worker.reset(
+                    seed=str(seed),
+                    character=character,
+                    ascension=self.config.ascension,
+                )
+                self._trackers[slot].reset(
+                    trans,
+                    seed=seed,
+                    character=character,
+                    ascension=self.config.ascension,
+                )
+                return trans
+            except Exception as exc:
+                logger.warning(
+                    "Reset failed on slot=%d (attempt %d): %s", slot, attempt + 1, exc
+                )
+                if attempt == 0:
+                    self._respawn_worker(slot)
+                else:
+                    raise
+        raise RuntimeError("unreachable")
+
+    def reset(
+        self,
+        *,
+        explicit_seeds: Sequence[int] | None = None,
+    ) -> tuple[list[FeatureBatch], list[tuple[bool, ...]], list[Transition]]:
+        specs: list[tuple[int, str]] = []
+        if explicit_seeds is not None:
+            if len(explicit_seeds) != self.num_workers:
+                raise ValueError(
+                    f"explicit_seeds length {len(explicit_seeds)} != num_workers {self.num_workers}"
+                )
+            for s in explicit_seeds:
+                if domain_of(s) != self.config.seed_domain:
+                    raise ValueError(
+                        f"seed {s} does not belong to {self.config.seed_domain.name}"
+                    )
+                character = self.config.characters[
+                    self._char_cursor % len(self.config.characters)
+                ]
+                self._char_cursor += 1
+                specs.append((s, character))
+        else:
+            specs = [self._next_episode_spec() for _ in range(self.num_workers)]
+
+        futures = [
+            self._pool.submit(self._reset_slot, slot, seed, character)
+            for slot, (seed, character) in enumerate(specs)
+        ]
+        transitions = [fut.result() for fut in futures]
+
+        features_list: list[FeatureBatch] = []
+        masks_list: list[tuple[bool, ...]] = []
+        for trans in transitions:
+            feat, mask = self._prepare_obs(trans)
+            features_list.append(feat)
+            masks_list.append(mask)
+        return features_list, masks_list, transitions
+
+    def _step_slot(
+        self,
+        slot: int,
+        action_id: int,
+        next_spec_fn: Callable[[], tuple[int, str]],
+    ) -> tuple[FeatureBatch, tuple[bool, ...], float, bool, bool, EpisodeSummary | None, Transition]:
+        tracker = self._trackers[slot]
+        worker = self._workers[slot]
+        try:
+            if worker is None:
+                raise RuntimeError(f"worker slot {slot} is not initialized")
+            trans = worker.step(int(action_id))
+            step_res = tracker.step(trans)
+            reward = step_res.reward
+            terminated = step_res.terminated
+            truncated = step_res.truncated
+            stalled = step_res.stalled
+        except Exception as exc:
+            logger.warning(
+                "Step failed on slot=%d action=%d: %s — respawning worker",
+                slot,
+                action_id,
+                exc,
+            )
+            self._respawn_worker(slot)
+            reward = self.config.reward.stall_penalty
+            terminated = False
+            truncated = True
+            stalled = True
+            trans = tracker.prev  # type: ignore[assignment]
+
+        completed: EpisodeSummary | None = None
+        if terminated or truncated:
+            completed = tracker.build_summary(truncated=truncated, stalled=stalled)
+            if stalled:
+                logger.warning(
+                    "Worker %d stalled/faulted at floor=%d screen=%s steps=%d (seed=%d); resetting",
+                    completed.worker_id,
+                    completed.final_floor,
+                    completed.last_screen.name,
+                    completed.steps,
+                    completed.seed,
+                )
+            next_seed, next_char = next_spec_fn()
+            trans = self._reset_slot(slot, next_seed, next_char)
+
+        feat, mask = self._prepare_obs(trans)
+        return feat, mask, reward, terminated, truncated, completed, trans
+
+    def step(self, actions: Sequence[int]) -> VecStepResult:
+        if len(actions) != self.num_workers:
+            raise ValueError(
+                f"expected {self.num_workers} actions, got {len(actions)}"
+            )
+
+        # Pre-allocate specs safely on the main thread when needed via lock-free closure?
+        # Even simpler: keep a lock or step in threads and allocate next seeds under a tiny lock.
+        import threading
+
+        spec_lock = threading.Lock()
+
+        def next_spec() -> tuple[int, str]:
+            with spec_lock:
+                return self._next_episode_spec()
+
+        futures = [
+            self._pool.submit(self._step_slot, slot, int(actions[slot]), next_spec)
+            for slot in range(self.num_workers)
+        ]
+
+        features: list[FeatureBatch] = []
+        masks: list[tuple[bool, ...]] = []
+        rewards: list[float] = []
+        terminateds: list[bool] = []
+        truncateds: list[bool] = []
+        completed: list[EpisodeSummary] = []
+        transitions: list[Transition] = []
+
+        for fut in futures:
+            feat, mask, rew, term, trunc, ep, trans = fut.result()
+            features.append(feat)
+            masks.append(mask)
+            rewards.append(rew)
+            terminateds.append(term)
+            truncateds.append(trunc)
+            if ep is not None:
+                completed.append(ep)
+            transitions.append(trans)
+
+        return VecStepResult(
+            features=features,
+            action_masks=masks,
+            rewards=rewards,
+            terminated=terminateds,
+            truncated=truncateds,
+            completed_episodes=completed,
+            transitions=transitions,
+        )
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            close_futures = [
+                self._pool.submit(w.close) for w in self._workers if w is not None
+            ]
+            for fut in close_futures:
+                try:
+                    fut.result(timeout=15.0)
+                except Exception:
+                    pass
+        finally:
+            self._workers = [None] * self.num_workers
+            self._pool.shutdown(wait=True, cancel_futures=True)
+            if self._job is not None:
+                self._job.close()
+                self._job = None
+
+    def __enter__(self) -> "Sts2VecEnv":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+__all__ = [
+    "Sts2VecEnv",
+    "VecEnvConfig",
+    "VecStepResult",
+]
