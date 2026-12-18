@@ -1,16 +1,22 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
 using Godot;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Characters;
 using MegaCrit.Sts2.Core.Models.Encounters;
+using MegaCrit.Sts2.Core.Multiplayer;
+using MegaCrit.Sts2.Core.Multiplayer.Connection;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
@@ -35,6 +41,65 @@ internal static class FullRunHarness
     private static uint _stepsExecuted;
     private static FairPlayProjector? _projector;
     private static ProjectedDecisionState? _lastState;
+    private static StartRunLobby? _activeLobby;
+    private static LobbyBridgeListener? _lobbyListener;
+    private static byte _hostTargetAscension;
+    private static string _hostTargetSeed = string.Empty;
+
+    private sealed class LobbyBridgeListener : IStartRunLobbyListener
+    {
+        public TaskCompletionSource<(string Seed, List<ActModel> Acts, IReadOnlyList<ModifierModel> Modifiers)> BeginRunTcs { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void PlayerConnected(StartRunLobbyPlayer player) { }
+        public void PlayerChanged(StartRunLobbyPlayer player) { }
+        public void AscensionChanged() { }
+        public void SeedChanged() { }
+        public void ModifiersChanged() { }
+        public void GameModeChanged() { }
+        public void MaxAscensionChanged() { }
+        public void RemotePlayerDisconnected(StartRunLobbyPlayer player) { }
+
+        public void BeginRun(string seed, List<ActModel> acts, IReadOnlyList<ModifierModel> modifiers)
+        {
+            BeginRunTcs.TrySetResult((seed, acts, modifiers));
+        }
+
+        public void LocalPlayerDisconnected(NetErrorInfo info)
+        {
+            BeginRunTcs.TrySetException(new InvalidOperationException($"Disconnected from lobby: {info}"));
+        }
+    }
+
+    public static void PumpLobby()
+    {
+        _activeLobby?.NetService.Update();
+    }
+
+    private static void CleanUpLobby(bool disconnectSession)
+    {
+        if (_activeLobby != null)
+        {
+            try
+            {
+                _activeLobby.CleanUp(disconnectSession);
+            }
+            catch
+            {
+                // Ignore teardown errors during reset.
+            }
+            _activeLobby = null;
+        }
+        _lobbyListener = null;
+    }
+
+    private static void EnsureMultiplayerAscensionUnlocked(int ascension)
+    {
+        if (SaveManager.Instance.Progress.MaxMultiplayerAscension < ascension)
+        {
+            SaveManager.Instance.Progress.MaxMultiplayerAscension = ascension;
+        }
+    }
 
     public static VocabTable? Vocab { get; private set; }
 
@@ -88,6 +153,7 @@ internal static class FullRunHarness
 
         _lastState = null;
         _stepsExecuted = 0;
+        CleanUpLobby(disconnectSession: true);
 
         // Fast in-place run cleanup: avoids unloading run assets + instantiating MainMenu
         // on every episode reset while keeping Act 1 / character assets hot in PreloadManager.
@@ -145,6 +211,149 @@ internal static class FullRunHarness
         return BuildTransitionReply(state);
     }
 
+    public static async Task<string> HostMultiplayerLobbyAsync(
+        ushort port,
+        byte maxPlayers,
+        string characterKey,
+        byte ascensionLevel,
+        string seed)
+    {
+        EnsureHook();
+        if (NGame.Instance == null)
+        {
+            throw new InvalidOperationException("NGame.Instance is null.");
+        }
+
+        _lastState = null;
+        _stepsExecuted = 0;
+        CleanUpLobby(disconnectSession: true);
+        if (RunManager.Instance.IsInProgress || NRun.Instance != null)
+        {
+            RunManager.Instance.CleanUp();
+            await FullRunActionExecutor.NextProcessFramesAsync(1);
+        }
+
+        EnsureMultiplayerAscensionUnlocked(Math.Max((int)ascensionLevel, 20));
+        _hostTargetAscension = ascensionLevel;
+        _hostTargetSeed = seed;
+
+        var netService = new NetHostGameService(PeerVersionInfo.LocalDefault());
+        NetErrorInfo? err = netService.StartENetHost(port, maxPlayers);
+        if (err.HasValue)
+        {
+            throw new InvalidOperationException($"StartENetHost({port}, {maxPlayers}) failed: {err.Value}");
+        }
+
+        _lobbyListener = new LobbyBridgeListener();
+        _activeLobby = new StartRunLobby(GameMode.Standard, isCustom: false, netService, _lobbyListener, maxPlayers);
+        var unlockState = new UnlockState(SaveManager.Instance.Progress);
+        _activeLobby.AddLocalHostPlayer(
+            unlockState,
+            Math.Max(SaveManager.Instance.Progress.MaxMultiplayerAscension, 20),
+            Math.Max(SaveManager.Instance.Progress.MaxBlitzAscension, 20));
+        _activeLobby.SetLocalCharacter(ResolveCharacter(characterKey));
+        _activeLobby.SyncAscensionChange(ascensionLevel);
+        _activeLobby.SetSeed(seed);
+
+        return $"host_ready port={port} net_id={netService.NetId}";
+    }
+
+    public static async Task<string> JoinMultiplayerLobbyAsync(
+        ushort port,
+        ulong netId,
+        string characterKey)
+    {
+        EnsureHook();
+        if (NGame.Instance == null)
+        {
+            throw new InvalidOperationException("NGame.Instance is null.");
+        }
+
+        _lastState = null;
+        _stepsExecuted = 0;
+        CleanUpLobby(disconnectSession: true);
+        if (RunManager.Instance.IsInProgress || NRun.Instance != null)
+        {
+            RunManager.Instance.CleanUp();
+            await FullRunActionExecutor.NextProcessFramesAsync(1);
+        }
+
+        EnsureMultiplayerAscensionUnlocked(20);
+        SceneTree tree = (SceneTree)Engine.GetMainLoop();
+        var initializer = new ENetClientConnectionInitializer(netId, "127.0.0.1", port);
+        var joinFlow = new JoinFlow(new NetClientGameService(PeerVersionInfo.LocalDefault()), initializer);
+        JoinResult joinResult = await joinFlow.Begin(tree);
+        if (joinResult.sessionState != RunSessionState.InLobby || !joinResult.joinResponse.HasValue)
+        {
+            joinFlow.NetService.Disconnect(NetError.Quit);
+            throw new InvalidOperationException($"Unexpected join state: {joinResult.sessionState}");
+        }
+
+        _lobbyListener = new LobbyBridgeListener();
+        _activeLobby = new StartRunLobby(joinResult.gameMode, isCustom: false, joinFlow.NetService, _lobbyListener, -1);
+        _activeLobby.InitializeFromMessage(joinResult.joinResponse.Value);
+        _activeLobby.SetLocalCharacter(ResolveCharacter(characterKey));
+        return $"joined port={port} net_id={joinFlow.NetService.NetId}";
+    }
+
+    public static async Task<byte[]> ReadyAndStartMultiplayerAsync(byte expectedPlayers)
+    {
+        if (_activeLobby == null || _lobbyListener == null || NGame.Instance == null)
+        {
+            throw new InvalidOperationException("No active multiplayer lobby.");
+        }
+
+        SceneTree tree = (SceneTree)Engine.GetMainLoop();
+        var sw = Stopwatch.StartNew();
+        while (_activeLobby.Players.Count < expectedPlayers)
+        {
+            _activeLobby.NetService.Update();
+            if (sw.Elapsed.TotalSeconds > 30.0)
+            {
+                throw new TimeoutException(
+                    $"Timed out waiting for {expectedPlayers} players in lobby (have {_activeLobby.Players.Count}).");
+            }
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+
+        if (_activeLobby.NetService.Type == NetGameType.Host)
+        {
+            _activeLobby.SyncAscensionChange(_hostTargetAscension);
+            _activeLobby.SetSeed(_hostTargetSeed);
+        }
+
+        _activeLobby.SetReady(ready: true);
+
+        // Pump lobby networking until BeginRun fires across Host and all Clients.
+        sw.Restart();
+        while (!_lobbyListener.BeginRunTcs.Task.IsCompleted)
+        {
+            _activeLobby.NetService.Update();
+            if (sw.Elapsed.TotalSeconds > 30.0)
+            {
+                throw new TimeoutException("Timed out waiting for StartRunLobby.BeginRun.");
+            }
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+
+        (string seed, List<ActModel> acts, IReadOnlyList<ModifierModel> modifiers) = await _lobbyListener.BeginRunTcs.Task;
+        StartRunLobby lobby = _activeLobby;
+        List<Player> players = lobby.GeneratePlayers(seed);
+        await NGame.Instance.StartNewMultiplayerRun(
+            players,
+            lobby,
+            shouldSave: false,
+            acts,
+            modifiers,
+            seed,
+            lobby.Ascension);
+        CleanUpLobby(disconnectSession: false);
+
+        ProjectedDecisionState state = await WaitForDecisionStateAsync(60.0);
+        _lastState = state;
+        return BuildTransitionReply(state);
+    }
+
     public static async Task<byte[]> GetObservationAsync()
     {
         ProjectedDecisionState state = await WaitForDecisionStateAsync(30.0);
@@ -182,10 +391,11 @@ internal static class FullRunHarness
             return BuildTransitionReply(state);
         }
 
-        await FullRunActionExecutor.ExecuteActionAsync(state, actionId, timeoutSec: 45.0);
+        double actionTimeout = (state.Snapshot.Summary.PlayerCount > 1) ? 90.0 : 45.0;
+        await FullRunActionExecutor.ExecuteActionAsync(state, actionId, timeoutSec: actionTimeout);
         _stepsExecuted++;
 
-        ProjectedDecisionState nextState = await WaitForDecisionStateAsync(45.0);
+        ProjectedDecisionState nextState = await WaitForDecisionStateAsync(actionTimeout);
         _lastState = nextState;
         return BuildTransitionReply(nextState);
     }

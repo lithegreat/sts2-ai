@@ -191,6 +191,43 @@ class Sts2WorkerEnv:
         )
         return parse_transition_reply(self._client.command(payload))
 
+    def host_multiplayer_lobby(
+        self,
+        *,
+        port: int,
+        max_players: int,
+        seed: str,
+        character: str = "IRONCLAD",
+        ascension: int = 10,
+    ) -> str:
+        assert self._client is not None
+        char_bytes = character.encode("utf-8")
+        seed_bytes = seed.encode("utf-8")
+        body = (
+            struct.pack("<HBBH", port & 0xFFFF, max_players & 0xFF, ascension & 0xFF, len(char_bytes))
+            + char_bytes
+            + struct.pack("<H", len(seed_bytes))
+            + seed_bytes
+        )
+        return self._client.read_text(13, body)
+
+    def join_multiplayer_lobby(
+        self,
+        *,
+        port: int,
+        net_id: int,
+        character: str = "IRONCLAD",
+    ) -> str:
+        assert self._client is not None
+        char_bytes = character.encode("utf-8")
+        body = struct.pack("<HQH", port & 0xFFFF, net_id, len(char_bytes)) + char_bytes
+        return self._client.read_text(14, body)
+
+    def ready_and_start_multiplayer(self, *, expected_players: int) -> Transition:
+        assert self._client is not None
+        payload = b"\x0f" + bytes([expected_players & 0xFF])
+        return parse_transition_reply(self._client.command(payload))
+
     def get_observation(self) -> Transition:
         assert self._client is not None
         return parse_transition_reply(self._client.command(b"\x0b"))

@@ -414,3 +414,69 @@ def test_async_rollout_decouples_straggler_and_updates_ppo() -> None:
         assert np.isfinite(ppg_m.clone_kl)
         assert ppg_m.clone_kl >= -1e-5
         assert ppg_m.samples_used == 32
+
+
+def test_coop_self_play_group_handshake_and_async_rollout() -> None:
+    events: list[tuple[int, str, object]] = []
+
+    class _MockCoopWorker(_MockWorker):
+        def host_multiplayer_lobby(
+            self, *, port: int, max_players: int, seed: str, character: str = "IRONCLAD", ascension: int = 10
+        ) -> str:
+            events.append((self.worker_id, "host", (port, max_players, seed, character)))
+            self.seed = seed
+            self.step_idx = 0
+            return f"host_ready port={port}"
+
+        def join_multiplayer_lobby(
+            self, *, port: int, net_id: int, character: str = "IRONCLAD"
+        ) -> str:
+            events.append((self.worker_id, "join", (port, net_id, character)))
+            self.step_idx = 0
+            return f"joined port={port}"
+
+        def ready_and_start_multiplayer(self, *, expected_players: int) -> Transition:
+            events.append((self.worker_id, "ready", expected_players))
+            return _make_transition(hp=80, total_floor=1, turn_number=1)
+
+    cfg = VecEnvConfig(
+        num_workers=4,
+        coop_players=2,
+        coop_base_port=35000,
+        seed_domain=SeedDomain.TRAINING,
+        characters=("IRONCLAD", "SILENT"),
+    )
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16)
+    ).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    ppo_cfg = PPOConfig(rollout_steps=6, ppo_epochs=2, minibatch_size=8, use_bf16=False)
+    buf = VariableRolloutBuffer(num_workers=4)
+
+    with Sts2VecEnv(cfg, worker_factory=lambda wid: _MockCoopWorker(wid)) as env:  # type: ignore[arg-type]
+        feats, masks, _ = env.reset()
+        assert len(feats) == 4 and len(masks) == 4
+        # Room 0 hosted by worker 0 on port 35000, joined by worker 1; Room 1 by worker 2 on 35001, joined by worker 3.
+        hosts = [e for e in events if e[1] == "host"]
+        joins = [e for e in events if e[1] == "join"]
+        assert len(hosts) == 2 and len(joins) == 2
+        assert {h[2][0] for h in hosts} == {35000, 35001}
+        assert {j[2][0] for j in joins} == {35000, 35001}
+
+        # Collect 24 async steps across 2 co-op rooms (forces multiple coordinated room resets!).
+        last_vals, eps, collected = env.collect_async_rollout(
+            24,
+            buf,
+            lambda f, m: select_actions(model, f, m, device=device, use_bf16=False),
+            batch_wait_ms=0.5,
+        )
+        assert collected == 24
+        assert len(eps) >= 4
+        for ep in eps:
+            assert domain_of(ep.seed) == SeedDomain.TRAINING
+
+        buf.compute_gae(last_vals, gamma=ppo_cfg.gamma, gae_lambda=ppo_cfg.gae_lambda)
+        metrics = ppo_update(model, opt, buf, ppo_cfg, device=device)
+        assert np.isfinite(metrics.policy_loss)
+        assert np.isfinite(metrics.value_loss)

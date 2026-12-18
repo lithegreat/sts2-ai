@@ -339,6 +339,7 @@ public static class BridgeMod
         Log($"PUMP_START main_thread={Environment.CurrentManagedThreadId}");
         while (true)
         {
+            FullRunHarness.PumpLobby();
             while (Queue.TryDequeue(out PendingCommand? item))
             {
                 byte[] reply;
@@ -437,6 +438,68 @@ public static class BridgeMod
                 }
                 ushort actionId = BitConverter.ToUInt16(payload, 1);
                 return await FullRunHarness.StepActionAsync(actionId);
+            }
+            case 13: // HOST_MULTIPLAYER_LOBBY [port u16][max_players u8][asc u8][char_len u16][char utf8][seed_len u16][seed utf8]
+            {
+                if (payload.Length < 9)
+                {
+                    return ErrorReply("HOST_MULTIPLAYER_LOBBY payload too short");
+                }
+                int pos = 1;
+                ushort port = BitConverter.ToUInt16(payload, pos);
+                pos += 2;
+                byte maxPlayers = payload[pos++];
+                byte asc = payload[pos++];
+                int charLen = BitConverter.ToUInt16(payload, pos);
+                pos += 2;
+                if (charLen <= 0 || pos + charLen + 2 > payload.Length)
+                {
+                    return ErrorReply("HOST_MULTIPLAYER_LOBBY invalid character length");
+                }
+                string charKey = Encoding.UTF8.GetString(payload, pos, charLen);
+                pos += charLen;
+                int seedLen = BitConverter.ToUInt16(payload, pos);
+                pos += 2;
+                if (seedLen <= 0 || pos + seedLen > payload.Length)
+                {
+                    return ErrorReply("HOST_MULTIPLAYER_LOBBY invalid seed length");
+                }
+                string seed = Encoding.UTF8.GetString(payload, pos, seedLen);
+                Log($"CMD_HOST_MP port={port} max_players={maxPlayers} char={charKey} asc={asc} seed={seed}");
+                string info = await FullRunHarness.HostMultiplayerLobbyAsync(port, maxPlayers, charKey, asc, seed);
+                return TextReply(info, 0);
+            }
+            case 14: // JOIN_MULTIPLAYER_LOBBY [port u16][net_id u64][char_len u16][char utf8]
+            {
+                if (payload.Length < 13)
+                {
+                    return ErrorReply("JOIN_MULTIPLAYER_LOBBY payload too short");
+                }
+                int pos = 1;
+                ushort port = BitConverter.ToUInt16(payload, pos);
+                pos += 2;
+                ulong netId = BitConverter.ToUInt64(payload, pos);
+                pos += 8;
+                int charLen = BitConverter.ToUInt16(payload, pos);
+                pos += 2;
+                if (charLen <= 0 || pos + charLen > payload.Length)
+                {
+                    return ErrorReply("JOIN_MULTIPLAYER_LOBBY invalid character length");
+                }
+                string charKey = Encoding.UTF8.GetString(payload, pos, charLen);
+                Log($"CMD_JOIN_MP port={port} net_id={netId} char={charKey}");
+                string info = await FullRunHarness.JoinMultiplayerLobbyAsync(port, netId, charKey);
+                return TextReply(info, 0);
+            }
+            case 15: // READY_AND_START_MULTIPLAYER [expected_players u8]
+            {
+                if (payload.Length < 2)
+                {
+                    return ErrorReply("READY_AND_START_MULTIPLAYER payload too short");
+                }
+                byte expectedPlayers = payload[1];
+                Log($"CMD_READY_MP expected_players={expectedPlayers}");
+                return await FullRunHarness.ReadyAndStartMultiplayerAsync(expectedPlayers);
             }
             default:
                 return ErrorReply($"unknown opcode {opcode}");

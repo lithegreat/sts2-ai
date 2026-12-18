@@ -32,8 +32,10 @@ class VecEnvConfig:
     fps_limit: int = 0
     startup_timeout: float = 90.0
     step_timeout: float = 120.0
-    max_worker_restarts: int = 8
+    max_worker_restarts: int = 32
     worker_id_offset: int = 0
+    coop_players: int = 1
+    coop_base_port: int = 34500
     game_root: Path = DEFAULT_GAME_ROOT
     workers_root: Path = DEFAULT_WORKERS_ROOT
     reward: RewardConfig = RewardConfig()
@@ -42,6 +44,12 @@ class VecEnvConfig:
     def validate(self) -> None:
         if self.num_workers <= 0:
             raise ValueError("num_workers must be positive")
+        if self.coop_players < 1 or self.coop_players > 4:
+            raise ValueError("coop_players must be in [1, 4]")
+        if self.num_workers % self.coop_players != 0:
+            raise ValueError(
+                f"num_workers ({self.num_workers}) must be divisible by coop_players ({self.coop_players})"
+            )
         if not self.characters:
             raise ValueError("characters must be non-empty")
         if self.seed_start < 0:
@@ -92,6 +100,14 @@ class Sts2VecEnv:
         )
         self._workers: list[Sts2WorkerEnv | None] = [None] * config.num_workers
         self._current_obs: list[tuple[FeatureBatch, tuple[bool, ...]] | None] = [None] * config.num_workers
+        self._num_groups = config.num_workers // config.coop_players
+        self._group_conds = [threading.Condition() for _ in range(self._num_groups)]
+        self._group_waiting = [0] * self._num_groups
+        self._group_reset_gen = [0] * self._num_groups
+        self._group_reset_results: list[dict[int, Transition]] = [
+            {} for _ in range(self._num_groups)
+        ]
+        self._group_needs_reset = [False] * self._num_groups
         self._closed = False
 
         if worker_factory is not None:
@@ -212,11 +228,125 @@ class Sts2VecEnv:
                     raise
         raise RuntimeError("unreachable")
 
+    def _reset_coop_group_leader(self, group_id: int, seed: int) -> dict[int, Transition]:
+        """Host + join + ready all peers in one local 127.0.0.1 ENet co-op room."""
+        k = self.config.coop_players
+        slots = [group_id * k + r for r in range(k)]
+        port = self.config.coop_base_port + group_id
+        chars = [
+            self.config.characters[(group_id * k + r) % len(self.config.characters)]
+            for r in range(k)
+        ]
+
+        for attempt in range(2):
+            try:
+                for slot in slots:
+                    if self._workers[slot] is None:
+                        self._respawn_worker(slot)
+
+                host_slot = slots[0]
+                host_worker = self._workers[host_slot]
+                assert host_worker is not None
+                host_worker.host_multiplayer_lobby(
+                    port=port,
+                    max_players=k,
+                    seed=str(seed),
+                    character=chars[0],
+                    ascension=self.config.ascension,
+                )
+
+                # Join all client peers concurrently on localhost ENet using a local pool
+                # (never self._pool, which is already occupied by collect_async_rollout threads).
+                with ThreadPoolExecutor(
+                    max_workers=k, thread_name_prefix=f"sts2-coop-g{group_id}"
+                ) as room_pool:
+                    join_futs = []
+                    for role in range(1, k):
+                        c_slot = slots[role]
+                        c_worker = self._workers[c_slot]
+                        assert c_worker is not None
+                        net_id = 1000 + group_id * 16 + role
+                        join_futs.append(
+                            room_pool.submit(
+                                c_worker.join_multiplayer_lobby,
+                                port=port,
+                                net_id=net_id,
+                                character=chars[role],
+                            )
+                        )
+                    for jf in join_futs:
+                        jf.result()
+
+                    # Ready all players simultaneously so StartRunLobby triggers BeginRun.
+                    ready_futs = {
+                        slot: room_pool.submit(
+                            self._workers[slot].ready_and_start_multiplayer,  # type: ignore[union-attr]
+                            expected_players=k,
+                        )
+                        for slot in slots
+                    }
+                    transitions: dict[int, Transition] = {}
+                    for role, slot in enumerate(slots):
+                        trans = ready_futs[slot].result()
+                        self._trackers[slot].reset(
+                            trans,
+                            seed=seed,
+                            character=chars[role],
+                            ascension=self.config.ascension,
+                        )
+                        transitions[slot] = trans
+                return transitions
+            except Exception as exc:
+                logger.warning(
+                    "Co-op group %d reset failed (attempt %d): %s", group_id, attempt + 1, exc
+                )
+                if attempt == 0:
+                    for slot in slots:
+                        self._respawn_worker(slot)
+                else:
+                    raise
+        raise RuntimeError("unreachable")
+
     def reset(
         self,
         *,
         explicit_seeds: Sequence[int] | None = None,
     ) -> tuple[list[FeatureBatch], list[tuple[bool, ...]], list[Transition]]:
+        if self.config.coop_players > 1:
+            if explicit_seeds is not None:
+                if len(explicit_seeds) != self._num_groups:
+                    raise ValueError(
+                        f"explicit_seeds length {len(explicit_seeds)} != num_groups {self._num_groups}"
+                    )
+                group_seeds = list(explicit_seeds)
+                for s in group_seeds:
+                    if domain_of(s) != self.config.seed_domain:
+                        raise ValueError(
+                            f"seed {s} does not belong to {self.config.seed_domain.name}"
+                        )
+            else:
+                group_seeds = [self._next_episode_spec()[0] for _ in range(self._num_groups)]
+
+            # Launch co-op rooms concurrently using dedicated one-shot threads so _pool stays free for peer joins.
+            with ThreadPoolExecutor(max_workers=self._num_groups, thread_name_prefix="sts2-coop-init") as gpool:
+                group_futs = [
+                    gpool.submit(self._reset_coop_group_leader, gid, group_seeds[gid])
+                    for gid in range(self._num_groups)
+                ]
+                merged: dict[int, Transition] = {}
+                for fut in group_futs:
+                    merged.update(fut.result())
+
+            transitions = [merged[slot] for slot in range(self.num_workers)]
+            features_list: list[FeatureBatch] = []
+            masks_list: list[tuple[bool, ...]] = []
+            for slot, trans in enumerate(transitions):
+                feat, mask = self._prepare_obs(trans)
+                self._current_obs[slot] = (feat, mask)
+                features_list.append(feat)
+                masks_list.append(mask)
+            return features_list, masks_list, transitions
+
         specs: list[tuple[int, str]] = []
         if explicit_seeds is not None:
             if len(explicit_seeds) != self.num_workers:
@@ -250,6 +380,35 @@ class Sts2VecEnv:
             features_list.append(feat)
             masks_list.append(mask)
         return features_list, masks_list, transitions
+
+    def _coordinate_coop_reset(
+        self,
+        slot: int,
+        next_spec_fn: Callable[[], tuple[int, str]],
+    ) -> Transition:
+        """Synchronize all peers in a co-op group to reset into a fresh local ENet room."""
+        group_id = slot // self.config.coop_players
+        k = self.config.coop_players
+        cond = self._group_conds[group_id]
+        with cond:
+            my_gen = self._group_reset_gen[group_id]
+            self._group_needs_reset[group_id] = True
+            self._group_waiting[group_id] += 1
+            if self._group_waiting[group_id] == k:
+                try:
+                    next_seed, _ = next_spec_fn()
+                    self._group_reset_results[group_id] = self._reset_coop_group_leader(
+                        group_id, next_seed
+                    )
+                finally:
+                    self._group_waiting[group_id] = 0
+                    self._group_needs_reset[group_id] = False
+                    self._group_reset_gen[group_id] = my_gen + 1
+                    cond.notify_all()
+            else:
+                while self._group_reset_gen[group_id] == my_gen:
+                    cond.wait()
+            return self._group_reset_results[group_id][slot]
 
     def _step_slot(
         self,
@@ -294,8 +453,17 @@ class Sts2VecEnv:
                     completed.steps,
                     completed.seed,
                 )
-            next_seed, next_char = next_spec_fn()
-            trans = self._reset_slot(slot, next_seed, next_char)
+            if self.config.coop_players > 1:
+                trans = self._coordinate_coop_reset(slot, next_spec_fn)
+            else:
+                next_seed, next_char = next_spec_fn()
+                trans = self._reset_slot(slot, next_seed, next_char)
+        elif self.config.coop_players > 1:
+            group_id = slot // self.config.coop_players
+            if self._group_needs_reset[group_id]:
+                completed = tracker.build_summary(truncated=True, stalled=False)
+                truncated = True
+                trans = self._coordinate_coop_reset(slot, next_spec_fn)
 
         feat, mask = self._prepare_obs(trans)
         return feat, mask, reward, terminated, truncated, completed, trans
@@ -376,6 +544,7 @@ class Sts2VecEnv:
         spec_lock = threading.Lock()
         reserve_lock = threading.Lock()
         reserved = 0
+        group_in_step = [0] * self._num_groups
         completed_episodes: list[EpisodeSummary] = []
         ep_lock = threading.Lock()
 
@@ -388,10 +557,17 @@ class Sts2VecEnv:
 
         def worker_loop(slot: int) -> None:
             nonlocal reserved
+            group_id = slot // self.config.coop_players
             while True:
+                if self.config.coop_players > 1 and self._group_needs_reset[group_id]:
+                    trans = self._coordinate_coop_reset(slot, next_spec)
+                    self._current_obs[slot] = self._prepare_obs(trans)
                 with reserve_lock:
                     if reserved >= target_steps:
-                        return
+                        # In co-op mode, if a teammate is mid-step waiting on our EndTurn or
+                        # MapVote synchronization, finish our side of the sync before exiting!
+                        if self.config.coop_players == 1 or group_in_step[group_id] == 0:
+                            break
                     reserved += 1
 
                 cur = self._current_obs[slot]
@@ -402,12 +578,19 @@ class Sts2VecEnv:
                 req_queue.put((slot, feat, mask, ev, holder))
                 ev.wait()
                 if not holder:
-                    return
+                    break
                 action, log_prob, value = holder[0]
 
-                next_feat, next_mask, rew, term, trunc, ep, _trans = self._step_slot(
-                    slot, int(action), next_spec
-                )
+                with reserve_lock:
+                    group_in_step[group_id] += 1
+                try:
+                    next_feat, next_mask, rew, term, trunc, ep, _trans = self._step_slot(
+                        slot, int(action), next_spec
+                    )
+                finally:
+                    with reserve_lock:
+                        group_in_step[group_id] -= 1
+
                 self._current_obs[slot] = (next_feat, next_mask)
                 buffer.add_step(
                     slot,
@@ -424,25 +607,30 @@ class Sts2VecEnv:
                     with ep_lock:
                         completed_episodes.append(ep)
 
+            # Drain any pending co-op room reset initiated by a peer on the final step.
+            if self.config.coop_players > 1 and self._group_needs_reset[group_id]:
+                trans = self._coordinate_coop_reset(slot, next_spec)
+                self._current_obs[slot] = self._prepare_obs(trans)
+
         futures = [self._pool.submit(worker_loop, slot) for slot in range(self.num_workers)]
         served = 0
         coalesce_sec = max(0.0, batch_wait_ms / 1000.0)
         target_batch = max(2, self.num_workers // 2)
+        allow_coop_tail = self.config.coop_players > 1
 
         try:
-            while served < target_steps:
+            while (served < target_steps) or (allow_coop_tail and not all(f.done() for f in futures)):
                 try:
                     first = req_queue.get(timeout=0.05)
                 except queue.Empty:
-                    # Propagate any worker error immediately if all workers exited early.
                     if all(f.done() for f in futures):
                         break
                     continue
 
                 batch_items = [first]
-                if coalesce_sec > 0.0 and len(batch_items) < target_batch and (served + len(batch_items)) < target_steps:
+                if coalesce_sec > 0.0 and len(batch_items) < target_batch:
                     deadline = time.perf_counter() + coalesce_sec
-                    while len(batch_items) < self.num_workers and (served + len(batch_items)) < target_steps:
+                    while len(batch_items) < self.num_workers:
                         remaining = deadline - time.perf_counter()
                         if remaining <= 0.0:
                             break
@@ -450,8 +638,7 @@ class Sts2VecEnv:
                             batch_items.append(req_queue.get(timeout=remaining))
                         except queue.Empty:
                             break
-                # Drain any remaining items already sitting in the queue without blocking.
-                while len(batch_items) < self.num_workers and (served + len(batch_items)) < target_steps:
+                while len(batch_items) < self.num_workers:
                     try:
                         batch_items.append(req_queue.get_nowait())
                     except queue.Empty:

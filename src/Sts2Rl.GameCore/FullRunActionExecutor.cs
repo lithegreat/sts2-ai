@@ -6,9 +6,11 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Actions;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
@@ -94,8 +96,7 @@ public static class FullRunActionExecutor
                     ?? throw new InvalidOperationException("No PlayerCombatState for EndPlayerTurnAction.");
                 int turnBefore = pcs.TurnNumber;
                 var endTurn = new EndPlayerTurnAction(state.LocalPlayer, turnBefore);
-                RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(endTurn);
-                await WaitForActionFinishedAsync(endTurn, timeoutSec);
+                await EnqueueAndWaitAsync(endTurn, state.LocalPlayer.NetId, timeoutSec);
                 await WaitForNextDecisionOrTurnAsync(state.LocalPlayer, turnBefore, timeoutSec);
                 return;
             }
@@ -121,8 +122,7 @@ public static class FullRunActionExecutor
             CardModel card = state.HandCards[handSlot];
             Creature? target = ResolveTargetCreature(card.TargetType, targetSlot, state);
             var playAction = new PlayCardAction(card, target);
-            RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(playAction);
-            await WaitForActionFinishedAsync(playAction, timeoutSec);
+            await EnqueueAndWaitAsync(playAction, state.LocalPlayer.NetId, timeoutSec);
             return;
         }
 
@@ -137,8 +137,7 @@ public static class FullRunActionExecutor
                 ?? throw new InvalidOperationException($"Potion slot {potionSlot} is empty.");
             Creature? target = ResolveTargetCreature(potion.TargetType, targetSlot, state);
             var useAction = new UsePotionAction(potion, target, CombatManager.Instance.IsInProgress);
-            RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(useAction);
-            await WaitForActionFinishedAsync(useAction, timeoutSec);
+            await EnqueueAndWaitAsync(useAction, state.LocalPlayer.NetId, timeoutSec);
             return;
         }
 
@@ -149,8 +148,7 @@ public static class FullRunActionExecutor
             int potionSlot = actionId - ActionSpace.DiscardPotionStart;
             var discardAction = new DiscardPotionGameAction(
                 state.LocalPlayer, (uint)potionSlot, CombatManager.Instance.IsInProgress);
-            RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(discardAction);
-            await WaitForActionFinishedAsync(discardAction, timeoutSec);
+            await EnqueueAndWaitAsync(discardAction, state.LocalPlayer.NetId, timeoutSec);
             return;
         }
 
@@ -218,6 +216,55 @@ public static class FullRunActionExecutor
         return top is ICardSelectionScreen
             or NCardRewardSelectionScreen
             or NChooseARelicSelection;
+    }
+
+    public static async Task EnqueueAndWaitAsync(GameAction action, ulong localOwnerId, double timeoutSec)
+    {
+        if (RunManager.Instance.NetService.Type != NetGameType.Client)
+        {
+            RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(action);
+            await WaitForActionFinishedAsync(action, timeoutSec);
+            return;
+        }
+
+        // On multiplayer clients, RequestEnqueue sends a network request to the Host and
+        // the Host broadcasts back a fresh deserialized action instance to ActionExecutor;
+        // the local `action` object's State stays None, so observe ActionExecutor instead.
+        Type expectedType = action.GetType();
+        var executor = RunManager.Instance.ActionExecutor;
+        bool observedFinished = false;
+        void OnAfterExecuted(GameAction executed)
+        {
+            if (executed.OwnerId == localOwnerId && executed.GetType() == expectedType)
+            {
+                observedFinished = true;
+            }
+        }
+
+        executor.AfterActionExecuted += OnAfterExecuted;
+        try
+        {
+            RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(action);
+            await WaitUntilAsync(
+                () => observedFinished
+                    || IsWaitingForPlayerChoice()
+                    || (executor.CurrentlyRunningAction is { } running
+                        && running.OwnerId == localOwnerId
+                        && running.State == GameActionState.GatheringPlayerChoice)
+                    || !CombatManager.Instance.IsInProgress
+                    || (RunManager.Instance.DebugOnlyGetState()?.IsGameOver ?? false),
+                timeoutSec,
+                $"client action {expectedType.Name} synchronized");
+        }
+        finally
+        {
+            executor.AfterActionExecuted -= OnAfterExecuted;
+        }
+
+        if (!IsWaitingForPlayerChoice())
+        {
+            await WaitForQueueDrainAsync(timeoutSec);
+        }
     }
 
     public static async Task WaitForActionFinishedAsync(GameAction action, double timeoutSec)

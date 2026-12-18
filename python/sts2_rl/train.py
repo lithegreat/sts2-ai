@@ -74,6 +74,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--characters", type=str, default="IRONCLAD", help="Comma-separated characters.")
     p.add_argument("--ascension", type=int, default=10)
     p.add_argument("--num-workers", type=int, default=6)
+    p.add_argument("--coop-players", type=int, default=1, help="1=singleplayer, 2..4=local ENet self-play co-op rooms.")
+    p.add_argument("--coop-base-port", type=int, default=34500, help="Starting localhost UDP port for co-op rooms.")
     p.add_argument("--rollout-steps", type=int, default=128)
     p.add_argument("--total-updates", type=int, default=1000)
     p.add_argument("--ppo-epochs", type=int, default=4)
@@ -250,6 +252,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         seed_start=seed_cursor,
         characters=characters,
         ascension=args.ascension,
+        coop_players=args.coop_players,
+        coop_base_port=args.coop_base_port,
         reward=reward_cfg,
     )
 
