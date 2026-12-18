@@ -18,6 +18,8 @@ obj/
 runtime/
 .tools/
 artifacts/
+dist/
+*.s2m
 *.log
 *.port
 *.tmp

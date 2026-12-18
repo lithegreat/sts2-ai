@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Sts2AiAutoPlay</AssemblyName>
+    <RootNamespace>Sts2AiAutoPlay</RootNamespace>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GameDataDir>$(MSBuildThisFileDirectory)..\..\runtime\game\data_sts2_windows_x86_64\</GameDataDir>
+    <OutputPath>$(MSBuildThisFileDirectory)..\..\dist\Sts2AiAutoPlay\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Sts2Rl.Contracts\Sts2Rl.Contracts.csproj" />
+    <ProjectReference Include="..\Sts2Rl.GameCore\Sts2Rl.GameCore.csproj" />
+    <ProjectReference Include="..\Sts2Rl.Inference\Sts2Rl.Inference.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Sts2AiAutoPlay.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\schemas\vocab_v1.json" Link="data\vocab_v1.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="sts2">
+      <HintPath>$(GameDataDir)sts2.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="GodotSharp">
+      <HintPath>$(GameDataDir)GodotSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

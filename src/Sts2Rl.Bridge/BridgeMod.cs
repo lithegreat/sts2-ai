@@ -51,7 +51,11 @@ public static class BridgeMod
                 ?? Path.Combine(AppContext.BaseDirectory, "sts2rl_bridge.log");
             string modDir = Path.GetDirectoryName(typeof(BridgeMod).Assembly.Location) ?? AppContext.BaseDirectory;
             string vocabPath = Environment.GetEnvironmentVariable("STS2RL_VOCAB_PATH")
-                ?? Path.Combine(modDir, "vocab_v1.json");
+                ?? Path.Combine(modDir, "data", "vocab_v1.json");
+            if (!File.Exists(vocabPath))
+            {
+                vocabPath = Path.Combine(modDir, "vocab_v1.json");
+            }
             VocabTable vocab = VocabTable.LoadFromFile(vocabPath);
             FullRunHarness.Initialize(vocab);
 

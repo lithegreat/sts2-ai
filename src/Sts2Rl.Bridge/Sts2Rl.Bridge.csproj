@@ -21,7 +21,7 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="Sts2Rl.Bridge.json" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\..\schemas\vocab_v1.json" Link="vocab_v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\schemas\vocab_v1.json" Link="data\vocab_v1.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="sts2">

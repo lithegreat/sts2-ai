@@ -1,8 +1,11 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Sts2Rl.Contracts.Observation;
 using Sts2Rl.Contracts.Seeding;
 using Sts2Rl.Contracts.Vocab;
+using Sts2Rl.Inference;
 
 namespace Sts2Rl.Tests;
 
@@ -15,6 +18,11 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        if (args.Length >= 3 && args[0] == "--infer-s2m")
+        {
+            return RunInferS2m(args[1], args[2]);
+        }
+
         var emitFixtures = args.Contains("--emit-fixtures", StringComparer.Ordinal);
         var tests = new (string Name, Action Test)[]
         {
@@ -62,6 +70,51 @@ internal static class Program
         }
 
         Console.WriteLine($"CSHARP_TESTS_PASSED {tests.Length}");
+        return 0;
+    }
+
+    private static int RunInferS2m(string modelPath, string framePath)
+    {
+        var model = S2AiModel.LoadFromFile(modelPath);
+        var obs = FixtureFactory.CreateVisibleBase();
+        // Add rich multiplayer ally, orb, map topology, and choice tokens to cover every head.
+        obs.Summary.PlayerCount = 2;
+        obs.Player.OrbSlots = 3;
+        obs.Player.Orbs.Add(new OrbToken { OrbId = 10, PassiveValue = 3, EvokeValue = 8 });
+        var ally = new AllyToken { MonsterId = 4, Hp = 55, MaxHp = 70, Block = 5, IsPlayer = 1 };
+        ally.Powers.Add(new PowerToken { PowerId = 3, Amount = 1, DisplayAmount = 1 });
+        obs.Combat.Allies.Add(ally);
+        obs.Map.Nodes.Add(new MapNodeToken { Col = 3, Row = 0, Kind = MapNodeKind.Ancient, Visited = 1 });
+        obs.Map.Nodes.Add(new MapNodeToken { Col = 2, Row = 1, Kind = MapNodeKind.Monster, Visited = 0 });
+        obs.Map.Nodes.Add(new MapNodeToken { Col = 4, Row = 1, Kind = MapNodeKind.Elite, Visited = 0 });
+        obs.Map.Nodes.Add(new MapNodeToken { Col = 3, Row = 2, Kind = MapNodeKind.RestSite, Visited = 0 });
+        obs.Map.Nodes.Add(new MapNodeToken { Col = 3, Row = 3, Kind = MapNodeKind.Shop, Visited = 0 });
+        obs.Map.Edges.Add(new MapEdge { FromLocal = 0, ToLocal = 1 });
+        obs.Map.Edges.Add(new MapEdge { FromLocal = 0, ToLocal = 2 });
+        obs.Map.Edges.Add(new MapEdge { FromLocal = 1, ToLocal = 3 });
+        obs.Map.Edges.Add(new MapEdge { FromLocal = 2, ToLocal = 3 });
+        obs.Map.Edges.Add(new MapEdge { FromLocal = 3, ToLocal = 4 });
+        obs.Map.CurrentNode = 0;
+        obs.Choices.Options.Add(new OptionToken { OptionKind = OptionKind.MapChoice, EntityId = 0, Enabled = 1, Amount = 1 });
+        obs.Choices.Options.Add(new OptionToken { OptionKind = OptionKind.MapChoice, EntityId = 0, Enabled = 1, Amount = 2 });
+
+        File.WriteAllBytes(framePath, ObservationEncoder.Encode(obs));
+
+        // Warmup + timed run.
+        var res = model.Predict(obs, temperature: 1.0f);
+        var sw = Stopwatch.StartNew();
+        res = model.Predict(obs, temperature: 1.0f);
+        sw.Stop();
+
+        var output = new
+        {
+            value = res.Value,
+            best_action = res.BestAction,
+            latency_ms = sw.Elapsed.TotalMilliseconds,
+            logits = res.Logits.Select(v => float.IsNegativeInfinity(v) ? (float?)null : v).ToArray(),
+            probs = res.Probabilities,
+        };
+        Console.WriteLine(JsonSerializer.Serialize(output));
         return 0;
     }
 
