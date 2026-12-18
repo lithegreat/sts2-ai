@@ -8,7 +8,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+
 from .action_mask import ACTION_COUNT, ACTION_MASK_BYTES
+from .features import FastFeatureBatch, decode_fast_features
 from .observation import ObservationSnapshot, RunOutcome, ScreenKind, decode_observation
 from .runtime_isolation import (
     DEFAULT_GAME_ROOT,
@@ -31,9 +34,9 @@ _OBS_LEN = struct.Struct("<I")
 
 @dataclass(frozen=True)
 class Transition:
-    observation: ObservationSnapshot
+    observation: ObservationSnapshot | None
     obs_frame: bytes
-    action_mask: tuple[bool, ...]
+    action_mask: tuple[bool, ...] | np.ndarray
     action_mask_bytes: bytes
     is_decision_ready: bool
     is_run_over: bool
@@ -48,6 +51,8 @@ class Transition:
     alive_enemies: int
     total_enemy_hp: int
     steps_executed: int
+    act_index: int = 0
+    fast_features: FastFeatureBatch | None = None
 
 
 def unpack_action_mask(mask_bytes: bytes) -> tuple[bool, ...]:
@@ -56,7 +61,14 @@ def unpack_action_mask(mask_bytes: bytes) -> tuple[bool, ...]:
     return tuple(bool(mask_bytes[i // 8] & (1 << (i % 8))) for i in range(ACTION_COUNT))
 
 
-def parse_transition_reply(reply: bytes) -> Transition:
+def unpack_action_mask_np(mask_bytes: bytes) -> np.ndarray:
+    if len(mask_bytes) != ACTION_MASK_BYTES:
+        raise ValueError(f"expected {ACTION_MASK_BYTES} mask bytes, got {len(mask_bytes)}")
+    arr = np.frombuffer(mask_bytes, dtype=np.uint8)
+    return np.unpackbits(arr, bitorder="little")[:ACTION_COUNT].astype(np.bool_, copy=False)
+
+
+def parse_transition_reply(reply: bytes, *, decode_obs: bool = True) -> Transition:
     if not reply:
         raise RuntimeError("empty bridge reply")
     if reply[0] != 0:
@@ -87,17 +99,45 @@ def parse_transition_reply(reply: bytes) -> Transition:
 
     (obs_len,) = _OBS_LEN.unpack_from(reply, offset)
     offset += _OBS_LEN.size
-    if offset + obs_len != len(reply):
+    if offset + obs_len > len(reply):
         raise RuntimeError(
-            f"transition observation length mismatch: expected {offset + obs_len}, got {len(reply)}"
+            f"transition observation length mismatch: expected >= {offset + obs_len}, got {len(reply)}"
         )
     obs_frame = reply[offset : offset + obs_len]
-    observation = decode_observation(obs_frame)
+    offset += obs_len
+
+    has_fast_feat = bool(flags & 16)
+    fast_features: FastFeatureBatch | None = None
+    act_index = 0
+    if has_fast_feat:
+        if offset + _OBS_LEN.size > len(reply):
+            raise RuntimeError("truncated fast feature length header")
+        (feat_len,) = _OBS_LEN.unpack_from(reply, offset)
+        offset += _OBS_LEN.size
+        if offset + feat_len != len(reply):
+            raise RuntimeError(
+                f"transition fast feature length mismatch: expected {offset + feat_len}, got {len(reply)}"
+            )
+        fast_features, act_index = decode_fast_features(memoryview(reply)[offset : offset + feat_len])
+    elif offset != len(reply):
+        raise RuntimeError(
+            f"transition observation length mismatch: expected {offset}, got {len(reply)}"
+        )
+
+    observation: ObservationSnapshot | None = None
+    if decode_obs or not has_fast_feat:
+        observation = decode_observation(obs_frame)
+        if not has_fast_feat:
+            act_index = observation.summary.act_index
+
+    mask: tuple[bool, ...] | np.ndarray = (
+        unpack_action_mask(mask_bytes) if decode_obs else unpack_action_mask_np(mask_bytes)
+    )
 
     return Transition(
         observation=observation,
         obs_frame=obs_frame,
-        action_mask=unpack_action_mask(mask_bytes),
+        action_mask=mask,
         action_mask_bytes=mask_bytes,
         is_decision_ready=bool(flags & 1),
         is_run_over=bool(flags & 2),
@@ -112,6 +152,8 @@ def parse_transition_reply(reply: bytes) -> Transition:
         alive_enemies=alive_enemies,
         total_enemy_hp=total_enemy_hp,
         steps_executed=steps_executed,
+        act_index=act_index,
+        fast_features=fast_features,
     )
 
 
@@ -128,8 +170,10 @@ class Sts2WorkerEnv:
         startup_timeout: float = 90.0,
         step_timeout: float = 120.0,
         job: JobObject | None = None,
+        decode_obs: bool = True,
     ) -> None:
         self.worker_id = worker_id
+        self.decode_obs = decode_obs
         self.paths: WorkerPaths = prepare_worker(
             worker_id, workers_root=workers_root, clean=True, fps_limit=fps_limit
         )
@@ -189,7 +233,7 @@ class Sts2WorkerEnv:
             + struct.pack("<H", len(seed_bytes))
             + seed_bytes
         )
-        return parse_transition_reply(self._client.command(payload))
+        return parse_transition_reply(self._client.command(payload), decode_obs=self.decode_obs)
 
     def host_multiplayer_lobby(
         self,
@@ -226,18 +270,18 @@ class Sts2WorkerEnv:
     def ready_and_start_multiplayer(self, *, expected_players: int) -> Transition:
         assert self._client is not None
         payload = b"\x0f" + bytes([expected_players & 0xFF])
-        return parse_transition_reply(self._client.command(payload))
+        return parse_transition_reply(self._client.command(payload), decode_obs=self.decode_obs)
 
     def get_observation(self) -> Transition:
         assert self._client is not None
-        return parse_transition_reply(self._client.command(b"\x0b"))
+        return parse_transition_reply(self._client.command(b"\x0b"), decode_obs=self.decode_obs)
 
     def step(self, action_id: int) -> Transition:
         assert self._client is not None
         if action_id < 0 or action_id >= ACTION_COUNT:
             raise ValueError(f"action_id {action_id} out of [0, {ACTION_COUNT - 1}]")
         payload = b"\x0c" + struct.pack("<H", action_id)
-        return parse_transition_reply(self._client.command(payload))
+        return parse_transition_reply(self._client.command(payload), decode_obs=self.decode_obs)
 
     def close(self) -> None:
         if self._client is not None:

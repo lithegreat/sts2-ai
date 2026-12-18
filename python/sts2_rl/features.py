@@ -239,6 +239,95 @@ def _clamp_vocab(entity_id: int) -> int:
 
 
 @dataclass(frozen=True)
+class FastFeatureBatch:
+    """Zero-copy NumPy feature sequence emitted natively by C# Sts2Rl.Inference."""
+
+    token_features: "object"  # np.ndarray[float32, (N, 51)]
+    token_types: "object"  # np.ndarray[uint8, (N,)]
+    primary_ids: "object"  # np.ndarray[uint16, (N,)]
+    secondary_ids: "object"  # np.ndarray[uint16, (N,)]
+    tertiary_ids: "object"  # np.ndarray[uint16, (N,)]
+    owner_ids: "object"  # np.ndarray[uint8, (N,)]
+    slot_ids: "object"  # np.ndarray[uint8, (N,)]
+    subtype_ids: "object"  # np.ndarray[uint8, (N,)]
+    hand_token_indices: "object"  # np.ndarray[int16, (10,)]
+    potion_token_indices: "object"  # np.ndarray[int16, (12,)]
+    enemy_token_indices: "object"  # np.ndarray[int16, (12,)]
+    ally_token_indices: "object"  # np.ndarray[int16, (8,)]
+    option_token_indices: "object"  # np.ndarray[int16, (64,)]
+
+    @property
+    def token_count(self) -> int:
+        return int(self.token_types.shape[0])  # type: ignore[attr-defined]
+
+
+def decode_fast_features(buf: bytes | memoryview) -> tuple[FastFeatureBatch, int]:
+    """Decode binary FeatureSequence emitted by C# FullRunHarness.PackFastFeatures."""
+    import numpy as np
+
+    mv = memoryview(buf)
+    if len(mv) < 4:
+        raise ValueError(f"fast feature buffer too short: {len(mv)}")
+    n, act_index, _reserved = struct.unpack_from("<HBB", mv, 0)
+    if n <= 0 or n > MAX_TOKENS:
+        raise FeatureLimitError(f"fast feature token count {n} out of [1, {MAX_TOKENS}]")
+
+    ptr_total = HAND_SLOTS + POTION_SLOTS + MAX_ENEMIES + MAX_ALLIES + SELECT_OPTION_SLOTS
+    expected = 4 + n * FEATURE_DIM * 4 + n * 4 + n * 6 + ptr_total * 2
+    if len(mv) != expected:
+        raise ValueError(f"fast feature buffer size mismatch: got {len(mv)}, expected {expected}")
+
+    off = 4
+    feat_bytes = n * FEATURE_DIM * 4
+    token_features = np.frombuffer(mv[off : off + feat_bytes], dtype="<f4").reshape(n, FEATURE_DIM).copy()
+    off += feat_bytes
+
+    token_types = np.frombuffer(mv[off : off + n], dtype=np.uint8).copy()
+    off += n
+    owner_ids = np.frombuffer(mv[off : off + n], dtype=np.uint8).copy()
+    off += n
+    slot_ids = np.frombuffer(mv[off : off + n], dtype=np.uint8).copy()
+    off += n
+    subtype_ids = np.frombuffer(mv[off : off + n], dtype=np.uint8).copy()
+    off += n
+
+    u16_bytes = n * 2
+    primary_ids = np.frombuffer(mv[off : off + u16_bytes], dtype="<u2").copy()
+    off += u16_bytes
+    secondary_ids = np.frombuffer(mv[off : off + u16_bytes], dtype="<u2").copy()
+    off += u16_bytes
+    tertiary_ids = np.frombuffer(mv[off : off + u16_bytes], dtype="<u2").copy()
+    off += u16_bytes
+
+    ptrs = np.frombuffer(mv[off : off + ptr_total * 2], dtype="<i2").copy()
+    p0 = 0
+    p1 = p0 + HAND_SLOTS
+    p2 = p1 + POTION_SLOTS
+    p3 = p2 + MAX_ENEMIES
+    p4 = p3 + MAX_ALLIES
+    p5 = p4 + SELECT_OPTION_SLOTS
+
+    return (
+        FastFeatureBatch(
+            token_features=token_features,
+            token_types=token_types,
+            primary_ids=primary_ids,
+            secondary_ids=secondary_ids,
+            tertiary_ids=tertiary_ids,
+            owner_ids=owner_ids,
+            slot_ids=slot_ids,
+            subtype_ids=subtype_ids,
+            hand_token_indices=ptrs[p0:p1],
+            potion_token_indices=ptrs[p1:p2],
+            enemy_token_indices=ptrs[p2:p3],
+            ally_token_indices=ptrs[p3:p4],
+            option_token_indices=ptrs[p4:p5],
+        ),
+        act_index,
+    )
+
+
+@dataclass(frozen=True)
 class FeatureBatch:
     token_features: tuple[tuple[float, ...], ...]
     token_types: tuple[int, ...]

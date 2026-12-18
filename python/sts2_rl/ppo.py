@@ -21,7 +21,7 @@ from .action_mask import (
     POTION_SLOTS,
     SELECT_OPTION_SLOTS,
 )
-from .features import FEATURE_DIM, MAX_TOKENS, FeatureBatch, FeatureLimitError
+from .features import FEATURE_DIM, MAX_TOKENS, FastFeatureBatch, FeatureBatch, FeatureLimitError
 from .model import EntityTokenTransformer, ModelConfig
 from .observation import MAX_ALLIES, MAX_ENEMIES
 
@@ -122,13 +122,13 @@ def check_vram_budget(
 
 
 def collate_feature_batches(
-    batches: Sequence[FeatureBatch],
-    action_masks: Sequence[Sequence[bool]] | None = None,
+    batches: Sequence[FeatureBatch | FastFeatureBatch],
+    action_masks: Sequence[Any] | None = None,
     *,
     device: torch.device | str = "cpu",
     pad_to_max_tokens: bool = False,
 ) -> dict[str, torch.Tensor]:
-    """Pack a list of FeatureBatch objects into a dense batch padded to batch max length."""
+    """Pack FeatureBatch / FastFeatureBatch objects into dense tensors padded to batch max length."""
     if not batches:
         raise ValueError("batches must be non-empty")
     bsz = len(batches)
@@ -156,7 +156,10 @@ def collate_feature_batches(
         n = b.token_count
         if n <= 0 or n > MAX_TOKENS:
             raise FeatureLimitError(f"batch item {i} token_count {n} out of [1, {MAX_TOKENS}]")
-        feat_np[i, :n, :] = np.asarray(b.token_features, dtype=np.float32)
+        if isinstance(b, FastFeatureBatch):
+            feat_np[i, :n, :] = b.token_features
+        else:
+            feat_np[i, :n, :] = np.asarray(b.token_features, dtype=np.float32)
         type_np[i, :n] = b.token_types
         prim_np[i, :n] = b.primary_ids
         sec_np[i, :n] = b.secondary_ids
@@ -190,7 +193,10 @@ def collate_feature_batches(
     if action_masks is not None:
         if len(action_masks) != bsz:
             raise ValueError("action_masks length must match batches length")
-        amask_np = np.asarray(action_masks, dtype=np.bool_)
+        if isinstance(action_masks[0], np.ndarray):
+            amask_np = np.stack(action_masks, axis=0)
+        else:
+            amask_np = np.asarray(action_masks, dtype=np.bool_)
         if amask_np.shape != (bsz, ACTION_COUNT):
             raise ValueError(f"action_masks must have shape ({bsz}, {ACTION_COUNT})")
         out["action_mask"] = torch.from_numpy(amask_np).to(device=device, non_blocking=True)

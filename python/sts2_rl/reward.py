@@ -96,7 +96,11 @@ class EpisodeTracker:
         self.combats_cleared = 0
         self.identical_streak = 0
         self.max_floor_seen = initial.total_floor
-        self.max_act_seen = initial.observation.summary.act_index
+        self.max_act_seen = (
+            initial.act_index
+            if initial.observation is None
+            else initial.observation.summary.act_index
+        )
 
     def step(self, curr: Transition) -> StepRewardResult:
         if self.prev is None:
@@ -119,7 +123,11 @@ class EpisodeTracker:
             reward += cfg.floor_advance_reward * (curr.total_floor - self.max_floor_seen)
             self.max_floor_seen = curr.total_floor
 
-        curr_act = curr.observation.summary.act_index
+        curr_act = (
+            curr.act_index
+            if curr.observation is None
+            else curr.observation.summary.act_index
+        )
         if curr_act > self.max_act_seen:
             reward += cfg.act_advance_bonus * (curr_act - self.max_act_seen)
             self.max_act_seen = curr_act
@@ -198,7 +206,10 @@ class EpisodeTracker:
             total_reward=self.total_reward,
             steps=self.steps,
             final_floor=max(self.max_floor_seen, last.total_floor),
-            final_act=max(self.max_act_seen, last.observation.summary.act_index),
+            final_act=max(
+                self.max_act_seen,
+                last.act_index if last.observation is None else last.observation.summary.act_index,
+            ),
             final_hp=last.hp,
             final_max_hp=last.max_hp,
             final_gold=last.gold,

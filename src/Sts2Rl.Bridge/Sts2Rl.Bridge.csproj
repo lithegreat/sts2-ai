@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Sts2Rl.Contracts\Sts2Rl.Contracts.csproj" />
     <ProjectReference Include="..\Sts2Rl.GameCore\Sts2Rl.GameCore.csproj" />
+    <ProjectReference Include="..\Sts2Rl.Inference\Sts2Rl.Inference.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Sts2Rl.Bridge.json" CopyToOutputDirectory="PreserveNewest" />

@@ -13,7 +13,7 @@ from typing import Any, Callable, Sequence
 
 from .action_mask import ACTION_COUNT, build_action_mask
 from .env_client import Sts2WorkerEnv, Transition
-from .features import FeatureBatch, extract_features
+from .features import FastFeatureBatch, FeatureBatch, extract_features
 from .observation import RunOutcome, ScreenKind
 from .reward import EpisodeSummary, EpisodeTracker, RewardConfig
 from .runtime_isolation import DEFAULT_GAME_ROOT, DEFAULT_WORKERS_ROOT, JobObject
@@ -136,6 +136,7 @@ class Sts2VecEnv:
             startup_timeout=self.config.startup_timeout,
             step_timeout=self.config.step_timeout,
             job=self._job,
+            decode_obs=self.config.verify_action_mask,
         )
 
     @property
@@ -157,18 +158,26 @@ class Sts2VecEnv:
         self._char_cursor += 1
         return seed, character
 
-    def _prepare_obs(self, transition: Transition) -> tuple[FeatureBatch, tuple[bool, ...]]:
-        features = extract_features(transition.observation)
+    def _prepare_obs(
+        self, transition: Transition
+    ) -> tuple[FastFeatureBatch | FeatureBatch, Any]:
+        if transition.fast_features is not None:
+            features: FastFeatureBatch | FeatureBatch = transition.fast_features
+        else:
+            assert transition.observation is not None
+            features = extract_features(transition.observation)
+
         mask = transition.action_mask
         if self.config.verify_action_mask and not transition.is_run_over:
+            assert transition.observation is not None
             expected = build_action_mask(transition.observation)
-            if mask != expected:
+            if tuple(bool(x) for x in mask) != expected:
                 logger.warning(
                     "Action mask mismatch on screen=%s floor=%d; using bridge mask",
                     transition.screen_kind.name,
                     transition.total_floor,
                 )
-        if not any(mask):
+        if not bool(mask.any() if hasattr(mask, "any") else any(mask)):
             # Defensive fallback so Categorical never receives all -inf logits.
             fallback = [False] * ACTION_COUNT
             fallback[0] = True

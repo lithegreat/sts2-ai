@@ -26,6 +26,7 @@ using MegaCrit.Sts2.Core.Unlocks;
 using Sts2Rl.Contracts.Observation;
 using Sts2Rl.Contracts.Vocab;
 using Sts2Rl.GameCore;
+using Sts2Rl.Inference;
 
 namespace Sts2Rl.Bridge;
 
@@ -448,8 +449,10 @@ internal static class FullRunHarness
     {
         byte[] obsFrame = ObservationEncoder.Encode(state.Snapshot);
         byte[] maskBytes = ActionSpace.PackMask(state.AuthoritativeActionMask);
+        FeatureSequence seq = FeatureExtractor.Extract(state.Snapshot);
+        byte[] featBytes = PackFastFeatures(seq, state.Snapshot.Summary.ActIndex);
 
-        byte flags = 0;
+        byte flags = 16; // bit 4 = HAS_PRECOMPUTED_FEATURES
         if (state.IsDecisionReady) flags |= 1;
         if (state.IsRunOver) flags |= 2;
         if (CombatManager.Instance.IsInProgress) flags |= 4;
@@ -459,7 +462,8 @@ internal static class FullRunHarness
         // [status:u8=0][flags:u8][outcome:u8][screen_kind:u8]
         // [hp:i32][max_hp:i32][gold:i32][total_floor:u16][alive_enemies:u16][total_enemy_hp:i32][steps:u32]
         // [mask_len:u16][mask_bytes][obs_frame_len:u32][obs_frame_bytes]
-        using var ms = new MemoryStream(34 + maskBytes.Length + obsFrame.Length);
+        // (when flags & 16): [feat_len:u32][feat_bytes]
+        using var ms = new MemoryStream(38 + maskBytes.Length + obsFrame.Length + featBytes.Length);
         using (var bw = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true))
         {
             bw.Write((byte)0);
@@ -477,8 +481,64 @@ internal static class FullRunHarness
             bw.Write(maskBytes);
             bw.Write((uint)obsFrame.Length);
             bw.Write(obsFrame);
+            bw.Write((uint)featBytes.Length);
+            bw.Write(featBytes);
         }
         return ms.ToArray();
+    }
+
+    private static byte[] PackFastFeatures(FeatureSequence seq, byte actIndex)
+    {
+        int n = seq.TokenCount;
+        // Header (4B) + features (n*51*4) + 4 x u8[n] + 3 x u16[n] + 106 x i16 (212B)
+        int totalBytes = 4 + n * FeatureSequence.FeatureDim * 4 + n * 4 + n * 6 + 212;
+        byte[] buf = new byte[totalBytes];
+        int offset = 0;
+
+        buf[offset++] = (byte)(n & 0xFF);
+        buf[offset++] = (byte)((n >> 8) & 0xFF);
+        buf[offset++] = actIndex;
+        buf[offset++] = 0;
+
+        int featByteLen = n * FeatureSequence.FeatureDim * 4;
+        Buffer.BlockCopy(seq.TokenFeatures, 0, buf, offset, featByteLen);
+        offset += featByteLen;
+
+        for (int i = 0; i < n; i++) buf[offset++] = (byte)seq.TokenTypes[i];
+        for (int i = 0; i < n; i++) buf[offset++] = (byte)seq.OwnerIds[i];
+        for (int i = 0; i < n; i++) buf[offset++] = (byte)seq.SlotIds[i];
+        for (int i = 0; i < n; i++) buf[offset++] = (byte)seq.SubtypeIds[i];
+
+        WriteU16Array(buf, ref offset, seq.PrimaryIds, n);
+        WriteU16Array(buf, ref offset, seq.SecondaryIds, n);
+        WriteU16Array(buf, ref offset, seq.TertiaryIds, n);
+
+        WriteI16Array(buf, ref offset, seq.HandTokenIndices);
+        WriteI16Array(buf, ref offset, seq.PotionTokenIndices);
+        WriteI16Array(buf, ref offset, seq.EnemyTokenIndices);
+        WriteI16Array(buf, ref offset, seq.AllyTokenIndices);
+        WriteI16Array(buf, ref offset, seq.OptionTokenIndices);
+        return buf;
+    }
+
+    private static void WriteU16Array(byte[] buf, ref int offset, int[] src, int n)
+    {
+        for (int i = 0; i < n; i++)
+        {
+            ushort v = (ushort)src[i];
+            buf[offset++] = (byte)(v & 0xFF);
+            buf[offset++] = (byte)((v >> 8) & 0xFF);
+        }
+    }
+
+    private static void WriteI16Array(byte[] buf, ref int offset, int[] src)
+    {
+        for (int i = 0; i < src.Length; i++)
+        {
+            short v = (short)src[i];
+            buf[offset++] = (byte)(v & 0xFF);
+            buf[offset++] = (byte)((v >> 8) & 0xFF);
+        }
     }
 
     private static CharacterModel ResolveCharacter(string key) => key.Trim().ToUpperInvariant() switch

@@ -54,10 +54,14 @@ class EvalReport:
         return d
 
 
-def _prepare_eval_obs(transition: Transition) -> tuple[FeatureBatch, tuple[bool, ...]]:
-    feat = extract_features(transition.observation)
+def _prepare_eval_obs(transition: Transition) -> tuple[object, object]:
+    feat = (
+        transition.fast_features
+        if transition.fast_features is not None
+        else extract_features(transition.observation)  # type: ignore[arg-type]
+    )
     mask = transition.action_mask
-    if not any(mask):
+    if not bool(mask.any() if hasattr(mask, "any") else any(mask)):
         fallback = [False] * ACTION_COUNT
         fallback[0] = True
         mask = tuple(fallback)
@@ -112,6 +116,7 @@ def evaluate_policy(
                     workers_root=workers_root,
                     fps_limit=fps_limit,
                     job=job,
+                    decode_obs=False,
                 )
 
             factory = _make
