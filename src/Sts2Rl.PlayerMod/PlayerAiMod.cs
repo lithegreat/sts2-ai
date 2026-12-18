@@ -184,14 +184,24 @@ public static class PlayerAiMod
             double inferMs;
             try
             {
+                // Run multi-core SIMD neural inference off the Godot main thread (0ms frame stall).
+                S2AiModel activeModel = _model;
+                ObservationSnapshot snapshot = state.Snapshot;
+                bool[] maskCopy = (bool[])state.AuthoritativeActionMask.Clone();
                 var sw = Stopwatch.StartNew();
-                result = _model.Predict(state.Snapshot, state.AuthoritativeActionMask, temperature: 1.0f);
+                result = await Task.Run(() => activeModel.Predict(snapshot, maskCopy, temperature: 1.0f));
                 sw.Stop();
                 inferMs = sw.Elapsed.TotalMilliseconds;
             }
             catch (Exception ex)
             {
                 _overlay?.UpdateHeader(_mode, delaySec, $"Inference err: {ex.Message}");
+                continue;
+            }
+
+            // Re-check mode/run state after async inference completes on main thread.
+            if (_mode == AiModMode.Off || !RunManager.Instance.IsInProgress)
+            {
                 continue;
             }
 

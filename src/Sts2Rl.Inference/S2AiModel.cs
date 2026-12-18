@@ -271,37 +271,13 @@ public sealed class S2AiModel
         // 1. Token embeddings + feature projection.
         for (int i = 0; i < L; i++)
         {
-            Span<float> dst = h.AsSpan(i * D, D);
-            ReadOnlySpan<float> feat = seq.TokenFeatures.AsSpan(i * FeatureDim, FeatureDim);
-            LinearInto(feat, _featureProjW, _featureProjB, dst, FeatureDim, D);
-
-            AddRow(_entityEmbW, seq.PrimaryIds[i], dst, D);
-
-            int secId = seq.SecondaryIds[i];
-            if (secId != 0)
-            {
-                LinearNoBiasInto(_entityEmbW.AsSpan(secId * D, D), _secondaryProjW, tmpEmb, D, D);
-                AddInPlace(dst, tmpEmb, D);
-            }
-
-            int terId = seq.TertiaryIds[i];
-            if (terId != 0)
-            {
-                LinearNoBiasInto(_entityEmbW.AsSpan(terId * D, D), _tertiaryProjW, tmpEmb, D, D);
-                AddInPlace(dst, tmpEmb, D);
-            }
-
-            AddRow(_typeEmbW, seq.TokenTypes[i], dst, D);
-            AddRow(_ownerEmbW, seq.OwnerIds[i], dst, D);
-            AddRow(_slotEmbW, seq.SlotIds[i], dst, D);
-            AddRow(_subtypeEmbW, seq.SubtypeIds[i], dst, D);
+            EmbedToken(seq, i, h, tmpEmb, D);
         }
 
-        // 2. Transformer blocks.
+        // 2. Transformer blocks (single-thread L1/L2 cache-resident SIMD; invoked off main thread via Task.Run).
         float[] normed = new float[L * D];
         float[] qkv = new float[L * 3 * D];
         float[] attnOut = new float[L * D];
-        float[] scores = new float[L];
         float[] ffnHidden = new float[FfnDim];
         float[] projTmp = new float[D];
 
@@ -309,7 +285,6 @@ public sealed class S2AiModel
         {
             BlockWeights blk = _blocks[layer];
 
-            // Pre-norm 1 + QKV projection.
             for (int i = 0; i < L; i++)
             {
                 LayerNorm(
@@ -326,55 +301,15 @@ public sealed class S2AiModel
                     3 * D);
             }
 
-            // Multi-head SDPA (all tokens 0..L-1 are valid).
             Array.Clear(attnOut);
             for (int head = 0; head < NHeads; head++)
             {
-                int headOff = head * HeadDim;
-                for (int qi = 0; qi < L; qi++)
-                {
-                    ReadOnlySpan<float> qVec = qkv.AsSpan(qi * 3 * D + headOff, HeadDim);
-                    float maxScore = float.NegativeInfinity;
-                    for (int ki = 0; ki < L; ki++)
-                    {
-                        ReadOnlySpan<float> kVec = qkv.AsSpan(ki * 3 * D + D + headOff, HeadDim);
-                        float s = Dot(qVec, kVec) * _attnScale;
-                        scores[ki] = s;
-                        if (s > maxScore) maxScore = s;
-                    }
-                    float sumExp = 0f;
-                    for (int ki = 0; ki < L; ki++)
-                    {
-                        float e = MathF.Exp(scores[ki] - maxScore);
-                        scores[ki] = e;
-                        sumExp += e;
-                    }
-                    float invSum = 1f / sumExp;
-                    Span<float> outHead = attnOut.AsSpan(qi * D + headOff, HeadDim);
-                    for (int ki = 0; ki < L; ki++)
-                    {
-                        float w = scores[ki] * invSum;
-                        ReadOnlySpan<float> vVec = qkv.AsSpan(ki * 3 * D + 2 * D + headOff, HeadDim);
-                        Axpy(outHead, vVec, w);
-                    }
-                }
+                RunAttentionHead(qkv, attnOut, L, D, head);
             }
 
-            // Output projection + residual.
             for (int i = 0; i < L; i++)
             {
-                LinearInto(attnOut.AsSpan(i * D, D), blk.OutProjW, blk.OutProjB, projTmp, D, D);
-                AddInPlace(h.AsSpan(i * D, D), projTmp, D);
-            }
-
-            // Pre-norm 2 + GELU FFN + residual.
-            for (int i = 0; i < L; i++)
-            {
-                LayerNorm(h.AsSpan(i * D, D), blk.Norm2W, blk.Norm2B, normed.AsSpan(i * D, D));
-                LinearInto(normed.AsSpan(i * D, D), blk.FfnUpW, blk.FfnUpB, ffnHidden, D, FfnDim);
-                GeluInPlace(ffnHidden);
-                LinearInto(ffnHidden, blk.FfnDownW, blk.FfnDownB, projTmp, FfnDim, D);
-                AddInPlace(h.AsSpan(i * D, D), projTmp, D);
+                RunOutAndFfnToken(h, attnOut, normed, blk, i, D, ffnHidden, projTmp);
             }
         }
 
@@ -531,7 +466,84 @@ public sealed class S2AiModel
         };
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void EmbedToken(FeatureSequence seq, int i, float[] h, float[] tmpEmb, int D)
+    {
+        Span<float> dst = h.AsSpan(i * D, D);
+        ReadOnlySpan<float> feat = seq.TokenFeatures.AsSpan(i * FeatureDim, FeatureDim);
+        LinearInto(feat, _featureProjW, _featureProjB, dst, FeatureDim, D);
+
+        AddRow(_entityEmbW, seq.PrimaryIds[i], dst, D);
+
+        int secId = seq.SecondaryIds[i];
+        if (secId != 0)
+        {
+            LinearNoBiasInto(_entityEmbW.AsSpan(secId * D, D), _secondaryProjW, tmpEmb, D, D);
+            AddInPlace(dst, tmpEmb, D);
+        }
+
+        int terId = seq.TertiaryIds[i];
+        if (terId != 0)
+        {
+            LinearNoBiasInto(_entityEmbW.AsSpan(terId * D, D), _tertiaryProjW, tmpEmb, D, D);
+            AddInPlace(dst, tmpEmb, D);
+        }
+
+        AddRow(_typeEmbW, seq.TokenTypes[i], dst, D);
+        AddRow(_ownerEmbW, seq.OwnerIds[i], dst, D);
+        AddRow(_slotEmbW, seq.SlotIds[i], dst, D);
+        AddRow(_subtypeEmbW, seq.SubtypeIds[i], dst, D);
+    }
+
+    private void RunAttentionHead(float[] qkv, float[] attnOut, int L, int D, int head)
+    {
+        int headOff = head * HeadDim;
+        float[] scores = new float[L];
+        for (int qi = 0; qi < L; qi++)
+        {
+            ReadOnlySpan<float> qVec = qkv.AsSpan(qi * 3 * D + headOff, HeadDim);
+            float maxScore = float.NegativeInfinity;
+            for (int ki = 0; ki < L; ki++)
+            {
+                ReadOnlySpan<float> kVec = qkv.AsSpan(ki * 3 * D + D + headOff, HeadDim);
+                float s = Dot(qVec, kVec) * _attnScale;
+                scores[ki] = s;
+                if (s > maxScore) maxScore = s;
+            }
+            float sumExp = 0f;
+            for (int ki = 0; ki < L; ki++)
+            {
+                float e = MathF.Exp(scores[ki] - maxScore);
+                scores[ki] = e;
+                sumExp += e;
+            }
+            float invSum = 1f / sumExp;
+            Span<float> outHead = attnOut.AsSpan(qi * D + headOff, HeadDim);
+            for (int ki = 0; ki < L; ki++)
+            {
+                float w = scores[ki] * invSum;
+                ReadOnlySpan<float> vVec = qkv.AsSpan(ki * 3 * D + 2 * D + headOff, HeadDim);
+                Axpy(outHead, vVec, w);
+            }
+        }
+    }
+
+    private void RunOutAndFfnToken(
+        float[] h, float[] attnOut, float[] normed, BlockWeights blk,
+        int i, int D, float[] ffnHidden, float[] projTmp)
+    {
+        Span<float> hRow = h.AsSpan(i * D, D);
+        LinearInto(attnOut.AsSpan(i * D, D), blk.OutProjW, blk.OutProjB, projTmp, D, D);
+        AddInPlace(hRow, projTmp, D);
+
+        Span<float> normRow = normed.AsSpan(i * D, D);
+        LayerNorm(hRow, blk.Norm2W, blk.Norm2B, normRow);
+        LinearInto(normRow, blk.FfnUpW, blk.FfnUpB, ffnHidden, D, FfnDim);
+        GeluInPlace(ffnHidden);
+        LinearInto(ffnHidden, blk.FfnDownW, blk.FfnDownB, projTmp, FfnDim, D);
+        AddInPlace(hRow, projTmp, D);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
     private static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {
         int len = a.Length;
@@ -605,6 +617,7 @@ public sealed class S2AiModel
         AddInPlace(dst, table.AsSpan(rowIdx * width, width), width);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void LinearInto(
         ReadOnlySpan<float> x, float[] weight, float[] bias, Span<float> dst, int inDim, int outDim)
     {
