@@ -35,7 +35,9 @@ public static class ObservationCanonicalizer
         SelectMin = source.SelectMin,
         SelectMax = source.SelectMax,
         SelectedCount = source.SelectedCount,
-        PlayerCount = source.PlayerCount
+        PlayerCount = source.PlayerCount,
+        BossEncounterId = source.BossEncounterId,
+        SecondBossEncounterId = source.SecondBossEncounterId
     };
 
     private static PlayerState ClonePlayer(PlayerState source)
@@ -276,13 +278,14 @@ public static class ObservationCanonicalizer
             Block = source.Block,
             Powers = powers,
             VisibleIntent = kind == VisibleIntentKind.Unknown
-                ? new VisibleIntent { Kind = kind, Damage = 0, Hits = 0, Block = 0 }
+                ? new VisibleIntent { Kind = kind, Damage = 0, Hits = 0, Block = 0, IntentFlags = 0 }
                 : new VisibleIntent
                 {
                     Kind = kind,
                     Damage = intent.Damage,
                     Hits = intent.Hits,
-                    Block = intent.Block
+                    Block = intent.Block,
+                    IntentFlags = (ushort)((intent.IntentFlags & 0x0FFEu) | (1u << (int)kind))
                 }
         };
     }
@@ -427,7 +430,8 @@ public static class ObservationCanonicalizer
                 Enabled = RequireBool(o.Enabled, "choices.enabled"),
                 Amount = amount,
                 Selected = RequireBool(o.Selected, "choices.selected"),
-                EnchantmentId = o.EnchantmentId
+                EnchantmentId = o.EnchantmentId,
+                OptionFlags = o.OptionFlags
             };
         }).ToList();
 

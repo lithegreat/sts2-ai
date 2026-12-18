@@ -66,14 +66,20 @@ copy /Y "%MOD_SRC%Sts2Rl.Contracts.dll" "%DEST%\" >nul
 copy /Y "%MOD_SRC%Sts2Rl.GameCore.dll" "%DEST%\" >nul
 copy /Y "%MOD_SRC%Sts2Rl.Inference.dll" "%DEST%\" >nul
 copy /Y "%MOD_SRC%data\vocab_v1.json" "%DEST%\data\" >nul
-copy /Y "%MOD_SRC%model.s2m" "%DEST%\" >nul
+if exist "%MOD_SRC%model.s2m" copy /Y "%MOD_SRC%model.s2m" "%DEST%\" >nul
+if exist "%MOD_SRC%models\*.s2m" (
+    if not exist "%DEST%\models" mkdir "%DEST%\models"
+    copy /Y "%MOD_SRC%models\*.s2m" "%DEST%\models\" >nul
+)
 
 echo.
 echo [SUCCESS] Installed! Launch Slay the Spire 2 and enable Mods in Settings.
 echo Hotkeys in-game:
+echo   F7  = Step Once (execute 1 best AI action immediately)
 echo   F8  = Cycle Mode (OFF / ADVISOR / AUTO COMBAT / AUTO FULL RUN)
 echo   F9  = Cycle Auto-Play Speed (0.15s / 0.45s / 0.90s)
 echo   F10 = Collapse / Expand AI HUD Panel
+echo Optional per-character weights: place models\IRONCLAD.s2m, models\SILENT.s2m, etc.
 echo.
 pause
 '@
@@ -88,13 +94,15 @@ Features:
 - Pure .NET 9 SIMD neural inference (~10 MB FP16 model, ~13 ms on CPU).
 - Supports Singleplayer & Multiplayer Co-op (uses official ActionQueueSynchronizer,
   VoteForMapCoordAction, and MerchantSynchronizer; only controls local player).
-- 4 Modes (press F8 or click HUD button):
-  1. OFF           : Completely paused.
-  2. ADVISOR       : Displays Top-5 action probabilities, state value V, and floating
-                     probability badges over hand cards / choices / map nodes.
-  3. AUTO COMBAT   : AI auto-plays combat; you make map/shop/card-reward decisions
-                     with live AI probability hints.
-  4. AUTO FULL RUN : AI plays the entire run (combat, map, rewards, shop, events, rest).
+- Automatic per-character model loading (models\<CHARACTER>.s2m -> fallback model.s2m).
+- Built-in player-side UXGuard (prevents pointless potion discards, prioritizes free
+  gold/relic rewards, bans detected non-combat loops), duplicate-action suppression,
+  and auto-pause after 5 consecutive execution failures.
+- Hotkeys:
+  - F7  : Step Once (execute 1 best AI action immediately).
+  - F8  : Cycle Mode (OFF / ADVISOR / AUTO COMBAT / AUTO FULL RUN).
+  - F9  : Cycle Auto-Play Speed (0.15s / 0.45s / 0.90s).
+  - F10 : Collapse / Expand AI HUD Panel.
 
 One-Click Installation:
   Run Install_Sts2AiAutoPlay.bat (or copy this folder into <Slay the Spire 2>\mods\Sts2AiAutoPlay\).

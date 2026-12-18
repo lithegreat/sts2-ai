@@ -51,7 +51,7 @@ from sts2_rl.observation import (
 import fixture_support as fs
 
 ROOT = Path(__file__).resolve().parents[2]
-SCHEMA = json.loads((ROOT / "schemas" / "observation_v2.json").read_text(encoding="utf-8"))
+SCHEMA = json.loads((ROOT / "schemas" / "observation_v3.json").read_text(encoding="utf-8"))
 
 
 def _upper_snake(name: str) -> str:
@@ -77,7 +77,7 @@ def test_schema_limits_match_python_constants() -> None:
         "max_map_edges": obs_mod.MAX_MAP_EDGES,
         "max_choices": obs_mod.MAX_CHOICES,
     }
-    assert SCHEMA["protocol_version"] == 2
+    assert SCHEMA["protocol_version"] == 3
     assert SCHEMA["magic_ascii"] == "S2RL"
     assert SCHEMA["frame"]["max_payload_bytes"] == 65536
 
@@ -153,7 +153,7 @@ def test_schema_action_space_matches_python_constants() -> None:
 
 
 def test_feature_dimension_matches_columns() -> None:
-    assert FEATURE_DIM == len(FEATURE_COLUMNS) == 51
+    assert FEATURE_DIM == len(FEATURE_COLUMNS) == 58
     assert len(set(FEATURE_COLUMNS)) == len(FEATURE_COLUMNS)
 
 
@@ -316,3 +316,64 @@ def test_noncombat_choices_preserve_ui_order() -> None:
     assert canonical.choices.options == options
     decoded = decode_observation(encode_observation(raw))
     assert decoded.choices.options == options
+
+
+def test_v3_boss_multi_intent_and_event_option_flags_roundtrip() -> None:
+    base = fs.create_visible_base()
+    multi_flags = (1 << VisibleIntentKind.ATTACK) | (1 << VisibleIntentKind.DEBUFF) | (1 << VisibleIntentKind.DEFEND)
+    enemies = (
+        dataclasses.replace(
+            base.combat.enemies[0],
+            visible_intent=VisibleIntent(
+                kind=VisibleIntentKind.ATTACK,
+                damage=10,
+                hits=2,
+                block=1,
+                intent_flags=multi_flags,
+            ),
+        ),
+        dataclasses.replace(
+            base.combat.enemies[1],
+            visible_intent=VisibleIntent(
+                kind=VisibleIntentKind.UNKNOWN,
+                damage=99,
+                hits=3,
+                block=7,
+                intent_flags=0x0FFE,
+            ),
+        ),
+    )
+    opt_flags = (1 << 1) | (1 << 2) | (42 << 8)
+    raw = dataclasses.replace(
+        base,
+        summary=dataclasses.replace(
+            base.summary,
+            boss_encounter_id=301,
+            second_boss_encounter_id=302,
+        ),
+        combat=dataclasses.replace(base.combat, enemies=enemies),
+        choices=ChoiceState(
+            options=(
+                OptionToken(
+                    option_kind=OptionKind.EVENT_OPTION,
+                    entity_id=55,
+                    upgrade_level=0,
+                    price=0,
+                    enabled=1,
+                    amount=0,
+                    selected=0,
+                    enchantment_id=88,
+                    option_flags=opt_flags,
+                ),
+            )
+        ),
+    )
+    decoded = decode_observation(encode_observation(raw))
+    assert decoded.summary.boss_encounter_id == 301
+    assert decoded.summary.second_boss_encounter_id == 302
+    assert decoded.combat.enemies[0].visible_intent.intent_flags == multi_flags
+    assert decoded.combat.enemies[1].visible_intent == VisibleIntent(
+        kind=VisibleIntentKind.UNKNOWN, damage=0, hits=0, block=0, intent_flags=0
+    )
+    assert decoded.choices.options[0].option_flags == opt_flags
+    assert decoded.choices.options[0].enchantment_id == 88

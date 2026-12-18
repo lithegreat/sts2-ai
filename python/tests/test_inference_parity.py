@@ -62,6 +62,9 @@ def test_csharp_simd_matches_pytorch_entity_pointer_model(
     with torch.no_grad():
         pv = model(**inputs, action_mask=amask)
         py_value = float(pv.value[0].item())
+        py_win_prob = float(pv.win_probability()[0].item())
+        py_post_hp = float(pv.predicted_post_hp_ratio()[0].item())
+        py_rem_floors = float(pv.predicted_remaining_floors()[0].item())
         py_logits = pv.logits[0].numpy()
         py_probs = pv.action_probabilities(temperature=1.0)[0].numpy()
 
@@ -69,6 +72,10 @@ def test_csharp_simd_matches_pytorch_entity_pointer_model(
     print(f"\n[{dtype}] C# SIMD latency={cs['latency_ms']:.2f}ms | val_diff={abs(cs['value'] - py_value):.2e} | max_prob_diff={max_prob_diff:.2e}")
 
     assert abs(cs["value"] - py_value) < tol
+    assert cs["has_aux_heads"] is True
+    assert abs(cs["win_prob"] - py_win_prob) < tol
+    assert abs(cs["post_hp_ratio"] - py_post_hp) < tol
+    assert abs(cs["rem_floors"] - py_rem_floors) < tol * 60.0
     cs_probs = np.asarray(cs["probs"], dtype=np.float32)
     assert cs_probs.shape == (ACTION_COUNT,)
     assert max_prob_diff < tol

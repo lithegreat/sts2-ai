@@ -7,8 +7,9 @@ import json
 import logging
 import statistics
 import time
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -20,11 +21,77 @@ from .features import FeatureBatch, extract_features
 from .model import EntityTokenTransformer, ModelConfig
 from .observation import RunOutcome
 from .ppo import check_vram_budget, load_checkpoint, select_actions
-from .reward import EpisodeSummary, EpisodeTracker, RewardConfig
+from .reward import EncounterRecord, EpisodeSummary, EpisodeTracker, RewardConfig
 from .runtime_isolation import DEFAULT_GAME_ROOT, DEFAULT_WORKERS_ROOT, JobObject
 from .seeds import SeedDomain, domain_of, evaluation_seeds
+from .vocab import VocabTable
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class EncounterDiagnostics:
+    encounter_id: int
+    encounter_key: str
+    encounters_seen: int
+    clears: int
+    deaths: int
+    death_rate: float
+    mean_hp_loss: float
+    mean_hp_loss_ratio: float
+    max_hp_loss: int
+    mean_steps: float
+    excess_hp_loss_ratio: float
+
+
+def aggregate_encounter_diagnostics(
+    episodes: Sequence[EpisodeSummary],
+    vocab: VocabTable | None = None,
+) -> tuple[EncounterDiagnostics, ...]:
+    """Aggregate per-encounter HP loss, death rate, and excess damage vs per-act baseline."""
+    by_encounter: dict[int, list[EncounterRecord]] = defaultdict(list)
+    act_ratios: dict[int, list[float]] = defaultdict(list)
+    for ep in episodes:
+        for rec in ep.encounters:
+            by_encounter[rec.encounter_id].append(rec)
+            act_ratios[rec.act_index].append(rec.hp_loss_ratio)
+
+    act_baseline = {
+        act: statistics.fmean(vals) for act, vals in act_ratios.items() if vals
+    }
+
+    rows: list[EncounterDiagnostics] = []
+    for enc_id, recs in by_encounter.items():
+        seen = len(recs)
+        clears = sum(1 for r in recs if r.cleared)
+        deaths = sum(1 for r in recs if r.died)
+        mean_loss = statistics.fmean(r.hp_loss for r in recs)
+        mean_ratio = statistics.fmean(r.hp_loss_ratio for r in recs)
+        max_loss = max(r.hp_loss for r in recs)
+        mean_steps = statistics.fmean(r.steps for r in recs)
+        baseline = statistics.fmean(act_baseline.get(r.act_index, mean_ratio) for r in recs)
+        key = vocab.get_key(enc_id) if vocab is not None else f"ENCOUNTER#{enc_id}"
+        rows.append(
+            EncounterDiagnostics(
+                encounter_id=enc_id,
+                encounter_key=key,
+                encounters_seen=seen,
+                clears=clears,
+                deaths=deaths,
+                death_rate=deaths / seen,
+                mean_hp_loss=mean_loss,
+                mean_hp_loss_ratio=mean_ratio,
+                max_hp_loss=max_loss,
+                mean_steps=mean_steps,
+                excess_hp_loss_ratio=mean_ratio - baseline,
+            )
+        )
+
+    rows.sort(
+        key=lambda r: (r.deaths, r.death_rate, r.mean_hp_loss_ratio, r.encounters_seen),
+        reverse=True,
+    )
+    return tuple(rows)
 
 
 @dataclass(frozen=True)
@@ -45,6 +112,10 @@ class EvalReport:
     stalled_episodes: int
     elapsed_sec: float
     episodes: tuple[EpisodeSummary, ...]
+    encounter_breakdown: tuple[EncounterDiagnostics, ...] = ()
+    death_by_screen: dict[str, int] = field(default_factory=dict)
+    stall_by_screen: dict[str, int] = field(default_factory=dict)
+    free_rewards_skipped: int = 0
 
     def to_dict(self) -> dict[str, object]:
         d = asdict(self)
@@ -52,6 +123,40 @@ class EvalReport:
             ep["outcome"] = RunOutcome(ep["outcome"]).name
             ep["last_screen"] = ep["last_screen"].name if hasattr(ep["last_screen"], "name") else str(ep["last_screen"])
         return d
+
+
+@dataclass(frozen=True)
+class AscensionLadderLevel:
+    ascension: int
+    passed: bool
+    report: EvalReport
+
+
+@dataclass(frozen=True)
+class AscensionLadderReport:
+    character: str
+    start_ascension: int
+    max_ascension: int
+    advance_threshold: float
+    highest_cleared_ascension: int | None
+    levels: tuple[AscensionLadderLevel, ...]
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "character": self.character,
+            "start_ascension": self.start_ascension,
+            "max_ascension": self.max_ascension,
+            "advance_threshold": self.advance_threshold,
+            "highest_cleared_ascension": self.highest_cleared_ascension,
+            "levels": [
+                {
+                    "ascension": lvl.ascension,
+                    "passed": lvl.passed,
+                    "report": lvl.report.to_dict(),
+                }
+                for lvl in self.levels
+            ],
+        }
 
 
 def _prepare_eval_obs(transition: Transition) -> tuple[object, object]:
@@ -212,6 +317,22 @@ def evaluate_policy(
     floors = [ep.final_floor for ep in ordered]
     wins = sum(1 for ep in ordered if ep.outcome == RunOutcome.VICTORY)
     stalled = sum(1 for ep in ordered if ep.stalled)
+    death_by_screen = Counter(
+        ep.last_screen.name if hasattr(ep.last_screen, "name") else str(ep.last_screen)
+        for ep in ordered
+        if ep.outcome == RunOutcome.DEFEAT
+    )
+    stall_by_screen = Counter(
+        ep.last_screen.name if hasattr(ep.last_screen, "name") else str(ep.last_screen)
+        for ep in ordered
+        if ep.stalled
+    )
+    free_rewards_skipped = sum(ep.free_rewards_skipped for ep in ordered)
+    try:
+        vocab: VocabTable | None = VocabTable.load()
+    except Exception:
+        vocab = None
+    encounter_breakdown = aggregate_encounter_diagnostics(ordered, vocab=vocab)
 
     return EvalReport(
         num_episodes=len(ordered),
@@ -230,7 +351,107 @@ def evaluate_policy(
         stalled_episodes=stalled,
         elapsed_sec=elapsed,
         episodes=ordered,
+        encounter_breakdown=encounter_breakdown,
+        death_by_screen=dict(death_by_screen),
+        stall_by_screen=dict(stall_by_screen),
+        free_rewards_skipped=free_rewards_skipped,
     )
+
+
+def evaluate_ascension_ladder(
+    model: EntityTokenTransformer,
+    *,
+    seeds: Sequence[int],
+    character: str = "IRONCLAD",
+    start_ascension: int = 0,
+    max_ascension: int = 20,
+    advance_threshold: float = 0.5,
+    sweep_all: bool = False,
+    num_workers: int = 4,
+    worker_id_offset: int = 100,
+    device: torch.device,
+    use_bf16: bool = True,
+    greedy: bool = True,
+    temperature: float = 1.0,
+    fps_limit: int = 0,
+    reward_config: RewardConfig | None = None,
+    game_root: Path = DEFAULT_GAME_ROOT,
+    workers_root: Path = DEFAULT_WORKERS_ROOT,
+    worker_factory: Callable[[int], Sts2WorkerEnv] | None = None,
+) -> AscensionLadderReport:
+    """Evaluate a policy across an A0->A20 ascension ladder using strict EVALUATION seeds."""
+    if not (0 <= start_ascension <= max_ascension <= 20):
+        raise ValueError(
+            f"Invalid ascension ladder bounds: start={start_ascension}, max={max_ascension}"
+        )
+    if not (0.0 <= advance_threshold <= 1.0):
+        raise ValueError(f"advance_threshold must be in [0, 1], got {advance_threshold}")
+
+    levels: list[AscensionLadderLevel] = []
+    highest_cleared: int | None = None
+
+    for asc in range(start_ascension, max_ascension + 1):
+        report = evaluate_policy(
+            model,
+            seeds=seeds,
+            character=character,
+            ascension=asc,
+            num_workers=num_workers,
+            worker_id_offset=worker_id_offset,
+            device=device,
+            use_bf16=use_bf16,
+            greedy=greedy,
+            temperature=temperature,
+            fps_limit=fps_limit,
+            reward_config=reward_config,
+            game_root=game_root,
+            workers_root=workers_root,
+            worker_factory=worker_factory,
+        )
+        passed = report.win_rate >= advance_threshold
+        if passed:
+            highest_cleared = asc
+        levels.append(AscensionLadderLevel(ascension=asc, passed=passed, report=report))
+        logger.info(
+            "Ladder %s A%d: win_rate=%.1f%% (threshold=%.0f%%, %s) | mean_floor=%.2f | stalled=%d",
+            character,
+            asc,
+            100.0 * report.win_rate,
+            100.0 * advance_threshold,
+            "PASS" if passed else "STOP",
+            report.mean_floor,
+            report.stalled_episodes,
+        )
+        if not passed and not sweep_all:
+            break
+
+    return AscensionLadderReport(
+        character=character,
+        start_ascension=start_ascension,
+        max_ascension=max_ascension,
+        advance_threshold=advance_threshold,
+        highest_cleared_ascension=highest_cleared,
+        levels=tuple(levels),
+    )
+
+
+def _log_encounter_diagnostics(report: EvalReport, top_k: int = 10) -> None:
+    if not report.encounter_breakdown:
+        return
+    logger.info("Top-%d problem encounters (by deaths & HP loss):", min(top_k, len(report.encounter_breakdown)))
+    for row in report.encounter_breakdown[:top_k]:
+        logger.info(
+            "  %-34s seen=%2d deaths=%2d (%.0f%%) avg_hp_loss=%.1f (%.1f%%, excess=%+.1f%%) max=%d steps=%.1f",
+            row.encounter_key,
+            row.encounters_seen,
+            row.deaths,
+            100.0 * row.death_rate,
+            row.mean_hp_loss,
+            100.0 * row.mean_hp_loss_ratio,
+            100.0 * row.excess_hp_loss_ratio,
+            row.max_hp_loss,
+            row.mean_steps,
+        )
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -239,6 +460,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--use-raw-model", action="store_true", help="Evaluate raw weights instead of EMA.")
     p.add_argument("--character", type=str, default="IRONCLAD")
     p.add_argument("--ascension", type=int, default=10)
+    p.add_argument("--ascension-ladder", action="store_true", help="Run A0->A20 auto-ascension ladder.")
+    p.add_argument("--ascension-start", type=int, default=0)
+    p.add_argument("--ascension-max", type=int, default=20)
+    p.add_argument("--ladder-threshold", type=float, default=0.5, help="Win-rate threshold to advance ladder.")
+    p.add_argument("--ladder-sweep-all", action="store_true", help="Evaluate every ascension in range even after a miss.")
     p.add_argument("--num-episodes", type=int, default=16)
     p.add_argument("--seed-start", type=int, default=0)
     p.add_argument("--num-workers", type=int, default=4)
@@ -272,6 +498,38 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     seeds = evaluation_seeds(count=args.num_episodes, start=args.seed_start)
     greedy = args.temperature <= 0.0
+
+    if args.ascension_ladder:
+        ladder = evaluate_ascension_ladder(
+            model,
+            seeds=seeds,
+            character=args.character,
+            start_ascension=args.ascension_start,
+            max_ascension=args.ascension_max,
+            advance_threshold=args.ladder_threshold,
+            sweep_all=args.ladder_sweep_all,
+            num_workers=args.num_workers,
+            worker_id_offset=args.worker_id_offset,
+            device=device,
+            use_bf16=not args.no_bf16,
+            greedy=greedy,
+            temperature=1.0 if greedy else args.temperature,
+        )
+        logger.info(
+            "Ascension ladder complete (%s, A%d..A%d): highest_cleared=%s",
+            ladder.character,
+            ladder.start_ascension,
+            ladder.max_ascension,
+            f"A{ladder.highest_cleared_ascension}" if ladder.highest_cleared_ascension is not None else "none",
+        )
+        if ladder.levels:
+            _log_encounter_diagnostics(ladder.levels[-1].report)
+        if args.output is not None:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(ladder.to_dict(), indent=2), encoding="utf-8")
+            logger.info("Saved ascension ladder report to %s", args.output)
+        return 0
+
     report = evaluate_policy(
         model,
         seeds=seeds,
@@ -286,7 +544,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     logger.info(
-        "Eval complete (%d eps, %s A%d, %.1fs): win_rate=%.1f%% mean_floor=%.2f median=%.1f max=%d mean_reward=%.2f stalled=%d",
+        "Eval complete (%d eps, %s A%d, %.1fs): win_rate=%.1f%% mean_floor=%.2f median=%.1f max=%d mean_reward=%.2f stalled=%d skipped_free=%d",
         report.num_episodes,
         report.character,
         report.ascension,
@@ -297,7 +555,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         report.max_floor,
         report.mean_reward,
         report.stalled_episodes,
+        report.free_rewards_skipped,
     )
+    _log_encounter_diagnostics(report)
 
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -17,7 +17,7 @@ from sts2_rl.features import FEATURE_COLUMNS
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY_PATH = ROOT / "schemas" / "canary_allowlist.json"
-SCHEMA_PATH = ROOT / "schemas" / "observation_v2.json"
+SCHEMA_PATH = ROOT / "schemas" / "observation_v3.json"
 
 
 def test_production_observation_surface_has_zero_suspicious_names() -> None:

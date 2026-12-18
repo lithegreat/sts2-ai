@@ -128,6 +128,8 @@ public sealed class SummaryState
     public byte SelectMax { get; set; }
     public byte SelectedCount { get; set; }
     public byte PlayerCount { get; set; } = 1;
+    public ushort BossEncounterId { get; set; }
+    public ushort SecondBossEncounterId { get; set; }
 }
 
 public sealed class PlayerState
@@ -233,6 +235,7 @@ public sealed class VisibleIntent
     public int Damage { get; set; }
     public byte Hits { get; set; }
     public int Block { get; set; }
+    public ushort IntentFlags { get; set; }
 }
 
 public sealed class AllyToken
@@ -279,6 +282,7 @@ public sealed class OptionToken
     public int Amount { get; set; }
     public byte Selected { get; set; }
     public ushort EnchantmentId { get; set; }
+    public uint OptionFlags { get; set; }
 }
 
 public sealed class ObservationFormatException : Exception

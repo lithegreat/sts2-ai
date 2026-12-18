@@ -75,11 +75,15 @@
 
 | 热键 | 功能 | 说明 |
 |---|---|---|
+| `F7` | 单步执行 | 立即让 AI 执行当前最优的 1 步（在 `ADVISOR` 或 `AUTO COMBAT` 局外界面也可用，HUD 中也提供 `Step [F7]` 按钮） |
 | `F8` | 切换模式 | 在 **OFF（暂停）** / **ADVISOR（军师提示）** / **AUTO COMBAT（自动战斗）** / **AUTO FULL RUN（全程托管）** 之间循环 |
 | `F9` | 切换速度 | 调整自动出牌间隔（`0.15s` / `0.45s` / `0.90s`） |
 | `F10` | 折叠面板 | 展开或收起屏幕上的 AI HUD 面板 |
 
-> 小贴士：新手推荐先用 **ADVISOR** 模式，AI 会在手牌、选项和地图节点上方显示推荐概率和当前局势评分 `V`，既能参考思路又能自己决策。
+> 小贴士：
+> - 新手推荐先用 **ADVISOR** 模式配合 `F7` 单步执行，AI 会在手牌、选项和地图节点上方显示本地化推荐名称、概率和局势评分 `V`。
+> - 玩家端默认启用可开关的轻量 **UXGuard** 护栏（防止无收益丢弃药水、优先领取免费金币/遗物、屏蔽非战斗死循环），并内置动作防连点去重与连续 5 次执行失败自动切回 `ADVISOR` 暂停保护。
+> - 如需按角色使用不同专精权重，只需将对应模型放入 `mods\Sts2AiAutoPlay\models\<CHARACTER>.s2m`（如 `IRONCLAD.s2m`、`SILENT.s2m`），Mod 会按当前角色自动切换并在缺失时回退至默认 `model.s2m`。
 
 ---
 
@@ -142,17 +146,30 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 - `--steam-presence`：在 Steam 好友列表中实时展示当前 AI 训练进度（AppID 2868840）。
 - `--no-bf16`：如果显卡不支持 `bfloat16`，可加此参数关闭。
 
-#### 第 4 步：离线评估模型
-训练完成后，可用独立评估种子集测试胜率与表现（默认使用贪心策略 `--temperature 0.0` 和 EMA 权重）：
+#### 第 4 步：离线评估模型（含分遭遇战损归因与自动进阶爬梯）
+训练完成后，可用独立评估种子集测试胜率、分遭遇掉血/致死率归因（Top-10 难点怪物）以及 `A0→A20` 自动进阶爬梯（默认使用贪心策略 `--temperature 0.0` 和 EMA 权重）：
 
 ```powershell
 $env:PYTHONPATH = 'D:\ss_ai\python'
+# 单进阶评估（自动输出分遭遇战损 Top-10 与 JSON 报告）
 & 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.eval `
     --checkpoint <path\to\checkpoint.pt> `
     --character IRONCLAD `
     --ascension 10 `
     --num-episodes 16 `
-    --num-workers 4
+    --num-workers 4 `
+    --output eval_a10.json
+
+# 自动进阶爬梯评估（从 A0 爬到 A20，胜率达 --ladder-threshold 即晋级）
+& 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.eval `
+    --checkpoint <path\to\checkpoint.pt> `
+    --character IRONCLAD `
+    --ascension-ladder `
+    --ascension-start 0 `
+    --ascension-max 20 `
+    --ladder-threshold 0.5 `
+    --num-episodes 16 `
+    --output eval_ladder.json
 ```
 
 #### 第 5 步：将训练好的模型导出给玩家 Mod

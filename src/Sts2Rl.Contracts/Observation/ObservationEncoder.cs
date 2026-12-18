@@ -4,7 +4,7 @@ namespace Sts2Rl.Contracts.Observation;
 
 public static class ObservationEncoder
 {
-    public const ushort ProtocolVersion = 2;
+    public const ushort ProtocolVersion = 3;
     public const ushort HeaderFlags = 0;
     public const int HeaderFieldsBytes = 8;
     public const int LengthPrefixBytes = 4;
@@ -55,6 +55,8 @@ public static class ObservationEncoder
         w.Write(s.Summary.SelectMax);
         w.Write(s.Summary.SelectedCount);
         w.Write(s.Summary.PlayerCount);
+        w.Write(s.Summary.BossEncounterId);
+        w.Write(s.Summary.SecondBossEncounterId);
 
         // Section 2: player.
         w.Write(s.Player.CharacterId);
@@ -171,6 +173,7 @@ public static class ObservationEncoder
             w.Write(enemy.VisibleIntent.Damage);
             w.Write(enemy.VisibleIntent.Hits);
             w.Write(enemy.VisibleIntent.Block);
+            w.Write(enemy.VisibleIntent.IntentFlags);
         }
 
         // Section 4: map.
@@ -204,6 +207,7 @@ public static class ObservationEncoder
             w.Write(option.Amount);
             w.Write(option.Selected);
             w.Write(option.EnchantmentId);
+            w.Write(option.OptionFlags);
         }
     }
 

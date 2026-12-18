@@ -14,6 +14,10 @@ public sealed class InferenceResult
     public required float[] Probabilities { get; init; }
     public required float Value { get; init; }
     public required int BestAction { get; init; }
+    public bool HasAuxHeads { get; init; }
+    public float WinProbability { get; init; } = float.NaN;
+    public float PredictedPostHpRatio { get; init; } = float.NaN;
+    public float PredictedRemainingFloors { get; init; } = float.NaN;
 
     public List<(int ActionId, float Probability)> TopActions(int k = 5)
     {
@@ -41,7 +45,8 @@ public sealed class InferenceResult
 public sealed class S2AiModel
 {
     private const uint Magic = 0x49413253; // "S2AI" little-endian
-    private const uint FormatVersion = 1;
+    private const uint MinFormatVersion = 1;
+    private const uint MaxFormatVersion = 2;
 
     public int DModel { get; }
     public int NLayers { get; }
@@ -55,6 +60,7 @@ public sealed class S2AiModel
     public int NOwnerSlots { get; }
     public int NSlotIds { get; }
     public int NSubtypeIds { get; }
+    public bool HasAuxHeads { get; }
 
     private readonly float[] _featureProjW, _featureProjB;
     private readonly float[] _entityEmbW;
@@ -71,6 +77,9 @@ public sealed class S2AiModel
     private readonly float[] _ctxLinearW, _ctxLinearB;
     private readonly float[] _ctxNormW, _ctxNormB;
     private readonly float[] _valueW, _valueB;
+    private readonly float[]? _winProbW, _winProbB;
+    private readonly float[]? _postHpW, _postHpB;
+    private readonly float[]? _remFloorsW, _remFloorsB;
     private readonly float[] _endTurnW, _endTurnB;
     private readonly float[] _noTargetKeyW, _noTargetKeyB;
     private readonly float[] _enemyTargetKeyW, _enemyTargetKeyB;
@@ -156,6 +165,21 @@ public sealed class S2AiModel
         _ctxNormB = Get("context_proj.2.bias");
         _valueW = Get("value_head.weight");
         _valueB = Get("value_head.bias");
+        if (tensors.TryGetValue("win_prob_head.weight", out float[]? wpW) &&
+            tensors.TryGetValue("win_prob_head.bias", out float[]? wpB) &&
+            tensors.TryGetValue("post_hp_head.weight", out float[]? hpW) &&
+            tensors.TryGetValue("post_hp_head.bias", out float[]? hpB) &&
+            tensors.TryGetValue("rem_floors_head.weight", out float[]? rfW) &&
+            tensors.TryGetValue("rem_floors_head.bias", out float[]? rfB))
+        {
+            _winProbW = wpW;
+            _winProbB = wpB;
+            _postHpW = hpW;
+            _postHpB = hpB;
+            _remFloorsW = rfW;
+            _remFloorsB = rfB;
+            HasAuxHeads = true;
+        }
         _endTurnW = Get("end_turn_head.weight");
         _endTurnB = Get("end_turn_head.bias");
         _noTargetKeyW = Get("no_target_key.weight");
@@ -189,7 +213,7 @@ public sealed class S2AiModel
             throw new InvalidDataException($"Invalid .s2m magic: 0x{magic:X8}");
         }
         uint version = br.ReadUInt32();
-        if (version != FormatVersion)
+        if (version < MinFormatVersion || version > MaxFormatVersion)
         {
             throw new InvalidDataException($"Unsupported .s2m version: {version}");
         }
@@ -342,8 +366,19 @@ public sealed class S2AiModel
         float[] ctx = new float[D];
         LayerNorm(ctxPre, _ctxNormW, _ctxNormB, ctx);
 
-        // 5. Value & EndTurn/Confirm heads.
+        // 5. Value, auxiliary heads (v2), & EndTurn/Confirm heads.
         float value = Dot(ctx, _valueW) + _valueB[0];
+        float winProb = float.NaN;
+        float postHpRatio = float.NaN;
+        float remFloors = float.NaN;
+        if (HasAuxHeads && _winProbW != null && _winProbB != null &&
+            _postHpW != null && _postHpB != null &&
+            _remFloorsW != null && _remFloorsB != null)
+        {
+            winProb = Sigmoid(Dot(ctx, _winProbW) + _winProbB[0]);
+            postHpRatio = Sigmoid(Dot(ctx, _postHpW) + _postHpB[0]);
+            remFloors = Sigmoid(Dot(ctx, _remFloorsW) + _remFloorsB[0]) * 60f;
+        }
         float[] logits = new float[ActionSpace.ActionCount];
         logits[ActionSpace.EndTurnOrConfirm] = Dot(ctx, _endTurnW) + _endTurnB[0];
 
@@ -463,8 +498,14 @@ public sealed class S2AiModel
             Probabilities = probs,
             Value = value,
             BestAction = bestAction,
+            HasAuxHeads = HasAuxHeads,
+            WinProbability = winProb,
+            PredictedPostHpRatio = postHpRatio,
+            PredictedRemainingFloors = remFloors,
         };
     }
+
+    private static float Sigmoid(float x) => 1f / (1f + MathF.Exp(-Math.Clamp(x, -40f, 40f)));
 
     private void EmbedToken(FeatureSequence seq, int i, float[] h, float[] tmpEmb, int D)
     {

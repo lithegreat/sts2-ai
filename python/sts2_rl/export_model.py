@@ -14,7 +14,7 @@ from .model import EntityTokenTransformer, ModelConfig
 from .ppo import PopArtNormalizer, load_checkpoint
 
 S2AI_MAGIC = b"S2AI"
-S2AI_VERSION = 1
+S2AI_VERSION = 2
 # Header: magic(4s) + version(u32) + 12 x u32 config fields + tensor_count(u32)
 _HEADER_STRUCT = struct.Struct("<4sI12II")
 
@@ -59,6 +59,12 @@ def _tensor_order(n_layers: int) -> list[str]:
             "context_proj.2.bias",
             "value_head.weight",
             "value_head.bias",
+            "win_prob_head.weight",
+            "win_prob_head.bias",
+            "post_hp_head.weight",
+            "post_hp_head.bias",
+            "rem_floors_head.weight",
+            "rem_floors_head.bias",
             "end_turn_head.weight",
             "end_turn_head.bias",
             "no_target_key.weight",

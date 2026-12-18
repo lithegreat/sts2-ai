@@ -129,6 +129,8 @@ class SummaryState:
     select_max: int = 0
     selected_count: int = 0
     player_count: int = 1
+    boss_encounter_id: int = 0
+    second_boss_encounter_id: int = 0
 
 
 @dataclass(frozen=True)
@@ -234,6 +236,7 @@ class VisibleIntent:
     damage: int
     hits: int
     block: int
+    intent_flags: int = 0
 
 
 @dataclass(frozen=True)
@@ -280,6 +283,7 @@ class OptionToken:
     amount: int
     selected: int = 0
     enchantment_id: int = 0
+    option_flags: int = 0
 
 
 @dataclass(frozen=True)
@@ -445,12 +449,15 @@ def _canonical_intent(intent: VisibleIntent, path: str) -> VisibleIntent:
         raise ObservationFormatError(f"{path} is null")
     kind = _enum(VisibleIntentKind, intent.kind, f"{path}.kind")
     if kind == VisibleIntentKind.UNKNOWN:
-        return VisibleIntent(kind=kind, damage=0, hits=0, block=0)
+        return VisibleIntent(kind=kind, damage=0, hits=0, block=0, intent_flags=0)
+    raw_flags = _u16(intent.intent_flags, f"{path}.intent_flags")
+    canonical_flags = (raw_flags & 0x0FFE) | (1 << int(kind))
     return VisibleIntent(
         kind=kind,
         damage=_i32(intent.damage, f"{path}.damage"),
         hits=_u8(intent.hits, f"{path}.hits"),
         block=_i32(intent.block, f"{path}.block"),
+        intent_flags=canonical_flags,
     )
 
 
@@ -605,6 +612,7 @@ def _canonical_choices(choices: ChoiceState, map_old_to_new: list[int]) -> Choic
             amount=amount,
             selected=_flag(option.selected, f"{path}.selected"),
             enchantment_id=_u16(option.enchantment_id, f"{path}.enchantment_id"),
+            option_flags=_u32(option.option_flags, f"{path}.option_flags"),
         ))
     return ChoiceState(options=tuple(options))
 
@@ -631,6 +639,10 @@ def canonicalize(obs: ObservationSnapshot) -> ObservationSnapshot:
         select_max=_u8(summary.select_max, "summary.select_max"),
         selected_count=_u8(summary.selected_count, "summary.selected_count"),
         player_count=_u8(summary.player_count, "summary.player_count"),
+        boss_encounter_id=_u16(summary.boss_encounter_id, "summary.boss_encounter_id"),
+        second_boss_encounter_id=_u16(
+            summary.second_boss_encounter_id, "summary.second_boss_encounter_id"
+        ),
     )
 
     potions_raw = _list(player.potion_slots, "player.potion_slots")
@@ -841,6 +853,8 @@ def encode_observation(obs: ObservationSnapshot) -> bytes:
     w.u8(c.summary.select_max)
     w.u8(c.summary.selected_count)
     w.u8(c.summary.player_count)
+    w.u16(c.summary.boss_encounter_id)
+    w.u16(c.summary.second_boss_encounter_id)
 
     # Player
     p = c.player
@@ -921,6 +935,7 @@ def encode_observation(obs: ObservationSnapshot) -> bytes:
         w.i32(intent.damage)
         w.u8(intent.hits)
         w.i32(intent.block)
+        w.u16(intent.intent_flags)
 
     # Map
     m = c.map
@@ -947,6 +962,7 @@ def encode_observation(obs: ObservationSnapshot) -> bytes:
         w.i32(option.amount)
         w.u8(option.selected)
         w.u16(option.enchantment_id)
+        w.u32(option.option_flags)
 
     return pack_frame(bytes(w.buf))
 
@@ -996,6 +1012,8 @@ def decode_observation(frame: bytes | bytearray | memoryview) -> ObservationSnap
         select_max=r.u8(),
         selected_count=r.u8(),
         player_count=r.u8(),
+        boss_encounter_id=r.u16(),
+        second_boss_encounter_id=r.u16(),
     )
 
     character_id = r.u16()
@@ -1092,7 +1110,13 @@ def decode_observation(frame: bytes | bytearray | memoryview) -> ObservationSnap
         block = r.i32()
         enemy_power_count = _read_count(r, MAX_POWERS, "enemy.powers")
         enemy_powers = tuple(_read_power(r) for _ in range(enemy_power_count))
-        intent = VisibleIntent(kind=r.u8(), damage=r.i32(), hits=r.u8(), block=r.i32())
+        intent = VisibleIntent(
+            kind=r.u8(),
+            damage=r.i32(),
+            hits=r.u8(),
+            block=r.i32(),
+            intent_flags=r.u16(),
+        )
         enemies.append(EnemyToken(
             monster_id=monster_id,
             hp=hp,
@@ -1132,6 +1156,7 @@ def decode_observation(frame: bytes | bytearray | memoryview) -> ObservationSnap
             amount=r.i32(),
             selected=r.u8(),
             enchantment_id=r.u16(),
+            option_flags=r.u32(),
         )
         for _ in range(option_count)
     )

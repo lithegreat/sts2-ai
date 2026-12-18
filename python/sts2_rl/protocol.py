@@ -5,7 +5,7 @@ from __future__ import annotations
 import struct
 
 MAGIC = b"S2RL"
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 HEADER_FLAGS = 0
 HEADER_FIELDS_BYTES = 8
 LENGTH_PREFIX_BYTES = 4

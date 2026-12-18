@@ -23,7 +23,7 @@ def test_frame_layout_and_roundtrip() -> None:
     assert len(frame) == ENVELOPE_BYTES + len(payload)
     assert frame[:4] == MAGIC == b"S2RL"
     version, flags, length = struct.unpack_from("<HHI", frame, 4)
-    assert version == PROTOCOL_VERSION == 2
+    assert version == PROTOCOL_VERSION == 3
     assert flags == HEADER_FLAGS == 0
     assert length == len(payload)
     assert frame[ENVELOPE_BYTES:] == payload

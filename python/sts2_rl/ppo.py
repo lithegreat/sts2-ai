@@ -41,6 +41,7 @@ class PPOConfig:
     clip_eps: float = 0.2
     value_clip_eps: float = 0.2
     vf_coef: float = 0.5
+    aux_coef: float = 0.1
     ent_coef: float = 0.015
     ent_coef_final: float = 0.005
     max_grad_norm: float = 0.5
@@ -486,9 +487,21 @@ class RolloutBuffer:
         self.rewards = np.zeros((rollout_steps, num_workers), dtype=np.float32)
         self.terminated = np.zeros((rollout_steps, num_workers), dtype=np.bool_)
         self.truncated = np.zeros((rollout_steps, num_workers), dtype=np.bool_)
+        self.floors = np.zeros((rollout_steps, num_workers), dtype=np.int32)
+        self.in_combat = np.zeros((rollout_steps, num_workers), dtype=np.bool_)
+        self.combat_cleared = np.zeros((rollout_steps, num_workers), dtype=np.bool_)
+        self.post_hp_ratios = np.zeros((rollout_steps, num_workers), dtype=np.float32)
+        self.victory = np.zeros((rollout_steps, num_workers), dtype=np.bool_)
+        self.final_floors = np.zeros((rollout_steps, num_workers), dtype=np.int32)
 
         self.advantages = np.zeros((rollout_steps, num_workers), dtype=np.float32)
         self.returns = np.zeros((rollout_steps, num_workers), dtype=np.float32)
+        self.aux_win_targets = np.zeros((rollout_steps, num_workers), dtype=np.float32)
+        self.aux_win_masks = np.zeros((rollout_steps, num_workers), dtype=np.float32)
+        self.aux_post_hp_targets = np.zeros((rollout_steps, num_workers), dtype=np.float32)
+        self.aux_post_hp_masks = np.zeros((rollout_steps, num_workers), dtype=np.float32)
+        self.aux_rem_floors_targets = np.zeros((rollout_steps, num_workers), dtype=np.float32)
+        self.aux_rem_floors_masks = np.zeros((rollout_steps, num_workers), dtype=np.float32)
 
     def reset(self) -> None:
         self.ptr = 0
@@ -505,6 +518,13 @@ class RolloutBuffer:
         rewards: Sequence[float],
         terminated: Sequence[bool],
         truncated: Sequence[bool],
+        *,
+        floors: Sequence[int] | None = None,
+        in_combat: Sequence[bool] | None = None,
+        combat_cleared: Sequence[bool] | None = None,
+        post_hp_ratios: Sequence[float] | None = None,
+        victory: Sequence[bool] | None = None,
+        final_floors: Sequence[int] | None = None,
     ) -> None:
         if self.ptr >= self.rollout_steps:
             raise RuntimeError("RolloutBuffer is full")
@@ -516,6 +536,30 @@ class RolloutBuffer:
         self.rewards[self.ptr] = np.asarray(rewards, dtype=np.float32)
         self.terminated[self.ptr] = np.asarray(terminated, dtype=np.bool_)
         self.truncated[self.ptr] = np.asarray(truncated, dtype=np.bool_)
+        if floors is not None:
+            self.floors[self.ptr] = np.asarray(floors, dtype=np.int32)
+        else:
+            self.floors[self.ptr] = 0
+        if in_combat is not None:
+            self.in_combat[self.ptr] = np.asarray(in_combat, dtype=np.bool_)
+        else:
+            self.in_combat[self.ptr] = False
+        if combat_cleared is not None:
+            self.combat_cleared[self.ptr] = np.asarray(combat_cleared, dtype=np.bool_)
+        else:
+            self.combat_cleared[self.ptr] = False
+        if post_hp_ratios is not None:
+            self.post_hp_ratios[self.ptr] = np.asarray(post_hp_ratios, dtype=np.float32)
+        else:
+            self.post_hp_ratios[self.ptr] = 0.0
+        if victory is not None:
+            self.victory[self.ptr] = np.asarray(victory, dtype=np.bool_)
+        else:
+            self.victory[self.ptr] = False
+        if final_floors is not None:
+            self.final_floors[self.ptr] = np.asarray(final_floors, dtype=np.int32)
+        else:
+            self.final_floors[self.ptr] = 0
         self.ptr += 1
 
     def compute_gae(
@@ -547,6 +591,63 @@ class RolloutBuffer:
             last_gae = delta + gamma * gae_lambda * non_done * last_gae
             self.advantages[t] = last_gae
         self.returns = self.advantages + self.values
+        self._compute_aux_targets()
+
+    def _compute_aux_targets(self) -> None:
+        self.aux_win_targets.fill(0.0)
+        self.aux_win_masks.fill(0.0)
+        self.aux_post_hp_targets.fill(0.0)
+        self.aux_post_hp_masks.fill(0.0)
+        self.aux_rem_floors_targets.fill(0.0)
+        self.aux_rem_floors_masks.fill(0.0)
+
+        for w in range(self.num_workers):
+            has_term = False
+            ep_win = 0.0
+            ep_final_floor = 0
+            has_combat_hp = False
+            combat_hp = 0.0
+            for t in reversed(range(self.rollout_steps)):
+                if self.terminated[t, w]:
+                    has_term = True
+                    ep_win = 1.0 if self.victory[t, w] else 0.0
+                    ep_final_floor = int(self.final_floors[t, w])
+                    if self.in_combat[t, w]:
+                        has_combat_hp = True
+                        combat_hp = float(self.post_hp_ratios[t, w])
+                    else:
+                        has_combat_hp = False
+                elif self.truncated[t, w]:
+                    has_term = False
+                    has_combat_hp = False
+
+                if self.combat_cleared[t, w]:
+                    has_combat_hp = True
+                    combat_hp = float(self.post_hp_ratios[t, w])
+                elif not self.in_combat[t, w]:
+                    has_combat_hp = False
+
+                if has_term:
+                    self.aux_win_targets[t, w] = ep_win
+                    self.aux_win_masks[t, w] = 1.0
+                    rem = max(0.0, min(1.0, (ep_final_floor - int(self.floors[t, w])) / 60.0))
+                    self.aux_rem_floors_targets[t, w] = rem
+                    self.aux_rem_floors_masks[t, w] = 1.0
+                if has_combat_hp and self.in_combat[t, w]:
+                    self.aux_post_hp_targets[t, w] = max(0.0, min(1.0, combat_hp))
+                    self.aux_post_hp_masks[t, w] = 1.0
+
+    def flatten_aux(
+        self,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        return (
+            self.aux_win_targets.reshape(-1),
+            self.aux_win_masks.reshape(-1),
+            self.aux_post_hp_targets.reshape(-1),
+            self.aux_post_hp_masks.reshape(-1),
+            self.aux_rem_floors_targets.reshape(-1),
+            self.aux_rem_floors_masks.reshape(-1),
+        )
 
     def flatten(
         self,
@@ -591,8 +692,20 @@ class VariableRolloutBuffer:
         self.worker_rewards: list[list[float]] = [[] for _ in range(num_workers)]
         self.worker_terminated: list[list[bool]] = [[] for _ in range(num_workers)]
         self.worker_truncated: list[list[bool]] = [[] for _ in range(num_workers)]
+        self.worker_floors: list[list[int]] = [[] for _ in range(num_workers)]
+        self.worker_in_combat: list[list[bool]] = [[] for _ in range(num_workers)]
+        self.worker_combat_cleared: list[list[bool]] = [[] for _ in range(num_workers)]
+        self.worker_post_hp_ratios: list[list[float]] = [[] for _ in range(num_workers)]
+        self.worker_victory: list[list[bool]] = [[] for _ in range(num_workers)]
+        self.worker_final_floors: list[list[int]] = [[] for _ in range(num_workers)]
         self._flat_advantages: np.ndarray = np.empty((0,), dtype=np.float32)
         self._flat_returns: np.ndarray = np.empty((0,), dtype=np.float32)
+        self._flat_aux_win_t: np.ndarray = np.empty((0,), dtype=np.float32)
+        self._flat_aux_win_m: np.ndarray = np.empty((0,), dtype=np.float32)
+        self._flat_aux_hp_t: np.ndarray = np.empty((0,), dtype=np.float32)
+        self._flat_aux_hp_m: np.ndarray = np.empty((0,), dtype=np.float32)
+        self._flat_aux_fl_t: np.ndarray = np.empty((0,), dtype=np.float32)
+        self._flat_aux_fl_m: np.ndarray = np.empty((0,), dtype=np.float32)
 
     def reset(self) -> None:
         for w in range(self.num_workers):
@@ -604,8 +717,20 @@ class VariableRolloutBuffer:
             self.worker_rewards[w].clear()
             self.worker_terminated[w].clear()
             self.worker_truncated[w].clear()
+            self.worker_floors[w].clear()
+            self.worker_in_combat[w].clear()
+            self.worker_combat_cleared[w].clear()
+            self.worker_post_hp_ratios[w].clear()
+            self.worker_victory[w].clear()
+            self.worker_final_floors[w].clear()
         self._flat_advantages = np.empty((0,), dtype=np.float32)
         self._flat_returns = np.empty((0,), dtype=np.float32)
+        self._flat_aux_win_t = np.empty((0,), dtype=np.float32)
+        self._flat_aux_win_m = np.empty((0,), dtype=np.float32)
+        self._flat_aux_hp_t = np.empty((0,), dtype=np.float32)
+        self._flat_aux_hp_m = np.empty((0,), dtype=np.float32)
+        self._flat_aux_fl_t = np.empty((0,), dtype=np.float32)
+        self._flat_aux_fl_m = np.empty((0,), dtype=np.float32)
 
     def add_step(
         self,
@@ -619,6 +744,12 @@ class VariableRolloutBuffer:
         reward: float,
         terminated: bool,
         truncated: bool,
+        floor: int = 0,
+        in_combat: bool = False,
+        combat_cleared: bool = False,
+        post_hp_ratio: float = 0.0,
+        victory: bool = False,
+        final_floor: int = 0,
     ) -> None:
         self.worker_features[worker_slot].append(feature)
         self.worker_masks[worker_slot].append(action_mask)
@@ -628,6 +759,12 @@ class VariableRolloutBuffer:
         self.worker_rewards[worker_slot].append(float(reward))
         self.worker_terminated[worker_slot].append(bool(terminated))
         self.worker_truncated[worker_slot].append(bool(truncated))
+        self.worker_floors[worker_slot].append(int(floor))
+        self.worker_in_combat[worker_slot].append(bool(in_combat))
+        self.worker_combat_cleared[worker_slot].append(bool(combat_cleared))
+        self.worker_post_hp_ratios[worker_slot].append(float(post_hp_ratio))
+        self.worker_victory[worker_slot].append(bool(victory))
+        self.worker_final_floors[worker_slot].append(int(final_floor))
 
     def compute_gae(
         self,
@@ -638,6 +775,12 @@ class VariableRolloutBuffer:
     ) -> None:
         adv_chunks: list[np.ndarray] = []
         ret_chunks: list[np.ndarray] = []
+        win_t_chunks: list[np.ndarray] = []
+        win_m_chunks: list[np.ndarray] = []
+        hp_t_chunks: list[np.ndarray] = []
+        hp_m_chunks: list[np.ndarray] = []
+        fl_t_chunks: list[np.ndarray] = []
+        fl_m_chunks: list[np.ndarray] = []
         for w in range(self.num_workers):
             n = len(self.worker_actions[w])
             if n == 0:
@@ -646,8 +789,27 @@ class VariableRolloutBuffer:
             rews = np.asarray(self.worker_rewards[w], dtype=np.float32)
             terms = np.asarray(self.worker_terminated[w], dtype=np.bool_)
             truncs = np.asarray(self.worker_truncated[w], dtype=np.bool_)
+            floors = self.worker_floors[w]
+            in_cb = self.worker_in_combat[w]
+            cb_clr = self.worker_combat_cleared[w]
+            post_hp = self.worker_post_hp_ratios[w]
+            vics = self.worker_victory[w]
+            fin_fl = self.worker_final_floors[w]
+
             adv = np.zeros((n,), dtype=np.float32)
+            win_t = np.zeros((n,), dtype=np.float32)
+            win_m = np.zeros((n,), dtype=np.float32)
+            hp_t = np.zeros((n,), dtype=np.float32)
+            hp_m = np.zeros((n,), dtype=np.float32)
+            fl_t = np.zeros((n,), dtype=np.float32)
+            fl_m = np.zeros((n,), dtype=np.float32)
+
             last_gae = 0.0
+            has_term = False
+            ep_win = 0.0
+            ep_final_floor = 0
+            has_combat_hp = False
+            combat_hp = 0.0
             for t in reversed(range(n)):
                 next_val = float(last_values[w]) if t == n - 1 else float(vals[t + 1])
                 done = bool(terms[t] or truncs[t])
@@ -657,12 +819,65 @@ class VariableRolloutBuffer:
                 delta = float(rews[t]) + gamma * bootstrap_val * non_terminal - float(vals[t])
                 last_gae = delta + gamma * gae_lambda * non_done * last_gae
                 adv[t] = last_gae
+
+                if terms[t]:
+                    has_term = True
+                    ep_win = 1.0 if vics[t] else 0.0
+                    ep_final_floor = int(fin_fl[t])
+                    if in_cb[t]:
+                        has_combat_hp = True
+                        combat_hp = float(post_hp[t])
+                    else:
+                        has_combat_hp = False
+                elif truncs[t]:
+                    has_term = False
+                    has_combat_hp = False
+
+                if cb_clr[t]:
+                    has_combat_hp = True
+                    combat_hp = float(post_hp[t])
+                elif not in_cb[t]:
+                    has_combat_hp = False
+
+                if has_term:
+                    win_t[t] = ep_win
+                    win_m[t] = 1.0
+                    fl_t[t] = max(0.0, min(1.0, (ep_final_floor - int(floors[t])) / 60.0))
+                    fl_m[t] = 1.0
+                if has_combat_hp and in_cb[t]:
+                    hp_t[t] = max(0.0, min(1.0, combat_hp))
+                    hp_m[t] = 1.0
+
             adv_chunks.append(adv)
             ret_chunks.append(adv + vals)
+            win_t_chunks.append(win_t)
+            win_m_chunks.append(win_m)
+            hp_t_chunks.append(hp_t)
+            hp_m_chunks.append(hp_m)
+            fl_t_chunks.append(fl_t)
+            fl_m_chunks.append(fl_m)
         if not adv_chunks:
             raise RuntimeError("VariableRolloutBuffer is empty")
         self._flat_advantages = np.concatenate(adv_chunks, axis=0)
         self._flat_returns = np.concatenate(ret_chunks, axis=0)
+        self._flat_aux_win_t = np.concatenate(win_t_chunks, axis=0)
+        self._flat_aux_win_m = np.concatenate(win_m_chunks, axis=0)
+        self._flat_aux_hp_t = np.concatenate(hp_t_chunks, axis=0)
+        self._flat_aux_hp_m = np.concatenate(hp_m_chunks, axis=0)
+        self._flat_aux_fl_t = np.concatenate(fl_t_chunks, axis=0)
+        self._flat_aux_fl_m = np.concatenate(fl_m_chunks, axis=0)
+
+    def flatten_aux(
+        self,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        return (
+            self._flat_aux_win_t,
+            self._flat_aux_win_m,
+            self._flat_aux_hp_t,
+            self._flat_aux_hp_m,
+            self._flat_aux_fl_t,
+            self._flat_aux_fl_m,
+        )
 
     def flatten(
         self,
@@ -735,6 +950,7 @@ class PPOUpdateMetrics:
     grad_norm: float
     explained_variance: float
     epochs_run: int
+    aux_loss: float = 0.0
 
 
 def ppo_update(
@@ -792,6 +1008,13 @@ def ppo_update(
     old_values_all = torch.from_numpy(old_values_np).to(device=device)
     advantages_all = torch.from_numpy(norm_adv_np.astype(np.float32)).to(device=device)
     returns_all = torch.from_numpy(returns_np.astype(np.float32)).to(device=device)
+    win_t_np, win_m_np, hp_t_np, hp_m_np, fl_t_np, fl_m_np = buffer.flatten_aux()
+    win_t_all = torch.from_numpy(win_t_np).to(device=device)
+    win_m_all = torch.from_numpy(win_m_np).to(device=device)
+    hp_t_all = torch.from_numpy(hp_t_np).to(device=device)
+    hp_m_all = torch.from_numpy(hp_m_np).to(device=device)
+    fl_t_all = torch.from_numpy(fl_t_np).to(device=device)
+    fl_m_all = torch.from_numpy(fl_m_np).to(device=device)
     if popart is not None:
         target_returns_all = popart.normalize(returns_all)
         target_old_values_all = popart.normalize(old_values_all)
@@ -804,6 +1027,7 @@ def ppo_update(
 
     pg_losses: list[float] = []
     v_losses: list[float] = []
+    aux_losses: list[float] = []
     entropies: list[float] = []
     tot_losses: list[float] = []
     approx_kls: list[float] = []
@@ -861,8 +1085,35 @@ def ppo_update(
             else:
                 v_loss = 0.5 * (values_f32 - mb_returns).pow(2).mean()
 
+            aux_loss = torch.zeros((), dtype=torch.float32, device=device)
+            if config.aux_coef > 0.0 and pv.win_logit is not None:
+                mb_win_m = win_m_all[idx_t]
+                if float(mb_win_m.sum().item()) > 0.0:
+                    mb_win_t = win_t_all[idx_t]
+                    bce = F.binary_cross_entropy_with_logits(
+                        pv.win_logit.float(), mb_win_t, reduction="none"
+                    )
+                    aux_loss = aux_loss + (bce * mb_win_m).sum() / mb_win_m.sum().clamp_min(1.0)
+                if pv.post_hp_logit is not None:
+                    mb_hp_m = hp_m_all[idx_t]
+                    if float(mb_hp_m.sum().item()) > 0.0:
+                        pred_hp = torch.sigmoid(pv.post_hp_logit.float())
+                        mse_hp = (pred_hp - hp_t_all[idx_t]).pow(2)
+                        aux_loss = aux_loss + (mse_hp * mb_hp_m).sum() / mb_hp_m.sum().clamp_min(1.0)
+                if pv.rem_floors_logit is not None:
+                    mb_fl_m = fl_m_all[idx_t]
+                    if float(mb_fl_m.sum().item()) > 0.0:
+                        pred_fl = torch.sigmoid(pv.rem_floors_logit.float())
+                        mse_fl = (pred_fl - fl_t_all[idx_t]).pow(2)
+                        aux_loss = aux_loss + (mse_fl * mb_fl_m).sum() / mb_fl_m.sum().clamp_min(1.0)
+
             entropy_mean = entropy.mean()
-            loss = pg_loss + config.vf_coef * v_loss - effective_ent_coef * entropy_mean
+            loss = (
+                pg_loss
+                + config.vf_coef * v_loss
+                + config.aux_coef * aux_loss
+                - effective_ent_coef * entropy_mean
+            )
 
             if not torch.isfinite(loss):
                 raise RuntimeError(
@@ -881,6 +1132,7 @@ def ppo_update(
 
             pg_losses.append(float(pg_loss.item()))
             v_losses.append(float(v_loss.item()))
+            aux_losses.append(float(aux_loss.item()))
             entropies.append(float(entropy_mean.item()))
             tot_losses.append(float(loss.item()))
             approx_kls.append(approx_kl)
@@ -903,6 +1155,7 @@ def ppo_update(
         grad_norm=float(np.mean(grad_norms)),
         explained_variance=explained_var,
         epochs_run=epochs_run,
+        aux_loss=float(np.mean(aux_losses)) if aux_losses else 0.0,
     )
 
 

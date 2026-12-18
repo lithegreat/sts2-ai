@@ -31,7 +31,7 @@ def test_model_parameter_budget_and_shapes() -> None:
     assert model.config.d_model == 256
     assert model.config.n_layers == 4
     assert model.config.n_heads == 4
-    assert model.config.feature_dim == FEATURE_DIM == 51
+    assert model.config.feature_dim == FEATURE_DIM == 58
     assert model.config.n_token_types == N_TOKEN_TYPES == 14
     assert model.config.max_seq_len == MAX_TOKENS == 640
     assert model.config.action_dim == 539
@@ -78,6 +78,10 @@ def test_action_masking_advisor_probabilities_and_deterministic_eval_output() ->
 
     assert first.logits.shape == (1, 539)
     assert first.value.shape == (1,)
+    assert first.win_logit is not None and first.post_hp_logit is not None and first.rem_floors_logit is not None
+    assert 0.0 <= float(first.win_probability()[0].item()) <= 1.0
+    assert 0.0 <= float(first.predicted_post_hp_ratio()[0].item()) <= 1.0
+    assert 0.0 <= float(first.predicted_remaining_floors()[0].item()) <= 60.0
     assert bool(torch.isfinite(first.logits[action_mask]).all())
     assert bool(torch.isneginf(first.logits[~action_mask]).all())
     assert bool(torch.isfinite(first.value).all())

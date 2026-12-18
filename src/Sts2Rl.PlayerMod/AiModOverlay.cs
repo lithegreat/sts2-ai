@@ -30,6 +30,8 @@ public sealed class AiModOverlay
     private readonly Button _collapseBtn;
     private readonly Button _modeBtn;
     private readonly Button _speedBtn;
+    private readonly Button _stepBtn;
+    private readonly Button _guardBtn;
     private readonly Label _statusLabel;
     private readonly Label _recLabel;
     private readonly Control _badgeRoot;
@@ -39,6 +41,8 @@ public sealed class AiModOverlay
 
     public event Action? ModeCycleRequested;
     public event Action? SpeedCycleRequested;
+    public event Action? StepOnceRequested;
+    public event Action? GuardToggleRequested;
 
     public AiModOverlay(Node parent)
     {
@@ -91,7 +95,7 @@ public sealed class AiModOverlay
         var header = new HBoxContainer();
         var title = new Label
         {
-            Text = "STS2 AI [F8/F9/F10]",
+            Text = "STS2 AI [F7/F8/F9/F10]",
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
         title.AddThemeColorOverride("font_color", new Color(1.0f, 0.86f, 0.38f));
@@ -134,6 +138,29 @@ public sealed class AiModOverlay
         controlsRow.AddChild(_speedBtn);
         _bodyBox.AddChild(controlsRow);
 
+        var toolsRow = new HBoxContainer();
+        toolsRow.AddThemeConstantOverride("separation", 6);
+
+        _stepBtn = new Button
+        {
+            Text = "Step [F7]",
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            FocusMode = Control.FocusModeEnum.None
+        };
+        _stepBtn.Pressed += () => StepOnceRequested?.Invoke();
+
+        _guardBtn = new Button
+        {
+            Text = "Guard: ON",
+            CustomMinimumSize = new Vector2(92, 0),
+            FocusMode = Control.FocusModeEnum.None
+        };
+        _guardBtn.Pressed += () => GuardToggleRequested?.Invoke();
+
+        toolsRow.AddChild(_stepBtn);
+        toolsRow.AddChild(_guardBtn);
+        _bodyBox.AddChild(toolsRow);
+
         _statusLabel = new Label
         {
             Text = "Idle (enter a run)",
@@ -167,7 +194,7 @@ public sealed class AiModOverlay
         _collapseBtn.Text = _collapsed ? "+" : "-";
     }
 
-    public void UpdateHeader(AiModMode mode, float delaySec, string status)
+    public void UpdateHeader(AiModMode mode, float delaySec, bool guardEnabled, string status)
     {
         if (!IsValid) return;
         _modeBtn.Text = mode switch
@@ -179,24 +206,36 @@ public sealed class AiModOverlay
             _ => "Mode: ?"
         };
         _speedBtn.Text = $"{delaySec:0.00}s";
+        _guardBtn.Text = guardEnabled ? "Guard: ON" : "Guard: OFF";
         _statusLabel.Text = status;
     }
 
     public void UpdateRecommendations(
         ProjectedDecisionState state,
         InferenceResult result,
+        UxGuardResult guardResult,
         double inferMs,
+        string modelTag,
+        string alertBanner,
         bool showFloatingBadges)
     {
         if (!IsValid) return;
 
         int playerCount = state.Snapshot.Summary.PlayerCount;
         string mpTag = playerCount > 1 ? $" | Co-op {playerCount}P" : "";
+        string modelSuffix = string.IsNullOrEmpty(modelTag) ? "" : $" | {modelTag}";
+        string guardSuffix = guardResult.WasOverridden && !string.IsNullOrEmpty(guardResult.Reason)
+            ? $" | Guard:{guardResult.Reason}"
+            : "";
+        string alertPrefix = string.IsNullOrEmpty(alertBanner) ? "" : $"{alertBanner}\n";
+        string auxLine = result.HasAuxHeads
+            ? $"\nWin {result.WinProbability * 100f:0.0}% | Est.HP {(int)MathF.Round(result.PredictedPostHpRatio * state.LocalPlayerMaxHp)}/{state.LocalPlayerMaxHp} | +{result.PredictedRemainingFloors:0.0}Fl"
+            : "";
         _statusLabel.Text =
-            $"{state.Snapshot.Summary.ScreenKind} | Fl {state.TotalFloor}{mpTag} | V={result.Value:+0.00;-0.00} ({inferMs:0.0}ms)";
+            $"{alertPrefix}{state.Snapshot.Summary.ScreenKind} | Fl {state.TotalFloor}{mpTag} | V={result.Value:+0.00;-0.00} ({inferMs:0.0}ms){modelSuffix}{guardSuffix}{auxLine}";
 
         var sb = new StringBuilder();
-        var top = result.TopActions(5);
+        var top = TopActions(guardResult.Probabilities, 5);
         for (int i = 0; i < top.Count; i++)
         {
             (int actionId, float prob) = top[i];
@@ -213,7 +252,7 @@ public sealed class AiModOverlay
         }
 
         List<AnchorRecommendation> anchors = ActionFormatter.CollectAnchorBadges(
-            state, result.Probabilities, result.BestAction);
+            state, guardResult.Probabilities, guardResult.BestAction);
         EnsureBadgePool(anchors.Count);
 
         for (int i = 0; i < _badgePool.Count; i++)
@@ -254,6 +293,24 @@ public sealed class AiModOverlay
         {
             badge.Visible = false;
         }
+    }
+
+    private static List<(int ActionId, float Probability)> TopActions(float[] probabilities, int k)
+    {
+        var list = new List<(int ActionId, float Probability)>(16);
+        for (int i = 0; i < probabilities.Length; i++)
+        {
+            if (probabilities[i] > 0f)
+            {
+                list.Add((i, probabilities[i]));
+            }
+        }
+        list.Sort((a, b) => b.Probability.CompareTo(a.Probability));
+        if (list.Count > k)
+        {
+            list.RemoveRange(k, list.Count - k);
+        }
+        return list;
     }
 
     private void EnsureBadgePool(int count)

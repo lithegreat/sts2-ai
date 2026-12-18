@@ -9,7 +9,7 @@ namespace Sts2Rl.Inference;
 /// </summary>
 public sealed class FeatureSequence
 {
-    public const int FeatureDim = 51;
+    public const int FeatureDim = 58;
     public const int MaxTokens = 640;
     public const int VocabCapacity = 2048;
     public const int UnknownId = 1;
@@ -108,6 +108,13 @@ public static class FeatureExtractor
     private const int IdxMapDownstreamElitesScaled = 48;
     private const int IdxMapDownstreamRestsScaled = 49;
     private const int IdxMapDownstreamShopsScaled = 50;
+    private const int IdxIntentHasAttack = 51;
+    private const int IdxIntentHasDefend = 52;
+    private const int IdxIntentHasBuff = 53;
+    private const int IdxIntentHasDebuff = 54;
+    private const int IdxOptionRiskFlag = 55;
+    private const int IdxOptionRewardFlag = 56;
+    private const int IdxOptionKeyScaled = 57;
 
     private sealed class Builder
     {
@@ -345,7 +352,7 @@ public static class FeatureExtractor
         }
         for (int i = 0; i < c.Map.Nodes.Count; i++)
         {
-            AddMapNode(b, c.Map.Nodes[i], i, topo);
+            AddMapNode(b, c.Map.Nodes[i], i, topo, c.Summary);
         }
 
         int count = b.Types.Count;
@@ -412,6 +419,7 @@ public static class FeatureExtractor
             FeatureSequence.TokenPlayer,
             primaryId: player.CharacterId,
             secondaryId: summary.ContextId,
+            tertiaryId: summary.BossEncounterId,
             ownerId: FeatureSequence.OwnerPlayer,
             subtypeId: (int)summary.ScreenKind);
     }
@@ -494,6 +502,11 @@ public static class FeatureExtractor
         f[IdxIntentDamageScaled] = intent.Damage / 100f;
         f[IdxIntentHitsScaled] = intent.Hits / 10f;
         f[IdxIntentBlockScaled] = intent.Block / 100f;
+        ushort iflags = intent.IntentFlags;
+        f[IdxIntentHasAttack] = (iflags & ((1 << (int)VisibleIntentKind.Attack) | (1 << (int)VisibleIntentKind.DeathBlow))) != 0 ? 1f : 0f;
+        f[IdxIntentHasDefend] = (iflags & (1 << (int)VisibleIntentKind.Defend)) != 0 ? 1f : 0f;
+        f[IdxIntentHasBuff] = (iflags & ((1 << (int)VisibleIntentKind.Buff) | (1 << (int)VisibleIntentKind.Heal) | (1 << (int)VisibleIntentKind.Summon))) != 0 ? 1f : 0f;
+        f[IdxIntentHasDebuff] = (iflags & ((1 << (int)VisibleIntentKind.Debuff) | (1 << (int)VisibleIntentKind.StatusCard))) != 0 ? 1f : 0f;
         int idx = b.Add(
             f,
             FeatureSequence.TokenEnemy,
@@ -566,6 +579,10 @@ public static class FeatureExtractor
         f[IdxPriceScaled] = option.Price / 1000f;
         f[IdxAmountScaled] = option.Amount / 100f;
         f[IdxSelectedOrDiscardable] = option.Selected;
+        uint oflags = option.OptionFlags;
+        f[IdxOptionRiskFlag] = (oflags & ((1u << 0) | (1u << 2) | (1u << 4) | (1u << 6))) != 0 ? 1f : 0f;
+        f[IdxOptionRewardFlag] = (oflags & ((1u << 1) | (1u << 3) | (1u << 5) | (1u << 7))) != 0 ? 1f : 0f;
+        f[IdxOptionKeyScaled] = ((oflags >> 8) & 0xFFu) / 255f;
         if (option.OptionKind == OptionKind.MapChoice &&
             option.Amount >= 0 &&
             option.Amount < map.Nodes.Count)
@@ -582,13 +599,16 @@ public static class FeatureExtractor
             subtypeId: (int)option.OptionKind);
     }
 
-    private static void AddMapNode(Builder b, MapNodeToken node, int nodeIdx, MapTopology topo)
+    private static void AddMapNode(
+        Builder b, MapNodeToken node, int nodeIdx, MapTopology topo, SummaryState summary)
     {
         float[] f = new float[FeatureSequence.FeatureDim];
         FillMapNodeFeatures(f, node, nodeIdx, topo);
         b.Add(
             f,
             FeatureSequence.TokenMapNode,
+            primaryId: node.Kind == MapNodeKind.Boss ? summary.BossEncounterId : 0,
+            secondaryId: node.Kind == MapNodeKind.Boss ? summary.SecondBossEncounterId : 0,
             ownerId: FeatureSequence.OwnerGlobal,
             slotId: 1 + nodeIdx,
             subtypeId: 20 + (int)node.Kind);

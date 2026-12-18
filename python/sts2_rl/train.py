@@ -60,6 +60,40 @@ def _set_optimizer_lr(optimizer: torch.optim.Optimizer, lr: float) -> None:
         group["lr"] = lr
 
 
+def _load_init_weights_compatible(
+    model: EntityTokenTransformer,
+    weights: dict[str, torch.Tensor],
+) -> tuple[int, int, list[str]]:
+    """Load compatible weights for warm-start (supports v2 51-dim -> v3 58-dim + new aux heads)."""
+    target_state = model.state_dict()
+    merged: dict[str, torch.Tensor] = {}
+    exact_count = 0
+    expanded_count = 0
+    fresh_keys: list[str] = []
+    for key, dst in target_state.items():
+        src = weights.get(key)
+        if src is not None and src.shape == dst.shape:
+            merged[key] = src.to(dtype=dst.dtype, device=dst.device)
+            exact_count += 1
+        elif (
+            src is not None
+            and key == "feature_proj.weight"
+            and src.ndim == 2
+            and dst.ndim == 2
+            and src.shape[0] == dst.shape[0]
+            and src.shape[1] < dst.shape[1]
+        ):
+            buf = torch.zeros_like(dst)
+            buf[:, : src.shape[1]] = src.to(dtype=dst.dtype, device=dst.device)
+            merged[key] = buf
+            expanded_count += 1
+        else:
+            merged[key] = dst
+            fresh_keys.append(key)
+    model.load_state_dict(merged, strict=True)
+    return exact_count, expanded_count, fresh_keys
+
+
 def _append_jsonl(path: Path, record: dict[str, object]) -> None:
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -237,7 +271,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.init_weights is not None:
         ckpt = load_checkpoint(args.init_weights, map_location=device)
         weights = ckpt.get("ema_state") or ckpt["model_state"]
-        model.load_state_dict(weights)
+        exact_n, expanded_n, fresh_keys = _load_init_weights_compatible(model, weights)
         saved_popart = ckpt.get("extra", {}).get("popart_state")
         if saved_popart is not None:
             PopArtNormalizer.from_state_dict(saved_popart).fold_into_linear(model.value_head)
@@ -251,8 +285,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             logger.info("Blended %d structured entity priors (blend=%.2f)", n_priors, args.prior_blend)
         ema = ExponentialMovingAverage(model, decay=ppo_cfg.ema_decay)
         logger.info(
-            "Warm-started model weights from %s (fresh curriculum stage at update=0)",
+            "Warm-started model weights from %s (exact=%d expanded=%d fresh=%d: %s)",
             args.init_weights,
+            exact_n,
+            expanded_n,
+            len(fresh_keys),
+            ",".join(fresh_keys[:6]),
         )
     elif not args.no_entity_priors and DEFAULT_PRIORS_PATH.exists():
         n_priors = apply_entity_priors(
@@ -494,6 +532,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                             rewards=step_res.rewards,
                             terminated=step_res.terminated,
                             truncated=step_res.truncated,
+                            floors=[m.floor for m in step_res.aux_meta] if step_res.aux_meta else None,
+                            in_combat=[m.in_combat for m in step_res.aux_meta] if step_res.aux_meta else None,
+                            combat_cleared=[m.combat_cleared for m in step_res.aux_meta] if step_res.aux_meta else None,
+                            post_hp_ratios=[m.post_hp_ratio for m in step_res.aux_meta] if step_res.aux_meta else None,
+                            victory=[m.victory for m in step_res.aux_meta] if step_res.aux_meta else None,
+                            final_floors=[m.final_floor for m in step_res.aux_meta] if step_res.aux_meta else None,
                         )
                         obs_feats = step_res.features
                         obs_masks = step_res.action_masks
@@ -596,6 +640,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "steps_per_sec": round(sps, 2),
                     "policy_loss": round(metrics.policy_loss, 5),
                     "value_loss": round(metrics.value_loss, 5),
+                    "aux_loss": round(metrics.aux_loss, 5),
                     "entropy": round(metrics.entropy, 5),
                     "approx_kl": round(metrics.approx_kl, 6),
                     "clip_fraction": round(metrics.clip_fraction, 4),
@@ -615,6 +660,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
                 writer.add_scalar("train/policy_loss", metrics.policy_loss, total_env_steps)
                 writer.add_scalar("train/value_loss", metrics.value_loss, total_env_steps)
+                writer.add_scalar("train/aux_loss", metrics.aux_loss, total_env_steps)
                 writer.add_scalar("train/entropy", metrics.entropy, total_env_steps)
                 writer.add_scalar("train/approx_kl", metrics.approx_kl, total_env_steps)
                 writer.add_scalar("train/clip_fraction", metrics.clip_fraction, total_env_steps)

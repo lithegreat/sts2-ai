@@ -67,6 +67,9 @@ class ModelConfig:
 class PolicyValue:
     logits: torch.Tensor
     value: torch.Tensor
+    win_logit: torch.Tensor | None = None
+    post_hp_logit: torch.Tensor | None = None
+    rem_floors_logit: torch.Tensor | None = None
 
     def action_probabilities(self, temperature: float = 1.0) -> torch.Tensor:
         """Calibrated probability distribution over legal actions (for Advisor & Auto-Play)."""
@@ -74,6 +77,21 @@ class PolicyValue:
             raise ValueError("temperature must be positive")
         scaled = self.logits.float() / temperature
         return F.softmax(scaled, dim=-1)
+
+    def win_probability(self) -> torch.Tensor:
+        if self.win_logit is None:
+            raise ValueError("win_logit is not available")
+        return torch.sigmoid(self.win_logit.float())
+
+    def predicted_post_hp_ratio(self) -> torch.Tensor:
+        if self.post_hp_logit is None:
+            raise ValueError("post_hp_logit is not available")
+        return torch.sigmoid(self.post_hp_logit.float())
+
+    def predicted_remaining_floors(self) -> torch.Tensor:
+        if self.rem_floors_logit is None:
+            raise ValueError("rem_floors_logit is not available")
+        return torch.sigmoid(self.rem_floors_logit.float()) * 60.0
 
 
 class FeedForward(nn.Module):
@@ -163,6 +181,9 @@ class EntityTokenTransformer(nn.Module):
         )
 
         self.value_head = nn.Linear(c.d_model, 1)
+        self.win_prob_head = nn.Linear(c.d_model, 1)
+        self.post_hp_head = nn.Linear(c.d_model, 1)
+        self.rem_floors_head = nn.Linear(c.d_model, 1)
         self.end_turn_head = nn.Linear(c.d_model, 1)
 
         self.pointer_scale = 1.0 / math.sqrt(c.pointer_dim)
@@ -269,6 +290,9 @@ class EntityTokenTransformer(nn.Module):
         ctx = self.context_proj(torch.cat([h[:, 0, :], mean_pooled], dim=-1))
 
         value = self.value_head(ctx).squeeze(-1)
+        win_logit = self.win_prob_head(ctx).squeeze(-1)
+        post_hp_logit = self.post_hp_head(ctx).squeeze(-1)
+        rem_floors_logit = self.rem_floors_head(ctx).squeeze(-1)
         end_turn_logit = self.end_turn_head(ctx)
 
         enemy_h, _ = _gather_entity_tokens(h, enemy_token_idx)
@@ -315,7 +339,13 @@ class EntityTokenTransformer(nn.Module):
                 raise ValueError("action_mask must match logits shape")
             logits = logits.masked_fill(~action_mask, float("-inf"))
 
-        return PolicyValue(logits=logits, value=value)
+        return PolicyValue(
+            logits=logits,
+            value=value,
+            win_logit=win_logit,
+            post_hp_logit=post_hp_logit,
+            rem_floors_logit=rem_floors_logit,
+        )
 
     def parameter_count(self) -> int:
         return sum(parameter.numel() for parameter in self.parameters())

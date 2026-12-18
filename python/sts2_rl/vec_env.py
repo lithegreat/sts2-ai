@@ -60,6 +60,16 @@ class VecEnvConfig:
 
 
 @dataclass(frozen=True)
+class AuxStepMeta:
+    floor: int = 0
+    in_combat: bool = False
+    combat_cleared: bool = False
+    post_hp_ratio: float = 0.0
+    victory: bool = False
+    final_floor: int = 0
+
+
+@dataclass(frozen=True)
 class VecStepResult:
     features: list[FeatureBatch]
     action_masks: list[tuple[bool, ...]]
@@ -68,6 +78,7 @@ class VecStepResult:
     truncated: list[bool]
     completed_episodes: list[EpisodeSummary]
     transitions: list[Transition]
+    aux_meta: tuple[AuxStepMeta, ...] = ()
 
 
 WorkerFactory = Callable[[int], Sts2WorkerEnv]
@@ -442,9 +453,13 @@ class Sts2VecEnv:
         slot: int,
         action_id: int,
         next_spec_fn: Callable[[], tuple[int, str]],
-    ) -> tuple[FeatureBatch, tuple[bool, ...], float, bool, bool, EpisodeSummary | None, Transition]:
+    ) -> tuple[FeatureBatch, tuple[bool, ...], float, bool, bool, EpisodeSummary | None, Transition, AuxStepMeta]:
         tracker = self._trackers[slot]
         worker = self._workers[slot]
+        prev_tr = tracker.prev
+        step_floor = prev_tr.total_floor if prev_tr is not None else 0
+        step_in_combat = bool(prev_tr.in_combat) if prev_tr is not None else False
+        combat_cleared = False
         try:
             if worker is None:
                 raise RuntimeError(f"worker slot {slot} is not initialized")
@@ -454,6 +469,7 @@ class Sts2VecEnv:
             terminated = step_res.terminated
             truncated = step_res.truncated
             stalled = step_res.stalled
+            combat_cleared = step_res.combat_cleared
         except Exception as exc:
             logger.warning(
                 "Step failed on slot=%d action=%d: %s — respawning worker",
@@ -467,6 +483,22 @@ class Sts2VecEnv:
             truncated = True
             stalled = True
             trans = tracker.prev  # type: ignore[assignment]
+
+        post_hp_ratio = (
+            max(0.0, min(1.0, trans.hp / max(trans.max_hp, 1)))
+            if trans is not None
+            else 0.0
+        )
+        victory = bool(terminated and trans is not None and trans.outcome == RunOutcome.VICTORY)
+        final_floor = max(tracker.max_floor_seen, trans.total_floor if trans is not None else 0)
+        aux_meta = AuxStepMeta(
+            floor=step_floor,
+            in_combat=step_in_combat,
+            combat_cleared=combat_cleared,
+            post_hp_ratio=post_hp_ratio,
+            victory=victory,
+            final_floor=final_floor,
+        )
 
         completed: EpisodeSummary | None = None
         if terminated or truncated:
@@ -502,7 +534,7 @@ class Sts2VecEnv:
                 trans = self._coordinate_coop_reset(slot, next_spec_fn)
 
         feat, mask = self._prepare_obs(trans)
-        return feat, mask, reward, terminated, truncated, completed, trans
+        return feat, mask, reward, terminated, truncated, completed, trans, aux_meta
 
     def step(self, actions: Sequence[int]) -> VecStepResult:
         if len(actions) != self.num_workers:
@@ -532,9 +564,10 @@ class Sts2VecEnv:
         truncateds: list[bool] = []
         completed: list[EpisodeSummary] = []
         transitions: list[Transition] = []
+        aux_metas: list[AuxStepMeta] = []
 
         for slot, fut in enumerate(futures):
-            feat, mask, rew, term, trunc, ep, trans = fut.result()
+            feat, mask, rew, term, trunc, ep, trans, aux = fut.result()
             self._current_obs[slot] = (feat, mask)
             features.append(feat)
             masks.append(mask)
@@ -544,6 +577,7 @@ class Sts2VecEnv:
             if ep is not None:
                 completed.append(ep)
             transitions.append(trans)
+            aux_metas.append(aux)
 
         return VecStepResult(
             features=features,
@@ -553,6 +587,7 @@ class Sts2VecEnv:
             truncated=truncateds,
             completed_episodes=completed,
             transitions=transitions,
+            aux_meta=tuple(aux_metas),
         )
 
     def collect_async_rollout(
@@ -620,7 +655,7 @@ class Sts2VecEnv:
                 with reserve_lock:
                     group_in_step[group_id] += 1
                 try:
-                    next_feat, next_mask, rew, term, trunc, ep, _trans = self._step_slot(
+                    next_feat, next_mask, rew, term, trunc, ep, _trans, aux = self._step_slot(
                         slot, int(action), next_spec
                     )
                 finally:
@@ -638,6 +673,12 @@ class Sts2VecEnv:
                     reward=float(rew),
                     terminated=bool(term),
                     truncated=bool(trunc),
+                    floor=aux.floor,
+                    in_combat=aux.in_combat,
+                    combat_cleared=aux.combat_cleared,
+                    post_hp_ratio=aux.post_hp_ratio,
+                    victory=aux.victory,
+                    final_floor=aux.final_floor,
                 )
                 if ep is not None:
                     with ep_lock:

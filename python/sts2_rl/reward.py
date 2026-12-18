@@ -70,6 +70,29 @@ def _extract_telemetry(tr: Transition) -> tuple[int, int, int, int, bool]:
     return (deck_size, upgraded_count, relic_count, potion_count, has_unclaimed_free)
 
 
+def _extract_context_id(tr: Transition) -> int:
+    if tr.observation is not None:
+        return int(tr.observation.summary.context_id)
+    if tr.fast_features is not None and tr.fast_features.token_count > 0:
+        return int(tr.fast_features.secondary_ids[0])
+    return 0
+
+
+@dataclass(frozen=True)
+class EncounterRecord:
+    encounter_id: int
+    act_index: int
+    floor: int
+    hp_before: int
+    hp_after: int
+    max_hp: int
+    hp_loss: int
+    hp_loss_ratio: float
+    steps: int
+    cleared: bool
+    died: bool
+
+
 @dataclass(frozen=True)
 class EpisodeSummary:
     worker_id: int
@@ -88,6 +111,8 @@ class EpisodeSummary:
     final_gold: int
     combats_cleared: int
     last_screen: ScreenKind
+    encounters: tuple[EncounterRecord, ...] = ()
+    free_rewards_skipped: int = 0
 
 
 @dataclass(frozen=True)
@@ -124,6 +149,47 @@ class EpisodeTracker:
         self._last_potion_count: int = 0
         self._potion_reward_floor: int = -1
         self._prev_unclaimed_free_reward: bool = False
+        self._free_rewards_skipped: int = 0
+        self._encounters: list[EncounterRecord] = []
+        self._combat_active: bool = False
+        self._combat_context_id: int = 0
+        self._combat_start_hp: int = 0
+        self._combat_start_max_hp: int = 1
+        self._combat_start_floor: int = 0
+        self._combat_start_act: int = 0
+        self._combat_steps: int = 0
+
+    def _begin_combat(self, tr: Transition, act_index: int) -> None:
+        self._combat_active = True
+        self._combat_context_id = _extract_context_id(tr)
+        self._combat_start_hp = max(0, tr.hp)
+        self._combat_start_max_hp = max(1, tr.max_hp)
+        self._combat_start_floor = tr.total_floor
+        self._combat_start_act = act_index
+        self._combat_steps = 0
+
+    def _close_combat(self, *, hp_after: int, cleared: bool, died: bool) -> None:
+        if not self._combat_active:
+            return
+        after = max(0, hp_after)
+        hp_loss = max(0, self._combat_start_hp - after)
+        hp_loss_ratio = hp_loss / max(self._combat_start_max_hp, 1)
+        self._encounters.append(
+            EncounterRecord(
+                encounter_id=self._combat_context_id,
+                act_index=self._combat_start_act,
+                floor=self._combat_start_floor,
+                hp_before=self._combat_start_hp,
+                hp_after=after,
+                max_hp=self._combat_start_max_hp,
+                hp_loss=hp_loss,
+                hp_loss_ratio=hp_loss_ratio,
+                steps=self._combat_steps,
+                cleared=cleared,
+                died=died,
+            )
+        )
+        self._combat_active = False
 
     def reset(
         self,
@@ -158,6 +224,11 @@ class EpisodeTracker:
         self._last_potion_count = pot_cnt
         self._potion_reward_floor = -1
         self._prev_unclaimed_free_reward = unclaimed_free
+        self._free_rewards_skipped = 0
+        self._encounters.clear()
+        self._combat_active = False
+        if initial.in_combat:
+            self._begin_combat(initial, self.max_act_seen)
 
     def step(self, curr: Transition) -> StepRewardResult:
         if self.prev is None:
@@ -230,6 +301,7 @@ class EpisodeTracker:
             )
         ):
             reward += cfg.skip_free_reward_penalty
+            self._free_rewards_skipped += 1
 
         if curr_relics > self.max_relics_seen:
             reward += cfg.relic_gain_reward * (curr_relics - self.max_relics_seen)
@@ -256,13 +328,23 @@ class EpisodeTracker:
         self._prev_unclaimed_free_reward = curr_unclaimed_free
 
         # Combat shaping (same combat instance: both in combat on same floor).
-        if prev.in_combat and curr.in_combat and curr.total_floor == prev.total_floor:
+        if not prev.in_combat and curr.in_combat:
+            self._begin_combat(curr, curr_act)
+        elif prev.in_combat and curr.in_combat and curr.total_floor == prev.total_floor:
+            if not self._combat_active:
+                self._begin_combat(prev, prev_act)
+            self._combat_steps += 1
+            if self._combat_context_id == 0:
+                self._combat_context_id = _extract_context_id(curr)
             damage_dealt = prev.total_enemy_hp - curr.total_enemy_hp
             if damage_dealt > 0:
                 reward += cfg.enemy_damage_coef * min(damage_dealt, cfg.enemy_damage_cap)
             enemies_killed = prev.alive_enemies - curr.alive_enemies
             if enemies_killed > 0:
                 reward += cfg.enemy_kill_reward * enemies_killed
+        elif prev.in_combat and curr.in_combat and curr.total_floor != prev.total_floor:
+            self._close_combat(hp_after=prev.hp, cleared=True, died=False)
+            self._begin_combat(curr, curr_act)
         elif prev.in_combat and not curr.in_combat and curr.outcome not in (
             RunOutcome.DEFEAT,
             RunOutcome.ABANDONED,
@@ -270,6 +352,8 @@ class EpisodeTracker:
             combat_cleared = True
             self.combats_cleared += 1
             reward += cfg.combat_clear_reward
+            self._combat_steps += 1
+            self._close_combat(hp_after=curr.hp, cleared=True, died=False)
 
         # HP preservation (scale-invariant across characters).
         prev_ratio = prev.hp / max(prev.max_hp, 1)
@@ -294,8 +378,13 @@ class EpisodeTracker:
                 reward += cfg.victory_reward
             elif curr.outcome == RunOutcome.DEFEAT:
                 reward += cfg.defeat_penalty
+                if self._combat_active:
+                    self._combat_steps += 1
+                    self._close_combat(hp_after=0, cleared=False, died=True)
             elif curr.outcome == RunOutcome.ABANDONED:
                 reward += cfg.abandoned_penalty
+                if self._combat_active:
+                    self._close_combat(hp_after=curr.hp, cleared=False, died=False)
 
         stalled = (not terminated) and (
             self.identical_streak >= cfg.max_identical_state_streak
@@ -342,10 +431,13 @@ class EpisodeTracker:
             final_gold=last.gold,
             combats_cleared=self.combats_cleared,
             last_screen=last.screen_kind,
+            encounters=tuple(self._encounters),
+            free_rewards_skipped=self._free_rewards_skipped,
         )
 
 
 __all__ = [
+    "EncounterRecord",
     "EpisodeSummary",
     "EpisodeTracker",
     "RewardConfig",

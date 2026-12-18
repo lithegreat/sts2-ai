@@ -94,6 +94,13 @@ FEATURE_COLUMNS: tuple[str, ...] = (
     "map_downstream_elites_scaled",
     "map_downstream_rests_scaled",
     "map_downstream_shops_scaled",
+    "intent_has_attack",
+    "intent_has_defend",
+    "intent_has_buff",
+    "intent_has_debuff",
+    "option_risk_flag",
+    "option_reward_flag",
+    "option_key_scaled",
 )
 FEATURE_DIM = len(FEATURE_COLUMNS)
 IDX = {name: index for index, name in enumerate(FEATURE_COLUMNS)}
@@ -524,6 +531,7 @@ def _add_player(
         TOKEN_PLAYER,
         primary_id=player.character_id,
         secondary_id=summary.context_id,
+        tertiary_id=summary.boss_encounter_id,
         owner_id=OWNER_PLAYER,
         subtype_id=int(summary.screen_kind),
     )
@@ -602,6 +610,11 @@ def _add_enemy(b: _TokenBuilder, enemy: EnemyToken, enemy_index: int) -> int:
     f[IDX["intent_damage_scaled"]] = intent.damage / 100.0
     f[IDX["intent_hits_scaled"]] = intent.hits / 10.0
     f[IDX["intent_block_scaled"]] = intent.block / 100.0
+    iflags = intent.intent_flags
+    f[IDX["intent_has_attack"]] = 1.0 if (iflags & ((1 << 1) | (1 << 11))) else 0.0
+    f[IDX["intent_has_defend"]] = 1.0 if (iflags & (1 << 2)) else 0.0
+    f[IDX["intent_has_buff"]] = 1.0 if (iflags & ((1 << 3) | (1 << 6) | (1 << 7))) else 0.0
+    f[IDX["intent_has_debuff"]] = 1.0 if (iflags & ((1 << 4) | (1 << 10))) else 0.0
     token_idx = b.add(
         f,
         TOKEN_ENEMY,
@@ -681,6 +694,10 @@ def _add_option(
     f[IDX["price_scaled"]] = option.price / 1000.0
     f[IDX["amount_scaled"]] = option.amount / 100.0
     f[IDX["selected_or_discardable"]] = float(option.selected)
+    oflags = option.option_flags
+    f[IDX["option_risk_flag"]] = 1.0 if (oflags & ((1 << 0) | (1 << 2) | (1 << 4) | (1 << 6))) else 0.0
+    f[IDX["option_reward_flag"]] = 1.0 if (oflags & ((1 << 1) | (1 << 3) | (1 << 5) | (1 << 7))) else 0.0
+    f[IDX["option_key_scaled"]] = ((oflags >> 8) & 0xFF) / 255.0
     if (
         option.option_kind == OptionKind.MAP_CHOICE
         and 0 <= option.amount < len(map_state.nodes)
@@ -703,12 +720,15 @@ def _add_map_node(
     node: MapNodeToken,
     node_idx: int,
     topo: _MapTopology,
+    summary: SummaryState,
 ) -> None:
     f = _vector()
     _fill_map_node_features(f, node, node_idx, topo)
     b.add(
         f,
         TOKEN_MAP_NODE,
+        primary_id=summary.boss_encounter_id if node.kind == MapNodeKind.BOSS else 0,
+        secondary_id=summary.second_boss_encounter_id if node.kind == MapNodeKind.BOSS else 0,
         owner_id=OWNER_GLOBAL,
         slot_id=1 + node_idx,
         subtype_id=20 + int(node.kind),
@@ -756,7 +776,7 @@ def extract_features(obs: ObservationSnapshot) -> FeatureBatch:
     for option_index, option in enumerate(c.choices.options[:SELECT_OPTION_SLOTS]):
         option_indices[option_index] = _add_option(b, option, option_index, c.map, topo)
     for node_index, node in enumerate(c.map.nodes):
-        _add_map_node(b, node, node_index, topo)
+        _add_map_node(b, node, node_index, topo, c.summary)
 
     if len(b.types) > MAX_TOKENS:
         raise FeatureLimitError(

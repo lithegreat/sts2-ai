@@ -221,6 +221,13 @@ public sealed class FairPlayProjector
             }
         }
 
+        ushort bossEncounterId = runState.Act?.BossEncounter != null
+            ? VocabId(runState.Act.BossEncounter.Id)
+            : (ushort)0;
+        ushort secondBossEncounterId = runState.Act?.SecondBossEncounter != null
+            ? VocabId(runState.Act.SecondBossEncounter.Id)
+            : (ushort)0;
+
         var snapshot = new ObservationSnapshot
         {
             Summary = new SummaryState
@@ -235,7 +242,9 @@ public sealed class FairPlayProjector
                 SelectMin = selectMin,
                 SelectMax = selectMax,
                 SelectedCount = selectedCount,
-                PlayerCount = (byte)Math.Clamp(runState.Players.Count, 1, byte.MaxValue)
+                PlayerCount = (byte)Math.Clamp(runState.Players.Count, 1, byte.MaxValue),
+                BossEncounterId = bossEncounterId,
+                SecondBossEncounterId = secondBossEncounterId
             },
             Player = ProjectPlayer(localPlayer, pcs, potionTokens),
             Combat = ProjectCombat(combatState, pcs, handTokens, allies, enemies),
@@ -1485,6 +1494,8 @@ public sealed class FairPlayProjector
             bool enabled = button.IsEnabled && !button.Option.IsLocked;
             OptionKind kind = button.Option.IsProceed ? OptionKind.Proceed : OptionKind.EventOption;
             ushort eventId = button.Event != null ? VocabId(button.Event.Id) : (ushort)0;
+            ushort optionRelicId = button.Option.Relic != null ? VocabId(button.Option.Relic.Id) : (ushort)0;
+            uint optionFlags = ComputeEventOptionFlags(button.Option, localPlayer);
             NEventOptionButton captured = button;
 
             options.Add(new OptionBinding
@@ -1494,7 +1505,9 @@ public sealed class FairPlayProjector
                     OptionKind = kind,
                     EntityId = eventId,
                     Enabled = enabled ? (byte)1 : (byte)0,
-                    Amount = options.Count
+                    Amount = options.Count,
+                    EnchantmentId = optionRelicId,
+                    OptionFlags = optionFlags
                 },
                 Label = LocalizedTextHelper.FormatEventOption(button.Option, $"EventOption[{options.Count}]"),
                 UiAnchor = captured,
@@ -1811,6 +1824,23 @@ public sealed class FairPlayProjector
         return powers;
     }
 
+    private static VisibleIntentKind MapIntentType(IntentType intentType) => intentType switch
+    {
+        IntentType.Attack => VisibleIntentKind.Attack,
+        IntentType.Defend => VisibleIntentKind.Defend,
+        IntentType.Buff => VisibleIntentKind.Buff,
+        IntentType.Debuff => VisibleIntentKind.Debuff,
+        IntentType.CardDebuff => VisibleIntentKind.Debuff,
+        IntentType.Escape => VisibleIntentKind.Escape,
+        IntentType.Heal => VisibleIntentKind.Heal,
+        IntentType.Summon => VisibleIntentKind.Summon,
+        IntentType.Sleep => VisibleIntentKind.Sleep,
+        IntentType.Stun => VisibleIntentKind.Stun,
+        IntentType.StatusCard => VisibleIntentKind.StatusCard,
+        IntentType.DeathBlow => VisibleIntentKind.DeathBlow,
+        _ => VisibleIntentKind.Unknown
+    };
+
     private static VisibleIntent ProjectVisibleIntent(Creature enemy, CombatState combatState)
     {
         MonsterModel? monster = enemy.Monster;
@@ -1829,22 +1859,20 @@ public sealed class FairPlayProjector
             return new VisibleIntent { Kind = VisibleIntentKind.Unknown };
         }
 
-        VisibleIntentKind kind = primary.IntentType switch
+        VisibleIntentKind kind = MapIntentType(primary.IntentType);
+        ushort intentFlags = 0;
+        foreach (AbstractIntent intent in intents)
         {
-            IntentType.Attack => VisibleIntentKind.Attack,
-            IntentType.Defend => VisibleIntentKind.Defend,
-            IntentType.Buff => VisibleIntentKind.Buff,
-            IntentType.Debuff => VisibleIntentKind.Debuff,
-            IntentType.CardDebuff => VisibleIntentKind.Debuff,
-            IntentType.Escape => VisibleIntentKind.Escape,
-            IntentType.Heal => VisibleIntentKind.Heal,
-            IntentType.Summon => VisibleIntentKind.Summon,
-            IntentType.Sleep => VisibleIntentKind.Sleep,
-            IntentType.Stun => VisibleIntentKind.Stun,
-            IntentType.StatusCard => VisibleIntentKind.StatusCard,
-            IntentType.DeathBlow => VisibleIntentKind.DeathBlow,
-            _ => VisibleIntentKind.Unknown
-        };
+            if (intent is HiddenIntent || intent.IntentType is IntentType.Hidden or IntentType.Unknown)
+            {
+                return new VisibleIntent { Kind = VisibleIntentKind.Unknown };
+            }
+            VisibleIntentKind mapped = MapIntentType(intent.IntentType);
+            if (mapped != VisibleIntentKind.Unknown)
+            {
+                intentFlags |= (ushort)(1 << (int)mapped);
+            }
+        }
 
         int damage = 0;
         byte hits = 0;
@@ -1861,8 +1889,102 @@ public sealed class FairPlayProjector
             Kind = kind,
             Damage = damage,
             Hits = hits,
-            Block = block
+            Block = block,
+            IntentFlags = intentFlags
         };
+    }
+
+    private static uint ComputeEventOptionFlags(MegaCrit.Sts2.Core.Events.EventOption option, Player localPlayer)
+    {
+        uint flags = 0;
+        try
+        {
+            if (option.WillKillPlayer != null && option.WillKillPlayer(localPlayer))
+            {
+                flags |= 1u << 0;
+            }
+        }
+        catch
+        {
+            // Ignore defensive callback failures on custom event options.
+        }
+
+        if (option.Relic != null)
+        {
+            flags |= 1u << 1;
+        }
+
+        if (option.Description?.Variables != null)
+        {
+            foreach (string rawVarKey in option.Description.Variables.Keys)
+            {
+                string key = rawVarKey.ToUpperInvariant();
+                if (key.Contains("RELIC", StringComparison.Ordinal))
+                {
+                    flags |= 1u << 1;
+                }
+                if (key.Contains("HPLOSS", StringComparison.Ordinal) ||
+                    key.Contains("LOSEHP", StringComparison.Ordinal) ||
+                    key.Contains("DAMAGE", StringComparison.Ordinal))
+                {
+                    flags |= 1u << 2;
+                }
+                if (key.Contains("HEAL", StringComparison.Ordinal) ||
+                    key.Contains("MAXHP", StringComparison.Ordinal))
+                {
+                    flags |= 1u << 3;
+                }
+                if (key.Contains("GOLDCOST", StringComparison.Ordinal) ||
+                    key.Contains("GOLDLOSS", StringComparison.Ordinal) ||
+                    key.Contains("COST", StringComparison.Ordinal))
+                {
+                    flags |= 1u << 4;
+                }
+                else if (key.Contains("GOLD", StringComparison.Ordinal))
+                {
+                    flags |= 1u << 5;
+                }
+                if (key.Contains("CURSE", StringComparison.Ordinal))
+                {
+                    flags |= 1u << 6;
+                }
+                if (key.Contains("CARD", StringComparison.Ordinal) ||
+                    key.Contains("UPGRADE", StringComparison.Ordinal) ||
+                    key.Contains("TRANSFORM", StringComparison.Ordinal) ||
+                    key.Contains("REMOVE", StringComparison.Ordinal))
+                {
+                    flags |= 1u << 7;
+                }
+            }
+        }
+
+        string textKey = option.TextKey ?? string.Empty;
+        if (textKey.Length > 0)
+        {
+            string upperKey = textKey.ToUpperInvariant();
+            if (upperKey.Contains("CURSE", StringComparison.Ordinal))
+            {
+                flags |= 1u << 6;
+            }
+            if (upperKey.Contains("UPGRADE", StringComparison.Ordinal) ||
+                upperKey.Contains("REMOVE", StringComparison.Ordinal) ||
+                upperKey.Contains("TRANSFORM", StringComparison.Ordinal))
+            {
+                flags |= 1u << 7;
+            }
+
+            // Deterministic FNV-1a bucket (1..255) over the static localization key.
+            uint acc = 2166136261u;
+            for (int i = 0; i < textKey.Length; i++)
+            {
+                acc ^= textKey[i];
+                acc *= 16777619u;
+            }
+            uint bucket = (acc % 255u) + 1u;
+            flags |= (bucket & 0xFFu) << 8;
+        }
+
+        return flags;
     }
 
     private CardToken ProjectCard(CardModel card, bool playable)

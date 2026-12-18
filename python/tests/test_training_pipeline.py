@@ -316,8 +316,9 @@ def test_masked_categorical_and_ppo_update_and_atomic_checkpoint(tmp_path: Path)
     assert bool(amask_t[0, acts[0]]) and bool(amask_t[1, acts[1]])
 
     # Dynamic collation trims to exact batch max token count (< MAX_TOKENS).
+    from sts2_rl.features import FEATURE_DIM
     collated = collate_feature_batches([feat, feat], [mask, mask], device=device)
-    assert collated["token_features"].shape == (2, feat.token_count, 51)
+    assert collated["token_features"].shape == (2, feat.token_count, FEATURE_DIM)
 
     # Run a small rollout + GAE + PPO update + EMA + atomic checkpoint round-trip.
     cfg = ModelConfig(d_model=64, n_layers=2, n_heads=4, ffn_dim=128, pointer_dim=32)
@@ -704,3 +705,83 @@ def test_length_bucketed_minibatches_and_popart_and_priors_and_hard_seeds() -> N
         s_twin = w[key_to_id["CARD.TWIN_STRIKE"]].unsqueeze(0)
         s_defend = w[key_to_id["CARD.DEFEND_IRONCLAD"]].unsqueeze(0)
         assert float(cos(s_strike, s_twin).item()) > float(cos(s_strike, s_defend).item())
+
+
+def test_aux_heads_supervised_loss_and_encounter_diagnostics_and_ladder() -> None:
+    from sts2_rl.eval import aggregate_encounter_diagnostics, evaluate_ascension_ladder
+
+    # 1. Verify RolloutBuffer backfills exact victory, post-combat HP, and remaining-floor targets.
+    obs = create_visible_base()
+    feat = extract_features(obs)
+    mask = build_action_mask(obs)
+    buf = RolloutBuffer(rollout_steps=3, num_workers=1)
+    buf.add([feat], [mask], np.array([0]), np.array([-0.5], dtype=np.float32), np.array([0.1], dtype=np.float32),
+            [0.1], [False], [False], floors=[1], in_combat=[True], combat_cleared=[False], post_hp_ratios=[0.9], victory=[False], final_floors=[1])
+    buf.add([feat], [mask], np.array([0]), np.array([-0.5], dtype=np.float32), np.array([0.2], dtype=np.float32),
+            [1.0], [False], [False], floors=[1], in_combat=[True], combat_cleared=[True], post_hp_ratios=[0.75], victory=[False], final_floors=[1])
+    buf.add([feat], [mask], np.array([0]), np.array([-0.5], dtype=np.float32), np.array([0.3], dtype=np.float32),
+            [30.0], [True], [False], floors=[10], in_combat=[False], combat_cleared=[False], post_hp_ratios=[0.75], victory=[True], final_floors=[16])
+    buf.compute_gae(np.array([0.0], dtype=np.float32), gamma=0.99, gae_lambda=0.95)
+    win_t, win_m, hp_t, hp_m, fl_t, fl_m = buf.flatten_aux()
+    assert win_m.tolist() == [1.0, 1.0, 1.0]
+    assert win_t.tolist() == [1.0, 1.0, 1.0]
+    assert hp_m.tolist() == [1.0, 1.0, 0.0]
+    assert hp_t[0] == pytest.approx(0.75) and hp_t[1] == pytest.approx(0.75)
+    assert fl_m.tolist() == [1.0, 1.0, 1.0]
+    assert fl_t[0] == pytest.approx(15.0 / 60.0) and fl_t[2] == pytest.approx(6.0 / 60.0)
+
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16)
+    ).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    ppo_cfg = PPOConfig(rollout_steps=3, ppo_epochs=1, minibatch_size=3, aux_coef=0.2, use_bf16=False)
+    metrics = ppo_update(model, opt, buf, ppo_cfg, device=device)
+    assert np.isfinite(metrics.aux_loss) and metrics.aux_loss > 0.0
+
+    # 2. Verify EncounterRecord tracking and Ascension Ladder progression/stopping.
+    class _LadderMockWorker:
+        def __init__(self, wid: int) -> None:
+            self.worker_id = wid
+            self.asc = 0
+            self.step_idx = 0
+
+        def reset(self, *, seed: str, character: str = "IRONCLAD", ascension: int = 0) -> Transition:
+            self.asc = ascension
+            self.step_idx = 0
+            return _make_transition(hp=80, max_hp=80, total_floor=1, in_combat=True)
+
+        def step(self, action_id: int) -> Transition:
+            self.step_idx += 1
+            if self.asc <= 1:
+                return _make_transition(
+                    hp=64, max_hp=80, total_floor=2, in_combat=False,
+                    is_run_over=True, outcome=RunOutcome.VICTORY, screen_kind=ScreenKind.GAME_OVER,
+                )
+            return _make_transition(
+                hp=0, max_hp=80, total_floor=1, in_combat=True,
+                is_run_over=True, outcome=RunOutcome.DEFEAT, screen_kind=ScreenKind.GAME_OVER,
+            )
+
+        def close(self) -> None:
+            pass
+
+    ladder = evaluate_ascension_ladder(
+        model,
+        seeds=evaluation_seeds(count=2, start=0),
+        character="IRONCLAD",
+        start_ascension=0,
+        max_ascension=5,
+        advance_threshold=0.5,
+        num_workers=2,
+        device=device,
+        use_bf16=False,
+        worker_factory=lambda wid: _LadderMockWorker(wid),  # type: ignore[arg-type]
+    )
+    assert ladder.highest_cleared_ascension == 1
+    assert [lvl.ascension for lvl in ladder.levels] == [0, 1, 2]
+    assert ladder.levels[0].passed and ladder.levels[1].passed and not ladder.levels[2].passed
+    assert len(ladder.levels[2].report.encounter_breakdown) == 1
+    diag = ladder.levels[2].report.encounter_breakdown[0]
+    assert diag.deaths == 2 and diag.death_rate == pytest.approx(1.0)
+    assert aggregate_encounter_diagnostics(ladder.levels[0].report.episodes)[0].mean_hp_loss == pytest.approx(16.0)

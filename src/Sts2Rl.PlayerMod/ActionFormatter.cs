@@ -47,7 +47,7 @@ public static class ActionFormatter
             int potionSlot = offset / ActionSpace.TargetSlots;
             int targetSlot = offset % ActionSpace.TargetSlots;
             PotionModel? potion = potionSlot < state.PotionSlots.Count ? state.PotionSlots[potionSlot] : null;
-            string pName = potion?.Id.Entry ?? $"Potion#{potionSlot}";
+            string pName = LocalizedTextHelper.FormatPotion(potion, $"Potion#{potionSlot}");
             string target = FormatTarget(state, targetSlot);
             return string.IsNullOrEmpty(target) ? $"Use {pName}" : $"Use {pName} -> {target}";
         }
@@ -57,7 +57,7 @@ public static class ActionFormatter
         {
             int potionSlot = actionId - ActionSpace.DiscardPotionStart;
             PotionModel? potion = potionSlot < state.PotionSlots.Count ? state.PotionSlots[potionSlot] : null;
-            return $"Discard {potion?.Id.Entry ?? $"Potion#{potionSlot}"}";
+            return $"Discard {LocalizedTextHelper.FormatPotion(potion, $"Potion#{potionSlot}")}";
         }
 
         if (actionId >= ActionSpace.SelectOptionStart &&
@@ -147,8 +147,7 @@ public static class ActionFormatter
 
     private static string FormatCardName(CardModel card)
     {
-        string name = card.Id.Entry;
-        return card.CurrentUpgradeLevel > 0 ? $"{name}+{card.CurrentUpgradeLevel}" : name;
+        return LocalizedTextHelper.FormatCard(card, card.Id.Entry);
     }
 
     private static string FormatTarget(ProjectedDecisionState state, int targetSlot)
@@ -164,7 +163,7 @@ public static class ActionFormatter
             if (enemyIdx < state.Enemies.Count)
             {
                 Creature enemy = state.Enemies[enemyIdx];
-                return enemy.Monster?.Id.Entry ?? $"Enemy#{enemyIdx + 1}";
+                return LocalizedTextHelper.FormatMonster(enemy.Monster, $"Enemy#{enemyIdx + 1}");
             }
             return $"Enemy#{enemyIdx + 1}";
         }
@@ -173,8 +172,8 @@ public static class ActionFormatter
         {
             Creature ally = state.Allies[allyIdx];
             return ally.Player != null
-                ? $"Ally:{ally.Player.Character.Id.Entry}"
-                : (ally.Monster?.Id.Entry ?? $"Ally#{allyIdx + 1}");
+                ? $"Ally:{LocalizedTextHelper.FormatCharacter(ally.Player.Character, ally.Player.Character.Id.Entry)}"
+                : LocalizedTextHelper.FormatMonster(ally.Monster, $"Ally#{allyIdx + 1}");
         }
         return $"Target#{targetSlot}";
     }
