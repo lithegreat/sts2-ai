@@ -19,7 +19,52 @@ from ..vocab import VocabTable
 from .types import VecEnvConfig
 
 logger = logging.getLogger(__name__)
-_STARTER_CARDS = frozenset({"CARD.STRIKE_IRONCLAD", "CARD.DEFEND_IRONCLAD", "CARD.BASH", "CARD.ASCENDERS_BANE"})
+_STARTER_CARDS = frozenset({
+    "CARD.STRIKE_IRONCLAD", "CARD.DEFEND_IRONCLAD", "CARD.BASH", "CARD.ASCENDERS_BANE",
+    "CARD.STRIKE_SILENT", "CARD.DEFEND_SILENT", "CARD.SURVIVOR", "CARD.NEUTRALIZE",
+    "CARD.STRIKE_DEFECT", "CARD.DEFEND_DEFECT", "CARD.ZAP", "CARD.DUALCAST",
+    "CARD.STRIKE_REGENT", "CARD.DEFEND_REGENT", "CARD.STRIKE_NECROBINDER", "CARD.DEFEND_NECROBINDER",
+    "CARD.STRIKE_FOOL", "CARD.DEFEND_FOOL",
+})
+_WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
+_SPIRENET_CATALOG_PATH = _WORKSPACE_ROOT / "third_party" / "spirenet" / "host" / "vocab" / "catalog.json"
+_SPIRENET_VOCAB_PATH = _WORKSPACE_ROOT / "third_party" / "spirenet" / "host" / "vocab" / "vocab.json"
+
+
+def load_character_draftable_card_pools(vocab: VocabTable) -> dict[str, tuple[int, ...]]:
+    """Map each character name to its non-basic draftable card vocab IDs (Common/Uncommon/Rare)."""
+    if not _SPIRENET_CATALOG_PATH.exists() or not _SPIRENET_VOCAB_PATH.exists():
+        return {}
+    try:
+        cat = json.loads(_SPIRENET_CATALOG_PATH.read_text(encoding="utf-8"))
+        sv = json.loads(_SPIRENET_VOCAB_PATH.read_text(encoding="utf-8"))
+        our_index = {key: idx for idx, key in enumerate(vocab.entries) if isinstance(key, str)}
+        sp_cards = sv.get("categories", {}).get("card", {})
+        names = sp_cards.get("entries", sp_cards) if isinstance(sp_cards, dict) else sp_cards
+        pools: dict[str, list[int]] = {}
+        for idx_str, levels in cat.get("categories", {}).get("card", {}).items():
+            if not levels:
+                continue
+            info = levels[0]
+            if info.get("rarity") not in ("Common", "Uncommon", "Rare"):
+                continue
+            if info.get("is_basic_strike_or_defend"):
+                continue
+            ch = str(info.get("character") or "").upper()
+            if not ch or ch == "NONE":
+                continue
+            idx = int(idx_str)
+            if 0 <= idx < len(names):
+                card_key = f"CARD.{names[idx]}"
+                if card_key in _STARTER_CARDS:
+                    continue
+                vid = our_index.get(card_key, 0)
+                if vid > 1:
+                    pools.setdefault(ch, []).append(vid)
+        return {ch: tuple(sorted(set(ids))) for ch, ids in pools.items() if ids}
+    except Exception as exc:
+        logger.warning("Failed to load character draftable card pools from catalog.json: %s", exc)
+        return {}
 
 
 class SlotConditioningManager:
@@ -28,22 +73,24 @@ class SlotConditioningManager:
     def __init__(self, config: VecEnvConfig) -> None:
         self.config = config
         self.card_ban_prob: float = float(config.card_ban_prob)
+        self.card_ban_episode_prob: float = max(0.0, min(1.0, float(getattr(config, "card_ban_episode_prob", 1.0))))
         self.slot_banned_cards: list[frozenset[int]] = [frozenset()] * config.num_workers
         self.slot_banned_tuples: list[tuple[int, ...]] = [()] * config.num_workers
         self.slot_plan_ids: list[int] = [0] * config.num_workers
         self._plan_ban_sets: list[frozenset[int]] = []
         self._bannable_card_ids: tuple[int, ...] = ()
+        self._char_bannable_pools: dict[str, tuple[int, ...]] = {}
         self.cycle_guards: list[RoomCycleGuard] = [RoomCycleGuard() for _ in range(config.num_workers)]
 
         if config.seed_domain == SeedDomain.TRAINING:
-            if self.card_ban_prob > 0.0:
+            if self.card_ban_prob > 0.0 and self.card_ban_episode_prob > 0.0:
                 self._ensure_bannable_card_ids()
             if config.plans_file is not None:
                 self._load_plans_file(config.plans_file)
 
     @property
     def has_active_conditioning(self) -> bool:
-        return bool(self.card_ban_prob > 0.0 or self._plan_ban_sets)
+        return bool((self.card_ban_prob > 0.0 and self.card_ban_episode_prob > 0.0) or self._plan_ban_sets)
 
     def ensure_capacity(self, size: int) -> None:
         cur = len(self.slot_plan_ids)
@@ -71,6 +118,7 @@ class SlotConditioningManager:
                 idx for idx, key in enumerate(vocab.entries)
                 if isinstance(key, str) and key.startswith("CARD.") and key not in _STARTER_CARDS
             )
+            self._char_bannable_pools = load_character_draftable_card_pools(vocab)
         except Exception as exc:
             logger.warning("Failed to load vocab for random card bans: %s", exc)
 
@@ -92,7 +140,7 @@ class SlotConditioningManager:
         except Exception as exc:
             logger.warning("Failed to load plans file %s: %s", path, exc)
 
-    def sample_slot(self, slot: int, seed: int) -> None:
+    def sample_slot(self, slot: int, seed: int, *, character: str | None = None) -> None:
         rng = random.Random((int(seed) * 2654435761 + slot * 1013904223) & 0xFFFFFFFF)
         banned: set[int] = set()
         plan_id = 0
@@ -100,10 +148,13 @@ class SlotConditioningManager:
             idx = rng.randrange(len(self._plan_ban_sets))
             plan_id = 1 + idx
             banned.update(self._plan_ban_sets[idx])
-        if self._bannable_card_ids and self.card_ban_prob > 0.0:
-            k = int(round(len(self._bannable_card_ids) * min(0.85, self.card_ban_prob)))
-            if k > 0:
-                banned.update(rng.sample(self._bannable_card_ids, k))
+        if self._bannable_card_ids and self.card_ban_prob > 0.0 and self.card_ban_episode_prob > 0.0:
+            if self.card_ban_episode_prob >= 1.0 or rng.random() < self.card_ban_episode_prob:
+                ch_key = (character or (self.config.characters[0] if self.config.characters else "")).upper()
+                pool = self._char_bannable_pools.get(ch_key) or self._bannable_card_ids
+                k = int(round(len(pool) * min(0.85, self.card_ban_prob)))
+                if k > 0:
+                    banned.update(rng.sample(pool, min(k, len(pool))))
         self.slot_plan_ids[slot] = plan_id
         self.slot_banned_cards[slot] = frozenset(banned)
         self.slot_banned_tuples[slot] = tuple(sorted(banned)[:48]) if banned else ()

@@ -31,6 +31,7 @@ class VecEnvConfig:
     hard_floor_threshold: int = 14
     rare_seed_prob: float = 0.0
     card_ban_prob: float = 0.0
+    card_ban_episode_prob: float = 1.0
     plans_file: Path | None = None
     plan_free_prob: float = 0.72
     enable_cycle_guard: bool = True

@@ -174,7 +174,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         characters=characters, ascension=args.ascension, coop_players=args.coop_players,
         coop_base_port=args.coop_base_port, hard_seed_prob=args.hard_seed_prob,
         hard_floor_threshold=args.hard_floor_threshold, rare_seed_prob=args.rare_seed_prob,
-        card_ban_prob=args.card_ban_prob, plans_file=args.plans_file, plan_free_prob=args.plan_free_prob,
+        card_ban_prob=args.card_ban_prob, card_ban_episode_prob=args.card_ban_episode_prob,
+        plans_file=args.plans_file, plan_free_prob=args.plan_free_prob,
         backend=args.backend, headless_stdio=args.headless_stdio, auto_workers=args.auto_workers,
         unbounded_workers=bool(getattr(args, "unbounded_workers", False)),
         min_workers=args.min_workers, min_free_ram_gb=args.min_free_ram_gb,
@@ -496,6 +497,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if update % args.save_every == 0 or update == args.total_updates or stop_requested:
                     ckpt_extra = {
                         "characters": list(characters), "ascension": args.ascension,
+                        "ema_updates": st.ema.updates,
                         "popart_state": st.popart.state_dict() if st.popart is not None else None,
                         "watchdog_state": st.watchdog.state_dict(),
                         "curriculum_state": st.curriculum.state_dict() if args.auto_curriculum else None,
@@ -683,6 +685,7 @@ def _run_multiprocess_actor_learner(
                 if update % args.save_every == 0 or update == args.total_updates or stop_flag():
                     ckpt_extra = {
                         "characters": list(characters), "ascension": args.ascension,
+                        "ema_updates": st.ema.updates,
                         "popart_state": st.popart.state_dict() if st.popart is not None else None,
                         "watchdog_state": st.watchdog.state_dict(),
                         "curriculum_state": st.curriculum.state_dict() if args.auto_curriculum else None,

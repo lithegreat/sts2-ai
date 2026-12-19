@@ -294,10 +294,13 @@ class EpisodeTracker:
         reward = 0.0
 
         # Penalize leaving REWARD while free Gold/Relic is unclaimed (skipping CardReward is never penalized).
+        # If gold or relic count increased on this transition, the player claimed the final free reward and auto-proceeded.
+        claimed_free_this_step = (curr.gold > prev.gold) or (curr_relics > self.max_relics_seen)
         if (
             not curr.is_run_over
             and prev.screen_kind == ScreenKind.REWARD
             and self._prev_unclaimed_free_reward
+            and not claimed_free_this_step
             and (curr.screen_kind == ScreenKind.MAP or curr.total_floor > prev.total_floor or curr_act > prev_act)
         ):
             reward += cfg.skip_free_reward_penalty

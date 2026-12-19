@@ -263,11 +263,17 @@ def init_train_state(args: argparse.Namespace, characters: tuple[str, ...], devi
         state.seed_cursor = int(resume_ckpt.get("seed_cursor", args.seed_start))
         state.best_eval_score = float(resume_ckpt.get("best_eval_score", float("-inf")))
         had_legacy_popart_on_dist = (not migrating_hlgauss) and use_distributional_critic and (extra.get("popart_state") is not None)
+        if "ema_updates" in extra and extra["ema_updates"] is not None:
+            state.ema.updates = int(extra["ema_updates"])
+        elif not migrating_hlgauss and resume_ckpt.get("ema_state") is not None:
+            # Mature resumed checkpoints continue at full EMA decay unless value_head is reset below.
+            state.ema.updates = max(state.ema.updates, state.start_update * 5)
         if extra.get("popart_state") is not None and state.popart is not None:
             state.popart = PopArtNormalizer.from_state_dict(extra["popart_state"])
         if getattr(args, "reset_value_head", False) or had_legacy_popart_on_dist:
             model.value_head.reset_parameters()
             state.ema.shadow.value_head.load_state_dict(model.value_head.state_dict())  # type: ignore[union-attr]
+            state.ema.updates = 0
             for param in model.value_head.parameters():
                 optimizer.state.pop(param, None)
             reason = "legacy PopArt contamination on distributional HL-Gauss" if had_legacy_popart_on_dist else "--reset-value-head"

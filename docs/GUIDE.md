@@ -149,6 +149,7 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 - `--no-watchdog`：关闭内置的防局部最优持续监控与自动纠偏看门狗（`watchdog.py`）。
 - `--num-workers`：并行无头游戏数量（支持正整数或 `auto`；设为 `auto` 时自动开启无硬上限动态扩缩容，仅按物理内存预算 `--min-free-ram-gb` / `--max-training-ram-gb` 自动增减 Worker，不再受固定上限截断）。
 - `--hard-seed-prob 0.25` / `--hard-floor-threshold 24`：按概率回放高楼层惜败的**训练种子**（不影响评估种子隔离），加速攻克难点。
+- `--card-ban-episode-prob 0.20 --card-ban-frac 0.30`（或 `--card-ban-prob`）：SpireNet 风格双参数随机禁牌，在 20% 的训练局中从当前角色的非基础可抓卡池（~85 张）均匀禁掉 30%（~25 张，完整送入 48 槽 `ban_proj` 不截断），防止策略陷入固定卡组局部最优。
 - `--no-popart` / `--no-entity-priors` / `--prior-blend`：控制 PopArt 自适应价值归一化与结构化实体先验初始化（`schemas/entity_priors_v1.json`）。
 - `--max-vram-fraction 0.75`：强制限制 PyTorch 显存预算比例，超出前自动保护。
 - `--steam-presence`：可选开启在 Steam 好友列表中实时展示当前 AI 训练进度（AppID 2868840，**默认关闭**）。

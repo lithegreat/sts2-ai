@@ -412,6 +412,52 @@ def test_taste_removal_dashboard_fast_collate_midrun_and_exit(tmp_path: Path) ->
     assert float(loss_a.item()) == 0.0 and float(w_a.item()) == 0.0
 
 
+def test_ema_warmup_character_random_ban_and_free_skip_claim_fix() -> None:
+    from sts2_rl.reward import EpisodeTracker, RewardConfig
+    from sts2_rl.vec_env.conditioning import SlotConditioningManager
+
+    # 1. EMA step warm-up matches SpireNet min(decay, (1+t)/(10+t)).
+    tiny = EntityTokenTransformer(ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16, dropout=0.0))
+    ema = ExponentialMovingAverage(tiny, decay=0.998)
+    assert ema.effective_decay == pytest.approx(0.1)
+    with torch.no_grad():
+        tiny.value_head.bias.fill_(1.0)
+        ema.shadow.value_head.bias.fill_(0.0)
+    ema.update(tiny)
+    assert ema.updates == 1
+    assert float(ema.shadow.value_head.bias.mean().item()) == pytest.approx(0.9, abs=1e-5)
+
+    # 2. Dual-parameter character-pool random ban leaves ~80% episodes free and fits within 48 slots without truncation.
+    cfg = VecEnvConfig(
+        num_workers=1,
+        seed_domain=SeedDomain.TRAINING,
+        characters=("IRONCLAD",),
+        card_ban_prob=0.30,
+        card_ban_episode_prob=0.20,
+    )
+    mgr = SlotConditioningManager(cfg)
+    ban_counts = []
+    for seed in range(100):
+        mgr.sample_slot(0, seed, character="IRONCLAD")
+        ban_counts.append(len(mgr.slot_banned_cards[0]))
+    ban_eps = [c for c in ban_counts if c > 0]
+    free_eps = [c for c in ban_counts if c == 0]
+    assert 5 <= len(ban_eps) <= 40 and len(free_eps) >= 60
+    assert all(15 <= c <= 40 for c in ban_eps), f"expected ~25 Ironclad draftable cards banned, got {ban_eps[:5]}"
+
+    # 3. Claiming the final free gold/relic on REWARD and auto-proceeding to MAP must NOT count as free_skip.
+    tr_rew = _make_transition(screen_kind=ScreenKind.REWARD, in_combat=False, total_floor=5, gold=50)
+    tr_rew = replace(tr_rew, telemetry_present=True, relic_count=1, has_unclaimed_free_reward=True)
+    tr_claimed = _make_transition(screen_kind=ScreenKind.MAP, in_combat=False, total_floor=5, gold=75)
+    tr_claimed = replace(tr_claimed, telemetry_present=True, relic_count=1, has_unclaimed_free_reward=False)
+    tracker = EpisodeTracker(0, RewardConfig())
+    tracker.reset(tr_rew, seed=1, character="IRONCLAD", ascension=0)
+    res_claim = tracker.step(tr_claimed)
+    assert tracker._free_rewards_skipped == 0
+    assert res_claim.reward >= 0.0
+
+
+
 
 
 

@@ -207,7 +207,7 @@ class Sts2VecEnv:
             worker = self._worker_factory(self.config.worker_id_offset + slot)
             asc = self._sample_ascension_for_episode(char, seed)
             trans = worker.reset(seed=str(seed), character=char, ascension=asc)
-            self._cond.sample_slot(slot, seed)
+            self._cond.sample_slot(slot, seed, character=char)
             self._trackers[slot].reset(trans, seed=seed, character=char, ascension=asc)
             return slot, worker, trans
 
@@ -302,7 +302,7 @@ class Sts2VecEnv:
             worker = self._workers[slot] or self._respawn_worker(slot)
             try:
                 trans = worker.reset(seed=str(seed), character=character, ascension=ascension)
-                self._cond.sample_slot(slot, seed)
+                self._cond.sample_slot(slot, seed, character=character)
                 self._cond.reset_cycle_guard(slot)
                 self._trackers[slot].reset(trans, seed=seed, character=character, ascension=ascension)
                 return trans

@@ -283,21 +283,28 @@ class PopArtNormalizer:
 
 
 class ExponentialMovingAverage:
-    """EMA shadow copy of model parameters for stable evaluation & export."""
+    """EMA shadow copy of model parameters with SpireNet step warm-up for stable evaluation & acting."""
 
-    def __init__(self, model: nn.Module, decay: float = 0.995) -> None:
+    def __init__(self, model: nn.Module, decay: float = 0.995, *, updates: int = 0) -> None:
         if not 0.0 <= decay < 1.0:
             raise ValueError("EMA decay must be in [0, 1)")
         self.decay = decay
+        self.updates = max(0, int(updates))
         self.shadow: nn.Module = copy.deepcopy(model)
         self.shadow.eval()
         for p in self.shadow.parameters():
             p.requires_grad_(False)
         self._shadow_params: list[torch.Tensor] = [p.data for p in self.shadow.parameters()]
 
+    @property
+    def effective_decay(self) -> float:
+        """SpireNet ema_weight warm-up: min(decay, (1 + t) / (10 + t)) so reset heads converge rapidly."""
+        return min(self.decay, (1.0 + float(self.updates)) / (10.0 + float(self.updates)))
+
     @torch.no_grad()
     def update(self, model: nn.Module) -> None:
-        d = self.decay
+        d = self.effective_decay
+        self.updates += 1
         model_params = [p.data for p in model.parameters()]
         if self._shadow_params and hasattr(torch, "_foreach_lerp_"):
             torch._foreach_lerp_(self._shadow_params, model_params, 1.0 - d)
