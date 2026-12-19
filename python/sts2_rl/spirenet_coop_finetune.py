@@ -86,9 +86,9 @@ PROFILES: dict[str, dict[str, Any]] = {
     "full": {
         "topology": "threads",
         "actors": 1,
-        "envs_per_actor": 60,
+        "envs_per_actor": 54,
         "max_batch": 64,
-        "min_group": 28,
+        "min_group": 24,
         "max_wait_ms": 3.0,
         "iteration_samples": 24576,
         "minibatch": 4096,
@@ -208,8 +208,8 @@ def build_coop_config(
             "adam_eps": 1e-05,
             "grad_clip": 1.0,
             "target_kl": 0.02,
-            "kl_lr_target": 0.005,
-            "ema_decay": 0.990,
+            "kl_lr_target": 0.0055,
+            "ema_decay": 0.988,
             "bf16": True,
             "recompute_values": False,
             "decoupled_clip_anchor": False,
@@ -310,8 +310,8 @@ def build_coop_config(
             "pipeline_prepare": prof["pipeline_prepare"],
             "replica_device": "",
             "acting_weights": "ema",
-            "confident_keep": 0.10,
-            "confident_tau": 0.80,
+            "confident_keep": 0.08,
+            "confident_tau": 0.72,
             "confident_exempt_kinds": [1, 5, 6, 7, 8],
         },
         "shm_mb": prof["shm_mb"],
@@ -498,7 +498,7 @@ def main() -> int:
     ap.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
     ap.add_argument("--ascension", type=int, default=10)
     ap.add_argument("--profile", choices=tuple(PROFILES.keys()), default="lite")
-    ap.add_argument("--lr", type=float, default=2.2e-5)
+    ap.add_argument("--lr", type=float, default=2.6e-5)
     ap.add_argument("--max-updates", type=int, default=None)
     ap.add_argument("--duration", type=float, default=None)
     ap.add_argument("--seed", type=int, default=20269001)
