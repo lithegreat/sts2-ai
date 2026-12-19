@@ -286,8 +286,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
                 progress = (update - 1) / max(args.total_updates - 1, 1)
                 base_lr = st.ppo_cfg.learning_rate if st.ppo_cfg.lr_schedule == "constant" else cosine_schedule(st.ppo_cfg.learning_rate, st.ppo_cfg.min_learning_rate, progress)
-                sched_lr = max(st.ppo_cfg.min_learning_rate, min(st.ppo_cfg.learning_rate, base_lr * watchdog_lr_scale))
-                current_lr = min(adaptive_lr, sched_lr) if st.ppo_cfg.kl_lr_target is not None else sched_lr
+                current_lr = max(st.ppo_cfg.min_learning_rate, min(st.ppo_cfg.learning_rate, base_lr * watchdog_lr_scale))
                 current_ent = cosine_schedule(st.ppo_cfg.ent_coef, st.ppo_cfg.ent_coef_final, progress)
                 current_shaping = cosine_schedule(1.0, args.shaping_min_scale, progress)
                 vec_env.set_shaping_scale(current_shaping)
@@ -387,11 +386,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                     removal_priority_table=st.removal_priority_table,
                     removal_coef=st.removal_cfg.current_coef(max(0, update - st.start_update)),
                 )
-                if st.ppo_cfg.kl_lr_target is not None:
-                    adaptive_lr = adapt_learning_rate(
-                        current_lr, metrics.approx_kl, st.ppo_cfg.kl_lr_target,
-                        min_lr=st.ppo_cfg.min_learning_rate, max_lr=st.ppo_cfg.learning_rate,
-                    )
 
                 ppg_metrics = None
                 if will_ppg and ppg_replay is not None and len(ppg_replay) > 0:
@@ -567,8 +561,7 @@ def _run_multiprocess_actor_learner(
 
                 progress = (update - 1) / max(args.total_updates - 1, 1)
                 base_lr = st.ppo_cfg.learning_rate if st.ppo_cfg.lr_schedule == "constant" else cosine_schedule(st.ppo_cfg.learning_rate, st.ppo_cfg.min_learning_rate, progress)
-                sched_lr = max(st.ppo_cfg.min_learning_rate, min(st.ppo_cfg.learning_rate, base_lr * watchdog_lr_scale))
-                current_lr = min(adaptive_lr, sched_lr) if st.ppo_cfg.kl_lr_target is not None else sched_lr
+                current_lr = max(st.ppo_cfg.min_learning_rate, min(st.ppo_cfg.learning_rate, base_lr * watchdog_lr_scale))
                 current_ent = cosine_schedule(st.ppo_cfg.ent_coef, st.ppo_cfg.ent_coef_final, progress)
                 current_shaping = cosine_schedule(1.0, args.shaping_min_scale, progress)
                 pool.set_shaping_scale(current_shaping)
@@ -603,12 +596,6 @@ def _run_multiprocess_actor_learner(
                     removal_coef=st.removal_cfg.current_coef(max(0, update - st.start_update)),
                 )
                 pool.publish_weights(st.model, version=update, popart=st.popart)
-
-                if st.ppo_cfg.kl_lr_target is not None:
-                    adaptive_lr = adapt_learning_rate(
-                        current_lr, metrics.approx_kl, st.ppo_cfg.kl_lr_target,
-                        min_lr=st.ppo_cfg.min_learning_rate, max_lr=st.ppo_cfg.learning_rate,
-                    )
 
                 train_sec = time.perf_counter() - t_train
                 update_sec = time.perf_counter() - t_update_start

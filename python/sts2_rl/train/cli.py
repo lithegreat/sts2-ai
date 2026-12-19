@@ -125,7 +125,7 @@ def build_arg_parser(*, recipe: str = "default") -> argparse.ArgumentParser:
     p.add_argument("--max-staleness", type=int, default=8)
     p.add_argument("--auto-workers", action="store_true")
     p.add_argument("--min-workers", type=int, default=8)
-    p.add_argument("--min-free-ram-gb", type=float, default=4.0)
+    p.add_argument("--min-free-ram-gb", type=float, default=2.0)
     p.add_argument("--max-training-ram-gb", type=float, default=0.0)
     p.add_argument("--coop-players", type=int, default=1)
     p.add_argument("--coop-base-port", type=int, default=34500)

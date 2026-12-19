@@ -51,6 +51,7 @@ class PPOUpdateMetrics:
     kickstart_pi_kl: float = 0.0
     kickstart_v_loss: float = 0.0
     uniform_kl_loss: float = 0.0
+    kl_lr_scale_min: float = 1.0
 
 
 def _compute_value_loss(
@@ -236,8 +237,16 @@ def ppo_update(
     stats_acc = torch.zeros(20, dtype=torch.float64, device=device)
     mb_total_count = 0
     epochs_run = 0
+    base_lrs = [float(g["lr"]) for g in optimizer.param_groups]
+    kl_lr_scale_min = 1.0
+    use_intra_kl_brake = (
+        config.kl_lr_target is not None
+        and config.kl_lr_target > 0.0
+        and not (kickstart_teacher is not None and kickstart_scale > 0.0 and kickstart_phase == 0)
+    )
 
-    for _epoch in range(config.ppo_epochs):
+    try:
+      for _epoch in range(config.ppo_epochs):
         epochs_run += 1
         epoch_kl_acc = torch.zeros((), dtype=torch.float64, device=device)
         epoch_mb_count = 0
@@ -270,6 +279,7 @@ def ppo_update(
         else:
             micro_iter = iter_prefetched_microbatches(flat_micros, flat_features, flat_masks, device=device, prefetch=False)
 
+        mb_kl_acc = torch.zeros((), dtype=torch.float64, device=device)
         for step_i, (mb_idx, batch_inputs) in enumerate(micro_iter):
             is_first, is_last, mb_n, mb_pol, mb_win_d, mb_hp_d, mb_fl_d = micro_meta[step_i]
             mb_amask = batch_inputs.pop("action_mask")
@@ -280,6 +290,7 @@ def ppo_update(
 
             if is_first:
                 optimizer.zero_grad(set_to_none=True)
+                mb_kl_acc.zero_()
 
             with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=autocast_enabled):
                 pv = model(
@@ -392,8 +403,19 @@ def ppo_update(
                 stats_acc[18] += (~torch.isfinite(loss.detach())).to(torch.float64)
                 stats_acc[19] += ukl_loss.detach().to(torch.float64)
                 epoch_kl_acc += approx_kl_t.to(torch.float64)
+                mb_kl_acc += approx_kl_t.to(torch.float64)
 
             if is_last:
+                # SpireNet intra-iteration KL brake: damp Adam LR within this update if minibatch KL > target,
+                # retaining the lowest scale through the rest of the iteration and restoring base LR next update.
+                if use_intra_kl_brake and config.kl_lr_target is not None:
+                    mb_kl_val = float(mb_kl_acc.item())
+                    if np.isfinite(mb_kl_val) and mb_kl_val > config.kl_lr_target:
+                        scale = min(kl_lr_scale_min, float(config.kl_lr_target) / mb_kl_val)
+                        if scale < kl_lr_scale_min:
+                            kl_lr_scale_min = max(0.05, scale)
+                            for g, blr in zip(optimizer.param_groups, base_lrs):
+                                g["lr"] = max(config.min_learning_rate, blr * kl_lr_scale_min)
                 grad_norm_t = nn.utils.clip_grad_norm_(model.parameters(), config.max_grad_norm)
                 optimizer.step()
                 if ema is not None:
@@ -406,6 +428,9 @@ def ppo_update(
         if config.target_kl is not None and epoch_mb_count > 0:
             if float(epoch_kl_acc.item()) / float(epoch_mb_count) > 1.5 * config.target_kl:
                 break
+    finally:
+        for g, blr in zip(optimizer.param_groups, base_lrs):
+            g["lr"] = blr
 
     s = stats_acc.cpu().tolist()
     if s[18] > 0.0:
@@ -430,4 +455,5 @@ def ppo_update(
         kickstart_pi_kl=float(s[16] * inv_mb),
         kickstart_v_loss=float(s[17] * inv_mb),
         uniform_kl_loss=float(s[19] * inv_mb),
+        kl_lr_scale_min=kl_lr_scale_min,
     )

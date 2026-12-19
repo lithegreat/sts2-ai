@@ -468,21 +468,40 @@ internal sealed partial class HeadlessProjector
                     }
                 }
             }
-            if (hasGoldRelic)
+            bool hasEctoplasm = false;
+            if (_ectoplasmRelicId != 0)
             {
-                bool hasEctoplasm = false;
-                if (_ectoplasmRelicId != 0)
+                foreach (RelicModel r in player.Relics)
                 {
-                    foreach (RelicModel r in player.Relics)
+                    if (VocabId(r.Id) == _ectoplasmRelicId) { hasEctoplasm = true; break; }
+                }
+            }
+            if (hasGoldRelic && !hasEctoplasm)
+            {
+                for (int i = 0; i < options.Count; i++)
+                {
+                    if (options[i].OptionKind == OptionKind.GoldReward)
                     {
-                        if (VocabId(r.Id) == _ectoplasmRelicId) { hasEctoplasm = true; break; }
+                        mask[ActionSpace.SelectOption(i)] = false;
                     }
                 }
-                if (!hasEctoplasm)
+            }
+            if (!hasEctoplasm)
+            {
+                bool hasClaimableGold = false;
+                for (int i = 0; i < options.Count; i++)
+                {
+                    if (options[i].Enabled == 1 && options[i].OptionKind == OptionKind.GoldReward && mask[ActionSpace.SelectOption(i)])
+                    {
+                        hasClaimableGold = true;
+                        break;
+                    }
+                }
+                if (hasClaimableGold)
                 {
                     for (int i = 0; i < options.Count; i++)
                     {
-                        if (options[i].OptionKind == OptionKind.GoldReward)
+                        if (options[i].OptionKind is OptionKind.Proceed or OptionKind.Skip)
                         {
                             mask[ActionSpace.SelectOption(i)] = false;
                         }

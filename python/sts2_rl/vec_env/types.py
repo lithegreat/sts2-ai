@@ -39,7 +39,7 @@ class VecEnvConfig:
     auto_workers: bool = False
     unbounded_workers: bool = False
     min_workers: int = 8
-    min_free_ram_gb: float = 4.0
+    min_free_ram_gb: float = 2.0
     max_training_ram_gb: float = 0.0
     game_root: Path = DEFAULT_GAME_ROOT
     workers_root: Path = DEFAULT_WORKERS_ROOT

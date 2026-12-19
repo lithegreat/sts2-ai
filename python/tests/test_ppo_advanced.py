@@ -675,6 +675,22 @@ def test_linear_hl_gauss_refuses_popart_normalization() -> None:
     ppo_update(model, opt, buf, cfg, device=device, popart=popart)
     assert not popart.initialized
 
+    # Intra-iteration KL brake damps LR when minibatch KL > kl_lr_target and restores base LR after update.
+    buf_big_kl = RolloutBuffer(rollout_steps=8, num_workers=1)
+    for _ in range(8):
+        acts, lps, vals = select_actions(model, [feat], [mask], device=device, use_bf16=False)
+        # Artificially shift stored behavior log_prob so KL > kl_lr_target triggers intra-iteration damping.
+        buf_big_kl.add([feat], [mask], acts, lps - 0.5, vals, [0.1], [False], [False])
+    buf_big_kl.compute_gae(np.zeros((1,), dtype=np.float32), gamma=1.0, gae_lambda=0.99)
+    opt_kl = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    cfg_kl = PPOConfig(
+        rollout_steps=8, ppo_epochs=1, minibatch_size=4, micro_batch_size=4,
+        kl_lr_target=0.01, min_learning_rate=1e-5, use_bf16=False,
+    )
+    m_kl = ppo_update(model, opt_kl, buf_big_kl, cfg_kl, device=device)
+    assert m_kl.kl_lr_scale_min < 1.0
+    assert opt_kl.param_groups[0]["lr"] == pytest.approx(1e-3)
+
 
 
 
