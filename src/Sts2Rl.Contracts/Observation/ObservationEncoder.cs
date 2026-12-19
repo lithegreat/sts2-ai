@@ -4,7 +4,7 @@ namespace Sts2Rl.Contracts.Observation;
 
 public static class ObservationEncoder
 {
-    public const ushort ProtocolVersion = 3;
+    public const ushort ProtocolVersion = 4;
     public const ushort HeaderFlags = 0;
     public const int HeaderFieldsBytes = 8;
     public const int LengthPrefixBytes = 4;
@@ -57,6 +57,14 @@ public static class ObservationEncoder
         w.Write(s.Summary.PlayerCount);
         w.Write(s.Summary.BossEncounterId);
         w.Write(s.Summary.SecondBossEncounterId);
+        w.Write(s.Summary.ShopRemovalCount);
+        w.Write(s.Summary.ShopRemovalPrice);
+        w.Write(s.Summary.ActCombatsDone);
+        w.Write(s.Summary.ActElitesDone);
+        w.Write(s.Summary.LastEliteId);
+        w.Write(s.Summary.HistoryRoomSteps);
+        w.Write(s.Summary.HistoryLastAction);
+        w.Write(s.Summary.HistoryDeclinedRewards);
 
         // Section 2: player.
         w.Write(s.Player.CharacterId);
@@ -93,6 +101,7 @@ public static class ObservationEncoder
             w.Write(relic.StackCount);
             w.Write(relic.Counter);
             w.Write(relic.UsedUp);
+            w.Write(relic.TriggerArmed);
         }
 
         w.Write((ushort)s.Player.Orbs.Count);
@@ -174,6 +183,17 @@ public static class ObservationEncoder
             w.Write(enemy.VisibleIntent.Hits);
             w.Write(enemy.VisibleIntent.Block);
             w.Write(enemy.VisibleIntent.IntentFlags);
+            w.Write(enemy.PassiveTurnDamage);
+            w.Write(enemy.PassiveLethal);
+        }
+
+        w.Write((ushort)s.Combat.TargetPreviews.Count);
+        foreach (var tp in s.Combat.TargetPreviews)
+        {
+            w.Write(tp.HandSlot);
+            w.Write(tp.EnemySlot);
+            w.Write(tp.Damage);
+            w.Write(tp.Lethal);
         }
 
         // Section 4: map.
@@ -208,6 +228,15 @@ public static class ObservationEncoder
             w.Write(option.Selected);
             w.Write(option.EnchantmentId);
             w.Write(option.OptionFlags);
+            w.Write(option.PreviewCostDelta);
+            w.Write(option.PreviewDamageDelta);
+            w.Write(option.PreviewBlockDelta);
+        }
+        w.Write((byte)s.Choices.ParentScreenKind);
+        w.Write((ushort)s.Choices.ParentItemIds.Count);
+        foreach (var pid in s.Choices.ParentItemIds)
+        {
+            w.Write(pid);
         }
     }
 

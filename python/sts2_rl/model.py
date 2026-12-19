@@ -32,12 +32,20 @@ from .features import (
     N_TOKEN_TYPES,
     OWNER_ALLY_BASE,
     OWNER_ENEMY_BASE,
+    TOKEN_DISCARD_CARD,
+    TOKEN_DRAW_ENTRY,
+    TOKEN_EXHAUST_CARD,
+    TOKEN_HAND_CARD,
+    TOKEN_MASTER_DECK_CARD,
     TOKEN_POWER,
+    TOKEN_RELIC,
     VOCAB_CAPACITY,
 )
-from .observation import MAX_ALLIES, MAX_ENEMIES
+from .observation import MAX_ALLIES, MAX_ENEMIES, ScreenKind
 
 MAX_PLAN_SLOTS = 16
+DECK_MECH_DIM = 36  # 6 card types [18:24] + 7 keywords [42:49] + 23 mechanics [49:72]
+SMALL_INT_BUCKETS = 16  # 0: <=-1, 1..14: 0..13, 15: >=14
 
 
 @dataclass(frozen=True)
@@ -65,8 +73,11 @@ class ModelConfig:
     use_owner_pooling: bool = True
     use_additive_pointer: bool = True
     use_static_prior: bool = True
+    use_deck_relic_mech: bool = True
     id_dropout: float = 0.0
     plan_slots: int = MAX_PLAN_SLOTS
+    char_experts: int = 0
+    char_expert_ff: int = 0
 
     def validate(self) -> None:
         if self.d_model % self.n_heads != 0:
@@ -89,12 +100,25 @@ class ModelConfig:
             raise ValueError("value_max must be strictly greater than value_min")
         if self.plan_slots < 0:
             raise ValueError("plan_slots must be non-negative")
+        if self.char_experts < 0 or self.char_expert_ff < 0:
+            raise ValueError("char_experts and char_expert_ff must be non-negative")
+        if (self.char_experts > 0) != (self.char_expert_ff > 0):
+            raise ValueError("char_experts and char_expert_ff must both be > 0 or both 0")
 
 
 MODEL_PRESETS: dict[str, ModelConfig] = {
     "5m": ModelConfig(d_model=256, n_layers=4, n_heads=4, ffn_dim=1536, pointer_dim=128),
     "12m": ModelConfig(d_model=320, n_layers=6, n_heads=8, ffn_dim=1280, pointer_dim=128),
     "19m": ModelConfig(d_model=384, n_layers=8, n_heads=8, ffn_dim=1536, pointer_dim=128),
+    "19m-moe": ModelConfig(
+        d_model=384,
+        n_layers=8,
+        n_heads=8,
+        ffn_dim=1280,
+        pointer_dim=128,
+        char_experts=8,
+        char_expert_ff=512,
+    ),
 }
 
 
@@ -202,12 +226,25 @@ class TransformerBlock(nn.Module):
             nn.init.zeros_(self.film.bias)
         else:
             self.film = None
+        self.char_experts = config.char_experts
+        if config.char_experts > 0:
+            self.exp_w1 = nn.Parameter(torch.empty(config.char_experts, config.d_model, config.char_expert_ff))
+            nn.init.normal_(self.exp_w1, 0.0, 0.02)
+            self.exp_b1 = nn.Parameter(torch.zeros(config.char_experts, config.char_expert_ff))
+            self.exp_w2 = nn.Parameter(torch.zeros(config.char_experts, config.char_expert_ff, config.d_model))
+            self.exp_b2 = nn.Parameter(torch.zeros(config.char_experts, config.d_model))
+        else:
+            self.exp_w1 = None
+            self.exp_b1 = None
+            self.exp_w2 = None
+            self.exp_b2 = None
 
     def forward(
         self,
         x: torch.Tensor,
         valid_mask: torch.Tensor,
         cond: torch.Tensor | None = None,
+        char_slot: torch.Tensor | None = None,
     ) -> torch.Tensor:
         batch, length, d_model = x.shape
         h = self.norm1(x)
@@ -235,8 +272,16 @@ class TransformerBlock(nn.Module):
         h2 = self.norm2(x)
         if s2 is not None and b2 is not None:
             h2 = h2 * (1.0 + s2) + b2
-        x = x + self.ffn(h2)
-        return x
+        out = x + self.ffn(h2)
+        if self.char_experts > 0 and char_slot is not None and self.exp_w1 is not None:
+            assert self.exp_b1 is not None and self.exp_w2 is not None and self.exp_b2 is not None
+            w1 = self.exp_w1[char_slot].to(dtype=h2.dtype)
+            b1e = self.exp_b1[char_slot].unsqueeze(1).to(dtype=h2.dtype)
+            w2 = self.exp_w2[char_slot].to(dtype=h2.dtype)
+            b2e = self.exp_b2[char_slot].unsqueeze(1).to(dtype=h2.dtype)
+            eh = F.gelu(torch.bmm(h2, w1) + b1e)
+            out = out + torch.bmm(eh, w2) + b2e
+        return out
 
 
 def _gather_entity_tokens(
@@ -302,6 +347,37 @@ class EntityTokenTransformer(nn.Module):
             self.register_buffer("static_prior_feats", None, persistent=False)
             self.register_buffer("static_prior_mask", None, persistent=False)
             self.static_prior_net = None
+
+        # Zero-init 0-Hop Deck Archetype Density + Exact Relic/Power small-integer bucket embeddings.
+        if c.use_deck_relic_mech:
+            if self.static_prior_feats is not None:
+                deck_tbl = torch.cat(
+                    [self.static_prior_feats[:, 18:24], self.static_prior_feats[:, 42:72]],
+                    dim=-1,
+                ).contiguous()
+            elif DEFAULT_VOCAB_PATH.exists() and DEFAULT_PRIORS_PATH.exists():
+                mat_np, _ = prior_matrix_from_files(
+                    DEFAULT_VOCAB_PATH, DEFAULT_PRIORS_PATH, vocab_capacity=c.vocab_size
+                )
+                mat_t = torch.from_numpy(mat_np)
+                deck_tbl = torch.cat([mat_t[:, 18:24], mat_t[:, 42:72]], dim=-1).contiguous()
+            else:
+                deck_tbl = torch.zeros((c.vocab_size, DECK_MECH_DIM), dtype=torch.float32)
+            self.register_buffer("deck_mech_table", deck_tbl, persistent=False)
+            self.deck_mech_proj = nn.Linear(DECK_MECH_DIM + 1, c.d_model, bias=False)
+            nn.init.zeros_(self.deck_mech_proj.weight)
+            self.relic_counter_emb = nn.Embedding(SMALL_INT_BUCKETS, c.d_model)
+            nn.init.zeros_(self.relic_counter_emb.weight)
+            self.relic_global_proj = nn.Linear(c.d_model, c.d_model, bias=False)
+            nn.init.zeros_(self.relic_global_proj.weight)
+            self.power_amt_emb = nn.Embedding(SMALL_INT_BUCKETS, c.d_model)
+            nn.init.zeros_(self.power_amt_emb.weight)
+        else:
+            self.register_buffer("deck_mech_table", None, persistent=False)
+            self.deck_mech_proj = None
+            self.relic_counter_emb = None
+            self.relic_global_proj = None
+            self.power_amt_emb = None
 
         # Zero-init DeepSets child pooling (Power -> owner Creature) before Transformer.
         if c.use_owner_pooling:
@@ -583,6 +659,47 @@ class EntityTokenTransformer(nn.Module):
                 is_free = (safe_plan == 0).unsqueeze(-1)
                 p_vec = torch.where(is_free, p_vec.detach(), p_vec)
             global_delta = p_vec if global_delta is None else (global_delta + p_vec)
+        # Zero-init 0-Hop Deck Archetype Density + Exact Relic/Power small-integer bucket embeddings.
+        if (
+            self.deck_mech_proj is not None
+            and self.deck_mech_table is not None
+            and self.relic_counter_emb is not None
+            and self.relic_global_proj is not None
+            and self.power_amt_emb is not None
+        ):
+            is_relic = valid & (types == TOKEN_RELIC)
+            r_idx = torch.round(x[..., FEAT_IDX["counter_scaled"]] * 100.0).to(torch.long).clamp(-1, 14) + 1
+            r_vec = self.relic_counter_emb(r_idx).to(dtype=h.dtype) * is_relic.unsqueeze(-1).to(dtype=h.dtype)
+
+            is_pow_tok = valid & (types == TOKEN_POWER)
+            p_idx = torch.round(x[..., FEAT_IDX["amount_scaled"]] * 100.0).to(torch.long).clamp(-1, 14) + 1
+            p_vec_amt = self.power_amt_emb(p_idx).to(dtype=h.dtype) * is_pow_tok.unsqueeze(-1).to(dtype=h.dtype)
+            h = h + r_vec + p_vec_amt
+
+            is_combat_screen = (subtypes[:, 0] == int(ScreenKind.COMBAT)).unsqueeze(1)
+            in_cb_deck = valid & (
+                (types == TOKEN_HAND_CARD)
+                | (types == TOKEN_DRAW_ENTRY)
+                | (types == TOKEN_DISCARD_CARD)
+                | (types == TOKEN_EXHAUST_CARD)
+            )
+            out_cb_deck = valid & (types == TOKEN_MASTER_DECK_CARD)
+            in_deck = torch.where(is_combat_screen, in_cb_deck, out_cb_deck)
+            draw_mult = torch.round(x[..., FEAT_IDX["stack_or_count_scaled"]] * 1024.0).clamp_min(1.0)
+            card_w = torch.where(types == TOKEN_DRAW_ENTRY, draw_mult, torch.ones_like(draw_mult))
+            card_w = (card_w * in_deck.to(card_w.dtype)).to(dtype=h.dtype)
+            total_cards = card_w.sum(dim=1, keepdim=True)
+            card_mechs = F.embedding(p_ids, self.deck_mech_table.to(dtype=h.dtype))
+            mean_mech = (card_mechs * card_w.unsqueeze(-1)).sum(dim=1) / total_cards.clamp_min(1.0)
+            size_feat = (torch.log1p(total_cards.float()) * 0.25).to(dtype=h.dtype)
+            deck_delta = self.deck_mech_proj(torch.cat([mean_mech, size_feat], dim=-1))
+            relic_global_delta = self.relic_global_proj(r_vec.sum(dim=1))
+            global_delta = (
+                deck_delta + relic_global_delta
+                if global_delta is None
+                else (global_delta + deck_delta + relic_global_delta)
+            )
+
         if global_delta is not None:
             delta_seq = torch.zeros_like(h)
             delta_seq[:, 0, :] = global_delta
@@ -622,8 +739,13 @@ class EntityTokenTransformer(nn.Module):
             )
             cond = self.cond_mlp(self.cond_char_proj(char_emb) + self.cond_scalar_proj(cond_scalars))
 
+        char_slot = (
+            (p_ids[:, 0].long() % self.config.char_experts)
+            if self.config.char_experts > 0
+            else None
+        )
         for block in self.blocks:
-            h = block(h, attn_valid, cond)
+            h = block(h, attn_valid, cond, char_slot)
         h = self.final_norm(h)
 
         weights = attn_valid.unsqueeze(-1).to(h.dtype)

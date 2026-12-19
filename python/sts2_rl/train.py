@@ -25,6 +25,7 @@ from .entity_priors import DEFAULT_PRIORS_PATH, DEFAULT_VOCAB_PATH, apply_entity
 from .env_client import Sts2WorkerEnv
 from .eval import evaluate_policy
 from .kickstart import KickstartConfig, KickstartTeacher
+from .removal_rules import RemovalRuleConfig, build_removal_priority_table
 from .model import MODEL_PRESETS, EntityTokenTransformer, ModelConfig
 from .observation import RunOutcome
 from .ppo import (
@@ -39,6 +40,7 @@ from .ppo import (
     check_vram_budget,
     cosine_schedule,
     load_checkpoint,
+    parse_screen_coeff_spec,
     ppg_auxiliary_update,
     ppo_update,
     save_checkpoint,
@@ -148,7 +150,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--init-weights", type=Path, default=None, help="Warm-start model weights from a checkpoint for a new curriculum stage (fresh optimizer & counters).")
     p.add_argument("--characters", type=str, default="IRONCLAD", help="Comma-separated characters.")
     p.add_argument("--ascension", type=int, default=10)
-    p.add_argument("--model-preset", choices=("5m", "12m", "19m"), default="5m", help="EntityTokenTransformer capacity preset.")
+    p.add_argument("--model-preset", choices=("5m", "12m", "19m", "19m-moe"), default="5m", help="EntityTokenTransformer capacity preset.")
     p.add_argument("--id-dropout", type=float, default=0.0, help="Training-only learned entity-ID dropout (forces StaticPrior generalization).")
     p.add_argument("--reward-preset", choices=("legacy", "unbiased"), default="legacy", help="Reward preset: legacy shaped or SpireNet-calibrated unbiased potential-based HP shaping.")
     p.add_argument("--auto-curriculum", action="store_true", help="Enable automated Ascension Curriculum (A0->max_ascension based on rolling win rate).")
@@ -163,6 +165,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--kickstart-wait-release", action="store_true", help="Hold teacher full strength until run_dir/KICK_RELEASE appears.")
     p.add_argument("--plans-file", type=Path, default=None, help="Optional JSON archetype ban-plan file for multi-archetype mastery.")
     p.add_argument("--plan-free-prob", type=float, default=0.72, help="Probability of free (unplanned) episode when --plans-file is set.")
+    p.add_argument("--removal-mode", choices=("off", "teach", "free"), default="off", help="Card removal teach->free auxiliary guidance mode.")
+    p.add_argument("--removal-coef", type=float, default=0.05, help="Initial removal teach cross-entropy coefficient.")
+    p.add_argument("--removal-fade-updates", type=int, default=1000, help="Linear fade horizon in removal free mode.")
+    p.add_argument("--removal-ratings-file", type=Path, default=None, help="Optional custom JSON removal ratings table.")
+    p.add_argument("--taste-prob", type=float, default=0.0, help="Per-episode Taste card-family exploration probability (0=off).")
+    p.add_argument("--taste-eps", type=float, default=0.30, help="Taste mixture weight on active CARD_REWARD decisions.")
+    p.add_argument("--taste-file", type=Path, default=None, help="Optional JSON Taste families table (defaults to auto-derived mechanic families).")
     p.add_argument("--backend", choices=("godot", "headless-host"), default="godot", help="Worker backend: godot or pure-.NET headless-host.")
     p.add_argument("--headless-stdio", action="store_true", help="Use zero-TCP stdio binary pipe transport for headless-host workers.")
     p.add_argument("--cuda-graphs", action="store_true", help="Enable bucketed CUDA Graph capture for rollout GPU inference.")
@@ -187,6 +196,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--combat-temperature", type=float, default=0.90, help="Behavior sampling temperature inside combat (<1.0 = more decisive).")
     p.add_argument("--strategic-temperature", type=float, default=1.08, help="Behavior sampling temperature on strategic non-combat screens (>1.0 = broader deck/route exploration).")
     p.add_argument("--strategic-epsilon", type=float, default=0.01, help="Uniform exploration mixture strictly on multi-action REWARD/REST_SITE screens.")
+    p.add_argument("--potion-exploration-eps", type=float, default=0.0, help="Elite/Boss combat potion exploration mixture (exact IS correction).")
+    p.add_argument("--no-choice-uniform", action="store_true", help="Disable choice-group uniform exploration (revert to raw action-row uniform).")
+    p.add_argument("--ent-by-screen", type=str, default="", help="Optional per-screen entropy multipliers, e.g. 'MAP=2.0,REWARD=3.5,EVENT=3.0,SHOP=2.5,REST_SITE=1.5'.")
+    p.add_argument("--explore-by-screen", type=str, default="", help="Optional per-screen exploration epsilons, e.g. 'MAP=0.01,REWARD=0.03,EVENT=0.03,SHOP=0.02,REST_SITE=0.01'.")
     p.add_argument("--value-bins", type=int, default=51, help="Number of HL-Gauss value bins (51 = distributional critic, 1 = scalar MSE critic).")
     p.add_argument("--no-value-symlog", action="store_true", help="Disable symlog spacing on HL-Gauss value bins (reverts to linear [-4, 4] + PopArt).")
     p.add_argument("--max-mb-tokens", type=int, default=57344, help="Max padded tokens per GPU minibatch to prevent VRAM spills on late-game decks.")
@@ -220,6 +233,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-popart", action="store_true", help="Disable PopArt adaptive value normalization.")
     p.add_argument("--hard-seed-prob", type=float, default=0.25, help="Probability of replaying near-miss high-floor TRAINING seeds.")
     p.add_argument("--hard-floor-threshold", type=int, default=24, help="Minimum floor reached for a defeat seed to enter prioritized pool.")
+    p.add_argument("--rare-seed-prob", type=float, default=0.0, help="Probability of replaying empirically rare winning TRAINING builds.")
     p.add_argument("--card-ban-prob", type=float, default=0.0, help="Training-only per-episode random card ban fraction on REWARD screens (e.g. 0.25 prevents single-archetype collapse).")
     p.add_argument("--no-watchdog", action="store_true", help="Disable continuous local-optimum detection and automatic self-correction.")
     p.add_argument("--no-entity-priors", action="store_true", help="Disable structured entity prior initialization on fresh runs.")
@@ -280,6 +294,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         ent_coef=args.ent_coef,
         ent_coef_final=args.ent_coef_final,
         strategic_ent_mult=args.strategic_ent_mult,
+        use_choice_uniform=not args.no_choice_uniform,
+        potion_exploration_eps=args.potion_exploration_eps,
+        ent_coef_by_screen=parse_screen_coeff_spec(args.ent_by_screen),
+        exploration_by_screen=parse_screen_coeff_spec(args.explore_by_screen),
         confident_threshold=args.confident_threshold,
         confident_keep_prob=args.confident_keep_prob,
         kl_lr_target=args.kl_lr_target if args.kl_lr_target > 0.0 else None,
@@ -301,7 +319,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if "value_bins" not in raw_cfg:
             raw_cfg["value_bins"] = 1
         raw_cfg.setdefault("value_symlog", False)
-        for k in ("use_film", "use_owner_pooling", "use_additive_pointer", "use_static_prior"):
+        for k in ("use_film", "use_owner_pooling", "use_additive_pointer", "use_static_prior", "use_deck_relic_mech"):
             raw_cfg.setdefault(k, False)
         model_cfg = ModelConfig(**raw_cfg)
     else:
@@ -335,6 +353,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             window_size=max(400, args.curriculum_min_episodes * 2),
         )
     )
+    removal_cfg = RemovalRuleConfig(
+        mode=args.removal_mode,
+        coef=args.removal_coef,
+        fade_updates=args.removal_fade_updates,
+        ratings_file=args.removal_ratings_file,
+    )
+    removal_cfg.validate()
+    removal_priority_table: torch.Tensor | None = (
+        torch.from_numpy(
+            build_removal_priority_table(ratings_file=removal_cfg.ratings_file)
+        ).to(device=device)
+        if removal_cfg.mode != "off"
+        else None
+    )
+
     kickstart_teacher: KickstartTeacher | None = None
     if args.kickstart_teacher is not None:
         kickstart_teacher = KickstartTeacher(
@@ -529,6 +562,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         coop_base_port=args.coop_base_port,
         hard_seed_prob=args.hard_seed_prob,
         hard_floor_threshold=args.hard_floor_threshold,
+        rare_seed_prob=args.rare_seed_prob,
         card_ban_prob=args.card_ban_prob,
         plans_file=args.plans_file,
         plan_free_prob=args.plan_free_prob,
@@ -632,6 +666,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     combat_temperature=ppo_cfg.combat_temperature,
                     strategic_temperature=ppo_cfg.strategic_temperature,
                     strategic_epsilon=ppo_cfg.strategic_epsilon,
+                    exploration_by_screen=ppo_cfg.exploration_by_screen,
+                    potion_exploration_eps=ppo_cfg.potion_exploration_eps,
+                    choice_uniform=ppo_cfg.use_choice_uniform,
                     popart=infer_popart,
                     return_max_probs=True,
                     banned_card_ids=ban_arr,
@@ -648,6 +685,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             combat_temperature=ppo_cfg.combat_temperature,
             strategic_temperature=ppo_cfg.strategic_temperature,
             strategic_epsilon=ppo_cfg.strategic_epsilon,
+            exploration_by_screen=ppo_cfg.exploration_by_screen,
+            potion_exploration_eps=ppo_cfg.potion_exploration_eps,
+            choice_uniform=ppo_cfg.use_choice_uniform,
             popart=infer_popart,
             return_max_probs=True,
             banned_card_ids=ban_arr,
@@ -924,6 +964,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                             combat_temperature=ppo_cfg.combat_temperature,
                             strategic_temperature=ppo_cfg.strategic_temperature,
                             strategic_epsilon=ppo_cfg.strategic_epsilon,
+                            exploration_by_screen=ppo_cfg.exploration_by_screen,
+                            potion_exploration_eps=ppo_cfg.potion_exploration_eps,
+                            choice_uniform=ppo_cfg.use_choice_uniform,
                             popart=popart,
                             return_max_probs=True,
                             banned_card_ids=sync_bans,
@@ -1015,6 +1058,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     kickstart_teacher=kickstart_teacher,
                     kickstart_scale=kick_scale,
                     kickstart_phase=kickstart_teacher.config.phase if kickstart_teacher is not None else 1,
+                    removal_priority_table=removal_priority_table,
+                    removal_coef=removal_cfg.current_coef(max(0, update - start_update)),
                 )
                 if ppo_cfg.kl_lr_target is not None:
                     adaptive_lr = adapt_learning_rate(

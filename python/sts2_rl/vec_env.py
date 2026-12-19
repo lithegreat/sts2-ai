@@ -50,6 +50,7 @@ class VecEnvConfig:
     coop_base_port: int = 34500
     hard_seed_prob: float = 0.0
     hard_floor_threshold: int = 14
+    rare_seed_prob: float = 0.0
     card_ban_prob: float = 0.0
     plans_file: Path | None = None
     plan_free_prob: float = 0.72
@@ -132,8 +133,10 @@ class Sts2VecEnv:
             PrioritizedTrainingSeedSampler(
                 hard_seed_prob=config.hard_seed_prob,
                 hard_floor_threshold=config.hard_floor_threshold,
+                rare_seed_prob=config.rare_seed_prob,
             )
-            if config.hard_seed_prob > 0.0 and config.seed_domain == SeedDomain.TRAINING
+            if (config.hard_seed_prob > 0.0 or config.rare_seed_prob > 0.0)
+            and config.seed_domain == SeedDomain.TRAINING
             else None
         )
         self._restarts = [0] * config.num_workers
@@ -872,6 +875,21 @@ class Sts2VecEnv:
                         completed.outcome == RunOutcome.VICTORY,
                     )
             if self._hard_seeds is not None:
+                item_ids: list[int] | None = None
+                if self.config.rare_seed_prob > 0.0 and trans is not None:
+                    if trans.fast_features is not None:
+                        ff = trans.fast_features
+                        # TOKEN_MASTER_DECK_CARD = 5, TOKEN_RELIC = 9
+                        item_ids = [
+                            int(ff.primary_ids[i])
+                            for i in range(ff.token_count)
+                            if int(ff.token_types[i]) in (5, 9) and int(ff.primary_ids[i]) > 1
+                        ]
+                    elif trans.observation is not None:
+                        obs_ep = trans.observation
+                        item_ids = [
+                            int(c.card_id) for c in obs_ep.player.master_deck if c.card_id > 1
+                        ] + [int(r.relic_id) for r in obs_ep.player.relics if r.relic_id > 1]
                 with self._hard_seed_lock:
                     self._hard_seeds.record_episode(
                         seed=completed.seed,
@@ -879,6 +897,7 @@ class Sts2VecEnv:
                         final_floor=completed.final_floor,
                         is_victory=completed.outcome == RunOutcome.VICTORY,
                         stalled=completed.stalled,
+                        item_ids=item_ids,
                     )
             if stalled:
                 logger.warning(

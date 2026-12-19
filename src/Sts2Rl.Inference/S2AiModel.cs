@@ -64,6 +64,7 @@ public sealed class S2AiModel
     public bool HasOwnerPooling { get; }
     public bool HasFilm { get; }
     public bool HasAdditivePointer { get; }
+    public bool HasDeckRelicMech { get; }
     public int DCond { get; }
 
     private readonly float[] _featureProjW, _featureProjB;
@@ -74,6 +75,13 @@ public sealed class S2AiModel
     private readonly float[] _ownerEmbW;
     private readonly float[] _slotEmbW;
     private readonly float[] _subtypeEmbW;
+
+    private readonly float[]? _deckMechTable;
+    private readonly float[]? _deckMechProjW;
+    private readonly float[]? _relicCounterEmbW;
+    private readonly float[]? _relicGlobalProjW;
+    private readonly float[]? _powerAmtEmbW;
+    private readonly int _deckMechDim;
 
     private readonly float[]? _childNormW, _childNormB;
     private readonly float[]? _childFc1W, _childFc1B;
@@ -152,6 +160,21 @@ public sealed class S2AiModel
         _ownerEmbW = Get("owner_embedding.weight");
         _slotEmbW = Get("slot_embedding.weight");
         _subtypeEmbW = Get("subtype_embedding.weight");
+
+        if (tensors.TryGetValue("deck_mech_table", out float[]? dmTbl) &&
+            tensors.TryGetValue("deck_mech_proj.weight", out float[]? dmProjW) &&
+            tensors.TryGetValue("relic_counter_emb.weight", out float[]? rcEmbW) &&
+            tensors.TryGetValue("relic_global_proj.weight", out float[]? rgProjW) &&
+            tensors.TryGetValue("power_amt_emb.weight", out float[]? paEmbW))
+        {
+            _deckMechTable = dmTbl;
+            _deckMechProjW = dmProjW;
+            _relicCounterEmbW = rcEmbW;
+            _relicGlobalProjW = rgProjW;
+            _powerAmtEmbW = paEmbW;
+            _deckMechDim = dmTbl.Length / Math.Max(VocabSize, 1);
+            HasDeckRelicMech = true;
+        }
 
         if (tensors.TryGetValue("child_pool.0.weight", out float[]? cnW) &&
             tensors.TryGetValue("child_pool.0.bias", out float[]? cnB) &&
@@ -359,6 +382,61 @@ public sealed class S2AiModel
         for (int i = 0; i < L; i++)
         {
             EmbedToken(seq, i, hFull, tmpEmb, D);
+        }
+
+        // 1a. Optional 0-Hop Deck Archetype Density + Exact Relic/Power small-integer bucket embeddings.
+        if (HasDeckRelicMech && _deckMechTable != null && _deckMechProjW != null &&
+            _relicCounterEmbW != null && _relicGlobalProjW != null && _powerAmtEmbW != null)
+        {
+            int dmDim = _deckMechDim;
+            float[] deckVec = new float[dmDim + 1];
+            float[] relicSum = new float[D];
+            float totalCards = 0f;
+            bool isCombatScreen = seq.SubtypeIds[0] == (int)ScreenKind.Combat;
+
+            for (int i = 0; i < L; i++)
+            {
+                int tType = seq.TokenTypes[i];
+                int fBase = i * FeatureDim;
+                if (tType == FeatureSequence.TokenRelic)
+                {
+                    int rBucket = Math.Clamp((int)MathF.Round(seq.TokenFeatures[fBase + 34] * 100f), -1, 14) + 1;
+                    ReadOnlySpan<float> rRow = _relicCounterEmbW.AsSpan(rBucket * D, D);
+                    AddInPlace(hFull.AsSpan(i * D, D), rRow, D);
+                    AddInPlace(relicSum, rRow, D);
+                }
+                else if (tType == FeatureSequence.TokenPower)
+                {
+                    int pBucket = Math.Clamp((int)MathF.Round(seq.TokenFeatures[fBase + 31] * 100f), -1, 14) + 1;
+                    AddRow(_powerAmtEmbW, pBucket, hFull.AsSpan(i * D, D), D);
+                }
+
+                bool inDeck = isCombatScreen
+                    ? (tType == FeatureSequence.TokenHandCard ||
+                       tType == FeatureSequence.TokenDrawEntry ||
+                       tType == FeatureSequence.TokenDiscardCard ||
+                       tType == FeatureSequence.TokenExhaustCard)
+                    : (tType == FeatureSequence.TokenMasterDeckCard);
+                if (inDeck)
+                {
+                    float wCard = tType == FeatureSequence.TokenDrawEntry
+                        ? MathF.Max(1f, MathF.Round(seq.TokenFeatures[fBase + 33] * 1024f))
+                        : 1f;
+                    totalCards += wCard;
+                    int pid = seq.PrimaryIds[i];
+                    ReadOnlySpan<float> mechRow = _deckMechTable.AsSpan(pid * dmDim, dmDim);
+                    Axpy(deckVec.AsSpan(0, dmDim), mechRow, wCard);
+                }
+            }
+
+            float invCards = totalCards > 1f ? (1f / totalCards) : 1f;
+            for (int j = 0; j < dmDim; j++) deckVec[j] *= invCards;
+            deckVec[dmDim] = MathF.Log(1f + totalCards) * 0.25f;
+
+            LinearNoBiasInto(deckVec, _deckMechProjW, tmpEmb, dmDim + 1, D);
+            AddInPlace(hFull.AsSpan(0, D), tmpEmb, D);
+            LinearNoBiasInto(relicSum, _relicGlobalProjW, tmpEmb, D, D);
+            AddInPlace(hFull.AsSpan(0, D), tmpEmb, D);
         }
 
         // 1b. Optional DeepSets Power owner-pooling + sequence compaction (skips pooled Power rows in Transformer).

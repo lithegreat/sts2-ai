@@ -100,7 +100,19 @@ def test_csharp_simd_matches_pytorch_with_nonzero_v3_modules(tmp_path: Path) -> 
     model = EntityTokenTransformer(ModelConfig(dropout=0.0))
     with torch.no_grad():
         for name, param in model.named_parameters():
-            if any(k in name for k in ("film", "child_pool", "static_prior_net", "pointer_add_score")):
+            if any(
+                k in name
+                for k in (
+                    "film",
+                    "child_pool",
+                    "static_prior_net",
+                    "pointer_add_score",
+                    "deck_mech_proj",
+                    "relic_counter_emb",
+                    "relic_global_proj",
+                    "power_amt_emb",
+                )
+            ):
                 param.normal_(0.0, 0.08)
     model.eval()
 

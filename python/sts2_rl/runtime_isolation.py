@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 MAGIC = b"S2RL"
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 FRAME_HEADER = struct.Struct("<4sHHI")
 MAX_PAYLOAD_BYTES = 1_048_576
 REAL_SETTINGS = Path(

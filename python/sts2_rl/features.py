@@ -141,6 +141,23 @@ FEATURE_COLUMNS: tuple[str, ...] = (
     "map_min_path_elites_scaled",
     "map_dist_rest_scaled",
     "map_rest_before_elite",
+    # Observation protocol v4 public fields (PUB_RUN, TriggerArmed, PUB_FOE_PASSIVE, TargetPreviews, UpgradePreviews, PublicHistory)
+    "shop_removal_count_scaled",
+    "shop_removal_price_symlog",
+    "act_combats_done_scaled",
+    "act_elites_done_scaled",
+    "parent_screen_scaled",
+    "relic_trigger_armed",
+    "enemy_passive_damage_symlog",
+    "enemy_passive_lethal",
+    "option_cost_delta_scaled",
+    "option_damage_delta_symlog",
+    "option_block_delta_symlog",
+    "target_preview_damage_symlog",
+    "target_preview_lethal",
+    "history_room_steps_scaled",
+    "history_last_action_scaled",
+    "history_declined_rewards_scaled",
 )
 FEATURE_DIM = len(FEATURE_COLUMNS)
 IDX = {name: index for index, name in enumerate(FEATURE_COLUMNS)}
@@ -673,6 +690,7 @@ def _add_player(
     turn_number: int,
     round_number: int,
     calc: _CombatCalc,
+    parent_screen_kind: int,
 ) -> None:
     f = _vector()
     f[IDX["hp_ratio"]] = player.hp / player.max_hp if player.max_hp > 0 else 0.0
@@ -708,6 +726,14 @@ def _add_player(
     f[IDX["calc_playable_block_symlog"]] = _symlog_norm(float(calc.playable_block))
     f[IDX["calc_killable_flag"]] = calc.any_killable
     f[IDX["calc_clearable_flag"]] = calc.clearable
+    f[IDX["shop_removal_count_scaled"]] = summary.shop_removal_count / 10.0
+    f[IDX["shop_removal_price_symlog"]] = _symlog_norm(float(summary.shop_removal_price))
+    f[IDX["act_combats_done_scaled"]] = summary.act_combats_done / 10.0
+    f[IDX["act_elites_done_scaled"]] = summary.act_elites_done / 6.0
+    f[IDX["parent_screen_scaled"]] = parent_screen_kind / 7.0
+    f[IDX["history_room_steps_scaled"]] = summary.history_room_steps / 20.0
+    f[IDX["history_last_action_scaled"]] = summary.history_last_action / 539.0
+    f[IDX["history_declined_rewards_scaled"]] = summary.history_declined_rewards / 4.0
     b.add(
         f,
         TOKEN_PLAYER,
@@ -734,6 +760,7 @@ def _add_relic(b: _TokenBuilder, relic: RelicToken) -> None:
     f[IDX["counter_scaled"]] = relic.counter / 100.0
     f[IDX["used_up_or_visited"]] = float(relic.used_up)
     f[IDX["amount_symlog"]] = _symlog_norm(float(relic.counter))
+    f[IDX["relic_trigger_armed"]] = float(relic.trigger_armed)
     _fill_small_int_buckets(f, relic.counter)
     b.add(f, TOKEN_RELIC, primary_id=relic.relic_id, owner_id=OWNER_PLAYER)
 
@@ -788,7 +815,14 @@ def _add_ally(b: _TokenBuilder, ally: AllyToken, ally_index: int) -> int:
     return token_idx
 
 
-def _add_enemy(b: _TokenBuilder, enemy: EnemyToken, enemy_index: int, playable_dmg: int) -> int:
+def _add_enemy(
+    b: _TokenBuilder,
+    enemy: EnemyToken,
+    enemy_index: int,
+    playable_dmg: int,
+    tp_max_dmg: int,
+    tp_lethal: float,
+) -> int:
     owner = OWNER_ENEMY_BASE + enemy_index
     f = _vector()
     f[IDX["hp_ratio"]] = enemy.hp / enemy.max_hp if enemy.max_hp > 0 else 0.0
@@ -797,6 +831,10 @@ def _add_enemy(b: _TokenBuilder, enemy: EnemyToken, enemy_index: int, playable_d
     f[IDX["block_scaled"]] = enemy.block / 100.0
     f[IDX["hp_symlog"]] = _symlog_norm(float(enemy.hp))
     f[IDX["block_symlog"]] = _symlog_norm(float(enemy.block))
+    f[IDX["enemy_passive_damage_symlog"]] = _symlog_norm(float(enemy.passive_turn_damage))
+    f[IDX["enemy_passive_lethal"]] = float(enemy.passive_lethal)
+    f[IDX["target_preview_damage_symlog"]] = _symlog_norm(float(tp_max_dmg))
+    f[IDX["target_preview_lethal"]] = tp_lethal
     intent = enemy.visible_intent
     f[IDX["intent_damage_scaled"]] = intent.damage / 100.0
     f[IDX["intent_hits_scaled"]] = intent.hits / 10.0
@@ -826,7 +864,14 @@ def _add_enemy(b: _TokenBuilder, enemy: EnemyToken, enemy_index: int, playable_d
     return token_idx
 
 
-def _add_card(b: _TokenBuilder, card: CardToken, token_type: int, slot_id: int = 0) -> int:
+def _add_card(
+    b: _TokenBuilder,
+    card: CardToken,
+    token_type: int,
+    slot_id: int = 0,
+    tp_max_dmg: int = 0,
+    tp_lethal: float = 0.0,
+) -> int:
     f = _vector()
     f[IDX["upgrade_or_count_scaled"]] = card.upgrade_level / 10.0
     f[IDX["cost_kind_scaled"]] = int(card.cost_kind) / 2.0
@@ -841,6 +886,9 @@ def _add_card(b: _TokenBuilder, card: CardToken, token_type: int, slot_id: int =
         f[IDX["damage_symlog"]] = _symlog_norm(float(card.preview_damage * hits))
     if card.preview_block > 0:
         f[IDX["block_symlog"]] = _symlog_norm(float(card.preview_block))
+    if tp_max_dmg > 0:
+        f[IDX["target_preview_damage_symlog"]] = _symlog_norm(float(tp_max_dmg))
+    f[IDX["target_preview_lethal"]] = tp_lethal
     _fill_small_int_buckets(f, card.cost)
     return b.add(
         f,
@@ -915,6 +963,9 @@ def _add_option(
     f[IDX["option_risk_flag"]] = 1.0 if (oflags & ((1 << 0) | (1 << 2) | (1 << 4) | (1 << 6))) else 0.0
     f[IDX["option_reward_flag"]] = 1.0 if (oflags & ((1 << 1) | (1 << 3) | (1 << 5) | (1 << 7))) else 0.0
     f[IDX["option_key_scaled"]] = ((oflags >> 8) & 0xFF) / 255.0
+    f[IDX["option_cost_delta_scaled"]] = option.preview_cost_delta / 5.0
+    f[IDX["option_damage_delta_symlog"]] = _symlog_norm(float(option.preview_damage_delta))
+    f[IDX["option_block_delta_symlog"]] = _symlog_norm(float(option.preview_block_delta))
     if (
         option.option_kind == OptionKind.MAP_CHOICE
         and 0 <= option.amount < len(map_state.nodes)
@@ -965,7 +1016,31 @@ def extract_features(obs: ObservationSnapshot) -> FeatureBatch:
     ally_indices = [-1] * MAX_ALLIES
     option_indices = [-1] * SELECT_OPTION_SLOTS
 
-    _add_player(b, c.summary, c.player, c.combat.turn_number, c.combat.round_number, calc)
+    hand_tp_dmg = [0] * HAND_SLOTS
+    hand_tp_lethal = [0.0] * HAND_SLOTS
+    enemy_tp_dmg = [0] * MAX_ENEMIES
+    enemy_tp_lethal = [0.0] * MAX_ENEMIES
+    for tp in c.combat.target_previews:
+        if tp.hand_slot < HAND_SLOTS:
+            if tp.damage > hand_tp_dmg[tp.hand_slot]:
+                hand_tp_dmg[tp.hand_slot] = tp.damage
+            if tp.lethal:
+                hand_tp_lethal[tp.hand_slot] = 1.0
+        if tp.enemy_slot < MAX_ENEMIES:
+            if tp.damage > enemy_tp_dmg[tp.enemy_slot]:
+                enemy_tp_dmg[tp.enemy_slot] = tp.damage
+            if tp.lethal:
+                enemy_tp_lethal[tp.enemy_slot] = 1.0
+
+    _add_player(
+        b,
+        c.summary,
+        c.player,
+        c.combat.turn_number,
+        c.combat.round_number,
+        calc,
+        int(c.choices.parent_screen_kind),
+    )
     for power in c.player.powers:
         _add_power(b, power, OWNER_PLAYER)
     for relic in c.player.relics:
@@ -978,10 +1053,24 @@ def extract_features(obs: ObservationSnapshot) -> FeatureBatch:
     for ally_index, ally in enumerate(c.combat.allies[:MAX_ALLIES]):
         ally_indices[ally_index] = _add_ally(b, ally, ally_index)
     for enemy_index, enemy in enumerate(c.combat.enemies[:MAX_ENEMIES]):
-        enemy_indices[enemy_index] = _add_enemy(b, enemy, enemy_index, calc.playable_damage)
+        enemy_indices[enemy_index] = _add_enemy(
+            b,
+            enemy,
+            enemy_index,
+            calc.playable_damage,
+            enemy_tp_dmg[enemy_index],
+            enemy_tp_lethal[enemy_index],
+        )
 
     for hand_index, card in enumerate(c.combat.hand[:HAND_SLOTS]):
-        hand_indices[hand_index] = _add_card(b, card, TOKEN_HAND_CARD, slot_id=1 + hand_index)
+        hand_indices[hand_index] = _add_card(
+            b,
+            card,
+            TOKEN_HAND_CARD,
+            slot_id=1 + hand_index,
+            tp_max_dmg=hand_tp_dmg[hand_index],
+            tp_lethal=hand_tp_lethal[hand_index],
+        )
     for entry in c.combat.draw_pile:
         _add_draw_entry(b, entry)
     for card in c.combat.discard_pile:

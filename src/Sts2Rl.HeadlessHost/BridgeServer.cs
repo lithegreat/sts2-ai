@@ -661,7 +661,7 @@ internal static class BridgeServer
                             continue;
                         }
                         int choiceIdx = proj.ActionIdToChoiceIndex[actionId];
-                        _projector.NotifyChoiceExecuted(decision, choiceIdx);
+                        _projector.NotifyChoiceExecuted(decision, choiceIdx, actionId);
                         _stepsExecuted++;
                         _hasPendingTransitionReply = true;
                         return choiceIdx;

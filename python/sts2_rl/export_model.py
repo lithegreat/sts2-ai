@@ -35,6 +35,16 @@ def _tensor_order(
         "slot_embedding.weight",
         "subtype_embedding.weight",
     ]
+    if cfg.use_deck_relic_mech:
+        names.extend(
+            [
+                "deck_mech_table",
+                "deck_mech_proj.weight",
+                "relic_counter_emb.weight",
+                "relic_global_proj.weight",
+                "power_amt_emb.weight",
+            ]
+        )
     if cfg.use_owner_pooling:
         names.extend(
             [
@@ -149,6 +159,8 @@ def export_model_to_s2m(
         # Fold differentiable StaticPrior directly into entity_embedding.weight (zero C# runtime cost).
         with torch.no_grad():
             state["entity_embedding.weight"] = model.effective_entity_embedding_weight().detach().clone()
+            if cfg.use_deck_relic_mech and model.deck_mech_table is not None:
+                state["deck_mech_table"] = model.deck_mech_table.detach().clone()
     finally:
         if was_training:
             model.train()
@@ -209,7 +221,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if "value_bins" not in raw_cfg:
             raw_cfg["value_bins"] = 1
         raw_cfg.setdefault("value_symlog", False)
-        for k in ("use_film", "use_owner_pooling", "use_additive_pointer", "use_static_prior"):
+        for k in ("use_film", "use_owner_pooling", "use_additive_pointer", "use_static_prior", "use_deck_relic_mech"):
             raw_cfg.setdefault(k, False)
         cfg = ModelConfig(**raw_cfg)
         model = EntityTokenTransformer(cfg)

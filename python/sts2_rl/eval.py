@@ -673,7 +673,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if "value_bins" not in raw_cfg:
         raw_cfg["value_bins"] = 1
     raw_cfg.setdefault("value_symlog", False)
-    for k in ("use_film", "use_owner_pooling", "use_additive_pointer", "use_static_prior"):
+    for k in ("use_film", "use_owner_pooling", "use_additive_pointer", "use_static_prior", "use_deck_relic_mech"):
         raw_cfg.setdefault(k, False)
     model_cfg = ModelConfig(**raw_cfg)
     model = EntityTokenTransformer(model_cfg).to(device)

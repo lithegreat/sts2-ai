@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections import Counter, deque
 from enum import IntEnum
+import math
+from typing import Sequence
 
 DOMAIN_BIT = 1 << 31
 MAX_SEED_INDEX = DOMAIN_BIT - 1
@@ -118,20 +121,59 @@ class PrioritizedTrainingSeedSampler:
         *,
         hard_seed_prob: float = 0.25,
         hard_floor_threshold: int = 14,
+        rare_seed_prob: float = 0.0,
+        rare_top_frac: float = 0.25,
         max_pool_size: int = 128,
         min_pool_size: int = 8,
         max_replays_per_seed: int = 3,
+        prevalence_window: int = 200,
     ) -> None:
         if not 0.0 <= hard_seed_prob <= 0.9:
             raise ValueError("hard_seed_prob must be in [0, 0.9]")
+        if not 0.0 <= rare_seed_prob <= 0.5:
+            raise ValueError("rare_seed_prob must be in [0, 0.5]")
+        if hard_seed_prob + rare_seed_prob > 0.95:
+            raise ValueError("hard_seed_prob + rare_seed_prob must be <= 0.95")
         self.hard_seed_prob = float(hard_seed_prob)
         self.hard_floor_threshold = int(hard_floor_threshold)
+        self.rare_seed_prob = float(rare_seed_prob)
+        self.rare_top_frac = max(0.05, min(0.95, float(rare_top_frac)))
         self.max_pool_size = max(1, int(max_pool_size))
         self.min_pool_size = max(1, int(min_pool_size))
         self.max_replays_per_seed = max(1, int(max_replays_per_seed))
         # seed -> (character, weight, remaining_replays)
         self._pool: dict[int, tuple[str, float, int]] = {}
+        self._rare_pool: dict[int, tuple[str, float, int]] = {}
         self._replay_count: int = 0
+        self._rare_replay_count: int = 0
+        # Sliding prevalence window of unique item IDs (cards + relics) across normal episodes.
+        self._item_window: deque[frozenset[int]] = deque(maxlen=max(20, int(prevalence_window)))
+        self._item_counts: Counter[int] = Counter()
+        self._rarity_scores: deque[float] = deque(maxlen=max(20, int(prevalence_window)))
+
+    def _update_prevalence_and_score(self, item_ids: Sequence[int]) -> float:
+        unique = frozenset(int(x) for x in item_ids if int(x) > 1)
+        if not unique:
+            return 0.0
+        n_before = len(self._item_window)
+        if n_before > 0:
+            score = sum(
+                -math.log((self._item_counts.get(i, 0) + 1.0) / (n_before + 2.0)) for i in unique
+            ) / len(unique)
+        else:
+            score = 0.0
+        if len(self._item_window) == self._item_window.maxlen:
+            evicted = self._item_window.popleft()
+            for i in evicted:
+                c = self._item_counts[i] - 1
+                if c <= 0:
+                    del self._item_counts[i]
+                else:
+                    self._item_counts[i] = c
+        self._item_window.append(unique)
+        for i in unique:
+            self._item_counts[i] += 1
+        return score
 
     def record_episode(
         self,
@@ -141,12 +183,33 @@ class PrioritizedTrainingSeedSampler:
         final_floor: int,
         is_victory: bool,
         stalled: bool,
+        item_ids: Sequence[int] | None = None,
     ) -> None:
         if domain_of(seed) != SeedDomain.TRAINING:
             raise SeedDomainError(f"refusing non-training seed {seed} in prioritized sampler")
-        if is_victory or stalled or final_floor < self.hard_floor_threshold:
-            if seed in self._pool and is_victory:
-                self._pool.pop(seed, None)
+        rarity_score = 0.0
+        if item_ids is not None and not stalled:
+            rarity_score = self._update_prevalence_and_score(item_ids)
+
+        if is_victory:
+            self._pool.pop(seed, None)
+            if (
+                self.rare_seed_prob > 0.0
+                and not stalled
+                and rarity_score > 0.0
+                and len(self._item_window) >= 8
+            ):
+                self._rarity_scores.append(rarity_score)
+                ordered = sorted(self._rarity_scores)
+                cutoff_idx = max(0, int((1.0 - self.rare_top_frac) * (len(ordered) - 1)))
+                if rarity_score >= ordered[cutoff_idx]:
+                    if seed not in self._rare_pool and len(self._rare_pool) >= self.max_pool_size:
+                        oldest_key = next(iter(self._rare_pool))
+                        del self._rare_pool[oldest_key]
+                    self._rare_pool[seed] = (character, rarity_score, self.max_replays_per_seed)
+            return
+
+        if stalled or final_floor < self.hard_floor_threshold:
             return
         weight = float(max(1, final_floor - self.hard_floor_threshold + 1))
         if seed in self._pool:
@@ -158,27 +221,44 @@ class PrioritizedTrainingSeedSampler:
             del self._pool[oldest_key]
         self._pool[seed] = (character, weight, self.max_replays_per_seed)
 
-    def sample_hard(self, rng: object) -> tuple[int, str] | None:
-        """Return (seed, character) from the hard-seed pool or None to draw a fresh seed."""
-        if self.hard_seed_prob <= 0.0 or len(self._pool) < self.min_pool_size:
-            return None
-        if rng.random() >= self.hard_seed_prob:  # type: ignore[attr-defined]
-            return None
-        keys = list(self._pool.keys())
-        weights = [self._pool[k][1] for k in keys]
+    def _draw_from_pool(
+        self, pool: dict[int, tuple[str, float, int]], rng: object
+    ) -> tuple[int, str]:
+        keys = list(pool.keys())
+        weights = [pool[k][1] for k in keys]
         chosen = rng.choices(keys, weights=weights, k=1)[0]  # type: ignore[attr-defined]
-        ch, w, rem = self._pool[chosen]
+        ch, w, rem = pool[chosen]
         if rem <= 1:
-            del self._pool[chosen]
+            del pool[chosen]
         else:
-            self._pool[chosen] = (ch, w, rem - 1)
-        self._replay_count += 1
+            pool[chosen] = (ch, w, rem - 1)
         return chosen, ch
+
+    def sample_hard(self, rng: object) -> tuple[int, str] | None:
+        """Return (seed, character) from hard-loss or rare-win pools, or None for a fresh seed."""
+        r = rng.random()  # type: ignore[attr-defined]
+        can_hard = self.hard_seed_prob > 0.0 and len(self._pool) >= self.min_pool_size
+        can_rare = self.rare_seed_prob > 0.0 and len(self._rare_pool) >= max(2, self.min_pool_size // 2)
+        if can_hard and r < self.hard_seed_prob:
+            self._replay_count += 1
+            return self._draw_from_pool(self._pool, rng)
+        if can_rare and r < (self.hard_seed_prob + self.rare_seed_prob):
+            self._rare_replay_count += 1
+            return self._draw_from_pool(self._rare_pool, rng)
+        return None
 
     @property
     def pool_size(self) -> int:
         return len(self._pool)
 
     @property
+    def rare_pool_size(self) -> int:
+        return len(self._rare_pool)
+
+    @property
     def total_replays(self) -> int:
         return self._replay_count
+
+    @property
+    def total_rare_replays(self) -> int:
+        return self._rare_replay_count

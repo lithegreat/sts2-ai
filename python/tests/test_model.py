@@ -31,7 +31,7 @@ def test_model_parameter_budget_and_shapes() -> None:
     assert model.config.d_model == 256
     assert model.config.n_layers == 4
     assert model.config.n_heads == 4
-    assert model.config.feature_dim == FEATURE_DIM == 80
+    assert model.config.feature_dim == FEATURE_DIM == 96
     assert model.config.n_token_types == N_TOKEN_TYPES == 14
     assert model.config.max_seq_len == MAX_TOKENS == 640
     assert model.config.action_dim == 539

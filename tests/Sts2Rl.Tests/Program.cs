@@ -34,6 +34,7 @@ internal static class Program
             ("action_space_v2", ActionSpaceV2),
             ("vocab_v1_contract", VocabV1Contract),
             ("canary_field_audit", CanaryFieldAudit),
+            ("v4_fields_invariance_and_canonicalization", V4FieldsInvarianceAndCanonicalization),
             ("seed_domains_isolated", SeedDomainsIsolated),
             ("player_ux_guard_rules", PlayerUxGuardRules),
             ("player_action_deduplicator", PlayerActionDeduplicatorTest),
@@ -94,6 +95,25 @@ internal static class Program
         obs.Map.Nodes.Add(new MapNodeToken { Col = 3, Row = 2, Kind = MapNodeKind.RestSite, Visited = 0 });
         obs.Summary.BossEncounterId = 42;
         obs.Summary.SecondBossEncounterId = 43;
+        obs.Summary.ShopRemovalCount = 2;
+        obs.Summary.ShopRemovalPrice = 125;
+        obs.Summary.ActCombatsDone = 3;
+        obs.Summary.ActElitesDone = 1;
+        obs.Summary.LastEliteId = 55;
+        obs.Summary.HistoryRoomSteps = 4;
+        obs.Summary.HistoryLastAction = 12;
+        obs.Summary.HistoryDeclinedRewards = 1;
+        if (obs.Player.Relics.Count > 0)
+        {
+            obs.Player.Relics[0].TriggerArmed = 1;
+        }
+        obs.Combat.Enemies[0].PassiveTurnDamage = 9;
+        obs.Combat.Enemies[0].PassiveLethal = 0;
+        obs.Combat.TargetPreviews.Add(new HandTargetPreview { HandSlot = 0, EnemySlot = 0, Damage = 14, Lethal = 1 });
+        obs.Combat.TargetPreviews.Add(new HandTargetPreview { HandSlot = 0, EnemySlot = 1, Damage = 9, Lethal = 0 });
+        obs.Choices.ParentScreenKind = ScreenKind.Shop;
+        obs.Choices.ParentItemIds.Add(88);
+        obs.Choices.ParentItemIds.Add(44);
         obs.Combat.Enemies[0].VisibleIntent = new VisibleIntent
         {
             Kind = VisibleIntentKind.Attack,
@@ -111,7 +131,7 @@ internal static class Program
         obs.Map.Edges.Add(new MapEdge { FromLocal = 2, ToLocal = 3 });
         obs.Map.Edges.Add(new MapEdge { FromLocal = 3, ToLocal = 4 });
         obs.Map.CurrentNode = 0;
-        obs.Choices.Options.Add(new OptionToken { OptionKind = OptionKind.MapChoice, EntityId = 0, Enabled = 1, Amount = 1, OptionFlags = (1u << 1) | (77u << 8) });
+        obs.Choices.Options.Add(new OptionToken { OptionKind = OptionKind.MapChoice, EntityId = 0, Enabled = 1, Amount = 1, OptionFlags = (1u << 1) | (77u << 8), PreviewCostDelta = -1, PreviewDamageDelta = 4, PreviewBlockDelta = 3 });
         obs.Choices.Options.Add(new OptionToken { OptionKind = OptionKind.MapChoice, EntityId = 0, Enabled = 1, Amount = 2 });
 
         File.WriteAllBytes(framePath, ObservationEncoder.Encode(obs));
@@ -173,6 +193,34 @@ internal static class Program
 
         var mutated = ObservationEncoder.Encode(FixtureFactory.CreateVisibleMutation());
         Assert(!mutated.SequenceEqual(frameA), "Positive control failed: visible HP change did not alter frame.");
+    }
+
+    private static void V4FieldsInvarianceAndCanonicalization()
+    {
+        // Verify TargetPreviews & ParentItemIds sort canonically and v4 96-dim FeatureExtractor stays invariant under draw shuffles.
+        var a = FixtureFactory.CreateVisibleBase();
+        a.Summary.ShopRemovalPrice = 100;
+        a.Combat.TargetPreviews.Add(new HandTargetPreview { HandSlot = 1, EnemySlot = 0, Damage = 12, Lethal = 1 });
+        a.Combat.TargetPreviews.Add(new HandTargetPreview { HandSlot = 0, EnemySlot = 1, Damage = 6, Lethal = 0 });
+        a.Choices.ParentScreenKind = ScreenKind.Reward;
+        a.Choices.ParentItemIds.Add(99);
+        a.Choices.ParentItemIds.Add(12);
+
+        var b = FixtureFactory.CreateVisibleBase();
+        b.Summary.ShopRemovalPrice = 100;
+        b.Combat.TargetPreviews.Add(new HandTargetPreview { HandSlot = 0, EnemySlot = 1, Damage = 6, Lethal = 0 });
+        b.Combat.TargetPreviews.Add(new HandTargetPreview { HandSlot = 1, EnemySlot = 0, Damage = 12, Lethal = 1 });
+        b.Choices.ParentScreenKind = ScreenKind.Reward;
+        b.Choices.ParentItemIds.Add(12);
+        b.Choices.ParentItemIds.Add(99);
+        b.Combat.DrawPile.Reverse();
+
+        Assert(ObservationEncoder.Encode(a).SequenceEqual(ObservationEncoder.Encode(b)),
+            "v4 target previews / parent items / draw pile failed canonical invariance.");
+        FeatureSequence fa = FeatureExtractor.Extract(a);
+        FeatureSequence fb = FeatureExtractor.Extract(b);
+        Assert(fa.TokenCount == fb.TokenCount && fa.TokenFeatures.SequenceEqual(fb.TokenFeatures),
+            "v4 96-dim FeatureExtractor failed canonical invariance.");
     }
 
     private static void CanonicalDrawPile100Shuffles()

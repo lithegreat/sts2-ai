@@ -113,6 +113,8 @@ MAX_RELICS = 64
 MAX_MAP_NODES = 128
 MAX_MAP_EDGES = 512
 MAX_CHOICES = 64
+MAX_TARGET_PREVIEWS = 120
+MAX_PARENT_ITEMS = 16
 NO_MAP_NODE = 0xFFFF
 
 
@@ -131,6 +133,14 @@ class SummaryState:
     player_count: int = 1
     boss_encounter_id: int = 0
     second_boss_encounter_id: int = 0
+    shop_removal_count: int = 0
+    shop_removal_price: int = 0
+    act_combats_done: int = 0
+    act_elites_done: int = 0
+    last_elite_id: int = 0
+    history_room_steps: int = 0
+    history_last_action: int = 0
+    history_declined_rewards: int = 0
 
 
 @dataclass(frozen=True)
@@ -178,6 +188,7 @@ class CombatView:
     exhaust_pile: tuple["CardToken", ...] = ()
     allies: tuple["AllyToken", ...] = ()
     enemies: tuple["EnemyToken", ...] = ()
+    target_previews: tuple["HandTargetPreview", ...] = ()
 
 
 @dataclass(frozen=True)
@@ -190,6 +201,8 @@ class MapState:
 @dataclass(frozen=True)
 class ChoiceState:
     options: tuple["OptionToken", ...] = ()
+    parent_screen_kind: int = ScreenKind.COMBAT
+    parent_item_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -205,6 +218,7 @@ class RelicToken:
     stack_count: int
     counter: int
     used_up: int
+    trigger_armed: int = 0
 
 
 @dataclass(frozen=True)
@@ -257,6 +271,16 @@ class EnemyToken:
     block: int
     powers: tuple[PowerToken, ...]
     visible_intent: VisibleIntent
+    passive_turn_damage: int = 0
+    passive_lethal: int = 0
+
+
+@dataclass(frozen=True)
+class HandTargetPreview:
+    hand_slot: int
+    enemy_slot: int
+    damage: int
+    lethal: int = 0
 
 
 @dataclass(frozen=True)
@@ -284,6 +308,9 @@ class OptionToken:
     selected: int = 0
     enchantment_id: int = 0
     option_flags: int = 0
+    preview_cost_delta: int = 0
+    preview_damage_delta: int = 0
+    preview_block_delta: int = 0
 
 
 @dataclass(frozen=True)
@@ -309,6 +336,10 @@ def _require_int(value: object, low: int, high: int, path: str) -> int:
 
 def _u8(value: object, path: str) -> int:
     return _require_int(value, 0, 0xFF, path)
+
+
+def _i8(value: object, path: str) -> int:
+    return _require_int(value, -0x80, 0x7F, path)
 
 
 def _u16(value: object, path: str) -> int:
@@ -371,11 +402,12 @@ def _canonical_relic(relic: RelicToken, path: str) -> RelicToken:
         stack_count=_i32(relic.stack_count, f"{path}.stack_count"),
         counter=_i32(relic.counter, f"{path}.counter"),
         used_up=_flag(relic.used_up, f"{path}.used_up"),
+        trigger_armed=_flag(relic.trigger_armed, f"{path}.trigger_armed"),
     )
 
 
-def _relic_key(relic: RelicToken) -> tuple[int, int, int, int]:
-    return (relic.relic_id, relic.stack_count, relic.counter, relic.used_up)
+def _relic_key(relic: RelicToken) -> tuple[int, int, int, int, int]:
+    return (relic.relic_id, relic.stack_count, relic.counter, relic.used_up, relic.trigger_armed)
 
 
 def _canonical_card(card: CardToken, path: str) -> CardToken:
@@ -525,7 +557,33 @@ def _canonical_enemy(enemy: EnemyToken, path: str) -> EnemyToken:
         block=_i32(enemy.block, f"{path}.block"),
         powers=powers,
         visible_intent=_canonical_intent(enemy.visible_intent, f"{path}.visible_intent"),
+        passive_turn_damage=_i32(enemy.passive_turn_damage, f"{path}.passive_turn_damage"),
+        passive_lethal=_flag(enemy.passive_lethal, f"{path}.passive_lethal"),
     )
+
+
+def _canonical_target_previews(raw_previews: object) -> tuple[HandTargetPreview, ...]:
+    raw = _list(raw_previews, "combat.target_previews")
+    if len(raw) > MAX_TARGET_PREVIEWS:
+        raise ObservationFormatError("too many target previews")
+    items: list[HandTargetPreview] = []
+    for idx, tp in enumerate(raw):
+        if tp is None:
+            raise ObservationFormatError(f"combat.target_previews[{idx}] is null")
+        hs = _u8(tp.hand_slot, f"combat.target_previews[{idx}].hand_slot")
+        es = _u8(tp.enemy_slot, f"combat.target_previews[{idx}].enemy_slot")
+        if hs >= MAX_HAND_CARDS or es >= MAX_ENEMIES:
+            raise ObservationFormatError("target preview slot out of range")
+        items.append(
+            HandTargetPreview(
+                hand_slot=hs,
+                enemy_slot=es,
+                damage=_i32(tp.damage, f"combat.target_previews[{idx}].damage"),
+                lethal=_flag(tp.lethal, f"combat.target_previews[{idx}].lethal"),
+            )
+        )
+    items.sort(key=lambda t: (t.hand_slot, t.enemy_slot, t.damage, t.lethal))
+    return tuple(items)
 
 
 def _canonical_map(map_state: MapState) -> tuple[MapState, list[int]]:
@@ -613,8 +671,22 @@ def _canonical_choices(choices: ChoiceState, map_old_to_new: list[int]) -> Choic
             selected=_flag(option.selected, f"{path}.selected"),
             enchantment_id=_u16(option.enchantment_id, f"{path}.enchantment_id"),
             option_flags=_u32(option.option_flags, f"{path}.option_flags"),
+            preview_cost_delta=_i8(option.preview_cost_delta, f"{path}.preview_cost_delta"),
+            preview_damage_delta=_i16(option.preview_damage_delta, f"{path}.preview_damage_delta"),
+            preview_block_delta=_i16(option.preview_block_delta, f"{path}.preview_block_delta"),
         ))
-    return ChoiceState(options=tuple(options))
+    parent_screen = _enum(ScreenKind, choices.parent_screen_kind, "choices.parent_screen_kind")
+    parent_raw = _list(choices.parent_item_ids, "choices.parent_item_ids")
+    if len(parent_raw) > MAX_PARENT_ITEMS:
+        raise ObservationFormatError("too many parent item ids")
+    parent_items = tuple(
+        sorted(_u16(pid, f"choices.parent_item_ids[{i}]") for i, pid in enumerate(parent_raw))
+    )
+    return ChoiceState(
+        options=tuple(options),
+        parent_screen_kind=parent_screen,
+        parent_item_ids=parent_items,
+    )
 
 
 def canonicalize(obs: ObservationSnapshot) -> ObservationSnapshot:
@@ -642,6 +714,16 @@ def canonicalize(obs: ObservationSnapshot) -> ObservationSnapshot:
         boss_encounter_id=_u16(summary.boss_encounter_id, "summary.boss_encounter_id"),
         second_boss_encounter_id=_u16(
             summary.second_boss_encounter_id, "summary.second_boss_encounter_id"
+        ),
+        shop_removal_count=_u8(summary.shop_removal_count, "summary.shop_removal_count"),
+        shop_removal_price=_u16(summary.shop_removal_price, "summary.shop_removal_price"),
+        act_combats_done=_u8(summary.act_combats_done, "summary.act_combats_done"),
+        act_elites_done=_u8(summary.act_elites_done, "summary.act_elites_done"),
+        last_elite_id=_u16(summary.last_elite_id, "summary.last_elite_id"),
+        history_room_steps=_u16(summary.history_room_steps, "summary.history_room_steps"),
+        history_last_action=_u16(summary.history_last_action, "summary.history_last_action"),
+        history_declined_rewards=_u8(
+            summary.history_declined_rewards, "summary.history_declined_rewards"
         ),
     )
 
@@ -735,6 +817,7 @@ def canonicalize(obs: ObservationSnapshot) -> ObservationSnapshot:
         exhaust_pile=exhaust,
         allies=allies,
         enemies=enemies,
+        target_previews=_canonical_target_previews(combat.target_previews),
     )
 
     canonical_map, old_to_new = _canonical_map(obs.map)
@@ -752,6 +835,7 @@ def canonicalize(obs: ObservationSnapshot) -> ObservationSnapshot:
 # ---------------------------------------------------------------------------
 
 _U8 = struct.Struct("<B")
+_I8 = struct.Struct("<b")
 _U16 = struct.Struct("<H")
 _I16 = struct.Struct("<h")
 _U32 = struct.Struct("<I")
@@ -766,6 +850,9 @@ class _Writer:
 
     def u8(self, value: int) -> None:
         self.buf += _U8.pack(value)
+
+    def i8(self, value: int) -> None:
+        self.buf += _I8.pack(value)
 
     def u16(self, value: int) -> None:
         self.buf += _U16.pack(value)
@@ -797,6 +884,9 @@ class _Reader:
 
     def u8(self) -> int:
         return self._take(_U8)
+
+    def i8(self) -> int:
+        return self._take(_I8)
 
     def u16(self) -> int:
         return self._take(_U16)
@@ -855,6 +945,14 @@ def encode_observation(obs: ObservationSnapshot) -> bytes:
     w.u8(c.summary.player_count)
     w.u16(c.summary.boss_encounter_id)
     w.u16(c.summary.second_boss_encounter_id)
+    w.u8(c.summary.shop_removal_count)
+    w.u16(c.summary.shop_removal_price)
+    w.u8(c.summary.act_combats_done)
+    w.u8(c.summary.act_elites_done)
+    w.u16(c.summary.last_elite_id)
+    w.u16(c.summary.history_room_steps)
+    w.u16(c.summary.history_last_action)
+    w.u8(c.summary.history_declined_rewards)
 
     # Player
     p = c.player
@@ -884,6 +982,7 @@ def encode_observation(obs: ObservationSnapshot) -> bytes:
         w.i32(relic.stack_count)
         w.i32(relic.counter)
         w.u8(relic.used_up)
+        w.u8(relic.trigger_armed)
     w.u16(len(p.orbs))
     for orb in p.orbs:
         w.u16(orb.orb_id)
@@ -936,6 +1035,14 @@ def encode_observation(obs: ObservationSnapshot) -> bytes:
         w.u8(intent.hits)
         w.i32(intent.block)
         w.u16(intent.intent_flags)
+        w.i32(enemy.passive_turn_damage)
+        w.u8(enemy.passive_lethal)
+    w.u16(len(cb.target_previews))
+    for tp in cb.target_previews:
+        w.u8(tp.hand_slot)
+        w.u8(tp.enemy_slot)
+        w.i32(tp.damage)
+        w.u8(tp.lethal)
 
     # Map
     m = c.map
@@ -963,6 +1070,13 @@ def encode_observation(obs: ObservationSnapshot) -> bytes:
         w.u8(option.selected)
         w.u16(option.enchantment_id)
         w.u32(option.option_flags)
+        w.i8(option.preview_cost_delta)
+        w.i16(option.preview_damage_delta)
+        w.i16(option.preview_block_delta)
+    w.u8(int(c.choices.parent_screen_kind))
+    w.u16(len(c.choices.parent_item_ids))
+    for pid in c.choices.parent_item_ids:
+        w.u16(pid)
 
     return pack_frame(bytes(w.buf))
 
@@ -1014,6 +1128,14 @@ def decode_observation(frame: bytes | bytearray | memoryview) -> ObservationSnap
         player_count=r.u8(),
         boss_encounter_id=r.u16(),
         second_boss_encounter_id=r.u16(),
+        shop_removal_count=r.u8(),
+        shop_removal_price=r.u16(),
+        act_combats_done=r.u8(),
+        act_elites_done=r.u8(),
+        last_elite_id=r.u16(),
+        history_room_steps=r.u16(),
+        history_last_action=r.u16(),
+        history_declined_rewards=r.u8(),
     )
 
     character_id = r.u16()
@@ -1041,7 +1163,13 @@ def decode_observation(frame: bytes | bytearray | memoryview) -> ObservationSnap
     powers = tuple(_read_power(r) for _ in range(power_count))
     relic_count = _read_count(r, MAX_RELICS, "player.relics")
     relics = tuple(
-        RelicToken(relic_id=r.u16(), stack_count=r.i32(), counter=r.i32(), used_up=r.u8())
+        RelicToken(
+            relic_id=r.u16(),
+            stack_count=r.i32(),
+            counter=r.i32(),
+            used_up=r.u8(),
+            trigger_armed=r.u8(),
+        )
         for _ in range(relic_count)
     )
     orb_count = _read_count(r, MAX_ORBS, "player.orbs")
@@ -1124,7 +1252,14 @@ def decode_observation(frame: bytes | bytearray | memoryview) -> ObservationSnap
             block=block,
             powers=enemy_powers,
             visible_intent=intent,
+            passive_turn_damage=r.i32(),
+            passive_lethal=r.u8(),
         ))
+    tp_count = _read_count(r, MAX_TARGET_PREVIEWS, "combat.target_previews")
+    target_previews = tuple(
+        HandTargetPreview(hand_slot=r.u8(), enemy_slot=r.u8(), damage=r.i32(), lethal=r.u8())
+        for _ in range(tp_count)
+    )
     combat = CombatView(
         turn_number=turn_number,
         round_number=round_number,
@@ -1134,6 +1269,7 @@ def decode_observation(frame: bytes | bytearray | memoryview) -> ObservationSnap
         exhaust_pile=exhaust,
         allies=tuple(allies),
         enemies=tuple(enemies),
+        target_previews=target_previews,
     )
 
     node_count = _read_count(r, MAX_MAP_NODES, "map.nodes")
@@ -1157,10 +1293,20 @@ def decode_observation(frame: bytes | bytearray | memoryview) -> ObservationSnap
             selected=r.u8(),
             enchantment_id=r.u16(),
             option_flags=r.u32(),
+            preview_cost_delta=r.i8(),
+            preview_damage_delta=r.i16(),
+            preview_block_delta=r.i16(),
         )
         for _ in range(option_count)
     )
-    choices = ChoiceState(options=options)
+    parent_screen_kind = r.u8()
+    parent_item_count = _read_count(r, MAX_PARENT_ITEMS, "choices.parent_item_ids")
+    parent_item_ids = tuple(r.u16() for _ in range(parent_item_count))
+    choices = ChoiceState(
+        options=options,
+        parent_screen_kind=parent_screen_kind,
+        parent_item_ids=parent_item_ids,
+    )
 
     if r.remaining != 0:
         raise ObservationFormatError(f"unexpected trailing payload bytes: {r.remaining}")

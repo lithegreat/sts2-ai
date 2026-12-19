@@ -63,7 +63,7 @@ class KickstartTeacher:
                 raw_cfg["value_bins"] = 1
             raw_cfg.setdefault("value_symlog", False)
             # Fill defaults cleanly when loading older v2 checkpoints.
-            for k in ("use_film", "use_owner_pooling", "use_additive_pointer", "use_static_prior"):
+            for k in ("use_film", "use_owner_pooling", "use_additive_pointer", "use_static_prior", "use_deck_relic_mech"):
                 raw_cfg.setdefault(k, False)
             t_cfg = ModelConfig(**raw_cfg)
             self.model = EntityTokenTransformer(t_cfg).to(device)

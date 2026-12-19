@@ -7,14 +7,17 @@ using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Potions;
+using MegaCrit.Sts2.Core.Entities.Relics;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Localization.DynamicVars;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.MonsterMoves.Intents;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Runs.History;
 using SpireHost.Driver;
 using Sts2Rl.Contracts.Observation;
 using Sts2Rl.Contracts.Vocab;
@@ -54,6 +57,12 @@ internal sealed class HeadlessProjector
     private readonly HashSet<ushort> _relicBeforeCardIds = new();
     private readonly HashSet<ushort> _relicBeforeGoldIds = new();
     private readonly ushort _ectoplasmRelicId;
+    private int _histAct = -1;
+    private int _histFloor = -1;
+    private ushort _histRoomSteps;
+    private ushort _histLastAction;
+    private ScreenKind _parentScreenKind = ScreenKind.Combat;
+    private readonly List<ushort> _parentItemIds = new();
 
     private static readonly string[] RelicBeforeCardNames =
     {
@@ -91,10 +100,21 @@ internal sealed class HeadlessProjector
     public void ResetEpisodeTracking()
     {
         _skippedCardRewards.Clear();
+        _histAct = -1;
+        _histFloor = -1;
+        _histRoomSteps = 0;
+        _histLastAction = 0;
+        _parentScreenKind = ScreenKind.Combat;
+        _parentItemIds.Clear();
     }
 
-    public void NotifyChoiceExecuted(Decision decision, int choiceIndex)
+    public void NotifyChoiceExecuted(Decision decision, int choiceIndex, int actionId = 0)
     {
+        if (actionId >= 0 && actionId < ActionSpace.ActionCount)
+        {
+            _histLastAction = (ushort)actionId;
+            if (_histRoomSteps < ushort.MaxValue) _histRoomSteps++;
+        }
         if (choiceIndex < 0 || choiceIndex >= decision.Actions.Count)
         {
             return;
@@ -594,6 +614,55 @@ internal sealed class HeadlessProjector
             ? VocabId(runState.Act.SecondBossEncounter.Id)
             : (ushort)0;
 
+        if (runState.CurrentActIndex != _histAct || runState.TotalFloor != _histFloor)
+        {
+            _histAct = runState.CurrentActIndex;
+            _histFloor = runState.TotalFloor;
+            _histRoomSteps = 0;
+            _histLastAction = 0;
+            _parentScreenKind = ScreenKind.Combat;
+            _parentItemIds.Clear();
+        }
+        if (screenKind is ScreenKind.Shop or ScreenKind.Reward)
+        {
+            _parentScreenKind = screenKind;
+            _parentItemIds.Clear();
+            foreach (OptionToken o in options)
+            {
+                if (o.Enabled == 1 && o.EntityId > 1 && _parentItemIds.Count < ObservationLimits.MaxParentItems)
+                {
+                    _parentItemIds.Add(o.EntityId);
+                }
+            }
+        }
+
+        int removalsUsed = Math.Max(0, player.ExtraFields.CardShopRemovalsUsed);
+        int removalPrice = 75 + 25 * removalsUsed;
+        byte actCombatsDone = 0;
+        byte actElitesDone = 0;
+        ushort lastEliteId = 0;
+        IReadOnlyList<IReadOnlyList<MapPointHistoryEntry>> history = runState.MapPointHistory;
+        if (runState.CurrentActIndex >= 0 && runState.CurrentActIndex < history.Count)
+        {
+            IReadOnlyList<MapPointHistoryEntry> actHist = history[runState.CurrentActIndex];
+            for (int hi = 0; hi < actHist.Count; hi++)
+            {
+                MapPointHistoryEntry entry = actHist[hi];
+                if (entry.MapPointType == MapPointType.Monster)
+                {
+                    if (actCombatsDone < byte.MaxValue) actCombatsDone++;
+                }
+                else if (entry.MapPointType == MapPointType.Elite)
+                {
+                    if (actElitesDone < byte.MaxValue) actElitesDone++;
+                    if (entry.Rooms.Count > 0 && entry.Rooms[0].ModelId is { } eliteModelId)
+                    {
+                        lastEliteId = VocabId(eliteModelId);
+                    }
+                }
+            }
+        }
+
         var snapshot = new ObservationSnapshot
         {
             Summary = new SummaryState
@@ -610,12 +679,25 @@ internal sealed class HeadlessProjector
                 SelectedCount = selectedCount,
                 PlayerCount = (byte)Math.Clamp(runState.Players.Count, 1, byte.MaxValue),
                 BossEncounterId = bossEncounterId,
-                SecondBossEncounterId = secondBossEncounterId
+                SecondBossEncounterId = secondBossEncounterId,
+                ShopRemovalCount = (byte)Math.Clamp(removalsUsed, 0, byte.MaxValue),
+                ShopRemovalPrice = (ushort)Math.Clamp(removalPrice, 0, ushort.MaxValue),
+                ActCombatsDone = actCombatsDone,
+                ActElitesDone = actElitesDone,
+                LastEliteId = lastEliteId,
+                HistoryRoomSteps = _histRoomSteps,
+                HistoryLastAction = _histLastAction,
+                HistoryDeclinedRewards = (byte)Math.Clamp(_skippedCardRewards.Count, 0, byte.MaxValue)
             },
             Player = ProjectPlayer(player, pcs, potionTokens),
             Combat = ProjectCombat(combatState, pcs, handTokens, allies, enemies),
             Map = mapState,
-            Choices = new ChoiceState { Options = options }
+            Choices = new ChoiceState
+            {
+                Options = options,
+                ParentScreenKind = screenKind == ScreenKind.CardSelect ? _parentScreenKind : ScreenKind.Combat,
+                ParentItemIds = screenKind == ScreenKind.CardSelect ? new List<ushort>(_parentItemIds) : new List<ushort>()
+            }
         };
 
         ObservationSnapshot canonical = ObservationCanonicalizer.Normalize(snapshot);
@@ -696,13 +778,20 @@ internal sealed class HeadlessProjector
             case Verb.SelectCard when act.Source.Kind == RefKind.Card:
             {
                 CardModel card = act.Source.Card;
+                (sbyte costDelta, short dmgDelta, short blkDelta) = decision.Kind == DecisionKind.CardSelect
+                    && (CardSelectKind)decision.SubKind is CardSelectKind.DeckUpgrade or CardSelectKind.HandUpgrade
+                    ? ComputeUpgradePreviewDeltas(card)
+                    : ((sbyte)0, (short)0, (short)0);
                 return new OptionToken
                 {
                     OptionKind = OptionKind.CardSelectChoice,
                     EntityId = VocabId(card.Id),
                     UpgradeLevel = (byte)Math.Clamp(card.CurrentUpgradeLevel, 0, byte.MaxValue),
                     Enabled = 1,
-                    EnchantmentId = card.Enchantment != null ? VocabId(card.Enchantment.Id) : (ushort)0
+                    EnchantmentId = card.Enchantment != null ? VocabId(card.Enchantment.Id) : (ushort)0,
+                    PreviewCostDelta = costDelta,
+                    PreviewDamageDelta = dmgDelta,
+                    PreviewBlockDelta = blkDelta
                 };
             }
             case Verb.PickOfferCard when act.Source.Kind == RefKind.Card:
@@ -974,7 +1063,8 @@ internal sealed class HeadlessProjector
                 RelicId = VocabId(relic.Id),
                 StackCount = relic.StackCount,
                 Counter = relic.ShowCounter ? relic.DisplayAmount : 0,
-                UsedUp = relic.IsUsedUp ? (byte)1 : (byte)0
+                UsedUp = relic.IsUsedUp ? (byte)1 : (byte)0,
+                TriggerArmed = relic.Status == RelicStatus.Active ? (byte)1 : (byte)0
             });
         }
 
@@ -1094,6 +1184,7 @@ internal sealed class HeadlessProjector
         var enemyTokens = new List<EnemyToken>(enemies.Count);
         foreach (Creature enemy in enemies)
         {
+            (int passiveDmg, byte passiveLethal) = ComputeEnemyPassiveDamage(enemy);
             enemyTokens.Add(new EnemyToken
             {
                 MonsterId = enemy.Monster != null ? VocabId(enemy.Monster.Id) : VocabTable.UnknownId,
@@ -1101,9 +1192,13 @@ internal sealed class HeadlessProjector
                 MaxHp = enemy.MaxHp,
                 Block = enemy.Block,
                 Powers = ProjectPowers(enemy),
-                VisibleIntent = ProjectVisibleIntent(enemy, combatState)
+                VisibleIntent = ProjectVisibleIntent(enemy, combatState),
+                PassiveTurnDamage = passiveDmg,
+                PassiveLethal = passiveLethal
             });
         }
+
+        var targetPreviews = ComputeHandTargetPreviews(pcs, handTokens, enemies);
 
         return new CombatView
         {
@@ -1114,8 +1209,97 @@ internal sealed class HeadlessProjector
             DiscardPile = discard,
             ExhaustPile = exhaust,
             Allies = allyTokens,
-            Enemies = enemyTokens
+            Enemies = enemyTokens,
+            TargetPreviews = targetPreviews
         };
+    }
+
+    private static (int PassiveDamage, byte PassiveLethal) ComputeEnemyPassiveDamage(Creature enemy)
+    {
+        int poison = Math.Max(0, enemy.GetPowerAmount<PoisonPower>());
+        int doom = Math.Max(0, enemy.GetPowerAmount<DoomPower>());
+        int passiveDmg = poison;
+        bool lethal = enemy.CurrentHp > 0 && (poison >= enemy.CurrentHp || doom >= enemy.CurrentHp);
+        return (passiveDmg, lethal ? (byte)1 : (byte)0);
+    }
+
+    private static List<HandTargetPreview> ComputeHandTargetPreviews(
+        PlayerCombatState pcs,
+        List<CardToken> handTokens,
+        List<Creature> enemies)
+    {
+        var previews = new List<HandTargetPreview>();
+        int handCount = Math.Min(pcs.Hand.Cards.Count, Math.Min(handTokens.Count, ObservationLimits.MaxHandCards));
+        int enemyCount = Math.Min(enemies.Count, ObservationLimits.MaxEnemies);
+        if (handCount == 0 || enemyCount == 0) return previews;
+
+        for (int hi = 0; hi < handCount; hi++)
+        {
+            if (handTokens[hi].Playable != 1) continue;
+            CardModel card = pcs.Hand.Cards[hi];
+            if (!card.DynamicVars.TryGetValue("Damage", out DynamicVar? dmgVar)) continue;
+            int hits = 1;
+            if (card.DynamicVars.TryGetValue("Repeat", out DynamicVar? repVar))
+            {
+                hits = Math.Max(1, (int)repVar.PreviewValue);
+            }
+            decimal saved = dmgVar.PreviewValue;
+            try
+            {
+                for (int ei = 0; ei < enemyCount; ei++)
+                {
+                    if (previews.Count >= ObservationLimits.MaxTargetPreviews) break;
+                    Creature enemy = enemies[ei];
+                    if (enemy.CurrentHp <= 0) continue;
+                    card.UpdateDynamicVarPreview(CardPreviewMode.Normal, enemy, card.DynamicVars);
+                    int perHit = Math.Max(0, (int)dmgVar.PreviewValue);
+                    int totalDmg = perHit * hits;
+                    if (totalDmg <= 0) continue;
+                    int effHp = enemy.CurrentHp + Math.Max(0, enemy.Block);
+                    previews.Add(new HandTargetPreview
+                    {
+                        HandSlot = (byte)hi,
+                        EnemySlot = (byte)ei,
+                        Damage = totalDmg,
+                        Lethal = totalDmg >= effHp ? (byte)1 : (byte)0
+                    });
+                }
+            }
+            catch
+            {
+                // Keep projection resilient on exotic dynamic cards.
+            }
+            finally
+            {
+                dmgVar.PreviewValue = saved;
+            }
+        }
+        return previews;
+    }
+
+    private static (sbyte CostDelta, short DamageDelta, short BlockDelta) ComputeUpgradePreviewDeltas(CardModel card)
+    {
+        if (!card.IsUpgradable || card.CardScope == null) return (0, 0, 0);
+        try
+        {
+            int curCost = card.EnergyCost.CostsX ? 0 : card.EnergyCost.GetAmountToSpend();
+            int curDmg = card.DynamicVars.TryGetValue("Damage", out DynamicVar? cd) ? (int)cd.BaseValue : 0;
+            int curBlk = card.DynamicVars.TryGetValue("Block", out DynamicVar? cb) ? (int)cb.BaseValue : 0;
+            CardModel clone = card.CardScope.CloneCard(card);
+            clone.UpgradeInternal();
+            int upgCost = clone.EnergyCost.CostsX ? 0 : clone.EnergyCost.GetAmountToSpend();
+            int upgDmg = clone.DynamicVars.TryGetValue("Damage", out DynamicVar? ud) ? (int)ud.BaseValue : 0;
+            int upgBlk = clone.DynamicVars.TryGetValue("Block", out DynamicVar? ub) ? (int)ub.BaseValue : 0;
+            return (
+                (sbyte)Math.Clamp(upgCost - curCost, sbyte.MinValue, sbyte.MaxValue),
+                (short)Math.Clamp(upgDmg - curDmg, short.MinValue, short.MaxValue),
+                (short)Math.Clamp(upgBlk - curBlk, short.MinValue, short.MaxValue)
+            );
+        }
+        catch
+        {
+            return (0, 0, 0);
+        }
     }
 
     private List<PowerToken> ProjectPowers(Creature creature)

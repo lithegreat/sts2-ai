@@ -51,7 +51,7 @@ from sts2_rl.observation import (
 import fixture_support as fs
 
 ROOT = Path(__file__).resolve().parents[2]
-SCHEMA = json.loads((ROOT / "schemas" / "observation_v3.json").read_text(encoding="utf-8"))
+SCHEMA = json.loads((ROOT / "schemas" / "observation_v4.json").read_text(encoding="utf-8"))
 
 
 def _upper_snake(name: str) -> str:
@@ -76,8 +76,10 @@ def test_schema_limits_match_python_constants() -> None:
         "max_map_nodes": obs_mod.MAX_MAP_NODES,
         "max_map_edges": obs_mod.MAX_MAP_EDGES,
         "max_choices": obs_mod.MAX_CHOICES,
+        "max_target_previews": obs_mod.MAX_TARGET_PREVIEWS,
+        "max_parent_items": obs_mod.MAX_PARENT_ITEMS,
     }
-    assert SCHEMA["protocol_version"] == 3
+    assert SCHEMA["protocol_version"] == 4
     assert SCHEMA["magic_ascii"] == "S2RL"
     assert SCHEMA["frame"]["max_payload_bytes"] == 65536
 
@@ -101,6 +103,7 @@ def test_schema_sections_and_tokens_match_dataclasses() -> None:
         "VisibleIntent": obs_mod.VisibleIntent,
         "AllyToken": obs_mod.AllyToken,
         "EnemyToken": obs_mod.EnemyToken,
+        "HandTargetPreview": obs_mod.HandTargetPreview,
         "MapNodeToken": obs_mod.MapNodeToken,
         "MapEdge": obs_mod.MapEdge,
         "OptionToken": obs_mod.OptionToken,
@@ -153,7 +156,7 @@ def test_schema_action_space_matches_python_constants() -> None:
 
 
 def test_feature_dimension_matches_columns() -> None:
-    assert FEATURE_DIM == len(FEATURE_COLUMNS) == 80
+    assert FEATURE_DIM == len(FEATURE_COLUMNS) == 96
     assert len(set(FEATURE_COLUMNS)) == len(FEATURE_COLUMNS)
 
 

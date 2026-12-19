@@ -37,7 +37,15 @@ public static class ObservationCanonicalizer
         SelectedCount = source.SelectedCount,
         PlayerCount = source.PlayerCount,
         BossEncounterId = source.BossEncounterId,
-        SecondBossEncounterId = source.SecondBossEncounterId
+        SecondBossEncounterId = source.SecondBossEncounterId,
+        ShopRemovalCount = source.ShopRemovalCount,
+        ShopRemovalPrice = source.ShopRemovalPrice,
+        ActCombatsDone = source.ActCombatsDone,
+        ActElitesDone = source.ActElitesDone,
+        LastEliteId = source.LastEliteId,
+        HistoryRoomSteps = source.HistoryRoomSteps,
+        HistoryLastAction = source.HistoryLastAction,
+        HistoryDeclinedRewards = source.HistoryDeclinedRewards
     };
 
     private static PlayerState ClonePlayer(PlayerState source)
@@ -148,6 +156,7 @@ public static class ObservationCanonicalizer
 
         var allies = source.Allies.Select(CloneAlly).ToList();
         var enemies = source.Enemies.Select(CloneEnemy).ToList();
+        var targetPreviews = CloneTargetPreviews(source.TargetPreviews);
 
         return new CombatView
         {
@@ -158,8 +167,43 @@ public static class ObservationCanonicalizer
             DiscardPile = discard,
             ExhaustPile = exhaust,
             Allies = allies,
-            Enemies = enemies
+            Enemies = enemies,
+            TargetPreviews = targetPreviews
         };
+    }
+
+    private static List<HandTargetPreview> CloneTargetPreviews(List<HandTargetPreview>? source)
+    {
+        if (source is null || source.Count == 0) return new List<HandTargetPreview>();
+        if (source.Count > ObservationLimits.MaxTargetPreviews)
+        {
+            throw new ObservationFormatException("Too many target previews.");
+        }
+        var list = source.Select(tp =>
+        {
+            if (tp is null) throw new ObservationFormatException("Target preview is null.");
+            if (tp.HandSlot >= ObservationLimits.MaxHandCards || tp.EnemySlot >= ObservationLimits.MaxEnemies)
+            {
+                throw new ObservationFormatException("Target preview slot out of range.");
+            }
+            return new HandTargetPreview
+            {
+                HandSlot = tp.HandSlot,
+                EnemySlot = tp.EnemySlot,
+                Damage = tp.Damage,
+                Lethal = RequireBool(tp.Lethal, "combat.target_preview.lethal")
+            };
+        }).ToList();
+        list.Sort((a, b) =>
+        {
+            int c = a.HandSlot.CompareTo(b.HandSlot);
+            if (c != 0) return c;
+            c = a.EnemySlot.CompareTo(b.EnemySlot);
+            if (c != 0) return c;
+            c = a.Damage.CompareTo(b.Damage);
+            return c != 0 ? c : a.Lethal.CompareTo(b.Lethal);
+        });
+        return list;
     }
 
     private static List<DrawPileEntry> CanonicalizeDrawPile(List<DrawPileEntry> source)
@@ -286,7 +330,9 @@ public static class ObservationCanonicalizer
                     Hits = intent.Hits,
                     Block = intent.Block,
                     IntentFlags = (ushort)((intent.IntentFlags & 0x0FFEu) | (1u << (int)kind))
-                }
+                },
+            PassiveTurnDamage = source.PassiveTurnDamage,
+            PassiveLethal = RequireBool(source.PassiveLethal, "enemy.passive_lethal")
         };
     }
 
@@ -431,11 +477,29 @@ public static class ObservationCanonicalizer
                 Amount = amount,
                 Selected = RequireBool(o.Selected, "choices.selected"),
                 EnchantmentId = o.EnchantmentId,
-                OptionFlags = o.OptionFlags
+                OptionFlags = o.OptionFlags,
+                PreviewCostDelta = o.PreviewCostDelta,
+                PreviewDamageDelta = o.PreviewDamageDelta,
+                PreviewBlockDelta = o.PreviewBlockDelta
             };
         }).ToList();
 
-        return new ChoiceState { Options = options };
+        var parentScreen = RequireEnum(source.ParentScreenKind, "choices.parent_screen_kind");
+        var parentItems = source.ParentItemIds is null
+            ? new List<ushort>()
+            : source.ParentItemIds.ToList();
+        if (parentItems.Count > ObservationLimits.MaxParentItems)
+        {
+            throw new ObservationFormatException("Too many parent item ids.");
+        }
+        parentItems.Sort();
+
+        return new ChoiceState
+        {
+            Options = options,
+            ParentScreenKind = parentScreen,
+            ParentItemIds = parentItems
+        };
     }
 
     private static PotionToken ClonePotion(PotionToken? source)
@@ -510,7 +574,8 @@ public static class ObservationCanonicalizer
             RelicId = source.RelicId,
             StackCount = source.StackCount,
             Counter = source.Counter,
-            UsedUp = RequireBool(source.UsedUp, "relic.used_up")
+            UsedUp = RequireBool(source.UsedUp, "relic.used_up"),
+            TriggerArmed = RequireBool(source.TriggerArmed, "relic.trigger_armed")
         };
     }
 
@@ -573,7 +638,9 @@ public static class ObservationCanonicalizer
         c = a.StackCount.CompareTo(b.StackCount);
         if (c != 0) return c;
         c = a.Counter.CompareTo(b.Counter);
-        return c != 0 ? c : a.UsedUp.CompareTo(b.UsedUp);
+        if (c != 0) return c;
+        c = a.UsedUp.CompareTo(b.UsedUp);
+        return c != 0 ? c : a.TriggerArmed.CompareTo(b.TriggerArmed);
     }
 
     private static int CompareCards(CardToken a, CardToken b)

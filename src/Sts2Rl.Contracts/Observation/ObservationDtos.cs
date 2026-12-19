@@ -103,6 +103,8 @@ public static class ObservationLimits
     public const int MaxMapNodes = 128;
     public const int MaxMapEdges = 512;
     public const int MaxChoices = 64;
+    public const int MaxTargetPreviews = 120;
+    public const int MaxParentItems = 16;
     public const ushort NoMapNode = ushort.MaxValue;
 }
 
@@ -130,6 +132,14 @@ public sealed class SummaryState
     public byte PlayerCount { get; set; } = 1;
     public ushort BossEncounterId { get; set; }
     public ushort SecondBossEncounterId { get; set; }
+    public byte ShopRemovalCount { get; set; }
+    public ushort ShopRemovalPrice { get; set; }
+    public byte ActCombatsDone { get; set; }
+    public byte ActElitesDone { get; set; }
+    public ushort LastEliteId { get; set; }
+    public ushort HistoryRoomSteps { get; set; }
+    public ushort HistoryLastAction { get; set; }
+    public byte HistoryDeclinedRewards { get; set; }
 }
 
 public sealed class PlayerState
@@ -162,6 +172,7 @@ public sealed class CombatView
     public List<CardToken> ExhaustPile { get; set; } = new();
     public List<AllyToken> Allies { get; set; } = new();
     public List<EnemyToken> Enemies { get; set; } = new();
+    public List<HandTargetPreview> TargetPreviews { get; set; } = new();
 }
 
 public sealed class MapState
@@ -174,6 +185,8 @@ public sealed class MapState
 public sealed class ChoiceState
 {
     public List<OptionToken> Options { get; set; } = new();
+    public ScreenKind ParentScreenKind { get; set; }
+    public List<ushort> ParentItemIds { get; set; } = new();
 }
 
 public sealed class PotionToken
@@ -204,6 +217,7 @@ public sealed class RelicToken
     public int StackCount { get; set; }
     public int Counter { get; set; }
     public byte UsedUp { get; set; }
+    public byte TriggerArmed { get; set; }
 }
 
 public sealed class CardToken
@@ -256,6 +270,16 @@ public sealed class EnemyToken
     public int Block { get; set; }
     public List<PowerToken> Powers { get; set; } = new();
     public VisibleIntent VisibleIntent { get; set; } = new();
+    public int PassiveTurnDamage { get; set; }
+    public byte PassiveLethal { get; set; }
+}
+
+public sealed class HandTargetPreview
+{
+    public byte HandSlot { get; set; }
+    public byte EnemySlot { get; set; }
+    public int Damage { get; set; }
+    public byte Lethal { get; set; }
 }
 
 public sealed class MapNodeToken
@@ -283,6 +307,9 @@ public sealed class OptionToken
     public byte Selected { get; set; }
     public ushort EnchantmentId { get; set; }
     public uint OptionFlags { get; set; }
+    public sbyte PreviewCostDelta { get; set; }
+    public short PreviewDamageDelta { get; set; }
+    public short PreviewBlockDelta { get; set; }
 }
 
 public sealed class ObservationFormatException : Exception

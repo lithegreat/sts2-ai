@@ -9,7 +9,7 @@ namespace Sts2Rl.Inference;
 /// </summary>
 public sealed class FeatureSequence
 {
-    public const int FeatureDim = 80;
+    public const int FeatureDim = 96;
     public const int MaxTokens = 640;
     public const int VocabCapacity = 2048;
     public const int UnknownId = 1;
@@ -137,6 +137,22 @@ public static class FeatureExtractor
     private const int IdxMapMinPathElitesScaled = 77;
     private const int IdxMapDistRestScaled = 78;
     private const int IdxMapRestBeforeElite = 79;
+    private const int IdxShopRemovalCountScaled = 80;
+    private const int IdxShopRemovalPriceSymlog = 81;
+    private const int IdxActCombatsDoneScaled = 82;
+    private const int IdxActElitesDoneScaled = 83;
+    private const int IdxParentScreenScaled = 84;
+    private const int IdxRelicTriggerArmed = 85;
+    private const int IdxEnemyPassiveDamageSymlog = 86;
+    private const int IdxEnemyPassiveLethal = 87;
+    private const int IdxOptionCostDeltaScaled = 88;
+    private const int IdxOptionDamageDeltaSymlog = 89;
+    private const int IdxOptionBlockDeltaSymlog = 90;
+    private const int IdxTargetPreviewDamageSymlog = 91;
+    private const int IdxTargetPreviewLethal = 92;
+    private const int IdxHistoryRoomStepsScaled = 93;
+    private const int IdxHistoryLastActionScaled = 94;
+    private const int IdxHistoryDeclinedRewardsScaled = 95;
 
     private const float SymlogClip = 8f;
 
@@ -599,7 +615,26 @@ public static class FeatureExtractor
         int[] allyIdx = b.AllyIdx;
         int[] optionIdx = b.OptionIdx;
 
-        AddPlayer(b, c.Summary, c.Player, c.Combat.TurnNumber, c.Combat.RoundNumber, calc);
+        Span<int> handTpDmg = stackalloc int[ActionSpace.HandSlots];
+        Span<float> handTpLethal = stackalloc float[ActionSpace.HandSlots];
+        Span<int> enemyTpDmg = stackalloc int[ObservationLimits.MaxEnemies];
+        Span<float> enemyTpLethal = stackalloc float[ObservationLimits.MaxEnemies];
+        for (int i = 0; i < c.Combat.TargetPreviews.Count; i++)
+        {
+            HandTargetPreview tp = c.Combat.TargetPreviews[i];
+            if (tp.HandSlot < ActionSpace.HandSlots)
+            {
+                if (tp.Damage > handTpDmg[tp.HandSlot]) handTpDmg[tp.HandSlot] = tp.Damage;
+                if (tp.Lethal != 0) handTpLethal[tp.HandSlot] = 1f;
+            }
+            if (tp.EnemySlot < ObservationLimits.MaxEnemies)
+            {
+                if (tp.Damage > enemyTpDmg[tp.EnemySlot]) enemyTpDmg[tp.EnemySlot] = tp.Damage;
+                if (tp.Lethal != 0) enemyTpLethal[tp.EnemySlot] = 1f;
+            }
+        }
+
+        AddPlayer(b, c.Summary, c.Player, c.Combat.TurnNumber, c.Combat.RoundNumber, calc, (int)c.Choices.ParentScreenKind);
         foreach (PowerToken power in c.Player.Powers)
         {
             AddPower(b, power, FeatureSequence.OwnerPlayer);
@@ -626,13 +661,13 @@ public static class FeatureExtractor
         int enemyCount = Math.Min(c.Combat.Enemies.Count, ObservationLimits.MaxEnemies);
         for (int i = 0; i < enemyCount; i++)
         {
-            enemyIdx[i] = AddEnemy(b, c.Combat.Enemies[i], i, calc.PlayableDamage);
+            enemyIdx[i] = AddEnemy(b, c.Combat.Enemies[i], i, calc.PlayableDamage, enemyTpDmg[i], enemyTpLethal[i]);
         }
 
         int handCount = Math.Min(c.Combat.Hand.Count, ActionSpace.HandSlots);
         for (int i = 0; i < handCount; i++)
         {
-            handIdx[i] = AddCard(b, c.Combat.Hand[i], FeatureSequence.TokenHandCard, slotId: 1 + i);
+            handIdx[i] = AddCard(b, c.Combat.Hand[i], FeatureSequence.TokenHandCard, slotId: 1 + i, handTpDmg[i], handTpLethal[i]);
         }
         foreach (DrawPileEntry entry in c.Combat.DrawPile)
         {
@@ -732,7 +767,7 @@ public static class FeatureExtractor
     }
 
     private static void AddPlayer(
-        Builder b, SummaryState summary, PlayerState player, int turnNumber, int roundNumber, CombatCalc calc)
+        Builder b, SummaryState summary, PlayerState player, int turnNumber, int roundNumber, CombatCalc calc, int parentScreenKind)
     {
         Span<float> f = b.Reserve(
             out _,
@@ -775,6 +810,14 @@ public static class FeatureExtractor
         f[IdxCalcPlayableBlockSymlog] = SymlogNorm(calc.PlayableBlock);
         f[IdxCalcKillableFlag] = calc.AnyKillable;
         f[IdxCalcClearableFlag] = calc.Clearable;
+        f[IdxShopRemovalCountScaled] = summary.ShopRemovalCount / 10f;
+        f[IdxShopRemovalPriceSymlog] = SymlogNorm(summary.ShopRemovalPrice);
+        f[IdxActCombatsDoneScaled] = summary.ActCombatsDone / 10f;
+        f[IdxActElitesDoneScaled] = summary.ActElitesDone / 6f;
+        f[IdxParentScreenScaled] = parentScreenKind / 7f;
+        f[IdxHistoryRoomStepsScaled] = summary.HistoryRoomSteps / 20f;
+        f[IdxHistoryLastActionScaled] = summary.HistoryLastAction / 539f;
+        f[IdxHistoryDeclinedRewardsScaled] = summary.HistoryDeclinedRewards / 4f;
     }
 
     private static void AddPower(Builder b, PowerToken power, int ownerId)
@@ -793,6 +836,7 @@ public static class FeatureExtractor
         f[IdxCounterScaled] = relic.Counter / 100f;
         f[IdxUsedUpOrVisited] = relic.UsedUp;
         f[IdxAmountSymlog] = SymlogNorm(relic.Counter);
+        f[IdxRelicTriggerArmed] = relic.TriggerArmed;
         FillSmallIntBuckets(f, relic.Counter);
     }
 
@@ -846,7 +890,8 @@ public static class FeatureExtractor
         return idx;
     }
 
-    private static int AddEnemy(Builder b, EnemyToken enemy, int enemyIndex, int playableDamage)
+    private static int AddEnemy(
+        Builder b, EnemyToken enemy, int enemyIndex, int playableDamage, int tpMaxDmg, float tpLethal)
     {
         int owner = FeatureSequence.OwnerEnemyBase + enemyIndex;
         VisibleIntent intent = enemy.VisibleIntent;
@@ -863,6 +908,10 @@ public static class FeatureExtractor
         f[IdxBlockScaled] = enemy.Block / 100f;
         f[IdxHpSymlog] = SymlogNorm(enemy.Hp);
         f[IdxBlockSymlog] = SymlogNorm(enemy.Block);
+        f[IdxEnemyPassiveDamageSymlog] = SymlogNorm(enemy.PassiveTurnDamage);
+        f[IdxEnemyPassiveLethal] = enemy.PassiveLethal;
+        f[IdxTargetPreviewDamageSymlog] = SymlogNorm(tpMaxDmg);
+        f[IdxTargetPreviewLethal] = tpLethal;
         f[IdxIntentDamageScaled] = intent.Damage / 100f;
         f[IdxIntentHitsScaled] = intent.Hits / 10f;
         f[IdxIntentBlockScaled] = intent.Block / 100f;
@@ -888,7 +937,8 @@ public static class FeatureExtractor
         return idx;
     }
 
-    private static int AddCard(Builder b, CardToken card, int tokenType, int slotId = 0)
+    private static int AddCard(
+        Builder b, CardToken card, int tokenType, int slotId = 0, int tpMaxDmg = 0, float tpLethal = 0f)
     {
         Span<float> f = b.Reserve(
             out int idx,
@@ -916,6 +966,11 @@ public static class FeatureExtractor
         {
             f[IdxBlockSymlog] = SymlogNorm(card.PreviewBlock);
         }
+        if (tpMaxDmg > 0)
+        {
+            f[IdxTargetPreviewDamageSymlog] = SymlogNorm(tpMaxDmg);
+        }
+        f[IdxTargetPreviewLethal] = tpLethal;
         FillSmallIntBuckets(f, card.Cost);
         return idx;
     }
@@ -980,6 +1035,9 @@ public static class FeatureExtractor
         f[IdxOptionRiskFlag] = (oflags & ((1u << 0) | (1u << 2) | (1u << 4) | (1u << 6))) != 0 ? 1f : 0f;
         f[IdxOptionRewardFlag] = (oflags & ((1u << 1) | (1u << 3) | (1u << 5) | (1u << 7))) != 0 ? 1f : 0f;
         f[IdxOptionKeyScaled] = ((oflags >> 8) & 0xFFu) / 255f;
+        f[IdxOptionCostDeltaScaled] = option.PreviewCostDelta / 5f;
+        f[IdxOptionDamageDeltaSymlog] = SymlogNorm(option.PreviewDamageDelta);
+        f[IdxOptionBlockDeltaSymlog] = SymlogNorm(option.PreviewBlockDelta);
         if (option.OptionKind == OptionKind.MapChoice &&
             option.Amount >= 0 &&
             option.Amount < map.Nodes.Count)

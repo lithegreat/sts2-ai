@@ -18,16 +18,175 @@ from torch import nn
 
 from .action_mask import (
     ACTION_COUNT,
+    DISCARD_POTION_START,
     HAND_SLOTS,
+    PLAY_CARD_START,
     POTION_SLOTS,
     SELECT_OPTION_SLOTS,
+    SELECT_OPTION_START,
+    TARGET_SLOTS,
+    USE_POTION_START,
 )
-from .features import FEATURE_DIM, IDX as FEAT_IDX, MAX_TOKENS, FastFeatureBatch, FeatureBatch, FeatureLimitError
+from .features import (
+    FEATURE_DIM,
+    IDX as FEAT_IDX,
+    MAX_TOKENS,
+    TOKEN_MAP_NODE,
+    FastFeatureBatch,
+    FeatureBatch,
+    FeatureLimitError,
+)
 from .model import EntityTokenTransformer, ModelConfig, hl_gauss_loss
-from .observation import MAX_ALLIES, MAX_ENEMIES, ScreenKind
+from .observation import MAX_ALLIES, MAX_ENEMIES, MapNodeKind, ScreenKind
 
 NEG_INF_MASK = -1e9
 REST_ENTROPY_HP_THRESHOLD = 0.85
+
+# Precomputed (source_slot, verb) equivalence group for each of the 539 actions (SpireNet distributions.py).
+_N_CHOICE_GROUPS = 1 + HAND_SLOTS + POTION_SLOTS + POTION_SLOTS + SELECT_OPTION_SLOTS  # 99
+
+
+def _make_action_choice_groups() -> list[int]:
+    groups = [0] * ACTION_COUNT
+    for h in range(HAND_SLOTS):
+        base = PLAY_CARD_START + h * TARGET_SLOTS
+        for t in range(TARGET_SLOTS):
+            groups[base + t] = 1 + h
+    for p in range(POTION_SLOTS):
+        base = USE_POTION_START + p * TARGET_SLOTS
+        for t in range(TARGET_SLOTS):
+            groups[base + t] = 1 + HAND_SLOTS + p
+        groups[DISCARD_POTION_START + p] = 1 + HAND_SLOTS + POTION_SLOTS + p
+    for o in range(SELECT_OPTION_SLOTS):
+        groups[SELECT_OPTION_START + o] = 1 + HAND_SLOTS + 2 * POTION_SLOTS + o
+    return groups
+
+
+_CHOICE_GROUP_CPU = torch.tensor(_make_action_choice_groups(), dtype=torch.long)
+_NON_DISCARD_CPU = torch.ones((ACTION_COUNT,), dtype=torch.bool)
+_NON_DISCARD_CPU[DISCARD_POTION_START:SELECT_OPTION_START] = False
+_USE_POTION_CPU = torch.zeros((ACTION_COUNT,), dtype=torch.bool)
+_USE_POTION_CPU[USE_POTION_START:DISCARD_POTION_START] = True
+_DEVICE_TABLES_CACHE: dict[torch.device, tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+
+
+def _action_group_tables(device: torch.device) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    cached = _DEVICE_TABLES_CACHE.get(device)
+    if cached is None:
+        cached = (
+            _CHOICE_GROUP_CPU.to(device=device),
+            _NON_DISCARD_CPU.to(device=device),
+            _USE_POTION_CPU.to(device=device),
+        )
+        _DEVICE_TABLES_CACHE[device] = cached
+    return cached
+
+
+def choice_uniform_probs(
+    action_mask: torch.Tensor,
+    *,
+    exclude_discard_potion: bool = True,
+) -> torch.Tensor:
+    """Uniform distribution over (source, verb) choice groups, then uniform over targets inside each group.
+
+    Prevents a single multi-target card from receiving Kx exploration weight on K-enemy fights,
+    and excludes DiscardPotion whenever another legal action exists. Static-shape & CUDA-graph safe.
+    """
+    mask = action_mask.to(torch.bool)
+    groups, non_discard, _ = _action_group_tables(mask.device)
+    if exclude_discard_potion:
+        keep = mask & non_discard.unsqueeze(0)
+        eff = torch.where(keep.any(dim=-1, keepdim=True), keep, mask)
+    else:
+        eff = mask
+    bsz = eff.shape[0]
+    grp_exp = groups.unsqueeze(0).expand(bsz, ACTION_COUNT)
+    grp_counts = torch.zeros((bsz, _N_CHOICE_GROUPS), device=eff.device, dtype=torch.float32)
+    grp_counts.scatter_add_(1, grp_exp, eff.float())
+    n_active_groups = (grp_counts > 0.5).float().sum(dim=-1, keepdim=True).clamp_min(1.0)
+    per_act_grp_cnt = grp_counts.gather(1, grp_exp).clamp_min(1.0)
+    return torch.where(eff, 1.0 / (n_active_groups * per_act_grp_cnt), torch.zeros_like(eff, dtype=torch.float32))
+
+
+def _potion_choice_uniform_probs(action_mask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return (uniform distribution over legal UsePotion choice groups, has_legal_potion [B, 1])."""
+    mask = action_mask.to(torch.bool)
+    groups, _, use_pot = _action_group_tables(mask.device)
+    pot_eff = mask & use_pot.unsqueeze(0)
+    has_pot = pot_eff.any(dim=-1, keepdim=True)
+    bsz = pot_eff.shape[0]
+    grp_exp = groups.unsqueeze(0).expand(bsz, ACTION_COUNT)
+    grp_counts = torch.zeros((bsz, _N_CHOICE_GROUPS), device=pot_eff.device, dtype=torch.float32)
+    grp_counts.scatter_add_(1, grp_exp, pot_eff.float())
+    n_active = (grp_counts > 0.5).float().sum(dim=-1, keepdim=True).clamp_min(1.0)
+    per_act = grp_counts.gather(1, grp_exp).clamp_min(1.0)
+    probs = torch.where(pot_eff, 1.0 / (n_active * per_act), torch.zeros_like(pot_eff, dtype=torch.float32))
+    return probs, has_pot
+
+
+def _is_elite_or_boss_combat(
+    token_type: torch.Tensor,
+    subtype_id: torch.Tensor,
+    token_features: torch.Tensor,
+    token_mask: torch.Tensor,
+) -> torch.Tensor:
+    """Detect Elite/Boss combat strictly from visible current MapNode tokens (zero hidden state)."""
+    is_combat = subtype_id[:, 0] == int(ScreenKind.COMBAT)
+    is_cur_map = (
+        token_mask.to(torch.bool)
+        & (token_type == TOKEN_MAP_NODE)
+        & (token_features[..., FEAT_IDX["map_is_current"]] > 0.5)
+    )
+    is_eb = is_cur_map & (
+        (subtype_id == 20 + int(MapNodeKind.ELITE)) | (subtype_id == 20 + int(MapNodeKind.BOSS))
+    )
+    return is_combat & is_eb.any(dim=1)
+
+
+def parse_screen_coeff_spec(spec: str) -> tuple[tuple[int, float], ...]:
+    """Parse CLI spec like 'MAP=0.02,REWARD=0.05,EVENT=0.04' into canonical (ScreenKind, float) pairs."""
+    if not spec or not spec.strip():
+        return ()
+    out: dict[int, float] = {}
+    for item in spec.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if "=" not in item:
+            raise ValueError(f"expected NAME=VALUE in screen spec, got {item!r}")
+        name, val_s = item.split("=", 1)
+        sk = ScreenKind[name.strip().upper()]
+        val = float(val_s.strip())
+        if val < 0.0:
+            raise ValueError(f"screen coefficient for {sk.name} must be non-negative, got {val}")
+        out[int(sk)] = val
+    return tuple(sorted(out.items()))
+
+
+def _screen_lookup_table(
+    pairs: Sequence[tuple[int, float]],
+    *,
+    default_combat: float,
+    default_strategic: float,
+    default_only_rew_rest: bool = False,
+) -> np.ndarray:
+    n_screens = max(int(s) for s in ScreenKind) + 1
+    tbl = np.empty((n_screens,), dtype=np.float32)
+    for sid in range(n_screens):
+        if sid == int(ScreenKind.COMBAT):
+            tbl[sid] = float(default_combat)
+        elif default_only_rew_rest:
+            tbl[sid] = (
+                float(default_strategic)
+                if sid in (int(ScreenKind.REWARD), int(ScreenKind.REST_SITE))
+                else 0.0
+            )
+        else:
+            tbl[sid] = float(default_strategic)
+    for sid, val in pairs:
+        if 0 <= int(sid) < n_screens:
+            tbl[int(sid)] = float(val)
+    return tbl
 
 
 def _uses_symlog_distributional_value(model: EntityTokenTransformer) -> bool:
@@ -57,6 +216,10 @@ class PPOConfig:
     ent_coef: float = 0.005
     ent_coef_final: float = 0.002
     strategic_ent_mult: float = 3.0
+    use_choice_uniform: bool = True
+    potion_exploration_eps: float = 0.0
+    ent_coef_by_screen: tuple[tuple[int, float], ...] = ()
+    exploration_by_screen: tuple[tuple[int, float], ...] = ()
     confident_threshold: float = 0.92
     confident_keep_prob: float = 0.25
     kl_lr_target: float | None = None
@@ -356,12 +519,15 @@ def masked_categorical_stats(
     *,
     temperature: float | torch.Tensor = 1.0,
     epsilon: float | torch.Tensor = 0.0,
+    potion_epsilon: float | torch.Tensor = 0.0,
+    choice_uniform: bool = True,
     validate: bool = True,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Numerically stable float32 masked Categorical sampling / log_prob / entropy.
 
-    Optional epsilon mixes uniform exploration over legal actions (on multi-action states
-    only) with exact behavior log-probabilities so PPO importance ratios start at 1.0.
+    Optional epsilon mixes choice-uniform (or action-uniform) exploration over legal actions,
+    and optional potion_epsilon mixes Elite/Boss potion exploration over legal UsePotion slots,
+    with exact behavior log-probabilities so PPO importance ratios start at 1.0.
     Returns (actions, log_probs, entropy).
     """
     mask = action_mask.to(torch.bool)
@@ -396,20 +562,51 @@ def masked_categorical_stats(
     entropy = neg_p_log_p.sum(dim=-1)
 
     use_eps = isinstance(epsilon, torch.Tensor) or float(epsilon) > 0.0
-    if use_eps:
-        if isinstance(epsilon, torch.Tensor):
-            eps_t = epsilon.to(device=logits_f32.device, dtype=torch.float32)
-            if eps_t.ndim == 1:
-                eps_t = eps_t.unsqueeze(-1)
-        else:
-            eps_t = torch.full(
-                (logits_f32.shape[0], 1), float(epsilon), device=logits_f32.device, dtype=torch.float32
-            )
-        eps_t = eps_t.clamp(0.0, 0.5)
+    use_pot_eps = isinstance(potion_epsilon, torch.Tensor) or float(potion_epsilon) > 0.0
+    if use_eps or use_pot_eps:
         n_legal = mask.sum(dim=-1, keepdim=True).float().clamp_min(1.0)
-        eps_eff = torch.where(n_legal > 1.5, eps_t, torch.zeros_like(eps_t))
-        uniform_probs = torch.where(mask, 1.0 / n_legal, torch.zeros_like(probs))
-        sample_probs = (1.0 - eps_eff) * probs + eps_eff * uniform_probs
+        has_choice = n_legal > 1.5
+        if use_eps:
+            if isinstance(epsilon, torch.Tensor):
+                eps_t = epsilon.to(device=logits_f32.device, dtype=torch.float32)
+                if eps_t.ndim == 1:
+                    eps_t = eps_t.unsqueeze(-1)
+            else:
+                eps_t = torch.full(
+                    (logits_f32.shape[0], 1), float(epsilon), device=logits_f32.device, dtype=torch.float32
+                )
+            eps_eff = torch.where(has_choice, eps_t.clamp(0.0, 0.5), torch.zeros_like(eps_t))
+        else:
+            eps_eff = torch.zeros((logits_f32.shape[0], 1), device=logits_f32.device, dtype=torch.float32)
+
+        if use_pot_eps:
+            if isinstance(potion_epsilon, torch.Tensor):
+                pe_t = potion_epsilon.to(device=logits_f32.device, dtype=torch.float32)
+                if pe_t.ndim == 1:
+                    pe_t = pe_t.unsqueeze(-1)
+            else:
+                pe_t = torch.full(
+                    (logits_f32.shape[0], 1), float(potion_epsilon), device=logits_f32.device, dtype=torch.float32
+                )
+            pot_unif, has_pot = _potion_choice_uniform_probs(mask)
+            pot_eps_eff = torch.where(has_choice & has_pot, pe_t.clamp(0.0, 0.25), torch.zeros_like(pe_t))
+        else:
+            pot_unif = None
+            pot_eps_eff = torch.zeros((logits_f32.shape[0], 1), device=logits_f32.device, dtype=torch.float32)
+
+        total_mix = (eps_eff + pot_eps_eff).clamp_max(0.5)
+        scale = torch.where((eps_eff + pot_eps_eff) > 0.5, 0.5 / (eps_eff + pot_eps_eff).clamp_min(1e-8), torch.ones_like(eps_eff))
+        eps_eff = eps_eff * scale
+        pot_eps_eff = pot_eps_eff * scale
+
+        uniform_probs = (
+            choice_uniform_probs(mask)
+            if choice_uniform
+            else torch.where(mask, 1.0 / n_legal, torch.zeros_like(probs))
+        )
+        sample_probs = (1.0 - total_mix) * probs + eps_eff * uniform_probs
+        if pot_unif is not None:
+            sample_probs = sample_probs + pot_eps_eff * pot_unif
         if actions is None:
             actions = torch.distributions.Categorical(probs=sample_probs).sample()
         chosen_prob = sample_probs.gather(-1, actions.unsqueeze(-1)).squeeze(-1)
@@ -431,8 +628,10 @@ def _masked_behavior_and_entropy(
     *,
     temperature: torch.Tensor | None = None,
     epsilon: torch.Tensor | None = None,
+    potion_epsilon: torch.Tensor | None = None,
+    choice_uniform: bool = True,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Zero-sync combined behavior log_prob (with optional temp/eps) and unscaled (T=1) entropy."""
+    """Zero-sync combined behavior log_prob (with optional temp/eps/pot_eps) and unscaled (T=1) entropy."""
     mask = action_mask.to(torch.bool)
     raw_f32 = logits.float()
     neg_inf = torch.full_like(raw_f32, float("-inf"))
@@ -454,12 +653,36 @@ def _masked_behavior_and_entropy(
         log_p_beh = F.log_softmax(safe_scaled, dim=-1)
         p_beh = torch.where(mask, torch.exp(log_p_beh), torch.zeros_like(log_p_beh))
 
-    if epsilon is not None:
-        eps_t = (epsilon.unsqueeze(-1) if epsilon.ndim == 1 else epsilon).clamp(0.0, 0.5)
+    if epsilon is not None or potion_epsilon is not None:
         n_legal = mask.sum(dim=-1, keepdim=True).float().clamp_min(1.0)
-        eps_eff = torch.where(n_legal > 1.5, eps_t, torch.zeros_like(eps_t))
-        unif = torch.where(mask, 1.0 / n_legal, torch.zeros_like(p_beh))
-        sample_p = (1.0 - eps_eff) * p_beh + eps_eff * unif
+        has_choice = n_legal > 1.5
+        if epsilon is not None:
+            eps_t = (epsilon.unsqueeze(-1) if epsilon.ndim == 1 else epsilon).clamp(0.0, 0.5)
+            eps_eff = torch.where(has_choice, eps_t, torch.zeros_like(eps_t))
+        else:
+            eps_eff = torch.zeros((raw_f32.shape[0], 1), device=raw_f32.device, dtype=torch.float32)
+
+        if potion_epsilon is not None:
+            pe_t = (potion_epsilon.unsqueeze(-1) if potion_epsilon.ndim == 1 else potion_epsilon).clamp(0.0, 0.25)
+            pot_unif, has_pot = _potion_choice_uniform_probs(mask)
+            pot_eps_eff = torch.where(has_choice & has_pot, pe_t, torch.zeros_like(pe_t))
+        else:
+            pot_unif = None
+            pot_eps_eff = torch.zeros((raw_f32.shape[0], 1), device=raw_f32.device, dtype=torch.float32)
+
+        total_mix = (eps_eff + pot_eps_eff).clamp_max(0.5)
+        scale = torch.where((eps_eff + pot_eps_eff) > 0.5, 0.5 / (eps_eff + pot_eps_eff).clamp_min(1e-8), torch.ones_like(eps_eff))
+        eps_eff = eps_eff * scale
+        pot_eps_eff = pot_eps_eff * scale
+
+        unif = (
+            choice_uniform_probs(mask)
+            if choice_uniform
+            else torch.where(mask, 1.0 / n_legal, torch.zeros_like(p_beh))
+        )
+        sample_p = (1.0 - total_mix) * p_beh + eps_eff * unif
+        if pot_unif is not None:
+            sample_p = sample_p + pot_eps_eff * pot_unif
         chosen_p = sample_p.gather(-1, actions.unsqueeze(-1)).squeeze(-1)
         return torch.log(chosen_p.clamp_min(1e-12)), entropy
 
@@ -772,6 +995,9 @@ def select_actions(
     combat_temperature: float = 1.0,
     strategic_temperature: float | None = None,
     strategic_epsilon: float = 0.0,
+    exploration_by_screen: Sequence[tuple[int, float]] = (),
+    potion_exploration_eps: float = 0.0,
+    choice_uniform: bool = True,
     popart: PopArtNormalizer | None = None,
     return_max_probs: bool = False,
     banned_card_ids: np.ndarray | torch.Tensor | None = None,
@@ -827,16 +1053,29 @@ def select_actions(
                 torch.full((len(batches),), float(strat_temp), device=device, dtype=torch.float32),
             )
         eff_eps: float | torch.Tensor = 0.0
-        if not greedy and strategic_epsilon > 0.0:
-            # Restrict uniform epsilon noise strictly to REWARD / REST_SITE so MAP, SHOP,
-            # EVENT, and CARD_SELECT decisions are never corrupted by random actions.
-            screen_ids = inputs["subtype_id"][:, 0]
-            is_eps_screen = (screen_ids == int(ScreenKind.REWARD)) | (
-                screen_ids == int(ScreenKind.REST_SITE)
+        if not greedy and (strategic_epsilon > 0.0 or exploration_by_screen):
+            screen_ids = inputs["subtype_id"][:, 0].long().clamp(0, max(int(s) for s in ScreenKind))
+            eps_tbl = torch.from_numpy(
+                _screen_lookup_table(
+                    exploration_by_screen,
+                    default_combat=0.0,
+                    default_strategic=strategic_epsilon,
+                    default_only_rew_rest=True,
+                )
+            ).to(device=device)
+            eff_eps = eps_tbl[screen_ids]
+
+        eff_pot_eps: float | torch.Tensor = 0.0
+        if not greedy and potion_exploration_eps > 0.0:
+            is_eb = _is_elite_or_boss_combat(
+                inputs["token_type"],
+                inputs["subtype_id"],
+                inputs["token_features"],
+                inputs["token_mask"],
             )
-            eff_eps = torch.where(
-                is_eps_screen,
-                torch.full((len(batches),), float(strategic_epsilon), device=device, dtype=torch.float32),
+            eff_pot_eps = torch.where(
+                is_eb,
+                torch.full((len(batches),), float(potion_exploration_eps), device=device, dtype=torch.float32),
                 torch.zeros((len(batches),), device=device, dtype=torch.float32),
             )
 
@@ -847,7 +1086,14 @@ def select_actions(
             )
         else:
             actions, log_probs, _ = masked_categorical_stats(
-                logits_out, amask, actions=None, temperature=eff_temp, epsilon=eff_eps, validate=False
+                logits_out,
+                amask,
+                actions=None,
+                temperature=eff_temp,
+                epsilon=eff_eps,
+                potion_epsilon=eff_pot_eps,
+                choice_uniform=choice_uniform,
+                validate=False,
             )
 
         vals = val_out.float()
@@ -1588,6 +1834,10 @@ def ppo_update(
     kickstart_teacher: Any | None = None,
     kickstart_scale: float = 0.0,
     kickstart_phase: int = 1,
+    taste_keep: np.ndarray | None = None,
+    taste_add: np.ndarray | None = None,
+    removal_priority_table: torch.Tensor | None = None,
+    removal_coef: float = 0.0,
 ) -> PPOUpdateMetrics:
     """Run clipped PPO minibatch updates with bf16 autocast, length bucketing, and optional PopArt."""
     model.train()
@@ -1664,8 +1914,23 @@ def ppo_update(
                     ban_ids_np = ban_ids_np[keep_idx]
                 if plan_ids_np is not None:
                     plan_ids_np = plan_ids_np[keep_idx]
+                if taste_keep is not None:
+                    taste_keep = taste_keep[keep_idx]
+                if taste_add is not None:
+                    taste_add = taste_add[keep_idx]
 
     token_counts = np.asarray([int(f.token_count) for f in flat_features], dtype=np.int32)
+
+    taste_keep_all = (
+        torch.from_numpy(np.asarray(taste_keep, dtype=np.float32)).to(device=device)
+        if taste_keep is not None
+        else None
+    )
+    taste_add_all = (
+        torch.from_numpy(np.asarray(taste_add, dtype=np.float32)).to(device=device)
+        if taste_add is not None
+        else None
+    )
 
     ban_ids_all = (
         torch.from_numpy(ban_ids_np).to(device=device) if ban_ids_np is not None else None
@@ -1679,11 +1944,14 @@ def ppo_update(
     old_values_all = torch.from_numpy(old_values_np).to(device=device)
     advantages_all = torch.from_numpy(norm_adv_np.astype(np.float32)).to(device=device)
     returns_all = torch.from_numpy(returns_np.astype(np.float32)).to(device=device)
-    ent_weights_np = np.where(
-        is_strategic_np,
-        float(config.strategic_ent_mult),
-        1.0,
-    ).astype(np.float32)
+    ent_tbl_np = _screen_lookup_table(
+        config.ent_coef_by_screen,
+        default_combat=1.0,
+        default_strategic=float(config.strategic_ent_mult),
+        default_only_rew_rest=False,
+    )
+    clamped_screens_np = np.clip(screen_ids_np, 0, len(ent_tbl_np) - 1)
+    ent_weights_np = ent_tbl_np[clamped_screens_np].astype(np.float32)
     ent_weights_all = torch.from_numpy(ent_weights_np).to(device=device)
     use_custom_temp = config.combat_temperature != 1.0 or config.strategic_temperature != 1.0
     behavior_temps_all = (
@@ -1697,14 +1965,16 @@ def ppo_update(
         if use_custom_temp
         else None
     )
-    is_eps_screen_np = (screen_ids_np == int(ScreenKind.REWARD)) | (
-        screen_ids_np == int(ScreenKind.REST_SITE)
+    use_beh_eps = config.strategic_epsilon > 0.0 or bool(config.exploration_by_screen)
+    eps_tbl_np = _screen_lookup_table(
+        config.exploration_by_screen,
+        default_combat=0.0,
+        default_strategic=float(config.strategic_epsilon),
+        default_only_rew_rest=True,
     )
     behavior_eps_all = (
-        torch.from_numpy(
-            np.where(is_eps_screen_np, float(config.strategic_epsilon), 0.0).astype(np.float32)
-        ).to(device=device)
-        if config.strategic_epsilon > 0.0
+        torch.from_numpy(eps_tbl_np[clamped_screens_np].astype(np.float32)).to(device=device)
+        if use_beh_eps
         else None
     )
     win_t_all = torch.from_numpy(win_t_np).to(device=device)
@@ -1772,18 +2042,43 @@ def ppo_update(
                     trim_padding=False,
                 )
 
-            if behavior_temps_all is not None or behavior_eps_all is not None:
+            mb_pot_eps: torch.Tensor | None = None
+            if config.potion_exploration_eps > 0.0:
+                is_eb_mb = _is_elite_or_boss_combat(
+                    batch_inputs["token_type"],
+                    batch_inputs["subtype_id"],
+                    batch_inputs["token_features"],
+                    batch_inputs["token_mask"],
+                )
+                mb_pot_eps = torch.where(
+                    is_eb_mb,
+                    torch.full(
+                        (mb_amask.shape[0],),
+                        float(config.potion_exploration_eps),
+                        device=device,
+                        dtype=torch.float32,
+                    ),
+                    torch.zeros((mb_amask.shape[0],), device=device, dtype=torch.float32),
+                )
+
+            if behavior_temps_all is not None or behavior_eps_all is not None or mb_pot_eps is not None:
                 new_log_probs, entropy = _masked_behavior_and_entropy(
                     pv.logits,
                     mb_amask,
                     mb_actions,
                     temperature=behavior_temps_all[idx_t] if behavior_temps_all is not None else None,
                     epsilon=behavior_eps_all[idx_t] if behavior_eps_all is not None else None,
+                    potion_epsilon=mb_pot_eps,
+                    choice_uniform=config.use_choice_uniform,
                 )
             else:
                 _, new_log_probs, entropy = masked_categorical_stats(
                     pv.logits, mb_amask, actions=mb_actions, validate=False
                 )
+            if taste_keep_all is not None and taste_add_all is not None:
+                from .taste import taste_log_prob
+
+                new_log_probs = taste_log_prob(new_log_probs, taste_keep_all[idx_t], taste_add_all[idx_t])
             log_ratio = new_log_probs - mb_old_log_probs
             ratio = torch.exp(log_ratio.clamp(-20.0, 20.0))
 
@@ -1873,6 +2168,18 @@ def ppo_update(
                     + config.aux_coef * aux_loss
                     - effective_ent_coef * weighted_entropy
                 )
+
+            if removal_priority_table is not None and removal_coef > 0.0:
+                from .removal_rules import removal_teach_loss
+
+                rem_loss, _, _ = removal_teach_loss(
+                    pv.logits,
+                    mb_amask,
+                    batch_inputs,
+                    removal_priority_table,
+                    coef=removal_coef,
+                )
+                loss = loss + rem_loss
 
             loss.backward()
             grad_norm_t = nn.utils.clip_grad_norm_(model.parameters(), config.max_grad_norm)
