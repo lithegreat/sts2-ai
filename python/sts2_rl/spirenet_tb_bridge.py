@@ -22,22 +22,39 @@ from torch.utils.tensorboard import SummaryWriter
 class SpireNetTbBridge:
     """Incrementally tails SpireNet JSONL logs and writes aligned TensorBoard scalars."""
 
-    def __init__(self, run_dir: Path, tb_dir: Path | None = None) -> None:
+    def __init__(self, run_dir: Path, tb_dir: Path | None = None, *, rebuild: bool = False) -> None:
         self.run_dir = run_dir
         self.tb_dir = tb_dir or (run_dir / "tb")
         self.metrics_path = run_dir / "metrics.jsonl"
         self.episodes_path = run_dir / "episodes.jsonl"
+        self.eval_path = run_dir / "autopilot_eval.jsonl"
         self.tb_dir.mkdir(parents=True, exist_ok=True)
+        if rebuild:
+            for old in self.tb_dir.glob("events.out.tfevents.*"):
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
         self.writer = SummaryWriter(log_dir=str(self.tb_dir))
 
         self._metrics_offset = 0
         self._episodes_offset = 0
+        self._eval_offset = 0
         self._ep_floors_100: deque[int] = deque(maxlen=100)
         self._ep_wins_100: deque[int] = deque(maxlen=100)
+        self._a10_4p_floors_100: deque[int] = deque(maxlen=100)
+        self._a10_4p_wins_100: deque[int] = deque(maxlen=100)
+        self._a10_4p_boss45_100: deque[int] = deque(maxlen=100)
+        self._a10_4p_silent_wins_50: deque[int] = deque(maxlen=50)
+        self._a10_4p_nosilent_wins_50: deque[int] = deque(maxlen=50)
+        self._a0_wins_50: deque[int] = deque(maxlen=50)
+        self._a5_wins_50: deque[int] = deque(maxlen=50)
+        self._a10_4p_count = 0
         self._ep_cum_steps = 0
         self._ep_count = 0
         self._last_train_step = -1
         self._last_learner_step = -1
+        self._best_eval_wr = -1.0
 
     def _read_new_lines(self, path: Path, offset: int) -> tuple[list[dict[str, Any]], int]:
         if not path.exists():
@@ -75,17 +92,73 @@ class SpireNetTbBridge:
             floor = int(ep.get("floor", 0))
             is_win = 1 if str(ep.get("result", "")).upper() == "WIN" else 0
             decs = int(ep.get("decisions", 0))
+            asc = int(ep.get("ascension", 10))
+            lineup = str(ep.get("lineup", ""))
+            seats = lineup.split("+") if lineup else []
             self._ep_floors_100.append(floor)
             self._ep_wins_100.append(is_win)
             self._ep_cum_steps += max(0, decs)
             self._ep_count += 1
+
+            if asc == 0:
+                self._a0_wins_50.append(is_win)
+            elif asc == 5:
+                self._a5_wins_50.append(is_win)
+
+            if asc == 10 and len(seats) == 4:
+                self._a10_4p_count += 1
+                self._a10_4p_floors_100.append(floor)
+                self._a10_4p_wins_100.append(is_win)
+                self._a10_4p_boss45_100.append(1 if floor >= 45 else 0)
+                if "SILENT" in seats:
+                    self._a10_4p_silent_wins_50.append(is_win)
+                else:
+                    self._a10_4p_nosilent_wins_50.append(is_win)
+                if self._a10_4p_count % 10 == 0 and self._ep_cum_steps > 0:
+                    n4 = len(self._a10_4p_floors_100)
+                    self.writer.add_scalar("coop/a10_4p_win_rate_100", sum(self._a10_4p_wins_100) / n4, self._ep_cum_steps)
+                    self.writer.add_scalar("coop/a10_4p_mean_floor_100", sum(self._a10_4p_floors_100) / n4, self._ep_cum_steps)
+                    self.writer.add_scalar("coop/a10_4p_boss45_rate_100", sum(self._a10_4p_boss45_100) / n4, self._ep_cum_steps)
+                    if self._a10_4p_silent_wins_50:
+                        self.writer.add_scalar(
+                            "coop/silent_4p_a10_win_rate_50",
+                            sum(self._a10_4p_silent_wins_50) / len(self._a10_4p_silent_wins_50),
+                            self._ep_cum_steps,
+                        )
+                    if self._a10_4p_nosilent_wins_50:
+                        self.writer.add_scalar(
+                            "coop/no_silent_4p_a10_win_rate_50",
+                            sum(self._a10_4p_nosilent_wins_50) / len(self._a10_4p_nosilent_wins_50),
+                            self._ep_cum_steps,
+                        )
+                    written += 1
+
             # Log every 25 episodes to keep TensorBoard dense yet lightweight.
             if self._ep_count % 25 == 0 and self._ep_cum_steps > 0:
                 n = len(self._ep_floors_100)
                 self.writer.add_scalar("rollout/mean_floor_100", sum(self._ep_floors_100) / n, self._ep_cum_steps)
                 self.writer.add_scalar("rollout/max_floor_100", float(max(self._ep_floors_100)), self._ep_cum_steps)
                 self.writer.add_scalar("rollout/win_rate_100", sum(self._ep_wins_100) / n, self._ep_cum_steps)
+                if self._a0_wins_50:
+                    self.writer.add_scalar("coop/a0_win_rate_50", sum(self._a0_wins_50) / len(self._a0_wins_50), self._ep_cum_steps)
+                if self._a5_wins_50:
+                    self.writer.add_scalar("coop/a5_win_rate_50", sum(self._a5_wins_50) / len(self._a5_wins_50), self._ep_cum_steps)
                 written += 1
+        return written
+
+    def _ingest_evals(self) -> int:
+        rows, self._eval_offset = self._read_new_lines(self.eval_path, self._eval_offset)
+        written = 0
+        for ev in rows:
+            step = max(1, int(ev.get("samples_seen", 0)))
+            wr = float(ev.get("win_rate", 0.0))
+            fl = float(ev.get("mean_floor", 0.0))
+            if wr > self._best_eval_wr:
+                self._best_eval_wr = wr
+            self.writer.add_scalar("eval/coop_4p_a10_win_rate", wr, step)
+            self.writer.add_scalar("eval/coop_4p_a10_mean_floor", fl, step)
+            self.writer.add_scalar("eval/coop_4p_a10_best_win_rate", self._best_eval_wr, step)
+            written += 1
         return written
 
     def _ingest_metrics(self) -> int:
@@ -171,7 +244,7 @@ class SpireNetTbBridge:
         return written
 
     def poll_once(self) -> int:
-        n = self._ingest_episodes() + self._ingest_metrics()
+        n = self._ingest_episodes() + self._ingest_metrics() + self._ingest_evals()
         if n > 0:
             self.writer.flush()
         return n
@@ -187,6 +260,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--tb-dir", type=Path, default=None)
     p.add_argument("--poll-sec", type=float, default=5.0)
     p.add_argument("--once", action="store_true")
+    p.add_argument("--rebuild", action="store_true", help="Remove stale event files and rebuild cleanly from logs.")
     args = p.parse_args(argv)
 
     stop = False
@@ -199,7 +273,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, _on_sig)
 
-    bridge = SpireNetTbBridge(args.run_dir, tb_dir=args.tb_dir)
+    bridge = SpireNetTbBridge(args.run_dir, tb_dir=args.tb_dir, rebuild=args.rebuild)
     try:
         n = bridge.poll_once()
         print(f"Synced {n} initial SpireNet records -> {bridge.tb_dir}", flush=True)

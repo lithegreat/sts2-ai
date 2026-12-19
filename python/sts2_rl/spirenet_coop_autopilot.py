@@ -449,18 +449,9 @@ def _export_best_snm(checkpoint_path: Path, dst_paths: list[Path]) -> None:
 
 
 def _log_eval_tb(tb_dir: Path, summary: dict[str, Any], best_wr: float) -> None:
-    try:
-        from torch.utils.tensorboard import SummaryWriter
-
-        w = SummaryWriter(log_dir=str(tb_dir))
-        step = max(1, int(summary.get("samples_seen", 0)))
-        w.add_scalar("eval/coop_4p_a10_win_rate", float(summary["win_rate"]), step)
-        w.add_scalar("eval/coop_4p_a10_mean_floor", float(summary["mean_floor"]), step)
-        w.add_scalar("eval/coop_4p_a10_best_win_rate", float(best_wr), step)
-        w.flush()
-        w.close()
-    except Exception:
-        pass
+    # Eval metrics are written to autopilot_eval.jsonl and ingested cleanly by spirenet_tb_bridge.py
+    # to keep a single, non-duplicated TensorBoard event file per run.
+    _ = (tb_dir, summary, best_wr)
 
 
 def _launch_trainer(run_name: str, run_root: Path, profile: str) -> None:
