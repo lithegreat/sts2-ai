@@ -139,27 +139,36 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 常用参数说明：
 - `--resume <checkpoint.pt>`：从上次中断的检查点恢复训练（保留优化器状态与步数）。
 - `--init-weights <checkpoint.pt>`：仅加载模型权重进行热启动（重置优化器与计数器），适用于课程学习阶段切换（例如从 A0 迁移到 A10）。
-- `--backend headless-host`（默认 `godot`）：切换到基于 `SpireHost.Core` + `SpireHost.Driver.*` 的纯 .NET 9 无 Godot 高速无头后端（单 Worker 仅 ~145 MiB 内存，单机可开 32+ 并发，吞吐较 Godot 后端提升一个数量级，且完全复用同一套 v3 观测协议与 58 维特征）。
-- `--num-workers`：并行无头游戏数量（`godot` 后端建议 6–16，`headless-host` 后端可轻松开到 24–48）。
-- `--hard-seed-prob 0.25` / `--hard-floor-threshold 14`：按概率回放高楼层惜败的**训练种子**（不影响评估种子隔离），加速攻克难点。
+- `--model-preset 5m|12m|19m`：选择 SpireNet 风格 v3 模型容量规格（默认搭配 80 维公平 CALC/DAG 特征与 `--value-bins 51` HL-Gauss 分布式 Critic）。
+- `--backend headless-host`（默认 `godot`，可选 `--headless-stdio` 与 `--auto-workers`）：切换到基于 `SpireHost.Core` + `SpireHost.Driver.*` 的纯 .NET 9 无 Godot 高速无头后端（单 Worker 仅 ~145 MiB 内存，支持零 TCP 二进制管道与 200-Worker 动态内存预算）。
+- `--auto-curriculum` / `--kickstart-teacher <ckpt.pt>`：开启基于滚动胜率的 A0→A20 自动进阶课程（`curriculum.py`），或使用小模型→大模型 Kickstart 蒸馏（`kickstart.py`）。
+- `--no-watchdog`：关闭内置的防局部最优持续监控与自动纠偏看门狗（`watchdog.py`）。
+- `--num-workers`：并行无头游戏数量（`godot` 后端建议 6–16，`headless-host` 后端可按内存开到 24–200）。
+- `--hard-seed-prob 0.25` / `--hard-floor-threshold 24`：按概率回放高楼层惜败的**训练种子**（不影响评估种子隔离），加速攻克难点。
 - `--no-popart` / `--no-entity-priors` / `--prior-blend`：控制 PopArt 自适应价值归一化与结构化实体先验初始化（`schemas/entity_priors_v1.json`）。
 - `--max-vram-fraction 0.75`：强制限制 PyTorch 显存预算比例，超出前自动保护。
 - `--steam-presence`：在 Steam 好友列表中实时展示当前 AI 训练进度（AppID 2868840）。
 - `--no-bf16`：如果显卡不支持 `bfloat16`，可加此参数关闭。
 
-#### 第 4 步：离线评估模型（含分遭遇战损归因与自动进阶爬梯）
-训练完成后，可用独立评估种子集测试胜率、分遭遇掉血/致死率归因（Top-10 难点怪物）以及 `A0→A20` 自动进阶爬梯（默认使用贪心策略 `--temperature 0.0` 和 EMA 权重）：
+#### 第 4 步：离线评估与配对对比（含分遭遇战损归因与自动进阶爬梯）
+训练完成后，可用独立评估种子集（支持 `--panel dev|blind` 互斥面板、`--games-jsonl` 导出逐局记录与 `--compare` 配对种子对比）测试胜率、分遭遇掉血/致死率归因（Top-10 难点怪物）以及 `A0→A20` 自动进阶爬梯（默认使用贪心策略 `--temperature 0.0` 和 EMA 权重）：
 
 ```powershell
 $env:PYTHONPATH = 'D:\ss_ai\python'
-# 单进阶评估（自动输出分遭遇战损 Top-10 与 JSON 报告）
+# 单进阶评估（自动输出分遭遇战损 Top-10 与 JSON / games.jsonl 报告）
 & 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.eval `
     --checkpoint <path\to\checkpoint.pt> `
+    --backend headless-host `
+    --panel dev `
     --character IRONCLAD `
     --ascension 10 `
     --num-episodes 16 `
     --num-workers 4 `
-    --output eval_a10.json
+    --output eval_a10.json `
+    --games-jsonl eval_a10_games.jsonl
+
+# 配对种子对比两个模型的评估结果：
+& 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.eval --compare eval_a_games.jsonl eval_b_games.jsonl
 
 # 自动进阶爬梯评估（从 A0 爬到 A20，胜率达 --ladder-threshold 即晋级）
 & 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.eval `

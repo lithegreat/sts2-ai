@@ -22,6 +22,10 @@
 4. **运行环境与安全边界**
    - Windows 11 原生环境，PowerShell 7，使用 Windows 路径分隔符；.NET SDK 锁定为 `global.json` 中的 `9.0.321`。
    - 严禁向游戏原始安装目录或用户个人 Steam 存档写入任何测试/训练文件；无头 Worker 必须使用隔离目录并具备防孤儿机制。
+5. **文档与代码同步**
+   - 凡新增模块、改动架构/协议/特征维度、增删 CLI 参数或变更用户可见行为，必须在同一任务中及时更新 `README.md`、`docs/GUIDE.md` 与 `AGENTS.md`（保持 `AGENTS.md` 渐进式披露的精简结构）；引入独立新子系统时应补充相应文档并在 `README.md` 建立索引。
+6. **原子化 Git 提交**
+   - 每次提交只包含一个逻辑完整、可独立回滚的变更（例如功能实现、缺陷修复、文档更新各自独立提交），严禁把不相关的改动或未完成的实验性修改混入同一提交；提交前确认 `git status` 与 `git diff` 干净准确。
 
 ### 核心验证命令
 
@@ -45,8 +49,8 @@ dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Re
 |---|---|---|---|
 | **观测协议 / 线协议 / 动作空间** | `schemas/`、`src/Sts2Rl.Contracts/`、`python/sts2_rl/observation.py`、`protocol.py`、`action_mask.py` | `schemas/observation_v3.json`、`schemas/canary_allowlist.json` | C# `Sts2Rl.Tests` + `pytest tests/test_observation_contract.py tests/test_protocol.py tests/test_action_mask.py tests/test_hidden_state_invariance.py tests/test_canonical_draw_pile.py tests/test_canary_audit.py` |
 | **游戏状态提取 / 无头 Worker** | `src/Sts2Rl.GameCore/`、`src/Sts2Rl.HeadlessHost/`、`src/Sts2Rl.Bridge/`（含原生特征流、动态空闲帧率节流 `BridgeMod.cs` 及训练专用 VFX/顿帧/录像跳过补丁 `TrainingSpeedPatches.cs`，严禁引入 `Sts2AiAutoPlay`）、`python/sts2_rl/env_client.py`、`vec_env.py`、`runtime_isolation.py` | `src/Sts2Rl.GameCore/FairPlayProjector.cs` 与 `sts2.dll` 实际元数据 | `dotnet build src/Sts2Rl.HeadlessHost/Sts2Rl.HeadlessHost.csproj -c Release` + `dotnet build src/Sts2Rl.Bridge/Sts2Rl.Bridge.csproj -c Release` + `pytest tests/test_env_client.py` |
-| **模型 / 特征 / PPO 训练与评估** | `python/sts2_rl/features.py`、`model.py`、`ppo.py`、`reward.py`、`train.py`、`eval.py`、`seeds.py`、`entity_priors.py`、`steam_presence.py`、`schemas/entity_priors_v1.json` | `schemas/observation_v3.json`、`schemas/seed_domains_v1.json` | `pytest tests/test_model.py tests/test_training_pipeline.py tests/test_seeds.py` |
-| **纯 .NET 推理引擎 / 模型导出** | `src/Sts2Rl.Inference/`、`python/sts2_rl/export_model.py` | 对应权重格式实现与 `python/tests/test_inference_parity.py` | `dotnet build src/Sts2Rl.Inference/Sts2Rl.Inference.csproj -c Release` + `pytest tests/test_inference_parity.py` |
+| **模型 / 特征 / PPO 训练与评估** | `python/sts2_rl/features.py`（80 维 CALC/DAG 特征）、`model.py`（v3 + HL-Gauss 51-bin）、`ppo.py`、`reward.py`、`train.py`、`eval.py`（含 `--panel`/`--compare` 配对评估）、`seeds.py`、`curriculum.py`、`kickstart.py`、`watchdog.py`、`entity_priors.py`、`steam_presence.py`、`schemas/entity_priors_v1.json` | `schemas/observation_v3.json`、`schemas/seed_domains_v1.json` | `pytest tests/test_model.py tests/test_training_pipeline.py tests/test_seeds.py` |
+| **纯 .NET 推理引擎 / 模型导出** | `src/Sts2Rl.Inference/`（`FeatureExtractor.cs` 80 维特征 + `S2AiModel.cs` v3/HL-Gauss）、`python/sts2_rl/export_model.py` | 对应权重格式实现与 `python/tests/test_inference_parity.py` | `dotnet build src/Sts2Rl.Inference/Sts2Rl.Inference.csproj -c Release` + `pytest tests/test_inference_parity.py` |
 | **玩家端 Mod（HUD / 自动游玩）** | `src/Sts2Rl.PlayerMod/`、`scripts/package_player_mod.ps1` | `scripts/package_player_mod.ps1`（产物清单与安装布局） | `dotnet build src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.csproj -c Release` |
 | **静态词表导出** | `src/Sts2Rl.VocabExporter/`、`schemas/vocab_v1.json`、`python/sts2_rl/vocab.py` | `schemas/vocab_v1.json` | `pytest tests/test_vocab.py` |
 
