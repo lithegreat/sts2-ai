@@ -345,16 +345,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                         greedy=False, popart=st.popart, banned_card_ids=last_bans, plan_id=last_plans,
                     )
                     rollout_sec = time.perf_counter() - t0
+                    steps_collected = args.num_workers * st.ppo_cfg.rollout_steps
 
                 if update_episodes:
                     recent_episodes.extend(update_episodes)
                     st.episodes_completed += len(update_episodes)
 
                 if isinstance(active_buffer, EpisodeGatedRolloutBuffer):
+                    # Drain all sealed episodes each update so unbounded --num-workers auto growth
+                    # never accumulates a stale FIFO backlog or leaks RAM in _ready.
                     active_buffer.compute_gae(
                         last_values, gamma=st.ppo_cfg.effective_gae_gamma, gae_lambda=st.ppo_cfg.gae_lambda,
                         macro_micro=st.ppo_cfg.macro_micro_gae, macro_gae_lambda=st.ppo_cfg.macro_gae_lambda,
-                        max_batch_steps=target_rollout_steps,
+                        max_batch_steps=None,
                     )
                 else:
                     active_buffer.compute_gae(
@@ -397,7 +400,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
                 train_sec = time.perf_counter() - t_train
                 update_sec = time.perf_counter() - t_update_start
-                sps = target_rollout_steps / max(update_sec, 1e-6)
+                sps = steps_collected / max(update_sec, 1e-6)
 
                 ep_src = list(recent_episodes) if recent_episodes else update_episodes
                 mean_ep_reward = statistics.fmean(e.total_reward for e in ep_src) if ep_src else 0.0
