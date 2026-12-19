@@ -138,11 +138,12 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 ```
 
 常用参数说明：
-- `--recipe spirenet`：推荐的 SpireNet 对齐高吞吐训练配方（一键开启 `--reward-preset unbiased` 势能无偏奖励与线性 `[-0.5, 2.5]` HL-Gauss、`--gamma 0.9998 --gae-gamma 1.0 --gae-lambda 0.99 --macro-gae-lambda 0.99`、`--ppo-epochs 1 --ppg-every 0 --dropout 0.0`、`--minibatch-size 4096 --micro-batch-size 512` 梯度累积、`--lr 7.5e-5 --lr-schedule constant --kl-lr-target 0.01 --target-kl 0.03`、`--uniform-kl-by-screen` 防坍塌势垒及 `--episode-gated-rollout` 整局门控跨段 GAE；仍可用任意显式 CLI 参数逐项覆盖）。
-- `--actor-procs <K>`：启用 `K` 个独立多进程异步 Actor（`actor_pool.py`，突破单进程 Python GIL，单卡 Windows WDDM 推荐 `--actor-procs 2 --num-workers 80` 配合 `--headless-stdio --cuda-graphs`）。
-- `--resume <checkpoint.pt>`：从上次中断的检查点恢复训练（保留优化器状态与步数）。
-- `--init-weights <checkpoint.pt>`：仅加载模型权重进行热启动（重置优化器与计数器），适用于课程学习阶段切换（例如从 A0 迁移到 A10）。
-- `--model-preset 5m|12m|19m`：选择 SpireNet 风格 v3 模型容量规格（默认搭配 80 维公平 CALC/DAG 特征与 `--value-bins 51` HL-Gauss 分布式 Critic）。
+- `--recipe spirenet`：推荐的 SpireNet 对齐高吞吐训练配方（一键开启 `--reward-preset unbiased` 势能无偏奖励与线性 `[-0.5, 2.5]` HL-Gauss、`--gamma 0.9998 --gae-gamma 1.0 --gae-lambda 0.99 --macro-gae-lambda 0.99`、`--ppo-epochs 1 --ppg-every 0 --dropout 0.0`、`--minibatch-size 4096 --micro-batch-size 512` 梯度累积、`--lr 9e-5 --lr-schedule constant --kl-lr-target 0.01 --target-kl 0.03`、`--acting-weights ema`、`--shaping-min-scale 1.0 --hard-seed-prob 0.0`、`--uniform-kl-by-screen` 含 `CARD_SELECT=0.0005` 防坍塌势垒及 `--episode-gated-rollout` 整局门控跨段 GAE；仍可用任意显式 CLI 参数逐项覆盖）。
+- `--actor-procs <K>`：启用 `K` 个独立多进程异步 Actor（`actor_pool.py`，突破单进程 Python GIL，单卡 Windows WDDM 推荐 `--actor-procs 2 --num-workers 80` 配合 `--headless-stdio --cuda-graphs`，支持 `--resume` 无缝续训与零拷贝 `GpuSampleBlock` 直传）。
+- `--acting-weights ema|online`：指定采样行为策略使用 EMA 影子权重（SpireNet 推荐）还是在线权重；`--learner-cuda-graphs` 可选启用训练期分桶静态 CUDA Graph 加速（`BucketedTrainStepGraph`）。
+- `--resume <checkpoint.pt>`：从上次中断的检查点恢复训练（保留优化器状态与步数）；搭配 `--migrate-hlgauss` 可将已训练的标量 Critic（`--value-bins 1`）按指数族高斯投影无损迁移为 51-bin HL-Gauss Critic。
+- `--init-weights <checkpoint.pt>`：仅加载模型权重进行热启动（重置优化器与计数器；自动兼容特征维数零扩展与标量→HL-Gauss 价值头投影），适用于课程学习阶段切换（例如从 A0 迁移到 A10）。
+- `--model-preset 4m|5m|12m|19m`：选择 SpireNet 风格 v3 模型容量规格（`4m` 对应 `d=224, ffn=1024, 4L` ~4.1M 高吞吐起点；默认搭配 100 维公平 CALC/DAG/FORECAST 特征与 `--value-bins 51` HL-Gauss 分布式 Critic）。
 - `--backend headless-host`（默认 `godot`，可选 `--headless-stdio` 与 `--auto-workers`）：切换到基于 `SpireHost.Core` + `SpireHost.Driver.*` 的纯 .NET 9 无 Godot 高速无头后端（单 Worker 仅 ~145 MiB 内存，支持零 TCP 二进制管道与 200-Worker 动态内存预算）。
 - `--auto-curriculum` / `--kickstart-teacher <ckpt.pt>`：开启基于滚动胜率的 A0→A20 自动进阶课程（`curriculum.py`），或使用小模型→大模型 Kickstart 蒸馏（`kickstart.py`）。
 - `--no-watchdog`：关闭内置的防局部最优持续监控与自动纠偏看门狗（`watchdog.py`）。
