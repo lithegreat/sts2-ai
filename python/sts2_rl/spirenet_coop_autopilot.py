@@ -1,0 +1,731 @@
+"""Unattended Autopilot Supervisor for A10 4P Random-Role Co-op PPO Fine-Tuning.
+
+Manages the full overnight self-improving loop around ``spire.train`` without restarting unless needed:
+1. Live 4-stage curriculum via atomic ``sampling.json`` hot-reloads (polled every 30 s by spire.train):
+   - Stage 1 (bootstrap_a0_a5_a10): dense +1.0 win signal across A0/A5/A10 & all 6 roles
+   - Stage 2 (ramp_a5_a10_4p): 100% 4P squads (all 15 distinct + 6 duplicate-role combos), A5/A10 mix
+   - Stage 3 (master_a10_4p_random): 100% A10, 100% 4P random-role squads
+   - Stage 4 (hard_lineup_mining_100pct): dynamic inverse-win-rate weighting on weak 4P A10 squads
+2. Periodic strict blind evaluation (disjoint eval seed domain >= 0x80000000, greedy EMA, random 4P A10)
+   in a short-lived child process so VRAM is returned immediately after eval:
+   - Auto-exports ``best_COOP.snm`` + updates ``dist/Sts2AiAutoPlay/models/COOP.snm`` on every new best
+   - Escalates to a 50-game certification blind eval once 20-game eval reaches >= 90%
+   - Stops cleanly and writes ``GOAL_ACHIEVED.json`` when 50/50 (100.0%) A10 4P random-role is certified
+3. Watchdog & idle-machine auto-upgrade:
+   - Auto-restarts ``spire.train`` / ``spirenet_tb_bridge`` on crash or stall
+   - Automatically upgrades ``lite`` (10 workers) -> ``full`` (32 workers) if other GPU training exits
+     and free system RAM stays >= 13 GB for 3 consecutive minutes.
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import itertools
+import json
+import math
+import os
+import random
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SPIRENET_ROOT = REPO_ROOT / "third_party" / "spirenet"
+SPIRENET_PY = SPIRENET_ROOT / "py"
+HOST_EXE = SPIRENET_ROOT / "host" / "out" / "bin" / "SpireHost" / "release" / "SpireHost.exe"
+HOST_VOCAB_DIR = SPIRENET_ROOT / "host" / "vocab"
+LOC_JSON = REPO_ROOT / "schemas" / "spirenet" / "fair-localization-eng.json"
+MOD_COOP_SNM = REPO_ROOT / "dist" / "Sts2AiAutoPlay" / "models" / "COOP.snm"
+
+ALL_ROLES = ["IRONCLAD", "SILENT", "DEFECT", "REGENT", "NECROBINDER", "FOOL"]
+ALL_15_DISTINCT_4P = ["+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 4)]
+DUPLICATE_4P = [
+    "+".join(sorted(["IRONCLAD", "IRONCLAD", "SILENT", "DEFECT"])),
+    "+".join(sorted(["SILENT", "SILENT", "REGENT", "NECROBINDER"])),
+    "+".join(sorted(["DEFECT", "DEFECT", "IRONCLAD", "FOOL"])),
+    "+".join(sorted(["REGENT", "REGENT", "SILENT", "FOOL"])),
+    "+".join(sorted(["NECROBINDER", "NECROBINDER", "DEFECT", "REGENT"])),
+    "+".join(sorted(["FOOL", "FOOL", "IRONCLAD", "NECROBINDER"])),
+]
+ALL_21_RANDOM_4P = ALL_15_DISTINCT_4P + DUPLICATE_4P
+PAIRS_2P = [
+    "+".join(sorted(["IRONCLAD", "SILENT"])),
+    "+".join(sorted(["DEFECT", "REGENT"])),
+    "+".join(sorted(["NECROBINDER", "FOOL"])),
+    "+".join(sorted(["IRONCLAD", "DEFECT"])),
+    "+".join(sorted(["SILENT", "NECROBINDER"])),
+    "+".join(sorted(["REGENT", "FOOL"])),
+]
+
+EVAL_SEED_BASE = 0x8000_0000
+
+
+def _free_ram_gb() -> float:
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+
+    stat = MEMORYSTATUSEX()
+    stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat))
+    return stat.ullAvailPhys / (1024.0 ** 3)
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _read_jsonl(path: Path, max_tail: int | None = None) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    if max_tail is not None and len(lines) > max_tail:
+        lines = lines[-max_tail:]
+    out: list[dict[str, Any]] = []
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def _other_gpu_training_running() -> bool:
+    try:
+        out = subprocess.check_output(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-Command",
+                "(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*sts2_rl.train*' }).Count",
+            ],
+            text=True,
+            timeout=10,
+        ).strip()
+        return int(out or "0") > 0
+    except Exception:
+        return True
+
+
+def _spire_train_pids(run_name: str) -> list[int]:
+    try:
+        cmd = (
+            f"(Get-CimInstance Win32_Process | Where-Object {{ $_.Name -like 'python*' -and "
+            f"$_.CommandLine -like '*spire.train*' -and $_.CommandLine -like '*{run_name}*' }}).ProcessId"
+        )
+        out = subprocess.check_output(["powershell.exe", "-NoProfile", "-Command", cmd], text=True, timeout=10)
+        return [int(x.strip()) for x in out.splitlines() if x.strip().isdigit()]
+    except Exception:
+        return []
+
+
+def _tb_bridge_pids(run_name: str) -> list[int]:
+    try:
+        cmd = (
+            f"(Get-CimInstance Win32_Process | Where-Object {{ $_.Name -like 'python*' -and "
+            f"$_.CommandLine -like '*spirenet_tb_bridge*' -and $_.CommandLine -like '*{run_name}*' }}).ProcessId"
+        )
+        out = subprocess.check_output(["powershell.exe", "-NoProfile", "-Command", cmd], text=True, timeout=10)
+        return [int(x.strip()) for x in out.splitlines() if x.strip().isdigit()]
+    except Exception:
+        return []
+
+
+def _terminate_run_processes(run_name: str) -> None:
+    try:
+        ps = (
+            f"Get-CimInstance Win32_Process | Where-Object {{ "
+            f"($_.Name -eq 'SpireHost.exe') -or "
+            f"($_.Name -like 'python*' -and ($_.CommandLine -like '*spire.train*' -or $_.CommandLine -like '*spirenet_coop_finetune*') -and $_.CommandLine -like '*{run_name}*') "
+            f"}} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"
+        )
+        subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps], timeout=20, check=False)
+    except Exception:
+        pass
+
+
+def compute_curriculum_stage_and_sampling(
+    episodes: list[dict[str, Any]],
+    *,
+    current_stage: str,
+    best_eval_wr: float,
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """Select the live curriculum stage and sampling.json payload from recent episode outcomes."""
+    recent = episodes[-120:]
+    by_asc: dict[int, list[dict[str, Any]]] = {}
+    for e in recent:
+        asc = int(e.get("ascension", 10))
+        by_asc.setdefault(asc, []).append(e)
+
+    def _stats(rows: list[dict[str, Any]]) -> tuple[int, float, float]:
+        if not rows:
+            return 0, 0.0, 0.0
+        n = len(rows)
+        wr = sum(1 for r in rows if r.get("result") == "win") / n
+        fl = sum(float(r.get("floor", 0)) for r in rows) / n
+        return n, wr, fl
+
+    n_all, wr_all, fl_all = _stats(recent)
+    n0, wr0, fl0 = _stats(by_asc.get(0, []))
+    n5, wr5, fl5 = _stats(by_asc.get(5, []))
+    n10, wr10, fl10 = _stats(by_asc.get(10, []))
+
+    a10_4p = [e for e in episodes[-250:] if int(e.get("ascension", 10)) == 10 and len(str(e.get("lineup", "")).split("+")) == 4]
+    n10_4p, wr10_4p, fl10_4p = _stats(a10_4p)
+
+    # Monotonic progression (with safe hysteresis) toward 100% A10 4P random-role mastery.
+    stage = current_stage
+    if stage == "bootstrap_a0_a5_a10":
+        if (n0 >= 25 and wr0 >= 0.60) or (n5 >= 20 and wr5 >= 0.40) or (n_all >= 40 and fl_all >= 34.0) or best_eval_wr >= 0.30:
+            stage = "ramp_a5_a10_4p"
+    if stage == "ramp_a5_a10_4p":
+        if (n10 >= 30 and wr10 >= 0.35) or (n5 >= 25 and wr5 >= 0.75 and fl10 >= 34.0) or best_eval_wr >= 0.45:
+            stage = "master_a10_4p_random"
+    if stage == "master_a10_4p_random":
+        if (n10_4p >= 60 and wr10_4p >= 0.65) or best_eval_wr >= 0.65:
+            stage = "hard_lineup_mining_100pct"
+
+    if stage == "bootstrap_a0_a5_a10":
+        lineups = [[lu, round(0.70 / len(ALL_15_DISTINCT_4P), 5)] for lu in ALL_15_DISTINCT_4P]
+        lineups += [[lu, round(0.30 / len(PAIRS_2P), 5)] for lu in PAIRS_2P]
+        ascensions = [[0, 0.50], [5, 0.30], [10, 0.20]]
+    elif stage == "ramp_a5_a10_4p":
+        lineups = [[lu, round(0.80 / len(ALL_15_DISTINCT_4P), 5)] for lu in ALL_15_DISTINCT_4P]
+        lineups += [[lu, round(0.20 / len(DUPLICATE_4P), 5)] for lu in DUPLICATE_4P]
+        ascensions = [[5, 0.35], [10, 0.65]]
+    elif stage == "master_a10_4p_random":
+        lineups = [[lu, round(0.78 / len(ALL_15_DISTINCT_4P), 5)] for lu in ALL_15_DISTINCT_4P]
+        lineups += [[lu, round(0.22 / len(DUPLICATE_4P), 5)] for lu in DUPLICATE_4P]
+        ascensions = [[10, 1.0]]
+    else:
+        # Stage 4: Hard-lineup mining across all 21 4P random-role squads at pure A10.
+        per_lu: dict[str, list[int]] = {}
+        for e in a10_4p:
+            lu = str(e.get("lineup", ""))
+            per_lu.setdefault(lu, []).append(1 if e.get("result") == "win" else 0)
+        raw_weights: list[tuple[str, float]] = []
+        for lu in ALL_21_RANDOM_4P:
+            hist = per_lu.get(lu, [])
+            if len(hist) < 3:
+                wr_lu = 0.50
+            else:
+                wr_lu = sum(hist) / len(hist)
+            w = max(0.15, (1.05 - wr_lu) ** 1.5)
+            raw_weights.append((lu, w))
+        total_w = sum(w for _, w in raw_weights) or 1.0
+        lineups = [[lu, round(w / total_w, 5)] for lu, w in raw_weights]
+        ascensions = [[10, 1.0]]
+
+    payload = {
+        "comment": f"autopilot stage={stage} updated_at={time.strftime('%Y-%m-%d %H:%M:%S')}",
+        "lineups": lineups,
+        "ascensions": ascensions,
+    }
+    diag = {
+        "stage": stage,
+        "n_recent": n_all,
+        "wr_recent": round(wr_all, 4),
+        "floor_recent": round(fl_all, 2),
+        "a0": {"n": n0, "wr": round(wr0, 4), "floor": round(fl0, 2)},
+        "a5": {"n": n5, "wr": round(wr5, 4), "floor": round(fl5, 2)},
+        "a10": {"n": n10, "wr": round(wr10, 4), "floor": round(fl10, 2)},
+        "a10_4p": {"n": n10_4p, "wr": round(wr10_4p, 4), "floor": round(fl10_4p, 2)},
+    }
+    return stage, payload, diag
+
+
+def run_blind_eval_4p_a10(
+    *,
+    checkpoint_path: Path,
+    games: int,
+    workers: int,
+    seed_offset: int,
+    ascension: int = 10,
+) -> dict[str, Any]:
+    """Strict blind greedy EMA evaluation on random 4-player all-6-role lineups (eval seed domain)."""
+    if str(SPIRENET_PY) not in sys.path:
+        sys.path.insert(0, str(SPIRENET_PY))
+    os.environ["SPIREHOST_LOCALIZATION"] = str(LOC_JSON)
+
+    from spire.actor import Actor, ActorConfig, EpisodeJob, JobList, TorchPolicy, parse_lineup, random_seed
+    from spire.evalpanel import load_policy_net
+    from spire.schema import reset_flags_for
+    from spire.train import HostSection, make_hosts
+
+    device_str = "cuda:0" if torch.cuda.is_available() else "cpu"
+    net, tok, version, extra = load_policy_net(
+        checkpoint_path,
+        device=device_str,
+        weights="ema",
+        vocab_path=HOST_VOCAB_DIR / "vocab.json",
+        catalog_path=HOST_VOCAB_DIR / "catalog.json",
+    )
+    vocab = tok.vocab
+    rf = int(
+        extra.get("actor_reset_flags")
+        or reset_flags_for(
+            True,
+            calc=True,
+            map_in_combat=True,
+            known_draw_positions=True,
+            structured_obs=bool(net.config.structured_obs),
+            public_inputs_v2=bool(net.config.public_inputs_v2),
+        )
+    )
+
+    rng = random.Random(EVAL_SEED_BASE + seed_offset)
+    seed_rng = np.random.default_rng(EVAL_SEED_BASE + seed_offset * 1000)
+    jobs: list[EpisodeJob] = []
+    for i in range(games):
+        if i < len(ALL_15_DISTINCT_4P):
+            lineup_str = ALL_15_DISTINCT_4P[i]
+        else:
+            lineup_str = "+".join(sorted(rng.choices(ALL_ROLES, k=4)))
+        seed_str = random_seed(seed_rng)
+        jobs.append(EpisodeJob(parse_lineup(lineup_str, vocab), lineup_str, ascension, seed_str, str(i)))
+
+    hsec = HostSection(
+        real=True,
+        real_config=str(SPIRENET_PY / "configs" / "hosts" / "windows.toml"),
+        envs_per_actor=max(1, min(workers, games)),
+        start_timeout=180.0,
+        reset_timeout=90.0,
+        step_timeout=90.0,
+        transport="stdio",
+    )
+    eval_log_dir = checkpoint_path.parent.parent / "eval-host-logs"
+    eval_log_dir.mkdir(parents=True, exist_ok=True)
+    hosts = make_hosts(
+        hsec,
+        max(1, min(workers, games)),
+        seed=EVAL_SEED_BASE + seed_offset,
+        log_dir=eval_log_dir,
+        name=f"eval{seed_offset}",
+    )
+    policy = TorchPolicy(net, tok, mode="greedy", use_graphs=False, compile_model=False, version=version)
+    records: list[dict[str, Any]] = []
+
+    def on_ep(rec: Any) -> None:
+        d = rec.as_dict()
+        if d.get("result") != "shutdown":
+            records.append(d)
+
+    t0 = time.monotonic()
+    try:
+        actor = Actor(
+            hosts,
+            policy,
+            tok,
+            JobList(jobs),
+            ActorConfig(
+                mode="eval",
+                max_batch=max(4, min(32, workers)),
+                min_group=1,
+                reset_flags=rf,
+                max_episode_decisions=12000,
+            ),
+            on_episode=on_ep,
+        )
+        actor.run()
+    finally:
+        for h in hosts:
+            try:
+                h.close()
+            except Exception:
+                pass
+
+    wins = sum(1 for r in records if r.get("result") == "win")
+    n = len(records)
+    mean_floor = sum(float(r.get("floor", 0)) for r in records) / max(1, n)
+    mean_steps = sum(float(r.get("decisions", 0)) for r in records) / max(1, n)
+    ck_meta = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    counters = ck_meta.get("counters", {})
+    return {
+        "t": time.time(),
+        "checkpoint": str(checkpoint_path),
+        "version": int(version),
+        "updates": int(counters.get("updates", version)),
+        "samples_seen": int(counters.get("samples_seen", 0)),
+        "ascension": ascension,
+        "games": n,
+        "wins": wins,
+        "win_rate": round(wins / max(1, n), 4),
+        "mean_floor": round(mean_floor, 2),
+        "mean_steps": round(mean_steps, 1),
+        "elapsed_s": round(time.monotonic() - t0, 1),
+        "details": [
+            {
+                "lineup": r.get("lineup"),
+                "seed": r.get("seed"),
+                "result": r.get("result"),
+                "floor": r.get("floor"),
+                "decisions": r.get("decisions"),
+            }
+            for r in records
+        ],
+    }
+
+
+def _run_blind_eval_subprocess(
+    *, checkpoint_path: Path, games: int, workers: int, seed_offset: int, out_json: Path
+) -> dict[str, Any]:
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONPATH"] = str(REPO_ROOT / "python")
+    cmd = [
+        sys.executable,
+        "-m",
+        "sts2_rl.spirenet_coop_autopilot",
+        "--eval-only",
+        "--checkpoint",
+        str(checkpoint_path),
+        "--eval-games",
+        str(games),
+        "--eval-workers",
+        str(workers),
+        "--eval-seed-offset",
+        str(seed_offset),
+        "--eval-out",
+        str(out_json),
+    ]
+    subprocess.run(cmd, env=env, check=True)
+    return json.loads(out_json.read_text(encoding="utf-8"))
+
+
+def _export_best_snm(checkpoint_path: Path, dst_paths: list[Path]) -> None:
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONPATH"] = str(REPO_ROOT / "python")
+    first = dst_paths[0]
+    first.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable,
+        "-m",
+        "sts2_rl.export_spirenet",
+        "--checkpoint",
+        str(checkpoint_path),
+        "--output",
+        str(first),
+        "--dtype",
+        "fp16",
+    ]
+    subprocess.run(cmd, env=env, check=True)
+    for other in dst_paths[1:]:
+        other.parent.mkdir(parents=True, exist_ok=True)
+        tmp = other.with_suffix(".snm.tmp")
+        shutil.copy2(first, tmp)
+        os.replace(tmp, other)
+
+
+def _log_eval_tb(tb_dir: Path, summary: dict[str, Any], best_wr: float) -> None:
+    try:
+        from torch.utils.tensorboard import SummaryWriter
+
+        w = SummaryWriter(log_dir=str(tb_dir))
+        step = max(1, int(summary.get("samples_seen", 0)))
+        w.add_scalar("eval/coop_4p_a10_win_rate", float(summary["win_rate"]), step)
+        w.add_scalar("eval/coop_4p_a10_mean_floor", float(summary["mean_floor"]), step)
+        w.add_scalar("eval/coop_4p_a10_best_win_rate", float(best_wr), step)
+        w.flush()
+        w.close()
+    except Exception:
+        pass
+
+
+def _launch_trainer(run_name: str, run_root: Path, profile: str) -> None:
+    run_dir = run_root / run_name
+    log_path = run_dir / "launcher.log"
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONPATH"] = str(REPO_ROOT / "python")
+    f = open(log_path, "ab")
+    subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "sts2_rl.spirenet_coop_finetune",
+            "--profile",
+            profile,
+            "--run-name",
+            run_name,
+            "--run-root",
+            str(run_root),
+        ],
+        stdout=f,
+        stderr=subprocess.STDOUT,
+        env=env,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
+    )
+
+
+def _ensure_tb_bridge(run_name: str, run_dir: Path) -> None:
+    if _tb_bridge_pids(run_name):
+        return
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONPATH"] = str(REPO_ROOT / "python")
+    subprocess.Popen(
+        [sys.executable, "-m", "sts2_rl.spirenet_tb_bridge", "--run-dir", str(run_dir)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=env,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
+    )
+
+
+def run_autopilot_loop(args: argparse.Namespace) -> int:
+    run_dir = args.run_root / args.run_name
+    run_dir.mkdir(parents=True, exist_ok=True)
+    state_path = run_dir / "autopilot_state.json"
+    eval_log_path = run_dir / "autopilot_eval.jsonl"
+    status_log_path = run_dir / "autopilot.log"
+
+    def log(msg: str) -> None:
+        line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
+        print(line, flush=True)
+        with status_log_path.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+
+    if state_path.exists():
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    else:
+        state = {
+            "stage": "bootstrap_a0_a5_a10",
+            "profile": args.profile,
+            "best_eval_wr": -1.0,
+            "best_eval_floor": 0.0,
+            "last_eval_updates": 0,
+            "last_eval_time": time.time(),
+            "eval_round": 0,
+            "idle_high_ram_streak": 0,
+            "goal_achieved": False,
+        }
+
+    log(f"Autopilot started for {run_dir} (stage={state['stage']}, profile={state['profile']}, target=100% 4P A10 random)")
+
+    while True:
+        if state.get("goal_achieved"):
+            log("Goal already achieved (100% 50-game 4P A10 random-role blind eval). Exiting.")
+            return 0
+
+        # 1. Watchdog: ensure trainer & TB bridge are alive and making progress.
+        train_pids = _spire_train_pids(args.run_name)
+        metrics_path = run_dir / "metrics.jsonl"
+        stale_s = (time.time() - metrics_path.stat().st_mtime) if metrics_path.exists() else 0.0
+        if not train_pids:
+            log(f"Trainer not running; launching with profile={state['profile']} (--resume)...")
+            _launch_trainer(args.run_name, args.run_root, state["profile"])
+            time.sleep(20)
+        elif stale_s > args.stall_timeout_s:
+            log(f"Trainer metrics stale for {stale_s:.0f}s (> {args.stall_timeout_s}s); restarting with --resume...")
+            _terminate_run_processes(args.run_name)
+            time.sleep(5)
+            _launch_trainer(args.run_name, args.run_root, state["profile"])
+            time.sleep(20)
+        _ensure_tb_bridge(args.run_name, run_dir)
+
+        # 2. Check if machine became idle overnight -> auto-upgrade lite -> full (3x faster).
+        if args.auto_upgrade_full and state["profile"] == "lite":
+            free_gb = _free_ram_gb()
+            other_train = _other_gpu_training_running()
+            if (not other_train) and free_gb >= 13.0:
+                state["idle_high_ram_streak"] = int(state.get("idle_high_ram_streak", 0)) + 1
+            else:
+                state["idle_high_ram_streak"] = 0
+            if state["idle_high_ram_streak"] >= 6:  # ~3 minutes sustained idle
+                log(f"Machine idle detected (Free RAM={free_gb:.1f} GB, no other training). Upgrading lite -> full (32 workers)!")
+                state["profile"] = "full"
+                state["idle_high_ram_streak"] = 0
+                _terminate_run_processes(args.run_name)
+                time.sleep(5)
+                _launch_trainer(args.run_name, args.run_root, "full")
+                time.sleep(25)
+
+        # 3. Read recent episodes & learner updates, hot-update sampling.json curriculum.
+        episodes = _read_jsonl(run_dir / "episodes.jsonl", max_tail=400)
+        metrics_tail = _read_jsonl(metrics_path, max_tail=120)
+        latest_updates = 0
+        latest_samples = 0
+        for row in reversed(metrics_tail):
+            if row.get("kind") == "learner":
+                latest_updates = int(row.get("updates", 0))
+                latest_samples = int(row.get("samples_seen", 0))
+                break
+
+        new_stage, sampling_payload, diag = compute_curriculum_stage_and_sampling(
+            episodes,
+            current_stage=state["stage"],
+            best_eval_wr=float(state.get("best_eval_wr", 0.0)),
+        )
+        sampling_path = run_dir / "sampling.json"
+        need_write_sampling = (
+            new_stage != state["stage"]
+            or not sampling_path.exists()
+            or (new_stage == "hard_lineup_mining_100pct" and time.time() - sampling_path.stat().st_mtime > 600)
+            or (state.get("sampling_initialized") is not True)
+        )
+        if need_write_sampling:
+            _atomic_write_json(sampling_path, sampling_payload)
+            if new_stage != state["stage"]:
+                log(f"CURRICULUM PROMOTED: {state['stage']} -> {new_stage} | diag={json.dumps(diag)}")
+            else:
+                log(f"Updated sampling.json for stage={new_stage} | diag={json.dumps(diag)}")
+            state["stage"] = new_stage
+            state["sampling_initialized"] = True
+
+        # 4. Periodic strict blind eval on A10 4P random roles (disjoint eval seeds, greedy EMA).
+        latest_ckpt = run_dir / "ckpt" / "latest.pt"
+        due_by_updates = latest_updates > 0 and (latest_updates - int(state["last_eval_updates"])) >= args.eval_every_updates
+        due_by_time = (
+            latest_updates > int(state["last_eval_updates"])
+            and (time.time() - float(state["last_eval_time"])) >= args.eval_interval_s
+        )
+        if latest_ckpt.exists() and (due_by_updates or due_by_time):
+            state["eval_round"] = int(state.get("eval_round", 0)) + 1
+            tmp_out = run_dir / "autopilot_eval_tmp.json"
+            log(f"Starting blind eval round #{state['eval_round']} ({args.eval_games} games, 4P A10 random roles, u={latest_updates})...")
+            try:
+                summary = _run_blind_eval_subprocess(
+                    checkpoint_path=latest_ckpt,
+                    games=args.eval_games,
+                    workers=args.eval_workers,
+                    seed_offset=state["eval_round"],
+                    out_json=tmp_out,
+                )
+                # Escalate to 30-game then 50-game certification eval as win rate approaches 100%!
+                if summary["win_rate"] >= 0.83 and summary["games"] < 30:
+                    log(f"Blind eval hit {summary['win_rate']*100:.1f}%! Escalating to 30-game blind eval...")
+                    summary = _run_blind_eval_subprocess(
+                        checkpoint_path=latest_ckpt,
+                        games=30,
+                        workers=args.eval_workers,
+                        seed_offset=state["eval_round"] + 500,
+                        out_json=tmp_out,
+                    )
+                if summary["win_rate"] >= 0.93 and summary["games"] < 50:
+                    log(f"Blind eval hit {summary['win_rate']*100:.1f}%! Running 50-game 100% certification eval...")
+                    summary = _run_blind_eval_subprocess(
+                        checkpoint_path=latest_ckpt,
+                        games=50,
+                        workers=args.eval_workers,
+                        seed_offset=state["eval_round"] + 1000,
+                        out_json=tmp_out,
+                    )
+
+                with eval_log_path.open("a", encoding="utf-8") as efh:
+                    efh.write(json.dumps({k: v for k, v in summary.items() if k != "details"}) + "\n")
+
+                wr = float(summary["win_rate"])
+                fl = float(summary["mean_floor"])
+                log(
+                    f"BLIND EVAL #{state['eval_round']} (u={latest_updates}, s={latest_samples}): "
+                    f"4P A10 Random WR = {summary['wins']}/{summary['games']} ({wr*100:.1f}%), "
+                    f"avg_floor = {fl:.1f}, elapsed = {summary['elapsed_s']}s"
+                )
+
+                is_new_best = (wr > float(state["best_eval_wr"])) or (
+                    math.isclose(wr, float(state["best_eval_wr"])) and fl > float(state["best_eval_floor"])
+                )
+                if is_new_best:
+                    state["best_eval_wr"] = wr
+                    state["best_eval_floor"] = fl
+                    best_pt = run_dir / "ckpt" / "best_coop_4p_a10.pt"
+                    shutil.copy2(latest_ckpt, best_pt)
+                    _export_best_snm(best_pt, [run_dir / "best_COOP.snm", MOD_COOP_SNM])
+                    log(f"NEW BEST 4P A10 MODEL! Saved {best_pt.name} and updated {MOD_COOP_SNM} (WR={wr*100:.1f}%, floor={fl:.1f})")
+
+                _log_eval_tb(run_dir / "tb", summary, float(state["best_eval_wr"]))
+                state["last_eval_updates"] = latest_updates
+                state["last_eval_time"] = time.time()
+
+                # Goal check: 50/50 = 100.0% certified blind eval!
+                if summary["games"] >= 50 and summary["wins"] == summary["games"]:
+                    achieved_pt = run_dir / "ckpt" / "achieved_100pct_4p_a10.pt"
+                    shutil.copy2(latest_ckpt, achieved_pt)
+                    _export_best_snm(achieved_pt, [run_dir / "achieved_100pct_COOP.snm", MOD_COOP_SNM])
+                    _atomic_write_json(run_dir / "GOAL_ACHIEVED.json", summary)
+                    state["goal_achieved"] = True
+                    _atomic_write_json(state_path, state)
+                    log("GOAL ACHIEVED: 50/50 (100.0%) A10 4P Random-Role Co-op Blind Eval! Stopping trainer cleanly.")
+                    _terminate_run_processes(args.run_name)
+                    return 0
+            except Exception as exc:
+                log(f"Blind eval failed (will retry later): {exc!r}")
+
+        state["last_tick"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        state["latest_updates"] = latest_updates
+        state["latest_samples"] = latest_samples
+        state["latest_diag"] = diag
+        _atomic_write_json(state_path, state)
+
+        if args.once:
+            log("--once tick completed.")
+            return 0
+        time.sleep(args.poll_s)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Autopilot supervisor for A10 4P random-role co-op PPO training.")
+    ap.add_argument("--run-name", default="spirenet_coop_a10_all6")
+    ap.add_argument("--run-root", type=Path, default=Path(r"D:\ss_ai\artifacts\runs"))
+    ap.add_argument("--profile", choices=("lite", "full"), default="lite")
+    ap.add_argument("--poll-s", type=float, default=30.0)
+    ap.add_argument("--stall-timeout-s", type=float, default=900.0)
+    ap.add_argument("--eval-every-updates", type=int, default=40)
+    ap.add_argument("--eval-interval-s", type=float, default=3600.0)
+    ap.add_argument("--eval-games", type=int, default=12)
+    ap.add_argument("--eval-workers", type=int, default=4)
+    ap.add_argument("--auto-upgrade-full", action="store_true", default=True)
+    ap.add_argument("--once", action="store_true")
+    # Subprocess mode for memory-isolated blind evaluation
+    ap.add_argument("--eval-only", action="store_true")
+    ap.add_argument("--checkpoint", type=Path, default=None)
+    ap.add_argument("--eval-seed-offset", type=int, default=1)
+    ap.add_argument("--eval-out", type=Path, default=None)
+    args = ap.parse_args()
+
+    if args.eval_only:
+        ckpt = args.checkpoint or (args.run_root / args.run_name / "ckpt" / "latest.pt")
+        summary = run_blind_eval_4p_a10(
+            checkpoint_path=ckpt,
+            games=args.eval_games,
+            workers=args.eval_workers,
+            seed_offset=args.eval_seed_offset,
+            ascension=10,
+        )
+        if args.eval_out is not None:
+            _atomic_write_json(args.eval_out, summary)
+        print(json.dumps({k: v for k, v in summary.items() if k != "details"}, indent=2))
+        return 0
+
+    return run_autopilot_loop(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
