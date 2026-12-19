@@ -32,11 +32,14 @@ def resolve_auto_num_workers(
     max_training_ram_gb: float,
     coop_players: int = 1,
 ) -> int:
-    """Estimate initial unbounded worker count from physical RAM budget (no fixed upper cap)."""
-    _, total_gb = get_system_memory_gb()
-    budget_gb = float(max_training_ram_gb) if max_training_ram_gb > 0.0 else max(4.0, total_gb - float(min_free_ram_gb))
+    """Estimate initial unbounded worker count from live free/budget RAM (no fixed upper cap)."""
+    avail_gb, total_gb = get_system_memory_gb()
+    if max_training_ram_gb > 0.0:
+        usable_gb = float(max_training_ram_gb) - 4.5
+    else:
+        usable_gb = min(total_gb - float(min_free_ram_gb), avail_gb - float(min_free_ram_gb)) - 3.0
     est_per_worker = 0.13 if backend == "headless-host" else 0.55
-    est = int(max(0.0, budget_gb - 4.5) / est_per_worker)
+    est = int(max(0.0, usable_gb) / est_per_worker)
     n = max(max(1, int(min_workers)), est)
     cp = max(1, int(coop_players))
     return max(cp, (n // cp) * cp)

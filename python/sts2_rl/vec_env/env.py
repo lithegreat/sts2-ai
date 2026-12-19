@@ -225,7 +225,7 @@ class Sts2VecEnv:
         return self._active_workers
 
     def auto_tune_workers(self) -> tuple[int, float]:
-        """Adjust active_workers based strictly on training's physical RAM vs budget."""
+        """Adjust active_workers based on training RAM budget and live system free RAM."""
         import sts2_rl.vec_env as _pkg
 
         worker_pids = [int(w.pid) for w in self._workers[: self._active_workers] if w is not None and getattr(w, "pid", None)]
@@ -234,17 +234,22 @@ class Sts2VecEnv:
             return self._active_workers, train_ram_gb
 
         cap_label = "unbounded" if self.config.unbounded_workers else str(self.config.num_workers)
-        headroom_gb = self._training_ram_budget_gb - train_ram_gb
+        budget_headroom_gb = self._training_ram_budget_gb - train_ram_gb
+        if self.config.max_training_ram_gb <= 0.0:
+            avail_gb, _ = get_system_memory_gb()
+            headroom_gb = min(budget_headroom_gb, avail_gb - float(self.config.min_free_ram_gb))
+        else:
+            headroom_gb = budget_headroom_gb
         if headroom_gb < 0.0 and self._active_workers > self._min_workers:
             shed = max(4, min(16, int(((-headroom_gb) + 0.8) / self._est_worker_ram_gb) + 1))
             new_n = self.adjust_active_workers(self._active_workers - shed)
-            logger.info("Auto-workers scaled DOWN to %d/%s (train_ram=%.2f GiB > budget=%.1f GiB)", new_n, cap_label, train_ram_gb, self._training_ram_budget_gb)
+            logger.info("Auto-workers scaled DOWN to %d/%s (train_ram=%.2f GiB, headroom=%.2f GiB)", new_n, cap_label, train_ram_gb, headroom_gb)
             return new_n, train_ram_gb
         can_grow = self.config.unbounded_workers or (self._active_workers < self.config.num_workers)
         if headroom_gb > 1.2 and can_grow:
             add = max(2, min(16, int((headroom_gb - 0.6) / self._est_worker_ram_gb)))
             new_n = self.adjust_active_workers(self._active_workers + add)
-            logger.info("Auto-workers scaled UP to %d/%s (train_ram=%.2f / %.1f GiB)", new_n, cap_label, train_ram_gb, self._training_ram_budget_gb)
+            logger.info("Auto-workers scaled UP to %d/%s (train_ram=%.2f / %.1f GiB, headroom=%.2f GiB)", new_n, cap_label, train_ram_gb, self._training_ram_budget_gb, headroom_gb)
             return new_n, train_ram_gb
         return self._active_workers, train_ram_gb
 
