@@ -67,24 +67,24 @@ def format_training_presence(
 ) -> tuple[str, str, str]:
     """Return concise, human-friendly (act_entry, ascension_detail, status_line) for Steam Friends."""
     if coop_players > 1:
-        if ("多人" in custom_tag) or ("联机" in custom_tag) or ("全6角色" in custom_tag):
+        if ("多人" in custom_tag) or ("联机" in custom_tag) or ("角色" in custom_tag):
             mode_tag = custom_tag
         else:
-            mode_tag = f"{coop_players}人联机{custom_tag}"
+            mode_tag = f"{coop_players}人{custom_tag}"
     else:
         mode_tag = custom_tag
     act_entry = _act_entry_for_floor(max_floor)
 
     if update <= 0 and max_floor <= 0:
         detail = f"{ascension} · {mode_tag}"
-        status_line = f"{mode_tag} · A{ascension} 准备中"
+        status_line = f"{mode_tag} · A{ascension}"
     elif win_rate > 0.0:
         wr_pct = int(round(win_rate * 100.0))
-        detail = f"{ascension} · {mode_tag} · 胜率{wr_pct}% · 最高{max_floor}层"
-        status_line = f"{mode_tag} · A{ascension} · 胜率{wr_pct}% · 均{mean_floor:.0f}/最高{max_floor}层"
+        detail = f"{ascension} · {mode_tag} · 胜{wr_pct}% · {max_floor}层"
+        status_line = f"{mode_tag} · A{ascension} · 胜{wr_pct}% · 均{mean_floor:.0f}/{max_floor}层"
     else:
-        detail = f"{ascension} · {mode_tag} · 最高{max_floor}层(均{mean_floor:.0f}层)"
-        status_line = f"{mode_tag} · A{ascension} · 均{mean_floor:.0f}/最高{max_floor}层"
+        detail = f"{ascension} · {mode_tag} · 均{mean_floor:.0f}/{max_floor}层"
+        status_line = f"{mode_tag} · A{ascension} · 均{mean_floor:.0f}/{max_floor}层"
 
     return act_entry, detail, status_line
 
