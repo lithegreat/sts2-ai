@@ -114,7 +114,8 @@ class PerSeatSpecialistPolicy:
                 device_type=self.device.type, dtype=torch.bfloat16, enabled=(self.device.type == "cuda")
             ):
                 out = net(batch)
-                logits = out.logits[0, :n_act].float()
+                logits_t = out["logits"] if isinstance(out, dict) else out.logits
+                logits = logits_t[0, :n_act].float()
                 seat_mask = torch.from_numpy((action_seats == seat)).to(self.device)
                 masked = logits.masked_fill(~seat_mask, -1e9)
                 probs = torch.softmax(masked, dim=0)
