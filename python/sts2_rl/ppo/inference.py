@@ -13,7 +13,7 @@ from ..features import FEATURE_DIM, MAX_TOKENS, FeatureBatch
 from ..model import EntityTokenTransformer
 from ..observation import MAX_ALLIES, MAX_ENEMIES, ScreenKind
 from .batching import SEQ_TENSOR_KEYS, collate_feature_batches
-from .config import PopArtNormalizer, screen_lookup_table, uses_symlog_distributional_value
+from .config import PopArtNormalizer, screen_lookup_table, uses_distributional_value
 from .distributions import is_elite_or_boss_combat, masked_categorical_stats
 
 
@@ -198,7 +198,7 @@ def select_actions(
             )
 
         vals = val_out.float()
-        if popart is not None and not uses_symlog_distributional_value(model):
+        if popart is not None and not uses_distributional_value(model):
             vals = popart.denormalize(vals)
 
         if return_max_probs:

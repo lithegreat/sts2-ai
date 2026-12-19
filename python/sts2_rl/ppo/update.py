@@ -20,7 +20,7 @@ from .config import (
     PopArtNormalizer,
     REST_ENTROPY_HP_THRESHOLD,
     screen_lookup_table,
-    uses_symlog_distributional_value,
+    uses_distributional_value,
 )
 from .distributions import (
     is_elite_or_boss_combat,
@@ -142,7 +142,7 @@ def ppo_update(
     y_var = float(np.var(returns_np))
     explained_var = float(1.0 - np.var(returns_np - old_values_np) / (y_var + 1e-8)) if y_var > 1e-8 else 0.0
 
-    active_popart = None if uses_symlog_distributional_value(model) else popart
+    active_popart = None if uses_distributional_value(model) else popart
     if active_popart is not None:
         extra_heads = [ema.shadow.value_head] if ema is not None else None  # type: ignore[union-attr]
         active_popart.update_and_preserve(returns_np, model.value_head, extra_heads=extra_heads)

@@ -644,5 +644,38 @@ def test_packed_rollout_batch_and_gpu_sample_block_roundtrip() -> None:
             assert torch.equal(ref[k], got[k])
 
 
+def test_linear_hl_gauss_refuses_popart_normalization() -> None:
+    from sts2_rl.ppo import PopArtNormalizer
+
+    # Linear 51-bin HL-Gauss (value_symlog=False, [-0.5, 2.5]) must NEVER invoke PopArt normalization/denormalization.
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(
+            d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16,
+            value_bins=51, value_min=-0.5, value_max=2.5, value_symlog=False, dropout=0.0,
+        )
+    ).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    popart = PopArtNormalizer(mean=-0.06, std=0.05, initialized=False)
+
+    obs = create_visible_base()
+    feat = extract_features(obs)
+    mask = build_action_mask(obs)
+
+    _, _, vals_no_pa = select_actions(model, [feat], [mask], device=device, use_bf16=False, popart=None)
+    _, _, vals_with_pa = select_actions(model, [feat], [mask], device=device, use_bf16=False, popart=popart)
+    assert np.allclose(vals_no_pa, vals_with_pa, atol=1e-6)
+
+    buf = RolloutBuffer(rollout_steps=4, num_workers=1)
+    for _ in range(4):
+        acts, lps, vals = select_actions(model, [feat], [mask], device=device, use_bf16=False, popart=popart)
+        buf.add([feat], [mask], acts, lps, vals, [0.15], [False], [False])
+    buf.compute_gae(np.zeros((1,), dtype=np.float32), gamma=1.0, gae_lambda=0.99)
+    cfg = PPOConfig(rollout_steps=4, ppo_epochs=1, minibatch_size=4, use_bf16=False)
+    ppo_update(model, opt, buf, cfg, device=device, popart=popart)
+    assert not popart.initialized
+
+
+
 
 

@@ -157,8 +157,8 @@ def init_train_state(args: argparse.Namespace, characters: tuple[str, ...], devi
         adamw_kwargs.pop("fused", None)
         optimizer = torch.optim.AdamW(model.parameters(), **adamw_kwargs)
 
-    use_symlog_critic = model_cfg.value_bins > 1 and model_cfg.value_symlog
-    popart: PopArtNormalizer | None = None if (args.no_popart or use_symlog_critic) else PopArtNormalizer()
+    use_distributional_critic = model_cfg.value_bins > 1
+    popart: PopArtNormalizer | None = None if (args.no_popart or use_distributional_critic) else PopArtNormalizer()
     watchdog = LocalOptimumWatchdog(WatchdogConfig(enabled=not args.no_watchdog))
     try:
         diag_vocab: VocabTable | None = VocabTable.load()
@@ -185,8 +185,16 @@ def init_train_state(args: argparse.Namespace, characters: tuple[str, ...], devi
         state.seed_cursor = int(resume_ckpt.get("seed_cursor", args.seed_start))
         state.best_eval_score = float(resume_ckpt.get("best_eval_score", float("-inf")))
         extra = resume_ckpt.get("extra", {})
+        had_legacy_popart_on_dist = use_distributional_critic and (extra.get("popart_state") is not None)
         if extra.get("popart_state") is not None and state.popart is not None:
             state.popart = PopArtNormalizer.from_state_dict(extra["popart_state"])
+        if getattr(args, "reset_value_head", False) or had_legacy_popart_on_dist:
+            model.value_head.reset_parameters()
+            state.ema.shadow.value_head.load_state_dict(model.value_head.state_dict())  # type: ignore[union-attr]
+            for param in model.value_head.parameters():
+                optimizer.state.pop(param, None)
+            reason = "legacy PopArt contamination on distributional HL-Gauss" if had_legacy_popart_on_dist else "--reset-value-head"
+            logger.warning("Reset value_head weights & optimizer moments on resume (%s); backbone & policy preserved", reason)
         if extra.get("watchdog_state") is not None:
             watchdog.load_state_dict(extra["watchdog_state"])
         if extra.get("curriculum_state") is not None and args.auto_curriculum:
@@ -208,7 +216,7 @@ def init_train_state(args: argparse.Namespace, characters: tuple[str, ...], devi
             model, ckpt.get("ema_state") or ckpt["model_state"], src_model_config=ckpt.get("model_config")
         )
         saved_popart = ckpt.get("extra", {}).get("popart_state")
-        if saved_popart is not None and not use_symlog_critic:
+        if saved_popart is not None and not use_distributional_critic:
             PopArtNormalizer.from_state_dict(saved_popart).fold_into_linear(model.value_head)
         if args.prior_blend > 0.0 and DEFAULT_PRIORS_PATH.exists():
             apply_entity_priors(model, vocab_path=DEFAULT_VOCAB_PATH, priors_path=DEFAULT_PRIORS_PATH, blend=args.prior_blend)

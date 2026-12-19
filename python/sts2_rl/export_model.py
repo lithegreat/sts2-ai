@@ -232,7 +232,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         model.load_state_dict(weights)
         popart_state = ckpt.get("extra", {}).get("popart_state") or ckpt.get("popart_state")
-        if popart_state is not None and not (cfg.value_bins > 1 and cfg.value_symlog):
+        if popart_state is not None and cfg.value_bins <= 1:
             pa = PopArtNormalizer.from_state_dict(popart_state)
             if cfg.value_bins > 1 and model.value_bin_centers is not None:
                 model.value_bin_centers.mul_(pa.std).add_(pa.mean)

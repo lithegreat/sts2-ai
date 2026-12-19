@@ -76,6 +76,7 @@ SPIRENET_RECIPE_DEFAULTS: dict[str, Any] = {
     "confident_threshold": 0.90,
     "confident_keep_prob": 0.20,
     "ppg_every": 0,
+    "no_popart": True,
     "no_watchdog": True,
     "episode_gated_rollout": True,
     "max_pending_steps": 1280,
@@ -87,6 +88,7 @@ def build_arg_parser(*, recipe: str = "default") -> argparse.ArgumentParser:
     p.add_argument("--recipe", choices=("default", "spirenet"), default="default")
     p.add_argument("--run-dir", type=Path, default=Path(r"D:\ss_ai\artifacts\runs\ironclad_a10"))
     p.add_argument("--resume", type=Path, default=None)
+    p.add_argument("--reset-value-head", action="store_true")
     p.add_argument("--init-weights", type=Path, default=None)
     p.add_argument("--characters", type=str, default="IRONCLAD")
     p.add_argument("--ascension", type=int, default=10)

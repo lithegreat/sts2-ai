@@ -13,7 +13,7 @@ from ..action_mask import ACTION_COUNT
 from ..features import FeatureBatch
 from ..model import EntityTokenTransformer, hl_gauss_loss
 from .batching import collate_feature_batches, length_bucketed_minibatches
-from .config import ExponentialMovingAverage, PPOConfig, PopArtNormalizer, uses_symlog_distributional_value
+from .config import ExponentialMovingAverage, PPOConfig, PopArtNormalizer, uses_distributional_value
 
 
 @dataclass(frozen=True)
@@ -94,7 +94,7 @@ def ppg_auxiliary_update(
             log_p_old_all[idx_t] = log_p.cpu()
 
     returns_all = torch.from_numpy(returns_np)
-    if popart is not None and not uses_symlog_distributional_value(model):
+    if popart is not None and not uses_distributional_value(model):
         returns_all = popart.normalize(returns_all)
     returns_dev = returns_all.to(device=device)
 

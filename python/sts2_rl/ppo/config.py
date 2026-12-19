@@ -62,6 +62,11 @@ def screen_lookup_table(
     return tbl
 
 
+def uses_distributional_value(model: EntityTokenTransformer) -> bool:
+    """Any HL-Gauss distributional critic (linear or symlog) operates directly on its bin support without PopArt."""
+    return bool(model.config.value_bins > 1)
+
+
 def uses_symlog_distributional_value(model: EntityTokenTransformer) -> bool:
     return bool(model.config.value_bins > 1 and model.config.value_symlog)
 
