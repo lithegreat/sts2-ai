@@ -35,6 +35,8 @@ class BucketedInferenceGraph:
         self.device = device
         self.use_bf16 = bool(use_bf16 and device.type == "cuda")
         self._graphs: dict[tuple[int, int], tuple[torch.cuda.CUDAGraph, dict[str, torch.Tensor], torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+        self._mem_pool = torch.cuda.graph_pool_handle() if (self.device.type == "cuda" and torch.cuda.is_available()) else None
+        self._capture_stream = torch.cuda.Stream(device=self.device) if (self.device.type == "cuda" and torch.cuda.is_available()) else None
 
     def clear(self) -> None:
         self._graphs.clear()
@@ -68,15 +70,25 @@ class BucketedInferenceGraph:
 
             self.model.eval()
             self.model.ensure_eval_cache()
-            with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=self.use_bf16):
-                _ = self.model(**static_in, action_mask=static_amask, trim_padding=False)
-            torch.cuda.synchronize(self.device)
-
-            graph = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(graph):
+            caller_stream = torch.cuda.current_stream(self.device)
+            cap_stream = self._capture_stream if self._capture_stream is not None else caller_stream
+            cap_stream.wait_stream(caller_stream)
+            with torch.cuda.stream(cap_stream):
                 with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=self.use_bf16):
-                    pv_cap = self.model(**static_in, action_mask=static_amask, trim_padding=False)
-                out_logits, out_value = pv_cap.logits, pv_cap.value
+                    _ = self.model(**static_in, action_mask=static_amask, trim_padding=False)
+                cap_stream.synchronize()
+
+                graph = torch.cuda.CUDAGraph()
+                # Thread-local capture prevents concurrent training on the main thread's default stream
+                # from failing with cudaErrorStreamCaptureUnsupported under --double-buffer.
+                graph.capture_begin(pool=self._mem_pool, capture_error_mode="thread_local")
+                try:
+                    with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=self.use_bf16):
+                        pv_cap = self.model(**static_in, action_mask=static_amask, trim_padding=False)
+                    out_logits, out_value = pv_cap.logits, pv_cap.value
+                finally:
+                    graph.capture_end()
+            caller_stream.wait_stream(cap_stream)
             entry = (graph, static_in, static_amask, out_logits, out_value)
             self._graphs[(b_pad, l_pad)] = entry
 
