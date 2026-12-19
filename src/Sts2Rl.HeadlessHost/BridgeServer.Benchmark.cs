@@ -32,7 +32,7 @@ internal static partial class BridgeServer
         int seedStart,
         bool strict)
     {
-        VocabTable vocab = VocabTable.LoadFromFile(vocabPath);
+        VocabTable vocab = VocabTable.LoadFromJson(File.ReadAllText(vocabPath, System.Text.Encoding.UTF8));
         var projector = new HeadlessProjector(vocab);
 
         return HostSession.Run(CreateHostOptions(strict), session =>

@@ -39,7 +39,8 @@ internal static partial class Program
             ("player_ux_guard_rules", PlayerUxGuardRules),
             ("player_action_deduplicator", PlayerActionDeduplicatorTest),
             ("player_failure_circuit_breaker", PlayerFailureCircuitBreakerTest),
-            ("character_model_resolver", CharacterModelResolverTest)
+            ("character_model_resolver", CharacterModelResolverTest),
+            ("hud_geometry_and_preferences", HudGeometryAndPreferencesTest)
         };
 
         var failed = 0;
@@ -80,7 +81,7 @@ internal static partial class Program
 
     private static int RunInferS2m(string modelPath, string framePath)
     {
-        var model = S2AiModel.LoadFromFile(modelPath);
+        var model = S2AiModel.LoadFromBytes(File.ReadAllBytes(modelPath));
         var obs = FixtureFactory.CreateVisibleBase();
         // Add rich multiplayer ally, orb, map topology, and choice tokens to cover every head.
         obs.Summary.PlayerCount = 2;

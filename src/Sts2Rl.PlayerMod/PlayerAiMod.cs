@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Threading.Tasks;
 using Godot;
 using MegaCrit.Sts2.Core.Modding;
@@ -15,13 +14,14 @@ namespace Sts2AiAutoPlay;
 
 /// <summary>
 /// Zero-dependency STS2 Player Mod entry point.
-/// Reuses Sts2Rl.Contracts, Sts2Rl.GameCore (singleplayer + multiplayer co-op safe),
-/// and Sts2Rl.Inference (pure-C# .NET 9 SIMD EntityTokenTransformer).
+/// Uses MegaCrit's official ModStorage API for all shipped assets and user preferences
+/// (zero direct filesystem or native API access), reusing Sts2Rl.Contracts, Sts2Rl.GameCore
+/// (singleplayer + multiplayer co-op safe), and Sts2Rl.Inference (pure-C# .NET 9 SIMD).
 /// </summary>
 [ModInitializer(nameof(Init))]
 public static class PlayerAiMod
 {
-    private static readonly float[] DelayPresets = { 0.15f, 0.45f, 0.90f };
+    public const string ModId = "Sts2AiAutoPlay";
     private const int MaxConsecutiveFailures = 5;
 
     private static readonly Dictionary<string, S2AiModel> ModelCache = new(StringComparer.OrdinalIgnoreCase);
@@ -29,10 +29,10 @@ public static class PlayerAiMod
     private static readonly FailureCircuitBreaker CircuitBreaker = new(MaxConsecutiveFailures);
     private static readonly UxGuardOptions GuardOptions = new();
 
-    private static string _modDir = string.Empty;
+    private static ModStorage? _storage;
     private static FairPlayProjector? _projector;
     private static S2AiModel? _activeModel;
-    private static string _activeModelPath = string.Empty;
+    private static string _activeModelKey = string.Empty;
     private static string _activeModelTag = string.Empty;
     private static string _activeCharacterKey = string.Empty;
     private static AiModOverlay? _overlay;
@@ -40,9 +40,10 @@ public static class PlayerAiMod
     private static string _pauseBanner = string.Empty;
 
     private static AiModMode _mode = AiModMode.Advisor;
-    private static int _delayIdx = 1;
+    private static int _delayIdx = HudPreferences.DefaultDelayPresetIndex;
     private static bool _isExecuting;
     private static bool _stepOnceRequested;
+    private static int _pendingManualActionId = -1;
     private static bool _wasInRun;
 
     private static bool _prevF7;
@@ -54,32 +55,32 @@ public static class PlayerAiMod
     {
         try
         {
-            _modDir = Path.GetDirectoryName(typeof(PlayerAiMod).Assembly.Location)
-                ?? AppContext.BaseDirectory;
-            string vocabPath = Path.Combine(_modDir, "data", "vocab_v1.json");
-            if (!File.Exists(vocabPath))
+            _storage = ModStorage.For(ModId);
+            string? vocabJson = _storage.ReadModFolderText("data/vocab_v1.json")
+                ?? _storage.ReadModFolderText("vocab_v1.json");
+            if (string.IsNullOrWhiteSpace(vocabJson))
             {
-                vocabPath = Path.Combine(_modDir, "vocab_v1.json");
+                _loadError = "Missing data/vocab_v1.json in mod folder";
+                GD.PrintErr($"[Sts2AiAutoPlay] {_loadError}");
             }
-
-            VocabTable vocab = VocabTable.LoadFromFile(vocabPath);
-            _projector = new FairPlayProjector(vocab);
-
-            // Preload default model if present; per-character models under models/<CHARACTER>.s2m
-            // are resolved dynamically on run entry as well.
-            if (!TrySwitchModel(null, out string err))
+            else
             {
-                string modelsDir = Path.Combine(_modDir, "models");
-                bool hasPerCharModels = Directory.Exists(modelsDir)
-                    && Directory.GetFiles(modelsDir, "*.s2m").Length > 0;
-                if (!hasPerCharModels)
+                VocabTable vocab = VocabTable.LoadFromJson(vocabJson);
+                _projector = new FairPlayProjector(vocab);
+
+                // Preload default model if present; per-character models under models/<CHARACTER>.s2m
+                // (in user ModStorage or shipped mod folder) are resolved dynamically on run entry as well.
+                if (!TrySwitchModel(null, out string err))
                 {
-                    _loadError = err;
-                    GD.PrintErr($"[Sts2AiAutoPlay] {_loadError}");
-                }
-                else
-                {
-                    GD.Print($"[Sts2AiAutoPlay] Ready with per-character .s2m models in {modelsDir}");
+                    if (!HasAnyPerCharacterModel(_storage))
+                    {
+                        _loadError = err;
+                        GD.PrintErr($"[Sts2AiAutoPlay] {_loadError}");
+                    }
+                    else
+                    {
+                        GD.Print("[Sts2AiAutoPlay] Ready with per-character .s2m models");
+                    }
                 }
             }
 
@@ -92,34 +93,83 @@ public static class PlayerAiMod
         }
     }
 
+    private static bool HasAnyPerCharacterModel(ModStorage storage)
+    {
+        foreach (string entry in storage.ListModFolder())
+        {
+            if (entry.EndsWith(".s2m", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        if (storage.FolderExists("models"))
+        {
+            foreach (string entry in storage.List("models"))
+            {
+                if (entry.EndsWith(".s2m", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static bool TrySwitchModel(string? characterKey, out string error)
     {
         error = string.Empty;
-        (string? resolvedPath, string displayName) = CharacterModelResolver.Resolve(_modDir, characterKey);
-        if (string.IsNullOrEmpty(resolvedPath))
+        if (_storage == null)
+        {
+            error = "ModStorage not initialized";
+            return false;
+        }
+
+        ModStorage storage = _storage;
+        // Prefer user-provided overrides inside ModStorage data dir, then shipped mod folder assets.
+        (string? relPath, string displayName) = CharacterModelResolver.Resolve(
+            name => storage.Exists(name),
+            characterKey);
+        bool fromUserData = relPath != null;
+        if (relPath == null)
+        {
+            (relPath, displayName) = CharacterModelResolver.Resolve(
+                name => storage.ModFolderFileExists(name),
+                characterKey);
+        }
+
+        if (string.IsNullOrEmpty(relPath))
         {
             error = string.IsNullOrWhiteSpace(characterKey)
-                ? $"Missing model.s2m in {_modDir}"
+                ? "Missing model.s2m in mod folder"
                 : $"Missing model for {characterKey} (models/{characterKey}.s2m or model.s2m)";
             return false;
         }
 
-        if (_activeModel != null && string.Equals(_activeModelPath, resolvedPath, StringComparison.OrdinalIgnoreCase))
+        string cacheKey = (fromUserData ? "user:" : "mod:") + relPath;
+        if (_activeModel != null && string.Equals(_activeModelKey, cacheKey, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
         try
         {
-            if (!ModelCache.TryGetValue(resolvedPath, out S2AiModel? cached))
+            if (!ModelCache.TryGetValue(cacheKey, out S2AiModel? cached))
             {
-                cached = S2AiModel.LoadFromFile(resolvedPath);
-                ModelCache[resolvedPath] = cached;
+                byte[]? bytes = fromUserData
+                    ? storage.ReadBytes(relPath)
+                    : storage.ReadModFolderBytes(relPath);
+                if (bytes == null || bytes.Length == 0)
+                {
+                    error = $"Unable to read {displayName}";
+                    return false;
+                }
+                cached = S2AiModel.LoadFromBytes(bytes);
+                ModelCache[cacheKey] = cached;
             }
             _activeModel = cached;
-            _activeModelPath = resolvedPath;
+            _activeModelKey = cacheKey;
             _activeModelTag = displayName;
-            GD.Print($"[Sts2AiAutoPlay] Active model -> {displayName} (char={characterKey ?? "default"}, d={cached.DModel}, layers={cached.NLayers})");
+            GD.Print($"[Sts2AiAutoPlay] Active model -> {displayName} (src={(fromUserData ? "user" : "mod")}, char={characterKey ?? "default"}, d={cached.DModel}, layers={cached.NLayers})");
             return true;
         }
         catch (Exception ex)
@@ -136,16 +186,39 @@ public static class PlayerAiMod
         {
             _mode = AiModMode.Advisor;
         }
+        _pendingManualActionId = -1;
         _stepOnceRequested = true;
         _pauseBanner = string.Empty;
         CircuitBreaker.Reset();
         GD.Print("[Sts2AiAutoPlay] Step-once requested (F7)");
     }
 
-    private static void CycleMode()
+    private static void RequestManualAction(int actionId)
     {
-        _mode = (AiModMode)(((int)_mode + 1) % 4);
+        if (actionId < 0)
+        {
+            return;
+        }
+        if (_mode == AiModMode.Off)
+        {
+            _mode = AiModMode.Advisor;
+        }
+        _pendingManualActionId = actionId;
+        _stepOnceRequested = true;
+        _pauseBanner = string.Empty;
+        CircuitBreaker.Reset();
+        GD.Print($"[Sts2AiAutoPlay] Manual action requested from HUD: {actionId}");
+    }
+
+    private static void SetMode(AiModMode targetMode)
+    {
+        if (_mode == targetMode)
+        {
+            return;
+        }
+        _mode = targetMode;
         _stepOnceRequested = false;
+        _pendingManualActionId = -1;
         _pauseBanner = string.Empty;
         CircuitBreaker.Reset();
         if (_mode == AiModMode.Off)
@@ -155,10 +228,21 @@ public static class PlayerAiMod
         GD.Print($"[Sts2AiAutoPlay] Mode -> {_mode}");
     }
 
+    private static void CycleMode()
+    {
+        SetMode((AiModMode)(((int)_mode + 1) % 4));
+    }
+
+    private static void StepSpeed(int delta)
+    {
+        _delayIdx = HudPreferences.NormalizeDelayPresetIndex(_delayIdx + delta);
+        _overlay?.SaveDelayPresetIndex(_delayIdx);
+        GD.Print($"[Sts2AiAutoPlay] Delay -> {HudPreferences.GetDelaySeconds(_delayIdx):0.00}s");
+    }
+
     private static void CycleSpeed()
     {
-        _delayIdx = (_delayIdx + 1) % DelayPresets.Length;
-        GD.Print($"[Sts2AiAutoPlay] Delay -> {DelayPresets[_delayIdx]:0.00}s");
+        StepSpeed(1);
     }
 
     private static void ToggleGuard()
@@ -191,50 +275,69 @@ public static class PlayerAiMod
         var inferTimer = Stopwatch.StartNew();
         var actionTimer = Stopwatch.StartNew();
         var clock = Stopwatch.StartNew();
+        long notReadySinceMs = -1;
 
         while (true)
         {
             await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
 
-            if ((_overlay == null || !_overlay.IsValid) && tree.Root != null)
-            {
-                _overlay = new AiModOverlay(tree.Root);
-                _overlay.ModeCycleRequested += CycleMode;
-                _overlay.SpeedCycleRequested += CycleSpeed;
-                _overlay.StepOnceRequested += RequestStepOnce;
-                _overlay.GuardToggleRequested += ToggleGuard;
-            }
-
-            PollHotkeys();
-
-            float delaySec = DelayPresets[_delayIdx];
-            if (!string.IsNullOrEmpty(_loadError))
-            {
-                _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, _loadError);
-                continue;
-            }
-
-            if (_mode == AiModMode.Off)
-            {
-                _stepOnceRequested = false;
-                _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, "Paused (F8 mode / F7 step)");
-                _overlay?.ClearRecommendations("Paused (F8 mode / F7 step)");
-                continue;
-            }
-
-            if (!RunManager.Instance.IsInProgress || _projector == null)
+            // Keep HUD completely hidden on main menu / character select; only show inside an active run.
+            if (!RunManager.Instance.IsInProgress)
             {
                 if (_wasInRun)
                 {
                     _wasInRun = false;
                     _activeCharacterKey = string.Empty;
                     _stepOnceRequested = false;
+                    _pendingManualActionId = -1;
                     _pauseBanner = string.Empty;
+                    notReadySinceMs = -1;
                     Deduplicator.Reset();
                     CircuitBreaker.Reset();
                 }
-                _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, "Waiting for active run...");
-                _overlay?.ClearRecommendations("Waiting for active run...");
+                _overlay?.SetVisible(false);
+                continue;
+            }
+
+            if ((_overlay == null || !_overlay.IsValid) && tree.Root != null)
+            {
+                _overlay = new AiModOverlay(tree.Root, _storage ?? ModStorage.For(ModId));
+                _delayIdx = _overlay.SavedDelayPresetIndex;
+                _overlay.ModeCycleRequested += CycleMode;
+                _overlay.ModeSelected += SetMode;
+                _overlay.SpeedCycleRequested += CycleSpeed;
+                _overlay.SpeedStepRequested += StepSpeed;
+                _overlay.StepOnceRequested += RequestStepOnce;
+                _overlay.GuardToggleRequested += ToggleGuard;
+                _overlay.ActionSelected += RequestManualAction;
+            }
+
+            _overlay?.SetVisible(true);
+            PollHotkeys();
+            _overlay?.Tick();
+
+            HudStrings strings = HudStrings.Current;
+            float delaySec = HudPreferences.GetDelaySeconds(_delayIdx);
+            if (!string.IsNullOrEmpty(_loadError))
+            {
+                _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, _loadError);
+                _overlay?.ClearRecommendations(_loadError);
+                continue;
+            }
+
+            if (_mode == AiModMode.Off)
+            {
+                _stepOnceRequested = false;
+                _pendingManualActionId = -1;
+                _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, strings.StatusPaused);
+                _overlay?.ClearRecommendations(strings.StatusPaused);
+                continue;
+            }
+
+            if (_projector == null)
+            {
+                _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, strings.StatusWaiting);
+                _overlay?.ClearRecommendations(strings.StatusWaiting);
                 continue;
             }
 
@@ -275,14 +378,35 @@ public static class PlayerAiMod
             {
                 if (state?.IsRunOver == true)
                 {
+                    notReadySinceMs = -1;
                     _stepOnceRequested = false;
+                    _pendingManualActionId = -1;
                     Deduplicator.Reset();
+                    string overMsg = strings.StatusRunFinished(state.Outcome);
+                    _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, overMsg);
+                    _overlay?.ClearRecommendations(overMsg);
                 }
-                string msg = state?.IsRunOver == true ? $"Run finished ({state.Outcome})" : "Waiting for decision...";
-                _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, msg);
-                _overlay?.ClearBadges();
+                else
+                {
+                    long elapsedNow = clock.ElapsedMilliseconds;
+                    if (notReadySinceMs < 0)
+                    {
+                        notReadySinceMs = elapsedNow;
+                    }
+                    _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
+                    if (elapsedNow - notReadySinceMs >= 2000)
+                    {
+                        _overlay?.ClearRecommendations(strings.StatusWaiting);
+                    }
+                    else
+                    {
+                        _overlay?.SetDecisionTransition(strings.StatusTransition);
+                    }
+                }
                 continue;
             }
+
+            notReadySinceMs = -1;
 
             // Auto-switch per-character .s2m model when character changes.
             string charKey = state.LocalPlayer.Character.Id.Entry;
@@ -348,8 +472,26 @@ public static class PlayerAiMod
                 showBadges);
 
             bool stepNow = _stepOnceRequested;
+            int manualActionId = _pendingManualActionId;
             long nowMs = clock.ElapsedMilliseconds;
+
             int chosenAction = guardResult.BestAction;
+            if (stepNow && manualActionId >= 0)
+            {
+                if (manualActionId < state.AuthoritativeActionMask.Length
+                    && state.AuthoritativeActionMask[manualActionId])
+                {
+                    chosenAction = manualActionId;
+                }
+                else
+                {
+                    // Clicked action is no longer legal for the latest game state; ignore stale click safely.
+                    _stepOnceRequested = false;
+                    _pendingManualActionId = -1;
+                    stepNow = false;
+                }
+            }
+
             bool allowAutoDispatch = shouldAutoAct
                 && actionTimer.Elapsed.TotalSeconds >= delaySec
                 && !Deduplicator.ShouldSuppressDuplicate(stateHash, chosenAction, nowMs);
@@ -357,6 +499,7 @@ public static class PlayerAiMod
             if (chosenAction >= 0 && (stepNow || allowAutoDispatch))
             {
                 _stepOnceRequested = false;
+                _pendingManualActionId = -1;
                 actionTimer.Restart();
                 Deduplicator.RecordDispatched(stateHash, chosenAction, nowMs);
                 _isExecuting = true;
@@ -375,7 +518,7 @@ public static class PlayerAiMod
                         {
                             _mode = AiModMode.Advisor;
                         }
-                        _pauseBanner = $"Auto-paused ({MaxConsecutiveFailures} errors): {ex.Message}";
+                        _pauseBanner = HudStrings.Current.StatusAutoPaused(MaxConsecutiveFailures, ex.Message);
                         GD.PrintErr($"[Sts2AiAutoPlay] {_pauseBanner}");
                     }
                 }

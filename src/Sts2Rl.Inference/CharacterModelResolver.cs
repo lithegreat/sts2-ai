@@ -1,48 +1,62 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 
 namespace Sts2Rl.Inference;
 
 /// <summary>
-/// Resolves per-character .s2m model weights with automatic fallback to model.s2m.
+/// Resolves per-character .s2m model weights using relative ModStorage keys,
+/// with automatic fallback to model.s2m (no direct filesystem access).
 /// </summary>
 public static class CharacterModelResolver
 {
-    public static (string? ModelPath, string DisplayName) Resolve(string modDir, string? characterKey)
+    public static (string? RelativePath, string DisplayName) Resolve(
+        Func<string, bool> fileExists,
+        string? characterKey)
     {
-        if (string.IsNullOrWhiteSpace(modDir))
-            return (null, string.Empty);
+        ArgumentNullException.ThrowIfNull(fileExists);
 
-        string modelsDir = Path.Combine(modDir, "models");
         if (!string.IsNullOrWhiteSpace(characterKey))
         {
             foreach (string variant in EnumerateKeyVariants(characterKey))
             {
                 string[] candidates =
                 {
-                    Path.Combine(modelsDir, $"{variant}.s2m"),
-                    Path.Combine(modelsDir, $"model_{variant}.s2m"),
-                    Path.Combine(modDir, $"model_{variant}.s2m"),
+                    $"models/{variant}.s2m",
+                    $"models/model_{variant}.s2m",
+                    $"model_{variant}.s2m",
                 };
                 foreach (string candidate in candidates)
                 {
-                    if (File.Exists(candidate)) return (candidate, Path.GetFileName(candidate));
+                    if (fileExists(candidate))
+                    {
+                        return (candidate, ExtractDisplayName(candidate));
+                    }
                 }
             }
         }
 
         string[] fallbacks =
         {
-            Path.Combine(modDir, "model.s2m"),
-            Path.Combine(modelsDir, "default.s2m"),
-            Path.Combine(modelsDir, "model.s2m"),
+            "model.s2m",
+            "models/default.s2m",
+            "models/model.s2m",
         };
         foreach (string fb in fallbacks)
         {
-            if (File.Exists(fb)) return (fb, Path.GetFileName(fb));
+            if (fileExists(fb))
+            {
+                return (fb, ExtractDisplayName(fb));
+            }
         }
         return (null, string.Empty);
+    }
+
+    private static string ExtractDisplayName(string relativePath)
+    {
+        int slash = relativePath.LastIndexOf('/');
+        return slash >= 0 && slash + 1 < relativePath.Length
+            ? relativePath[(slash + 1)..]
+            : relativePath;
     }
 
     private static IEnumerable<string> EnumerateKeyVariants(string rawKey)

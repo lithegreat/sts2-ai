@@ -126,10 +126,17 @@ public sealed partial class S2AiModel
         }
     }
 
-    public static S2AiModel LoadFromFile(string path)
+    public static S2AiModel LoadFromBytes(byte[] bytes)
     {
-        using var fs = File.OpenRead(path);
-        using var br = new BinaryReader(fs, Encoding.UTF8, leaveOpen: false);
+        ArgumentNullException.ThrowIfNull(bytes);
+        using var ms = new MemoryStream(bytes, writable: false);
+        return LoadFromStream(ms);
+    }
+
+    public static S2AiModel LoadFromStream(Stream stream)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        using var br = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
 
         uint magic = br.ReadUInt32();
         if (magic != Magic) throw new InvalidDataException($"Invalid .s2m magic: 0x{magic:X8}");

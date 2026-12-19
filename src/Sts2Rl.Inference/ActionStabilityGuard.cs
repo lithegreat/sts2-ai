@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Security.Cryptography;
 using Sts2Rl.Contracts.Observation;
 
 namespace Sts2Rl.Inference;
@@ -31,9 +30,20 @@ public sealed class ActionDeduplicator
     public static ulong ComputeStateHash(ObservationSnapshot snapshot)
     {
         byte[] frame = ObservationEncoder.Encode(snapshot);
-        Span<byte> digest = stackalloc byte[32];
-        SHA256.HashData(frame, digest);
-        return BitConverter.ToUInt64(digest);
+        // 64-bit FNV-1a followed by a SplitMix64 avalanche finalizer (deterministic, crypto-free).
+        ulong hash = 14695981039346656037UL;
+        for (int i = 0; i < frame.Length; i++)
+        {
+            hash ^= frame[i];
+            hash *= 1099511628211UL;
+        }
+        hash ^= (ulong)frame.Length;
+        hash ^= hash >> 30;
+        hash *= 0xbf58476d1ce4e5b9UL;
+        hash ^= hash >> 27;
+        hash *= 0x94d049bb133111ebUL;
+        hash ^= hash >> 31;
+        return hash;
     }
 
     public void Reset()

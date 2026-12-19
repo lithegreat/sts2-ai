@@ -233,7 +233,7 @@ internal static partial class Program
 
     private static void VocabV1Contract()
     {
-        var vocab = VocabTable.LoadFromFile(VocabPath);
+        var vocab = VocabTable.LoadFromJson(File.ReadAllText(VocabPath, Encoding.UTF8));
         Assert(vocab.VocabVersion == 1, "Expected vocab version 1.");
         Assert(vocab.VocabSize > 1500, "Expected full multi-character vocab.");
         Assert(vocab.GetId(null) == VocabTable.NoneId && vocab.GetId("NONE") == VocabTable.NoneId,

@@ -20,11 +20,12 @@ public static class ActionFormatter
 {
     public static string FormatAction(ProjectedDecisionState state, int actionId)
     {
+        HudStrings s = HudStrings.Current;
         if (actionId == ActionSpace.EndTurnOrConfirm)
         {
             return state.Snapshot.Summary.ScreenKind == ScreenKind.Combat
-                ? "End Turn"
-                : "Confirm";
+                ? s.ActionEndTurn
+                : s.ActionConfirm;
         }
 
         if (actionId >= ActionSpace.PlayCardStart &&
@@ -35,9 +36,9 @@ public static class ActionFormatter
             int targetSlot = offset % ActionSpace.TargetSlots;
             string cardName = handSlot < state.HandCards.Count
                 ? FormatCardName(state.HandCards[handSlot])
-                : $"Card#{handSlot}";
-            string target = FormatTarget(state, targetSlot);
-            return string.IsNullOrEmpty(target) ? $"Play {cardName}" : $"Play {cardName} -> {target}";
+                : s.FallbackCard(handSlot);
+            string target = FormatTarget(state, targetSlot, s);
+            return s.ActionPlayCard(cardName, target);
         }
 
         if (actionId >= ActionSpace.UsePotionStart &&
@@ -47,9 +48,9 @@ public static class ActionFormatter
             int potionSlot = offset / ActionSpace.TargetSlots;
             int targetSlot = offset % ActionSpace.TargetSlots;
             PotionModel? potion = potionSlot < state.PotionSlots.Count ? state.PotionSlots[potionSlot] : null;
-            string pName = LocalizedTextHelper.FormatPotion(potion, $"Potion#{potionSlot}");
-            string target = FormatTarget(state, targetSlot);
-            return string.IsNullOrEmpty(target) ? $"Use {pName}" : $"Use {pName} -> {target}";
+            string pName = LocalizedTextHelper.FormatPotion(potion, s.FallbackPotion(potionSlot));
+            string target = FormatTarget(state, targetSlot, s);
+            return s.ActionUsePotion(pName, target);
         }
 
         if (actionId >= ActionSpace.DiscardPotionStart &&
@@ -57,7 +58,7 @@ public static class ActionFormatter
         {
             int potionSlot = actionId - ActionSpace.DiscardPotionStart;
             PotionModel? potion = potionSlot < state.PotionSlots.Count ? state.PotionSlots[potionSlot] : null;
-            return $"Discard {LocalizedTextHelper.FormatPotion(potion, $"Potion#{potionSlot}")}";
+            return s.ActionDiscardPotion(LocalizedTextHelper.FormatPotion(potion, s.FallbackPotion(potionSlot)));
         }
 
         if (actionId >= ActionSpace.SelectOptionStart &&
@@ -66,7 +67,7 @@ public static class ActionFormatter
             int optSlot = actionId - ActionSpace.SelectOptionStart;
             return optSlot < state.Options.Count
                 ? state.Options[optSlot].Label
-                : $"Option#{optSlot}";
+                : s.FallbackOption(optSlot);
         }
 
         return $"Action#{actionId}";
@@ -150,7 +151,7 @@ public static class ActionFormatter
         return LocalizedTextHelper.FormatCard(card, card.Id.Entry);
     }
 
-    private static string FormatTarget(ProjectedDecisionState state, int targetSlot)
+    private static string FormatTarget(ProjectedDecisionState state, int targetSlot, HudStrings s)
     {
         if (targetSlot == 0)
         {
@@ -163,18 +164,18 @@ public static class ActionFormatter
             if (enemyIdx < state.Enemies.Count)
             {
                 Creature enemy = state.Enemies[enemyIdx];
-                return LocalizedTextHelper.FormatMonster(enemy.Monster, $"Enemy#{enemyIdx + 1}");
+                return LocalizedTextHelper.FormatMonster(enemy.Monster, s.FallbackEnemy(enemyIdx));
             }
-            return $"Enemy#{enemyIdx + 1}";
+            return s.FallbackEnemy(enemyIdx);
         }
         int allyIdx = targetSlot - ActionSpace.AllyTargetStart;
         if (allyIdx >= 0 && allyIdx < state.Allies.Count)
         {
             Creature ally = state.Allies[allyIdx];
             return ally.Player != null
-                ? $"Ally:{LocalizedTextHelper.FormatCharacter(ally.Player.Character, ally.Player.Character.Id.Entry)}"
-                : LocalizedTextHelper.FormatMonster(ally.Monster, $"Ally#{allyIdx + 1}");
+                ? s.AllyPrefix(LocalizedTextHelper.FormatCharacter(ally.Player.Character, ally.Player.Character.Id.Entry))
+                : LocalizedTextHelper.FormatMonster(ally.Monster, s.FallbackAlly(allyIdx));
         }
-        return $"Target#{targetSlot}";
+        return $"#{targetSlot}";
     }
 }

@@ -1,7 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 using Godot;
+using MegaCrit.Sts2.Core.Localization;
+using MegaCrit.Sts2.Core.Modding;
 using Sts2Rl.Contracts.Observation;
 using Sts2Rl.GameCore;
 using Sts2Rl.Inference;
@@ -17,35 +18,98 @@ public enum AiModMode
 }
 
 /// <summary>
-/// Programmatic Godot CanvasLayer HUD providing:
-/// 1) Mode & Speed controls (synced with F8/F9/F10 hotkeys),
-/// 2) Top-K recommended actions + probability bars + state value V,
-/// 3) Floating probability badges projected onto on-screen cards/buttons/map nodes in Advisor mode.
+/// Modern, draggable Godot CanvasLayer HUD providing:
+/// 1) Draggable glassmorphic header with viewport clamping, double-click reset, opacity toggle &amp; layout persistence,
+/// 2) Direct segmented mode switcher (OFF / ADV / CMBT / FULL) &amp; quick toolbar (Step / Speed / Guard / Tags),
+/// 3) Structured KPI telemetry cards (Win %, Value, Est.HP, +Floors) &amp; dynamic Guard/Alert banner,
+/// 4) Clickable Top-5 recommended action rows with probability fill bars,
+/// 5) Tiered floating probability badges projected onto on-screen cards/buttons/map nodes.
 /// </summary>
 public sealed class AiModOverlay
 {
-    private readonly CanvasLayer _layer;
-    private readonly PanelContainer _panel;
-    private readonly VBoxContainer _bodyBox;
-    private readonly Button _collapseBtn;
-    private readonly Button _modeBtn;
-    private readonly Button _speedBtn;
-    private readonly Button _stepBtn;
-    private readonly Button _guardBtn;
-    private readonly Label _statusLabel;
-    private readonly Label _recLabel;
-    private readonly Control _badgeRoot;
-    private readonly List<PanelContainer> _badgePool = new();
+    private const float ExpandedWidth = 344f;
+    private const float CollapsedMinWidth = 248f;
+    private const float ViewportMargin = 14f;
+    private const int MaxRecommendations = 5;
 
-    private bool _collapsed;
+    private readonly CanvasLayer _layer;
+    private readonly Control _badgeRoot;
+    private readonly PanelContainer _panel;
+    private readonly PanelContainer _headerPanel;
+    private readonly Panel _statusDot;
+    private readonly Label _titleLabel;
+    private readonly PanelContainer _modeBadgePanel;
+    private readonly Label _modeBadgeLabel;
+    private readonly Button _opacityBtn;
+    private readonly Button _collapseBtn;
+
+    private readonly MarginContainer _bodyMargin;
+    private readonly Button[] _modeButtons = new Button[4];
+    private readonly Button _stepBtn;
+    private readonly Button _speedBtn;
+    private readonly Button _guardBtn;
+    private readonly Button _badgesBtn;
+
+    private readonly PanelContainer _alertBannerPanel;
+    private readonly Label _alertBannerLabel;
+
+    private readonly PanelContainer _idleCard;
+    private readonly Label _idleStatusLabel;
+
+    private readonly VBoxContainer _activeSection;
+    private readonly HBoxContainer _kpiRow;
+    private readonly KpiCardView _kpiWin;
+    private readonly KpiCardView _kpiValue;
+    private readonly KpiCardView _kpiHp;
+    private readonly KpiCardView _kpiFloors;
+    private readonly Label _metaLabel;
+    private readonly Label _recHeadingLabel;
+    private readonly Label _recHintLabel;
+    private readonly Label _footerLabel;
+    private readonly ActionRowView[] _actionRows = new ActionRowView[MaxRecommendations];
+
+    private readonly List<PanelContainer> _badgePool = new();
+    private readonly StyleBoxFlat _badgeStyleTop;
+    private readonly StyleBoxFlat _badgeStyleSecondary;
+    private readonly StyleBoxFlat _badgeStyleLow;
+
+    private const string SettingsFileName = "hud_settings.json";
+
+    private readonly ModStorage _storage;
+    private readonly HudPreferences _prefs;
+
+    private HudLanguage _activeLang;
+    private bool _isDragging;
+    private bool _isPanelHovered;
+    private float _currentAlpha = 1.0f;
+    private Vector2 _dragGrabOffset;
+
+    private AiModMode _currentMode = (AiModMode)(-1);
+    private float _currentDelaySec = -1f;
+    private bool _currentGuardEnabled = true;
+    private bool _headerInitialized;
+    private string _lastIdleStatus = string.Empty;
+    private string _lastCompactMetric = string.Empty;
 
     public event Action? ModeCycleRequested;
+    public event Action<AiModMode>? ModeSelected;
     public event Action? SpeedCycleRequested;
+    public event Action<int>? SpeedStepRequested;
     public event Action? StepOnceRequested;
     public event Action? GuardToggleRequested;
+    public event Action<int>? ActionSelected;
 
-    public AiModOverlay(Node parent)
+    public AiModOverlay(Node parent, ModStorage? storage = null)
     {
+        _storage = storage ?? ModStorage.For(PlayerAiMod.ModId);
+        _prefs = LoadPreferences(_storage);
+        _activeLang = HudStrings.DetectGameLanguage();
+        HudStrings s = HudStrings.For(_activeLang);
+
+        _badgeStyleTop = HudTheme.CreateFloatingBadgeStyle(isTop: true, probability: 1f);
+        _badgeStyleSecondary = HudTheme.CreateFloatingBadgeStyle(isTop: false, probability: 0.25f);
+        _badgeStyleLow = HudTheme.CreateFloatingBadgeStyle(isTop: false, probability: 0.03f);
+
         _layer = new CanvasLayer
         {
             Name = "Sts2AiAutoPlayOverlay",
@@ -64,150 +128,524 @@ public sealed class AiModOverlay
         {
             Name = "ControlPanel",
             MouseFilter = Control.MouseFilterEnum.Stop,
-            CustomMinimumSize = new Vector2(280, 0)
+            CustomMinimumSize = new Vector2(_prefs.Collapsed ? CollapsedMinWidth : ExpandedWidth, 0)
         };
-        var panelStyle = new StyleBoxFlat
-        {
-            BgColor = new Color(0.08f, 0.09f, 0.13f, 0.88f),
-            BorderColor = new Color(0.85f, 0.68f, 0.25f, 0.9f),
-            BorderWidthTop = 2,
-            BorderWidthBottom = 2,
-            BorderWidthLeft = 2,
-            BorderWidthRight = 2,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6,
-            ContentMarginLeft = 10,
-            ContentMarginRight = 10,
-            ContentMarginTop = 8,
-            ContentMarginBottom = 8
-        };
-        _panel.AddThemeStyleboxOverride("panel", panelStyle);
-        _panel.SetAnchorsPreset(Control.LayoutPreset.TopRight);
-        _panel.OffsetLeft = -300;
-        _panel.OffsetRight = -16;
-        _panel.OffsetTop = 16;
+        _panel.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
 
-        var rootBox = new VBoxContainer { CustomMinimumSize = new Vector2(260, 0) };
-        rootBox.AddThemeConstantOverride("separation", 6);
+        var rootBox = new VBoxContainer();
+        rootBox.AddThemeConstantOverride("separation", 0);
 
-        var header = new HBoxContainer();
-        var title = new Label
+        // 1. Draggable Header Bar.
+        _headerPanel = new PanelContainer
         {
-            Text = "STS2 AI [F7/F8/F9/F10]",
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+            Name = "DragHeader",
+            MouseFilter = Control.MouseFilterEnum.Stop,
+            MouseDefaultCursorShape = Control.CursorShape.Move,
+            TooltipText = s.HeaderDragTooltip
         };
-        title.AddThemeColorOverride("font_color", new Color(1.0f, 0.86f, 0.38f));
-        title.AddThemeFontSizeOverride("font_size", 14);
+        _headerPanel.GuiInput += OnHeaderGuiInput;
+
+        var headerRow = new HBoxContainer
+        {
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        headerRow.AddThemeConstantOverride("separation", 6);
+
+        var gripLabel = new Label
+        {
+            Text = "::",
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        gripLabel.AddThemeFontSizeOverride("font_size", 13);
+        gripLabel.AddThemeColorOverride("font_color", HudTheme.TextMuted);
+        headerRow.AddChild(gripLabel);
+
+        var dotCenter = new CenterContainer
+        {
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _statusDot = new Panel
+        {
+            CustomMinimumSize = new Vector2(9, 9),
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        dotCenter.AddChild(_statusDot);
+        headerRow.AddChild(dotCenter);
+
+        _titleLabel = new Label
+        {
+            Text = s.Title,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _titleLabel.AddThemeFontSizeOverride("font_size", 13);
+        _titleLabel.AddThemeColorOverride("font_color", HudTheme.TextPrimary);
+        headerRow.AddChild(_titleLabel);
+
+        _modeBadgePanel = new PanelContainer
+        {
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin
+        };
+        _modeBadgeLabel = new Label
+        {
+            Text = s.ModeDisplay(AiModMode.Advisor),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            VerticalAlignment = VerticalAlignment.Center,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        _modeBadgeLabel.AddThemeFontSizeOverride("font_size", 11);
+        _modeBadgePanel.AddChild(_modeBadgeLabel);
+        headerRow.AddChild(_modeBadgePanel);
+
+        var headerSpacer = new Control
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        headerRow.AddChild(headerSpacer);
+
+        _opacityBtn = new Button
+        {
+            Text = HudPreferences.GetOpacityLabel(_prefs.OpacityLevel),
+            CustomMinimumSize = new Vector2(40, 22),
+            TooltipText = s.OpacityTooltip
+        };
+        HudTheme.ApplyButtonTheme(
+            _opacityBtn,
+            bg: new Color(0.14f, 0.17f, 0.25f, 0.80f),
+            border: new Color(0.28f, 0.34f, 0.48f, 0.55f),
+            fontColor: HudTheme.TextSecondary,
+            fontSize: 10,
+            radius: 5,
+            padX: 5,
+            padY: 2);
+        _opacityBtn.Pressed += CycleOpacity;
+        headerRow.AddChild(_opacityBtn);
 
         _collapseBtn = new Button
         {
-            Text = "-",
-            CustomMinimumSize = new Vector2(26, 24),
-            FocusMode = Control.FocusModeEnum.None
+            Text = _prefs.Collapsed ? "+" : "-",
+            CustomMinimumSize = new Vector2(24, 22),
+            TooltipText = s.CollapseTooltip
         };
+        HudTheme.ApplyButtonTheme(
+            _collapseBtn,
+            bg: new Color(0.14f, 0.17f, 0.25f, 0.80f),
+            border: new Color(0.28f, 0.34f, 0.48f, 0.55f),
+            fontColor: HudTheme.TextPrimary,
+            fontSize: 12,
+            radius: 5,
+            padX: 4,
+            padY: 1);
         _collapseBtn.Pressed += ToggleCollapse;
-        header.AddChild(title);
-        header.AddChild(_collapseBtn);
-        rootBox.AddChild(header);
+        headerRow.AddChild(_collapseBtn);
 
-        _bodyBox = new VBoxContainer();
-        _bodyBox.AddThemeConstantOverride("separation", 5);
+        _headerPanel.AddChild(headerRow);
+        rootBox.AddChild(_headerPanel);
 
-        var controlsRow = new HBoxContainer();
-        controlsRow.AddThemeConstantOverride("separation", 6);
-
-        _modeBtn = new Button
+        // 2. Main Body Container.
+        _bodyMargin = new MarginContainer
         {
-            Text = "Mode: OFF",
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            FocusMode = Control.FocusModeEnum.None
+            Visible = !_prefs.Collapsed
         };
-        _modeBtn.Pressed += () => ModeCycleRequested?.Invoke();
+        _bodyMargin.AddThemeConstantOverride("margin_left", 10);
+        _bodyMargin.AddThemeConstantOverride("margin_right", 10);
+        _bodyMargin.AddThemeConstantOverride("margin_top", 8);
+        _bodyMargin.AddThemeConstantOverride("margin_bottom", 9);
 
-        _speedBtn = new Button
+        var bodyBox = new VBoxContainer();
+        bodyBox.AddThemeConstantOverride("separation", 8);
+
+        // 2a. Segmented Mode Switcher.
+        var segPanel = new PanelContainer();
+        segPanel.AddThemeStyleboxOverride(
+            "panel",
+            HudTheme.CreateCardStyle(
+                bg: new Color(0.045f, 0.058f, 0.095f, 0.90f),
+                border: new Color(0.20f, 0.26f, 0.38f, 0.50f),
+                radius: 8,
+                padX: 3,
+                padY: 3));
+
+        var segRow = new HBoxContainer();
+        segRow.AddThemeConstantOverride("separation", 3);
+        for (int i = 0; i < 4; i++)
         {
-            Text = "0.45s",
-            CustomMinimumSize = new Vector2(68, 0),
-            FocusMode = Control.FocusModeEnum.None
-        };
-        _speedBtn.Pressed += () => SpeedCycleRequested?.Invoke();
+            AiModMode targetMode = (AiModMode)i;
+            var btn = new Button
+            {
+                Text = s.ModeShort(targetMode),
+                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+                TooltipText = s.ModeTooltip(targetMode)
+            };
+            btn.Pressed += () =>
+            {
+                if (ModeSelected != null)
+                {
+                    ModeSelected.Invoke(targetMode);
+                }
+                else
+                {
+                    ModeCycleRequested?.Invoke();
+                }
+            };
+            _modeButtons[i] = btn;
+            segRow.AddChild(btn);
+        }
+        segPanel.AddChild(segRow);
+        bodyBox.AddChild(segPanel);
 
-        controlsRow.AddChild(_modeBtn);
-        controlsRow.AddChild(_speedBtn);
-        _bodyBox.AddChild(controlsRow);
-
-        var toolsRow = new HBoxContainer();
-        toolsRow.AddThemeConstantOverride("separation", 6);
+        // 2b. Quick Action Toolbar.
+        var toolRow = new HBoxContainer();
+        toolRow.AddThemeConstantOverride("separation", 5);
 
         _stepBtn = new Button
         {
-            Text = "Step [F7]",
+            Text = s.StepButton,
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            FocusMode = Control.FocusModeEnum.None
+            TooltipText = s.StepTooltip
         };
+        HudTheme.ApplyButtonTheme(
+            _stepBtn,
+            bg: new Color(0.14f, 0.36f, 0.58f, 0.92f),
+            border: new Color(0.32f, 0.76f, 0.98f, 0.85f),
+            fontColor: HudTheme.TextPrimary,
+            fontSize: 11,
+            radius: 7,
+            padX: 8,
+            padY: 5);
         _stepBtn.Pressed += () => StepOnceRequested?.Invoke();
+        toolRow.AddChild(_stepBtn);
+
+        _speedBtn = new Button
+        {
+            Text = $"{HudPreferences.GetDelaySeconds(_prefs.DelayPresetIndex):0.00}s",
+            CustomMinimumSize = new Vector2(56, 0),
+            TooltipText = s.SpeedTooltip
+        };
+        HudTheme.ApplyButtonTheme(
+            _speedBtn,
+            bg: new Color(0.11f, 0.14f, 0.21f, 0.88f),
+            border: new Color(0.26f, 0.33f, 0.46f, 0.60f),
+            fontColor: HudTheme.TextPrimary,
+            fontSize: 11,
+            radius: 7,
+            padX: 6,
+            padY: 5);
+        _speedBtn.Pressed += () =>
+        {
+            if (SpeedStepRequested != null)
+            {
+                SpeedStepRequested.Invoke(1);
+            }
+            else
+            {
+                SpeedCycleRequested?.Invoke();
+            }
+        };
+        _speedBtn.GuiInput += OnSpeedButtonGuiInput;
+        toolRow.AddChild(_speedBtn);
 
         _guardBtn = new Button
         {
-            Text = "Guard: ON",
-            CustomMinimumSize = new Vector2(92, 0),
-            FocusMode = Control.FocusModeEnum.None
+            Text = s.GuardButton(true),
+            CustomMinimumSize = new Vector2(62, 0),
+            TooltipText = s.GuardTooltip
         };
         _guardBtn.Pressed += () => GuardToggleRequested?.Invoke();
+        toolRow.AddChild(_guardBtn);
 
-        toolsRow.AddChild(_stepBtn);
-        toolsRow.AddChild(_guardBtn);
-        _bodyBox.AddChild(toolsRow);
-
-        _statusLabel = new Label
+        _badgesBtn = new Button
         {
-            Text = "Idle (enter a run)",
+            Text = s.BadgesButton(_prefs.ShowFloatingBadges),
+            CustomMinimumSize = new Vector2(54, 0),
+            TooltipText = s.BadgesTooltip
+        };
+        _badgesBtn.Pressed += ToggleFloatingBadges;
+        toolRow.AddChild(_badgesBtn);
+
+        bodyBox.AddChild(toolRow);
+
+        // 2c. Dynamic Alert / Guard Banner (collapsed unless active).
+        _alertBannerPanel = new PanelContainer
+        {
+            Visible = false
+        };
+        _alertBannerLabel = new Label
+        {
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        _statusLabel.AddThemeFontSizeOverride("font_size", 12);
-        _statusLabel.AddThemeColorOverride("font_color", new Color(0.78f, 0.84f, 0.92f));
-        _bodyBox.AddChild(_statusLabel);
+        _alertBannerLabel.AddThemeFontSizeOverride("font_size", 11);
+        _alertBannerPanel.AddChild(_alertBannerLabel);
+        bodyBox.AddChild(_alertBannerPanel);
 
-        _recLabel = new Label
+        // 2d. Idle / Waiting / Error Status Card.
+        _idleCard = new PanelContainer();
+        _idleCard.AddThemeStyleboxOverride("panel", HudTheme.CreateCardStyle(radius: 8, padX: 10, padY: 8));
+        _idleStatusLabel = new Label
         {
-            Text = "",
+            Text = s.StatusWaiting,
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        _recLabel.AddThemeFontSizeOverride("font_size", 12);
-        _recLabel.AddThemeColorOverride("font_color", new Color(0.95f, 0.95f, 0.95f));
-        _bodyBox.AddChild(_recLabel);
+        _idleStatusLabel.AddThemeFontSizeOverride("font_size", 12);
+        _idleStatusLabel.AddThemeColorOverride("font_color", HudTheme.TextSecondary);
+        _idleCard.AddChild(_idleStatusLabel);
+        bodyBox.AddChild(_idleCard);
 
-        rootBox.AddChild(_bodyBox);
+        // 2e. Active Telemetry + Top-5 Recommendations Section.
+        _activeSection = new VBoxContainer
+        {
+            Visible = false
+        };
+        _activeSection.AddThemeConstantOverride("separation", 7);
+
+        _kpiRow = new HBoxContainer();
+        _kpiRow.AddThemeConstantOverride("separation", 5);
+        _kpiWin = new KpiCardView(s.KpiWin);
+        _kpiValue = new KpiCardView(s.KpiValue);
+        _kpiHp = new KpiCardView(s.KpiEstHp);
+        _kpiFloors = new KpiCardView(s.KpiRemFloors);
+        _kpiRow.AddChild(_kpiWin.Root);
+        _kpiRow.AddChild(_kpiValue.Root);
+        _kpiRow.AddChild(_kpiHp.Root);
+        _kpiRow.AddChild(_kpiFloors.Root);
+        _activeSection.AddChild(_kpiRow);
+
+        _metaLabel = new Label
+        {
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        _metaLabel.AddThemeFontSizeOverride("font_size", 11);
+        _metaLabel.AddThemeColorOverride("font_color", HudTheme.TextMuted);
+        _activeSection.AddChild(_metaLabel);
+
+        var recHeaderRow = new HBoxContainer();
+        _recHeadingLabel = new Label
+        {
+            Text = s.RecHeading,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        _recHeadingLabel.AddThemeFontSizeOverride("font_size", 10);
+        _recHeadingLabel.AddThemeColorOverride("font_color", HudTheme.TextMuted);
+        _recHintLabel = new Label
+        {
+            Text = s.RecHint
+        };
+        _recHintLabel.AddThemeFontSizeOverride("font_size", 10);
+        _recHintLabel.AddThemeColorOverride("font_color", new Color(0.45f, 0.56f, 0.72f, 0.85f));
+        recHeaderRow.AddChild(_recHeadingLabel);
+        recHeaderRow.AddChild(_recHintLabel);
+        _activeSection.AddChild(recHeaderRow);
+
+        var recListBox = new VBoxContainer();
+        recListBox.AddThemeConstantOverride("separation", 4);
+        for (int i = 0; i < MaxRecommendations; i++)
+        {
+            var row = new ActionRowView(i + 1, actionId => ActionSelected?.Invoke(actionId));
+            _actionRows[i] = row;
+            recListBox.AddChild(row.Root);
+        }
+        _activeSection.AddChild(recListBox);
+        bodyBox.AddChild(_activeSection);
+
+        // 2f. Subtle hotkey footer.
+        _footerLabel = new Label
+        {
+            Text = s.FooterHint,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        _footerLabel.AddThemeFontSizeOverride("font_size", 10);
+        _footerLabel.AddThemeColorOverride("font_color", new Color(0.45f, 0.52f, 0.64f, 0.82f));
+        bodyBox.AddChild(_footerLabel);
+
+        _bodyMargin.AddChild(bodyBox);
+        rootBox.AddChild(_bodyMargin);
         _panel.AddChild(rootBox);
         _layer.AddChild(_panel);
         parent.AddChild(_layer);
+
+        ApplyBadgesButtonStyle();
+        ApplyPanelOpacity();
+        UpdateHeader(AiModMode.Advisor, 0.45f, true, s.StatusWaiting);
+
+        try
+        {
+            LocManager.Instance?.SubscribeToLocaleChange(OnLocaleChanged);
+        }
+        catch
+        {
+            // Fallback polling in Tick() still catches locale changes.
+        }
+
+        Viewport? viewport = _layer.GetViewport();
+        if (viewport != null)
+        {
+            viewport.SizeChanged += OnViewportSizeChanged;
+        }
+        Callable.From(ApplyInitialPosition).CallDeferred();
     }
 
     public bool IsValid => GodotObject.IsInstanceValid(_layer);
 
+    public bool ShowFloatingBadges => _prefs.ShowFloatingBadges;
+
+    public int SavedDelayPresetIndex => _prefs.DelayPresetIndex;
+
+    public void SaveDelayPresetIndex(int index)
+    {
+        int normalized = HudPreferences.NormalizeDelayPresetIndex(index);
+        if (_prefs.DelayPresetIndex == normalized)
+        {
+            return;
+        }
+        _prefs.DelayPresetIndex = normalized;
+        SavePreferences();
+    }
+
+    public void SetVisible(bool visible)
+    {
+        if (!IsValid) return;
+        if (_layer.Visible == visible)
+        {
+            return;
+        }
+
+        _layer.Visible = visible;
+        if (!visible)
+        {
+            if (_isDragging)
+            {
+                _isDragging = false;
+                UpdateDragVisuals();
+            }
+            ClearBadges();
+        }
+        else
+        {
+            SyncLanguageIfNeeded();
+            Callable.From(ResetAndClampLayout).CallDeferred();
+        }
+    }
+
+    /// <summary>
+    /// Lightweight per-frame visual sync: keeps hover opacity flicker-free across child buttons,
+    /// syncs language changes automatically, and safely recovers from lost mouse-up events while dragging.
+    /// </summary>
+    public void Tick()
+    {
+        if (!IsValid || !_layer.Visible) return;
+
+        SyncLanguageIfNeeded();
+
+        if (_isDragging && !Input.IsMouseButtonPressed(MouseButton.Left))
+        {
+            FinishDrag();
+        }
+
+        Rect2 panelRect = _panel.GetGlobalRect();
+        bool hovered = panelRect.HasPoint(_panel.GetGlobalMousePosition());
+        _isPanelHovered = hovered;
+
+        float targetAlpha = (_isPanelHovered || _isDragging)
+            ? 1.0f
+            : HudPreferences.GetOpacityAlpha(_prefs.OpacityLevel);
+        if (MathF.Abs(_currentAlpha - targetAlpha) > 0.005f)
+        {
+            _currentAlpha = Mathf.Lerp(_currentAlpha, targetAlpha, 0.22f);
+            if (MathF.Abs(_currentAlpha - targetAlpha) <= 0.01f)
+            {
+                _currentAlpha = targetAlpha;
+            }
+            _panel.Modulate = new Color(1f, 1f, 1f, _currentAlpha);
+        }
+    }
+
+    public void SetDecisionTransition(string status)
+    {
+        if (!IsValid) return;
+        ClearBadges();
+        if (_activeSection.Visible)
+        {
+            _metaLabel.Text = status;
+            _stepBtn.Disabled = true;
+            for (int i = 0; i < MaxRecommendations; i++)
+            {
+                _actionRows[i].SetInteractive(false);
+            }
+        }
+        else
+        {
+            ClearRecommendations(status);
+        }
+    }
+
     public void ToggleCollapse()
     {
-        _collapsed = !_collapsed;
-        _bodyBox.Visible = !_collapsed;
-        _collapseBtn.Text = _collapsed ? "+" : "-";
+        if (!IsValid) return;
+        _prefs.Collapsed = !_prefs.Collapsed;
+        _bodyMargin.Visible = !_prefs.Collapsed;
+        _collapseBtn.Text = _prefs.Collapsed ? "+" : "-";
+        _panel.CustomMinimumSize = new Vector2(_prefs.Collapsed ? CollapsedMinWidth : ExpandedWidth, 0);
+        _headerPanel.AddThemeStyleboxOverride("panel", HudTheme.CreateHeaderStyle(_isDragging, _prefs.Collapsed));
+        RefreshCompactBadgeText();
+        SavePreferences();
+        Callable.From(ResetAndClampLayout).CallDeferred();
     }
 
     public void UpdateHeader(AiModMode mode, float delaySec, bool guardEnabled, string status)
     {
         if (!IsValid) return;
-        _modeBtn.Text = mode switch
+
+        bool modeChanged = !_headerInitialized || _currentMode != mode;
+        bool delayChanged = !_headerInitialized || MathF.Abs(_currentDelaySec - delaySec) > 0.001f;
+        bool guardChanged = !_headerInitialized || _currentGuardEnabled != guardEnabled;
+
+        if (modeChanged)
         {
-            AiModMode.Off => "Mode: OFF",
-            AiModMode.Advisor => "Mode: ADVISOR",
-            AiModMode.AutoCombat => "Mode: AUTO COMBAT",
-            AiModMode.AutoFullRun => "Mode: AUTO FULL",
-            _ => "Mode: ?"
-        };
-        _speedBtn.Text = $"{delaySec:0.00}s";
-        _guardBtn.Text = guardEnabled ? "Guard: ON" : "Guard: OFF";
-        _statusLabel.Text = status;
+            _currentMode = mode;
+            Color accent = HudTheme.GetModeAccent(mode);
+            _statusDot.AddThemeStyleboxOverride("panel", HudTheme.CreateStatusDotStyle(accent));
+            _modeBadgePanel.AddThemeStyleboxOverride("panel", HudTheme.CreatePillStyle(accent));
+            _modeBadgeLabel.AddThemeColorOverride("font_color", accent.Lightened(0.28f));
+            _panel.AddThemeStyleboxOverride("panel", HudTheme.CreateMainPanelStyle(accent, _isDragging));
+            _headerPanel.AddThemeStyleboxOverride("panel", HudTheme.CreateHeaderStyle(_isDragging, _prefs.Collapsed));
+
+            for (int i = 0; i < 4; i++)
+            {
+                HudTheme.ApplySegmentedModeStyle(_modeButtons[i], (AiModMode)i, (AiModMode)i == mode);
+            }
+            RefreshCompactBadgeText();
+        }
+
+        if (delayChanged)
+        {
+            _currentDelaySec = delaySec;
+            _speedBtn.Text = $"{delaySec:0.00}s";
+        }
+
+        if (guardChanged)
+        {
+            _currentGuardEnabled = guardEnabled;
+            ApplyGuardButtonVisuals();
+        }
+
+        _headerInitialized = true;
+
+        if (!string.IsNullOrEmpty(status) && !string.Equals(_lastIdleStatus, status, StringComparison.Ordinal))
+        {
+            _lastIdleStatus = status;
+            _idleStatusLabel.Text = status;
+            bool isErr = status.Contains("error", StringComparison.OrdinalIgnoreCase)
+                || status.Contains("Missing", StringComparison.OrdinalIgnoreCase)
+                || status.Contains("Failed", StringComparison.OrdinalIgnoreCase);
+            _idleStatusLabel.AddThemeColorOverride("font_color", isErr ? HudTheme.AccentDanger : HudTheme.TextSecondary);
+        }
     }
 
     public void UpdateRecommendations(
@@ -221,31 +659,102 @@ public sealed class AiModOverlay
     {
         if (!IsValid) return;
 
-        int playerCount = state.Snapshot.Summary.PlayerCount;
-        string mpTag = playerCount > 1 ? $" | Co-op {playerCount}P" : "";
-        string modelSuffix = string.IsNullOrEmpty(modelTag) ? "" : $" | {modelTag}";
-        string guardSuffix = guardResult.WasOverridden && !string.IsNullOrEmpty(guardResult.Reason)
-            ? $" | Guard:{guardResult.Reason}"
-            : "";
-        string alertPrefix = string.IsNullOrEmpty(alertBanner) ? "" : $"{alertBanner}\n";
-        string auxLine = result.HasAuxHeads
-            ? $"\nWin {result.WinProbability * 100f:0.0}% | Est.HP {(int)MathF.Round(result.PredictedPostHpRatio * state.LocalPlayerMaxHp)}/{state.LocalPlayerMaxHp} | +{result.PredictedRemainingFloors:0.0}Fl"
-            : "";
-        _statusLabel.Text =
-            $"{alertPrefix}{state.Snapshot.Summary.ScreenKind} | Fl {state.TotalFloor}{mpTag} | V={result.Value:+0.00;-0.00} ({inferMs:0.0}ms){modelSuffix}{guardSuffix}{auxLine}";
+        SyncLanguageIfNeeded();
+        HudStrings s = HudStrings.For(_activeLang);
 
-        var sb = new StringBuilder();
-        var top = TopActions(guardResult.Probabilities, 5);
-        for (int i = 0; i < top.Count; i++)
+        bool wasActive = _activeSection.Visible;
+        _idleCard.Visible = false;
+        _activeSection.Visible = true;
+        _stepBtn.Disabled = false;
+
+        // Alert or Guard Banner.
+        if (!string.IsNullOrEmpty(alertBanner))
         {
-            (int actionId, float prob) = top[i];
-            string label = ActionFormatter.FormatAction(state, actionId);
-            if (i > 0) sb.Append('\n');
-            sb.Append($"{i + 1}. {label}  ({prob * 100f:0.0}%)");
+            ShowBanner(alertBanner, isError: true);
         }
-        _recLabel.Text = sb.ToString();
+        else if (guardResult.WasOverridden && !string.IsNullOrEmpty(guardResult.Reason))
+        {
+            ShowBanner(s.StatusGuardActive(guardResult.Reason), isError: false);
+        }
+        else
+        {
+            _alertBannerPanel.Visible = false;
+        }
 
-        if (!showFloatingBadges)
+        // Telemetry KPI cards.
+        if (result.HasAuxHeads)
+        {
+            float winPct = Math.Clamp(result.WinProbability, 0f, 1f);
+            int estHp = (int)MathF.Round(Math.Clamp(result.PredictedPostHpRatio, 0f, 1f) * state.LocalPlayerMaxHp);
+            _kpiWin.Root.Visible = true;
+            _kpiWin.SetCaption(s.KpiWin);
+            _kpiWin.SetValue($"{winPct * 100f:0.0}%", HudTheme.GetWinRateColor(winPct));
+
+            _kpiValue.SetCaption(s.KpiValue);
+            _kpiValue.SetValue($"{result.Value:+0.00;-0.00}", HudTheme.GetValueColor(result.Value));
+
+            _kpiHp.Root.Visible = true;
+            _kpiHp.SetCaption(s.KpiEstHp);
+            float hpRatio = state.LocalPlayerMaxHp > 0 ? (float)estHp / state.LocalPlayerMaxHp : 1f;
+            _kpiHp.SetValue($"{estHp}/{state.LocalPlayerMaxHp}", HudTheme.GetWinRateColor(hpRatio));
+
+            _kpiFloors.Root.Visible = true;
+            _kpiFloors.SetCaption(s.KpiRemFloors);
+            _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, result.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
+
+            _lastCompactMetric = s.CompactWin(winPct);
+        }
+        else
+        {
+            _kpiWin.Root.Visible = false;
+
+            _kpiValue.SetCaption(s.KpiValue);
+            _kpiValue.SetValue($"{result.Value:+0.00;-0.00}", HudTheme.GetValueColor(result.Value));
+
+            _kpiHp.Root.Visible = true;
+            _kpiHp.SetCaption(s.KpiFloor);
+            _kpiHp.SetValue(s.FormatFloorShort(state.TotalFloor), HudTheme.GoldAccent);
+
+            _kpiFloors.Root.Visible = true;
+            _kpiFloors.SetCaption(s.KpiLatency);
+            _kpiFloors.SetValue($"{inferMs:0.0}ms", HudTheme.TextSecondary);
+
+            _lastCompactMetric = $"V {result.Value:+0.00;-0.00}";
+        }
+
+        RefreshCompactBadgeText();
+
+        // Compact metadata strip.
+        int playerCount = state.Snapshot.Summary.PlayerCount;
+        string mpPart = playerCount > 1 ? $" · {s.FormatCoop(playerCount)}" : string.Empty;
+        string modelPart = string.IsNullOrEmpty(modelTag) ? string.Empty : $" · {modelTag}";
+        _metaLabel.Text = $"{s.ScreenName(state.Snapshot.Summary.ScreenKind)} · {s.FormatFloorShort(state.TotalFloor)}{mpPart}{modelPart} · {inferMs:0.0}ms";
+        _metaLabel.TooltipText = _metaLabel.Text;
+
+        // Top-5 clickable action rows with probability bars.
+        List<(int ActionId, float Probability)> top = TopActions(guardResult.Probabilities, MaxRecommendations);
+        for (int i = 0; i < MaxRecommendations; i++)
+        {
+            if (i < top.Count)
+            {
+                (int actionId, float prob) = top[i];
+                string label = ActionFormatter.FormatAction(state, actionId);
+                bool isBest = actionId == guardResult.BestAction || (i == 0 && guardResult.BestAction < 0);
+                _actionRows[i].Bind(actionId, label, prob, isBest, s);
+            }
+            else
+            {
+                _actionRows[i].HideRow();
+            }
+        }
+
+        if (!wasActive)
+        {
+            Callable.From(ResetAndClampLayout).CallDeferred();
+        }
+
+        // Tiered floating badges on cards / map nodes / options.
+        if (!showFloatingBadges || !_prefs.ShowFloatingBadges)
         {
             ClearBadges();
             return;
@@ -255,6 +764,7 @@ public sealed class AiModOverlay
             state, guardResult.Probabilities, guardResult.BestAction);
         EnsureBadgePool(anchors.Count);
 
+        Vector2 viewportSize = GetViewportSize();
         for (int i = 0; i < _badgePool.Count; i++)
         {
             PanelContainer badge = _badgePool[i];
@@ -266,14 +776,34 @@ public sealed class AiModOverlay
 
             AnchorRecommendation rec = anchors[i];
             Rect2 rect = rec.Anchor.GetGlobalRect();
-            badge.Position = new Vector2(
-                MathF.Max(4f, rect.Position.X + 4f),
-                MathF.Max(4f, rect.Position.Y - 22f));
+
+            StyleBoxFlat badgeStyle = rec.IsTop
+                ? _badgeStyleTop
+                : (rec.Probability >= 0.10f ? _badgeStyleSecondary : _badgeStyleLow);
+            badge.AddThemeStyleboxOverride("panel", badgeStyle);
+
             var lbl = (Label)badge.GetChild(0);
-            lbl.Text = rec.IsTop ? $"★ {rec.Probability * 100f:0}%" : $"{rec.Probability * 100f:0}%";
+            lbl.Text = rec.IsTop
+                ? $"★ {rec.Probability * 100f:0}%"
+                : $"{rec.Probability * 100f:0}%";
+            lbl.AddThemeFontSizeOverride("font_size", rec.IsTop ? 13 : 12);
             lbl.AddThemeColorOverride(
                 "font_color",
-                rec.IsTop ? new Color(1.0f, 0.92f, 0.35f) : new Color(0.65f, 0.92f, 1.0f));
+                rec.IsTop
+                    ? new Color(1.00f, 0.93f, 0.42f)
+                    : (rec.Probability >= 0.10f ? new Color(0.70f, 0.92f, 1.00f) : HudTheme.TextSecondary));
+
+            Vector2 badgeSize = badge.GetCombinedMinimumSize();
+            float bw = MathF.Max(46f, badgeSize.X);
+            float bh = MathF.Max(22f, badgeSize.Y);
+            (float bx, float by) = HudGeometry.ClampBadgePosition(
+                rect.Position.X,
+                rect.Position.Y,
+                bw,
+                bh,
+                viewportSize.X,
+                viewportSize.Y);
+            badge.Position = new Vector2(bx, by);
             badge.Visible = true;
         }
     }
@@ -281,9 +811,40 @@ public sealed class AiModOverlay
     public void ClearRecommendations(string status)
     {
         if (!IsValid) return;
-        _statusLabel.Text = status;
-        _recLabel.Text = string.Empty;
+
+        bool wasActive = _activeSection.Visible;
+        _activeSection.Visible = false;
+        _alertBannerPanel.Visible = false;
+        _idleCard.Visible = true;
+        _stepBtn.Disabled = _currentMode == AiModMode.Off;
+
+        if (!string.Equals(_lastIdleStatus, status, StringComparison.Ordinal))
+        {
+            _lastIdleStatus = status;
+            _idleStatusLabel.Text = status;
+            bool isErr = status.Contains("error", StringComparison.OrdinalIgnoreCase)
+                || status.Contains("Missing", StringComparison.OrdinalIgnoreCase)
+                || status.Contains("Failed", StringComparison.OrdinalIgnoreCase);
+            _idleStatusLabel.AddThemeColorOverride("font_color", isErr ? HudTheme.AccentDanger : HudTheme.TextSecondary);
+        }
+
+        if (!string.IsNullOrEmpty(_lastCompactMetric))
+        {
+            _lastCompactMetric = string.Empty;
+            RefreshCompactBadgeText();
+        }
+
+        for (int i = 0; i < MaxRecommendations; i++)
+        {
+            _actionRows[i].HideRow();
+        }
+
         ClearBadges();
+
+        if (wasActive)
+        {
+            Callable.From(ResetAndClampLayout).CallDeferred();
+        }
     }
 
     public void ClearBadges()
@@ -292,6 +853,348 @@ public sealed class AiModOverlay
         foreach (PanelContainer badge in _badgePool)
         {
             badge.Visible = false;
+        }
+    }
+
+    private void ShowBanner(string text, bool isError)
+    {
+        Color bg = isError
+            ? new Color(0.32f, 0.08f, 0.11f, 0.90f)
+            : new Color(0.28f, 0.21f, 0.06f, 0.88f);
+        Color border = isError
+            ? new Color(0.96f, 0.36f, 0.42f, 0.88f)
+            : new Color(0.96f, 0.74f, 0.22f, 0.80f);
+        Color fg = isError
+            ? new Color(1.00f, 0.84f, 0.86f)
+            : new Color(1.00f, 0.93f, 0.68f);
+
+        _alertBannerPanel.AddThemeStyleboxOverride("panel", HudTheme.CreateCardStyle(bg, border, radius: 6, padX: 8, padY: 4));
+        _alertBannerLabel.AddThemeColorOverride("font_color", fg);
+        _alertBannerLabel.Text = text;
+        _alertBannerPanel.Visible = true;
+    }
+
+    private void RefreshCompactBadgeText()
+    {
+        HudStrings s = HudStrings.For(_activeLang);
+        if (_prefs.Collapsed && !string.IsNullOrEmpty(_lastCompactMetric))
+        {
+            _modeBadgeLabel.Text = $"{s.ModeShort(_currentMode)} · {_lastCompactMetric}";
+        }
+        else
+        {
+            _modeBadgeLabel.Text = s.ModeDisplay(_currentMode);
+        }
+    }
+
+    private void OnLocaleChanged()
+    {
+        if (!IsValid) return;
+        Callable.From(SyncLanguageIfNeeded).CallDeferred();
+    }
+
+    private void SyncLanguageIfNeeded()
+    {
+        if (!IsValid) return;
+        HudLanguage detected = HudStrings.DetectGameLanguage();
+        if (detected == _activeLang)
+        {
+            return;
+        }
+        _activeLang = detected;
+        ApplyLocalizedStaticTexts();
+    }
+
+    private void ApplyLocalizedStaticTexts()
+    {
+        HudStrings s = HudStrings.For(_activeLang);
+        _headerPanel.TooltipText = s.HeaderDragTooltip;
+        _titleLabel.Text = s.Title;
+        _opacityBtn.TooltipText = s.OpacityTooltip;
+        _collapseBtn.TooltipText = s.CollapseTooltip;
+
+        for (int i = 0; i < 4; i++)
+        {
+            AiModMode m = (AiModMode)i;
+            _modeButtons[i].Text = s.ModeShort(m);
+            _modeButtons[i].TooltipText = s.ModeTooltip(m);
+        }
+
+        _stepBtn.Text = s.StepButton;
+        _stepBtn.TooltipText = s.StepTooltip;
+        _speedBtn.TooltipText = s.SpeedTooltip;
+        _guardBtn.TooltipText = s.GuardTooltip;
+        _badgesBtn.TooltipText = s.BadgesTooltip;
+        ApplyGuardButtonVisuals();
+        ApplyBadgesButtonStyle();
+
+        _recHeadingLabel.Text = s.RecHeading;
+        _recHintLabel.Text = s.RecHint;
+        _footerLabel.Text = s.FooterHint;
+        RefreshCompactBadgeText();
+    }
+
+    private void ApplyGuardButtonVisuals()
+    {
+        HudStrings s = HudStrings.For(_activeLang);
+        _guardBtn.Text = s.GuardButton(_currentGuardEnabled);
+        if (_currentGuardEnabled)
+        {
+            HudTheme.ApplyButtonTheme(
+                _guardBtn,
+                bg: new Color(0.08f, 0.28f, 0.22f, 0.88f),
+                border: new Color(0.14f, 0.76f, 0.54f, 0.80f),
+                fontColor: new Color(0.76f, 0.98f, 0.88f),
+                fontSize: 11,
+                radius: 7,
+                padX: 6,
+                padY: 5);
+        }
+        else
+        {
+            HudTheme.ApplyButtonTheme(
+                _guardBtn,
+                bg: new Color(0.12f, 0.14f, 0.20f, 0.80f),
+                border: new Color(0.32f, 0.36f, 0.45f, 0.50f),
+                fontColor: HudTheme.TextMuted,
+                fontSize: 11,
+                radius: 7,
+                padX: 6,
+                padY: 5);
+        }
+    }
+
+    private void OnSpeedButtonGuiInput(InputEvent @event)
+    {
+        if (@event is InputEventMouseButton mb
+            && mb.ButtonIndex == MouseButton.Right
+            && mb.Pressed)
+        {
+            SpeedStepRequested?.Invoke(-1);
+            _speedBtn.AcceptEvent();
+        }
+    }
+
+    private void OnHeaderGuiInput(InputEvent @event)
+    {
+        if (@event is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left)
+        {
+            if (mb.Pressed)
+            {
+                if (mb.DoubleClick)
+                {
+                    _isDragging = false;
+                    ResetPositionToDefault();
+                    _headerPanel.AcceptEvent();
+                    return;
+                }
+
+                _isDragging = true;
+                _dragGrabOffset = mb.GlobalPosition - _panel.Position;
+                UpdateDragVisuals();
+                _headerPanel.AcceptEvent();
+            }
+            else if (_isDragging)
+            {
+                FinishDrag();
+                _headerPanel.AcceptEvent();
+            }
+        }
+        else if (@event is InputEventMouseMotion motion && _isDragging)
+        {
+            if ((motion.ButtonMask & MouseButtonMask.Left) == 0)
+            {
+                FinishDrag();
+                return;
+            }
+
+            Vector2 target = motion.GlobalPosition - _dragGrabOffset;
+            SetClampedPanelPosition(target.X, target.Y);
+            _headerPanel.AcceptEvent();
+        }
+    }
+
+    private void FinishDrag()
+    {
+        _isDragging = false;
+        UpdateDragVisuals();
+        _prefs.HasCustomPosition = true;
+        _prefs.PosX = _panel.Position.X;
+        _prefs.PosY = _panel.Position.Y;
+        SavePreferences();
+    }
+
+    private void UpdateDragVisuals()
+    {
+        Color accent = HudTheme.GetModeAccent(_currentMode);
+        _panel.AddThemeStyleboxOverride("panel", HudTheme.CreateMainPanelStyle(accent, _isDragging));
+        _headerPanel.AddThemeStyleboxOverride("panel", HudTheme.CreateHeaderStyle(_isDragging, _prefs.Collapsed));
+        ApplyPanelOpacity();
+    }
+
+    private void ResetPositionToDefault()
+    {
+        _prefs.HasCustomPosition = false;
+        UpdateDragVisuals();
+        ApplyInitialPosition();
+        SavePreferences();
+    }
+
+    private void ApplyInitialPosition()
+    {
+        if (!IsValid) return;
+        _panel.ResetSize();
+        Vector2 viewport = GetViewportSize();
+        Vector2 size = GetEffectivePanelSize();
+
+        if (_prefs.HasCustomPosition)
+        {
+            (float cx, float cy) = HudGeometry.ClampPosition(
+                _prefs.PosX, _prefs.PosY, viewport.X, viewport.Y, size.X, size.Y, margin: 8f);
+            _panel.Position = new Vector2(cx, cy);
+        }
+        else
+        {
+            (float dx, float dy) = HudGeometry.ComputeDefaultPosition(
+                viewport.X, viewport.Y, size.X, size.Y, ViewportMargin);
+            _panel.Position = new Vector2(dx, dy);
+        }
+    }
+
+    private void ResetAndClampLayout()
+    {
+        if (!IsValid) return;
+        _panel.ResetSize();
+        if (_prefs.HasCustomPosition)
+        {
+            SetClampedPanelPosition(_panel.Position.X, _panel.Position.Y);
+        }
+        else
+        {
+            ApplyInitialPosition();
+        }
+    }
+
+    private void OnViewportSizeChanged()
+    {
+        if (!IsValid) return;
+        Callable.From(ResetAndClampLayout).CallDeferred();
+    }
+
+    private void SetClampedPanelPosition(float x, float y)
+    {
+        Vector2 viewport = GetViewportSize();
+        Vector2 size = GetEffectivePanelSize();
+        (float cx, float cy) = HudGeometry.ClampPosition(x, y, viewport.X, viewport.Y, size.X, size.Y, margin: 8f);
+        _panel.Position = new Vector2(cx, cy);
+    }
+
+    private Vector2 GetViewportSize()
+    {
+        Viewport? vp = _layer.GetViewport();
+        if (vp != null)
+        {
+            Rect2 rect = vp.GetVisibleRect();
+            if (rect.Size.X > 64f && rect.Size.Y > 64f)
+            {
+                return rect.Size;
+            }
+        }
+        return new Vector2(1920f, 1080f);
+    }
+
+    private Vector2 GetEffectivePanelSize()
+    {
+        Vector2 min = _panel.GetCombinedMinimumSize();
+        Vector2 cur = _panel.Size;
+        float w = MathF.Max(cur.X, MathF.Max(min.X, _prefs.Collapsed ? CollapsedMinWidth : ExpandedWidth));
+        float h = MathF.Max(cur.Y, MathF.Max(min.Y, 40f));
+        return new Vector2(w, h);
+    }
+
+    private void CycleOpacity()
+    {
+        _prefs.OpacityLevel = HudPreferences.NormalizeOpacityLevel(_prefs.OpacityLevel + 1);
+        _opacityBtn.Text = HudPreferences.GetOpacityLabel(_prefs.OpacityLevel);
+        ApplyPanelOpacity();
+        SavePreferences();
+    }
+
+    private void ToggleFloatingBadges()
+    {
+        _prefs.ShowFloatingBadges = !_prefs.ShowFloatingBadges;
+        ApplyBadgesButtonStyle();
+        if (!_prefs.ShowFloatingBadges)
+        {
+            ClearBadges();
+        }
+        SavePreferences();
+    }
+
+    private void ApplyBadgesButtonStyle()
+    {
+        HudStrings s = HudStrings.For(_activeLang);
+        _badgesBtn.Text = s.BadgesButton(_prefs.ShowFloatingBadges);
+        if (_prefs.ShowFloatingBadges)
+        {
+            HudTheme.ApplyButtonTheme(
+                _badgesBtn,
+                bg: new Color(0.10f, 0.22f, 0.34f, 0.88f),
+                border: new Color(0.26f, 0.72f, 0.96f, 0.78f),
+                fontColor: new Color(0.78f, 0.94f, 1.00f),
+                fontSize: 11,
+                radius: 7,
+                padX: 6,
+                padY: 5);
+        }
+        else
+        {
+            HudTheme.ApplyButtonTheme(
+                _badgesBtn,
+                bg: new Color(0.12f, 0.14f, 0.20f, 0.80f),
+                border: new Color(0.32f, 0.36f, 0.45f, 0.50f),
+                fontColor: HudTheme.TextMuted,
+                fontSize: 11,
+                radius: 7,
+                padX: 6,
+                padY: 5);
+        }
+    }
+
+    private void ApplyPanelOpacity()
+    {
+        if (!IsValid) return;
+        float alpha = (_isPanelHovered || _isDragging)
+            ? 1.0f
+            : HudPreferences.GetOpacityAlpha(_prefs.OpacityLevel);
+        _currentAlpha = alpha;
+        _panel.Modulate = new Color(1f, 1f, 1f, alpha);
+    }
+
+    private static HudPreferences LoadPreferences(ModStorage storage)
+    {
+        try
+        {
+            string? json = storage.Exists(SettingsFileName)
+                ? storage.ReadText(SettingsFileName)
+                : null;
+            return HudPreferencesCodec.Deserialize(json);
+        }
+        catch
+        {
+            return new HudPreferences();
+        }
+    }
+
+    private void SavePreferences()
+    {
+        try
+        {
+            _storage.WriteText(SettingsFileName, HudPreferencesCodec.Serialize(_prefs));
+        }
+        catch
+        {
+            // Ignore storage write errors so HUD remains responsive.
         }
     }
 
@@ -322,31 +1225,221 @@ public sealed class AiModOverlay
                 MouseFilter = Control.MouseFilterEnum.Ignore,
                 Visible = false
             };
-            var style = new StyleBoxFlat
-            {
-                BgColor = new Color(0.05f, 0.07f, 0.11f, 0.85f),
-                BorderColor = new Color(0.9f, 0.75f, 0.25f, 0.85f),
-                BorderWidthTop = 1,
-                BorderWidthBottom = 1,
-                BorderWidthLeft = 1,
-                BorderWidthRight = 1,
-                CornerRadiusTopLeft = 4,
-                CornerRadiusTopRight = 4,
-                CornerRadiusBottomLeft = 4,
-                CornerRadiusBottomRight = 4,
-                ContentMarginLeft = 5,
-                ContentMarginRight = 5,
-                ContentMarginTop = 2,
-                ContentMarginBottom = 2
-            };
-            badge.AddThemeStyleboxOverride("panel", style);
+            badge.AddThemeStyleboxOverride("panel", _badgeStyleSecondary);
 
-            var lbl = new Label { MouseFilter = Control.MouseFilterEnum.Ignore };
-            lbl.AddThemeFontSizeOverride("font_size", 13);
+            var lbl = new Label
+            {
+                MouseFilter = Control.MouseFilterEnum.Ignore
+            };
+            lbl.AddThemeFontSizeOverride("font_size", 12);
             badge.AddChild(lbl);
 
             _badgeRoot.AddChild(badge);
             _badgePool.Add(badge);
+        }
+    }
+
+    private sealed class KpiCardView
+    {
+        public PanelContainer Root { get; }
+        private readonly Label _captionLabel;
+        private readonly Label _valueLabel;
+
+        public KpiCardView(string caption)
+        {
+            Root = new PanelContainer
+            {
+                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+            };
+            Root.AddThemeStyleboxOverride("panel", HudTheme.CreateCardStyle(radius: 7, padX: 6, padY: 5));
+
+            var box = new VBoxContainer();
+            box.AddThemeConstantOverride("separation", 1);
+
+            _captionLabel = new Label
+            {
+                Text = caption,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            _captionLabel.AddThemeFontSizeOverride("font_size", 9);
+            _captionLabel.AddThemeColorOverride("font_color", HudTheme.TextMuted);
+
+            _valueLabel = new Label
+            {
+                Text = "-",
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            _valueLabel.AddThemeFontSizeOverride("font_size", 12);
+            _valueLabel.AddThemeColorOverride("font_color", HudTheme.TextPrimary);
+
+            box.AddChild(_captionLabel);
+            box.AddChild(_valueLabel);
+            Root.AddChild(box);
+        }
+
+        public void SetCaption(string caption)
+        {
+            _captionLabel.Text = caption;
+        }
+
+        public void SetValue(string text, Color color)
+        {
+            _valueLabel.Text = text;
+            _valueLabel.AddThemeColorOverride("font_color", color);
+        }
+    }
+
+    private sealed class ActionRowView
+    {
+        public PanelContainer Root { get; }
+        private readonly Label _rankLabel;
+        private readonly Label _nameLabel;
+        private readonly Label _probLabel;
+        private readonly ProgressBar _bar;
+        private readonly Action<int> _onClick;
+
+        private int _actionId = -1;
+        private bool _isTop;
+        private bool _isHovered;
+        private bool _interactive = true;
+
+        public ActionRowView(int rank, Action<int> onClick)
+        {
+            _onClick = onClick;
+
+            Root = new PanelContainer
+            {
+                Visible = false,
+                MouseFilter = Control.MouseFilterEnum.Stop,
+                MouseDefaultCursorShape = Control.CursorShape.PointingHand
+            };
+            Root.GuiInput += OnGuiInput;
+            Root.MouseEntered += () =>
+            {
+                if (!_interactive) return;
+                _isHovered = true;
+                HudTheme.ApplyActionRowStyle(Root, _isTop, isHovered: true);
+            };
+            Root.MouseExited += () =>
+            {
+                _isHovered = false;
+                HudTheme.ApplyActionRowStyle(Root, _isTop, isHovered: false);
+            };
+
+            var col = new VBoxContainer
+            {
+                MouseFilter = Control.MouseFilterEnum.Ignore
+            };
+            col.AddThemeConstantOverride("separation", 4);
+
+            var topLine = new HBoxContainer
+            {
+                MouseFilter = Control.MouseFilterEnum.Ignore
+            };
+            topLine.AddThemeConstantOverride("separation", 6);
+
+            _rankLabel = new Label
+            {
+                Text = $"#{rank}",
+                CustomMinimumSize = new Vector2(20, 0),
+                MouseFilter = Control.MouseFilterEnum.Ignore
+            };
+            _rankLabel.AddThemeFontSizeOverride("font_size", 11);
+
+            _nameLabel = new Label
+            {
+                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+                ClipText = true,
+                TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+                MouseFilter = Control.MouseFilterEnum.Ignore
+            };
+            _nameLabel.AddThemeFontSizeOverride("font_size", 12);
+
+            _probLabel = new Label
+            {
+                HorizontalAlignment = HorizontalAlignment.Right,
+                CustomMinimumSize = new Vector2(44, 0),
+                MouseFilter = Control.MouseFilterEnum.Ignore
+            };
+            _probLabel.AddThemeFontSizeOverride("font_size", 12);
+
+            topLine.AddChild(_rankLabel);
+            topLine.AddChild(_nameLabel);
+            topLine.AddChild(_probLabel);
+
+            _bar = new ProgressBar
+            {
+                MinValue = 0,
+                MaxValue = 100,
+                Value = 0,
+                ShowPercentage = false,
+                CustomMinimumSize = new Vector2(0, 4),
+                MouseFilter = Control.MouseFilterEnum.Ignore
+            };
+
+            col.AddChild(topLine);
+            col.AddChild(_bar);
+            Root.AddChild(col);
+        }
+
+        public void Bind(int actionId, string label, float probability, bool isTop, HudStrings strings)
+        {
+            _actionId = actionId;
+            _interactive = true;
+            Root.MouseDefaultCursorShape = Control.CursorShape.PointingHand;
+            Root.Modulate = Colors.White;
+            bool styleDirty = !Root.Visible || _isTop != isTop;
+            _isTop = isTop;
+
+            float pct = Math.Clamp(probability * 100f, 0f, 100f);
+            _nameLabel.Text = label;
+            _probLabel.Text = $"{pct:0.0}%";
+            _bar.Value = pct;
+            Root.TooltipText = strings.RecRowTooltip(label, pct);
+
+            if (styleDirty)
+            {
+                HudTheme.ApplyActionRowStyle(Root, _isTop, _isHovered);
+                HudTheme.ApplyProgressBarStyle(_bar, _isTop);
+                _rankLabel.AddThemeColorOverride("font_color", _isTop ? HudTheme.GoldAccent : HudTheme.TextMuted);
+                _nameLabel.AddThemeColorOverride("font_color", _isTop ? HudTheme.TextPrimary : new Color(0.88f, 0.91f, 0.96f));
+                _probLabel.AddThemeColorOverride("font_color", _isTop ? HudTheme.GoldAccent : HudTheme.AccentAdvisor);
+            }
+
+            Root.Visible = true;
+        }
+
+        public void SetInteractive(bool enabled)
+        {
+            _interactive = enabled;
+            Root.MouseDefaultCursorShape = enabled ? Control.CursorShape.PointingHand : Control.CursorShape.Arrow;
+            Root.Modulate = enabled ? Colors.White : new Color(1f, 1f, 1f, 0.58f);
+            if (!enabled && _isHovered)
+            {
+                _isHovered = false;
+                HudTheme.ApplyActionRowStyle(Root, _isTop, isHovered: false);
+            }
+        }
+
+        public void HideRow()
+        {
+            _actionId = -1;
+            _isHovered = false;
+            _interactive = false;
+            Root.Visible = false;
+        }
+
+        private void OnGuiInput(InputEvent @event)
+        {
+            if (_interactive
+                && @event is InputEventMouseButton mb
+                && mb.ButtonIndex == MouseButton.Left
+                && mb.Pressed
+                && _actionId >= 0)
+            {
+                _onClick(_actionId);
+                Root.AcceptEvent();
+            }
         }
     }
 }

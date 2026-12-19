@@ -53,7 +53,7 @@ internal static partial class BridgeServer
             Console.SetOut(Console.Error);
         }
 
-        VocabTable vocab = VocabTable.LoadFromFile(vocabPath);
+        VocabTable vocab = VocabTable.LoadFromJson(File.ReadAllText(vocabPath, System.Text.Encoding.UTF8));
         var projector = new HeadlessProjector(vocab);
         var shutdownCts = new CancellationTokenSource();
 

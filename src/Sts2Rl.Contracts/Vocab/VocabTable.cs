@@ -58,15 +58,9 @@ public sealed class VocabTable
 
     public bool ContainsKey(string key) => _keyToId.ContainsKey(key);
 
-    public static VocabTable LoadFromFile(string path)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        var json = File.ReadAllText(path, Encoding.UTF8);
-        return LoadFromJson(json);
-    }
-
     public static VocabTable LoadFromJson(string json)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(json);
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
         var version = root.GetProperty("vocab_version").GetInt32();

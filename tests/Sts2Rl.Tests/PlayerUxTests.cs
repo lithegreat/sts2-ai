@@ -206,38 +206,81 @@ internal static partial class Program
 
     private static void CharacterModelResolverTest()
     {
-        string tempDir = Path.Combine(Path.GetTempPath(), $"sts2rl_model_test_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempDir);
-        try
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            string modelsDir = Path.Combine(tempDir, "models");
-            Directory.CreateDirectory(modelsDir);
-            string defaultModel = Path.Combine(tempDir, "model.s2m");
-            string ironcladModel = Path.Combine(modelsDir, "IRONCLAD.s2m");
-            string silentModel = Path.Combine(modelsDir, "SILENT.s2m");
-            File.WriteAllBytes(defaultModel, [1]);
-            File.WriteAllBytes(ironcladModel, [2]);
-            File.WriteAllBytes(silentModel, [3]);
+            "model.s2m",
+            "models/IRONCLAD.s2m",
+            "models/SILENT.s2m"
+        };
 
-            var (icPath, icTag) = CharacterModelResolver.Resolve(tempDir, "IRONCLAD");
-            Assert(string.Equals(icPath, ironcladModel, StringComparison.OrdinalIgnoreCase) && icTag == "IRONCLAD.s2m",
-                "Exact per-character model must be selected first.");
+        var (icPath, icTag) = CharacterModelResolver.Resolve(files.Contains, "IRONCLAD");
+        Assert(string.Equals(icPath, "models/IRONCLAD.s2m", StringComparison.OrdinalIgnoreCase) && icTag == "IRONCLAD.s2m",
+            "Exact per-character model must be selected first.");
 
-            var (siPath, siTag) = CharacterModelResolver.Resolve(tempDir, "CHARACTER.THE_SILENT");
-            Assert(string.Equals(siPath, silentModel, StringComparison.OrdinalIgnoreCase) && siTag == "SILENT.s2m",
-                "Prefixed CHARACTER.THE_SILENT key must resolve to SILENT.s2m.");
+        var (siPath, siTag) = CharacterModelResolver.Resolve(files.Contains, "CHARACTER.THE_SILENT");
+        Assert(string.Equals(siPath, "models/SILENT.s2m", StringComparison.OrdinalIgnoreCase) && siTag == "SILENT.s2m",
+            "Prefixed CHARACTER.THE_SILENT key must resolve to SILENT.s2m.");
 
-            var (fbPath, fbTag) = CharacterModelResolver.Resolve(tempDir, "DEFECT");
-            Assert(string.Equals(fbPath, defaultModel, StringComparison.OrdinalIgnoreCase) && fbTag == "model.s2m",
-                "Missing character-specific model must fall back to model.s2m.");
-        }
-        finally
+        var (fbPath, fbTag) = CharacterModelResolver.Resolve(files.Contains, "DEFECT");
+        Assert(string.Equals(fbPath, "model.s2m", StringComparison.OrdinalIgnoreCase) && fbTag == "model.s2m",
+            "Missing character-specific model must fall back to model.s2m.");
+    }
+
+    private static void HudGeometryAndPreferencesTest()
+    {
+        // 1. Default top-right placement & drag clamping within viewport bounds.
+        var (defX, defY) = HudGeometry.ComputeDefaultPosition(1920f, 1080f, 344f, 420f, margin: 14f);
+        Assert(MathF.Abs(defX - (1920f - 344f - 14f)) < 0.01f && MathF.Abs(defY - 14f) < 0.01f,
+            "Default HUD position must anchor to top-right with margin.");
+
+        var (clampedLowX, clampedLowY) = HudGeometry.ClampPosition(-200f, -50f, 1920f, 1080f, 344f, 420f, margin: 8f);
+        Assert(MathF.Abs(clampedLowX - 8f) < 0.01f && MathF.Abs(clampedLowY - 8f) < 0.01f,
+            "Negative drag coordinates must clamp to viewport top-left margin.");
+
+        var (clampedHighX, clampedHighY) = HudGeometry.ClampPosition(2500f, 1400f, 1920f, 1080f, 344f, 420f, margin: 8f);
+        Assert(MathF.Abs(clampedHighX - (1920f - 344f - 8f)) < 0.01f
+            && MathF.Abs(clampedHighY - (1080f - 420f - 8f)) < 0.01f,
+            "Out-of-bounds drag coordinates must clamp to keep HUD fully inside viewport.");
+
+        var (nanX, nanY) = HudGeometry.ClampPosition(float.NaN, float.PositiveInfinity, 1280f, 720f, 344f, 300f, margin: 8f);
+        Assert(float.IsFinite(nanX) && float.IsFinite(nanY) && nanX >= 8f && nanY >= 8f,
+            "Non-finite positions must sanitize cleanly.");
+
+        // 2. Floating badge near top edge flips inside anchor instead of clipping off-screen.
+        var (bx, by) = HudGeometry.ClampBadgePosition(100f, 6f, 54f, 24f, 1920f, 1080f, margin: 4f);
+        Assert(bx >= 4f && by >= 4f && by > 6f,
+            "Floating badge near top viewport edge must flip below top edge.");
+
+        // 3. Pure JSON preferences round-trip & corruption resilience (ModStorage compatible).
+        var saved = new HudPreferences
         {
-            if (Directory.Exists(tempDir))
-            {
-                Directory.Delete(tempDir, recursive: true);
-            }
-        }
+            HasCustomPosition = true,
+            PosX = 412.5f,
+            PosY = 96.25f,
+            Collapsed = true,
+            OpacityLevel = 5, // normalizes mod 3 -> 2
+            ShowFloatingBadges = false,
+            DelayPresetIndex = -1 // normalizes wrap-around -> last preset (2.50s)
+        };
+        string json = HudPreferencesCodec.Serialize(saved);
+        HudPreferences loaded = HudPreferencesCodec.Deserialize(json);
+        Assert(loaded.HasCustomPosition
+            && MathF.Abs(loaded.PosX - 412.5f) < 0.01f
+            && MathF.Abs(loaded.PosY - 96.25f) < 0.01f
+            && loaded.Collapsed
+            && loaded.OpacityLevel == 2
+            && !loaded.ShowFloatingBadges
+            && loaded.DelayPresetIndex == HudPreferences.DelayPresets.Length - 1
+            && MathF.Abs(HudPreferences.GetDelaySeconds(loaded.DelayPresetIndex) - 2.50f) < 0.001f,
+            "Loaded HUD preferences must round-trip accurately with normalized opacity & delay preset.");
+
+        HudPreferences fallback = HudPreferencesCodec.Deserialize("{ invalid json");
+        Assert(!fallback.HasCustomPosition
+            && !fallback.Collapsed
+            && fallback.ShowFloatingBadges
+            && fallback.OpacityLevel == 0
+            && fallback.DelayPresetIndex == HudPreferences.DefaultDelayPresetIndex,
+            "Corrupted HUD preferences JSON must fall back safely to defaults.");
     }
 
     private static MapNodeToken Node(byte col, byte row, MapNodeKind kind, byte visited) => new()

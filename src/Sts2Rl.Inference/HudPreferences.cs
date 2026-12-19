@@ -1,0 +1,152 @@
+using System;
+using System.Text.Json;
+
+namespace Sts2Rl.Inference;
+
+public sealed class HudPreferences
+{
+    public static readonly float[] DelayPresets = { 0.10f, 0.25f, 0.45f, 0.80f, 1.50f, 2.50f };
+    public const int DefaultDelayPresetIndex = 2; // 0.45s
+
+    public bool HasCustomPosition { get; set; }
+    public float PosX { get; set; }
+    public float PosY { get; set; }
+    public bool Collapsed { get; set; }
+    public int OpacityLevel { get; set; }
+    public bool ShowFloatingBadges { get; set; } = true;
+    public int DelayPresetIndex { get; set; } = DefaultDelayPresetIndex;
+
+    public static float GetOpacityAlpha(int level) => NormalizeOpacityLevel(level) switch
+    {
+        1 => 0.86f,
+        2 => 0.68f,
+        _ => 1.00f
+    };
+
+    public static string GetOpacityLabel(int level) => NormalizeOpacityLevel(level) switch
+    {
+        1 => "85%",
+        2 => "70%",
+        _ => "100%"
+    };
+
+    public static int NormalizeOpacityLevel(int level)
+    {
+        int normalized = level % 3;
+        return normalized < 0 ? normalized + 3 : normalized;
+    }
+
+    public static int NormalizeDelayPresetIndex(int index)
+    {
+        int count = DelayPresets.Length;
+        int normalized = index % count;
+        return normalized < 0 ? normalized + count : normalized;
+    }
+
+    public static float GetDelaySeconds(int index) => DelayPresets[NormalizeDelayPresetIndex(index)];
+
+    public HudPreferences Sanitize()
+    {
+        bool validPos = HasCustomPosition
+            && float.IsFinite(PosX)
+            && float.IsFinite(PosY);
+        return new HudPreferences
+        {
+            HasCustomPosition = validPos,
+            PosX = validPos ? PosX : 0f,
+            PosY = validPos ? PosY : 0f,
+            Collapsed = Collapsed,
+            OpacityLevel = NormalizeOpacityLevel(OpacityLevel),
+            ShowFloatingBadges = ShowFloatingBadges,
+            DelayPresetIndex = NormalizeDelayPresetIndex(DelayPresetIndex)
+        };
+    }
+}
+
+public static class HudGeometry
+{
+    public static (float X, float Y) ComputeDefaultPosition(
+        float viewportWidth,
+        float viewportHeight,
+        float panelWidth,
+        float panelHeight,
+        float margin = 16f)
+    {
+        float rawX = viewportWidth - panelWidth - margin;
+        float rawY = margin;
+        return ClampPosition(rawX, rawY, viewportWidth, viewportHeight, panelWidth, panelHeight, margin);
+    }
+
+    public static (float X, float Y) ClampPosition(
+        float x,
+        float y,
+        float viewportWidth,
+        float viewportHeight,
+        float panelWidth,
+        float panelHeight,
+        float margin = 8f)
+    {
+        if (!float.IsFinite(x)) x = margin;
+        if (!float.IsFinite(y)) y = margin;
+
+        float safeMargin = MathF.Max(0f, margin);
+        float maxX = MathF.Max(safeMargin, viewportWidth - panelWidth - safeMargin);
+        float maxY = MathF.Max(safeMargin, viewportHeight - panelHeight - safeMargin);
+
+        float clampedX = Math.Clamp(x, safeMargin, maxX);
+        float clampedY = Math.Clamp(y, safeMargin, maxY);
+        return (clampedX, clampedY);
+    }
+
+    public static (float X, float Y) ClampBadgePosition(
+        float anchorX,
+        float anchorY,
+        float badgeWidth,
+        float badgeHeight,
+        float viewportWidth,
+        float viewportHeight,
+        float margin = 4f)
+    {
+        float desiredX = anchorX + 4f;
+        float desiredY = anchorY - badgeHeight - 4f;
+        if (desiredY < margin)
+        {
+            desiredY = anchorY + 4f;
+        }
+        return ClampPosition(desiredX, desiredY, viewportWidth, viewportHeight, badgeWidth, badgeHeight, margin);
+    }
+}
+
+/// <summary>
+/// Pure JSON codec for HUD preferences (storage I/O is delegated to ModStorage by the PlayerMod).
+/// </summary>
+public static class HudPreferencesCodec
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true
+    };
+
+    public static HudPreferences Deserialize(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return new HudPreferences();
+        }
+        try
+        {
+            HudPreferences? parsed = JsonSerializer.Deserialize<HudPreferences>(json, JsonOptions);
+            return parsed?.Sanitize() ?? new HudPreferences();
+        }
+        catch
+        {
+            return new HudPreferences();
+        }
+    }
+
+    public static string Serialize(HudPreferences preferences)
+    {
+        ArgumentNullException.ThrowIfNull(preferences);
+        return JsonSerializer.Serialize(preferences.Sanitize(), JsonOptions);
+    }
+}

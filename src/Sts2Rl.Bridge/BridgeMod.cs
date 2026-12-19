@@ -56,7 +56,7 @@ public static partial class BridgeMod
             {
                 vocabPath = Path.Combine(modDir, "vocab_v1.json");
             }
-            VocabTable vocab = VocabTable.LoadFromFile(vocabPath);
+            VocabTable vocab = VocabTable.LoadFromJson(File.ReadAllText(vocabPath, System.Text.Encoding.UTF8));
             FullRunHarness.Initialize(vocab);
 
             Log($"INIT v{ProtocolVersion} pid={Environment.ProcessId} vocab={vocab.VocabSize} exe={OS.GetExecutablePath()} user_data={ProjectSettings.GlobalizePath("user://")}");
