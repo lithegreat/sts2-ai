@@ -47,6 +47,7 @@ class VecEnvConfig:
     reward: RewardConfig = RewardConfig()
     verify_action_mask: bool = False
     spire_obs_flags: int = 0
+    spire_obs_flags_by_char: tuple[tuple[str, int], ...] = ()
     spire_vocab_dir: Path | None = None
 
     def validate(self) -> None:

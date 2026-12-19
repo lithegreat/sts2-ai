@@ -20,7 +20,7 @@ from ..model import EntityTokenTransformer, ModelConfig
 from ..model_config import project_scalar_value_head_to_hl_gauss
 from ..ppo import ExponentialMovingAverage, PPOConfig, PopArtNormalizer, load_checkpoint
 from ..removal_rules import RemovalRuleConfig, build_removal_priority_table
-from ..spirenet_teacher import SpireNetTeacher, SpireNetTeacherConfig
+from ..spirenet_teacher import SpireNetMultiTeacher, SpireNetTeacher, SpireNetTeacherConfig
 from ..vocab import VocabTable
 from ..watchdog import LocalOptimumWatchdog, WatchdogConfig
 from .cli import build_model_config, build_ppo_config
@@ -138,7 +138,7 @@ class TrainState:
     watchdog: LocalOptimumWatchdog
     curriculum: AscensionCurriculum
     kickstart_teacher: KickstartTeacher | None
-    spirenet_teacher: SpireNetTeacher | None
+    spirenet_teacher: SpireNetTeacher | SpireNetMultiTeacher | None
     removal_cfg: RemovalRuleConfig
     removal_priority_table: torch.Tensor | None
     diag_vocab: VocabTable | None
@@ -186,7 +186,7 @@ def init_train_state(args: argparse.Namespace, characters: tuple[str, ...], devi
         ), device=device)
         logger.info("Kickstart enabled: teacher=%s phase=%d pi=%.2f v=%.2f fade=%d", args.kickstart_teacher, args.kickstart_phase, args.kickstart_pi_coef, args.kickstart_v_coef, args.kickstart_fade_updates)
 
-    spirenet_teacher: SpireNetTeacher | None = None
+    spirenet_teacher: SpireNetTeacher | SpireNetMultiTeacher | None = None
     if getattr(args, "spirenet_teacher", None) is not None:
         if kickstart_teacher is not None:
             raise ValueError("cannot enable both --kickstart-teacher and --spirenet-teacher simultaneously")
@@ -201,11 +201,15 @@ def init_train_state(args: argparse.Namespace, characters: tuple[str, ...], devi
         )
         if getattr(args, "spirenet_vocab_dir", None) is not None:
             sp_kwargs["vocab_dir"] = args.spirenet_vocab_dir
-        spirenet_teacher = SpireNetTeacher(
-            SpireNetTeacherConfig(**sp_kwargs),
-            device=device,
-            use_bf16=ppo_cfg.use_bf16,
-        )
+        sp_cfg = SpireNetTeacherConfig(**sp_kwargs)
+        if args.spirenet_teacher.is_dir() or len(characters) > 1:
+            spirenet_teacher = SpireNetMultiTeacher(
+                sp_cfg, characters=characters, device=device, use_bf16=ppo_cfg.use_bf16
+            )
+        else:
+            spirenet_teacher = SpireNetTeacher(
+                sp_cfg, device=device, use_bf16=ppo_cfg.use_bf16
+            )
 
     adamw_kwargs: dict[str, Any] = {"lr": ppo_cfg.learning_rate, "weight_decay": ppo_cfg.weight_decay, "eps": 1e-5}
     if device.type == "cuda":

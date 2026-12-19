@@ -72,9 +72,9 @@ def collect_async_rollout(
     slot_replies: list[tuple[Any, ...] | None] = [None] * active_n
     req_queue: queue.Queue[tuple[int, FeatureBatch, tuple[bool, ...], tuple[int, ...], int, bytes, tuple[tuple[int, int], ...]]] = queue.Queue()
 
-    def next_spec() -> tuple[int, str]:
+    def next_spec(slot: int | None = None) -> tuple[int, str]:
         with spec_lock:
-            return env._next_episode_spec()
+            return env._next_episode_spec(slot=slot)
 
     def worker_loop(slot: int) -> None:
         nonlocal reserved
@@ -146,6 +146,7 @@ def collect_async_rollout(
         plans_list: list[int] | None,
         spire_frames: list[bytes] | None = None,
         spire_maps: list[tuple[tuple[int, int], ...]] | None = None,
+        slot_chars: list[str] | None = None,
     ) -> tuple[Any, ...]:
         if not pass_conditioning and not pass_teacher_obs:
             return infer_fn(feats, masks)
@@ -158,7 +159,7 @@ def collect_async_rollout(
                     ban_arr[i, :k] = tup[:k]
         plan_arr = np.asarray(plans_list, dtype=np.int64) if (pass_conditioning and plans_list is not None and any(plans_list)) else None
         if pass_teacher_obs:
-            return infer_fn(feats, masks, ban_arr, plan_arr, spire_frames, spire_maps)
+            return infer_fn(feats, masks, ban_arr, plan_arr, spire_frames, spire_maps, slot_chars)
         return infer_fn(feats, masks, ban_arr, plan_arr)
 
     futures = [env._pool.submit(worker_loop, slot) for slot in range(active_n)]
@@ -189,6 +190,7 @@ def collect_async_rollout(
                 [item[4] for item in batch_items] if use_cond else None,
                 [item[5] for item in batch_items] if pass_teacher_obs else None,
                 [item[6] for item in batch_items] if pass_teacher_obs else None,
+                [env._slot_character(item[0]) for item in batch_items] if pass_teacher_obs else None,
             )
             actions, log_probs, values = infer_out[0], infer_out[1], infer_out[2]
             max_probs = infer_out[3] if len(infer_out) >= 4 else None
@@ -224,6 +226,7 @@ def collect_async_rollout(
         [env._cond.slot_plan_ids[s] for s in range(active_n)] if use_cond else None,
         [env._current_spire_obs[s][0] for s in range(active_n)] if pass_teacher_obs else None,
         [env._current_spire_obs[s][1] for s in range(active_n)] if pass_teacher_obs else None,
+        [env._slot_character(s) for s in range(active_n)] if pass_teacher_obs else None,
     )
     active_last_vals = last_out[2]
     total_slots = max(env.num_workers, active_n)

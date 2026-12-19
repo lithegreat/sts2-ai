@@ -181,6 +181,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         min_workers=args.min_workers, min_free_ram_gb=args.min_free_ram_gb,
         max_training_ram_gb=args.max_training_ram_gb, reward=reward_cfg,
         spire_obs_flags=st.spirenet_teacher.reset_flags if st.spirenet_teacher is not None else 0,
+        spire_obs_flags_by_char=(
+            tuple(sorted(st.spirenet_teacher.reset_flags_by_character.items()))
+            if (st.spirenet_teacher is not None and hasattr(st.spirenet_teacher, "reset_flags_by_character"))
+            else ()
+        ),
         spire_vocab_dir=st.spirenet_teacher.config.vocab_dir if st.spirenet_teacher is not None else None,
     )
 
@@ -257,10 +262,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         plan_arr: np.ndarray | None = None,
         spire_frames: list[bytes] | None = None,
         spire_maps: list[tuple[tuple[int, int], ...]] | None = None,
+        slot_chars: list[str] | None = None,
     ) -> tuple[np.ndarray, ...]:
         if st.spirenet_teacher is not None and spire_frames is not None and spire_maps is not None:
             if st.spirenet_teacher.config.phase == 0:
-                return st.spirenet_teacher.select_actions_phase0(spire_frames, spire_maps, m)
+                return st.spirenet_teacher.select_actions_phase0(
+                    spire_frames, spire_maps, m, characters=slot_chars
+                )
             net, pa, gr = (actor_model or _acting_source()), (actor_popart if actor_model is not None else st.popart), actor_graph
             s_out = select_actions(
                 net, f, m, device=device, use_bf16=st.ppo_cfg.use_bf16, greedy=False,
@@ -269,7 +277,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 potion_exploration_eps=st.ppo_cfg.potion_exploration_eps, choice_uniform=st.ppo_cfg.use_choice_uniform,
                 popart=pa, return_max_probs=True, banned_card_ids=ban_arr, plan_id=plan_arr, cuda_graph_runner=gr,
             )
-            t_probs, t_vals, t_valid = st.spirenet_teacher.predict_539(spire_frames, spire_maps, m)
+            t_probs, t_vals, t_valid = st.spirenet_teacher.predict_539(
+                spire_frames, spire_maps, m, characters=slot_chars
+            )
             return (*s_out, t_probs, t_vals, t_valid)
 
         if st.kickstart_teacher is not None and st.kickstart_teacher.config.phase == 0:
@@ -305,7 +315,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             t0 = time.perf_counter()
             last_vals, eps, steps = vec_env.collect_async_rollout(
-                cur_target, buf, _infer_actor, pass_conditioning=True, pass_teacher_obs=has_spire_teacher
+                cur_target, buf, _infer_actor,
+                batch_wait_ms=2.0 if has_spire_teacher else 1.0,
+                pass_conditioning=True, pass_teacher_obs=has_spire_teacher,
             )
             return last_vals, eps, steps, time.perf_counter() - t0
 

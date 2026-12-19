@@ -98,6 +98,14 @@ class Sts2VecEnv:
             self._job = JobObject()
             self._worker_factory = self._default_worker_factory
 
+        self._spire_flags_by_char: dict[str, int] = {
+            str(k).upper(): int(v) for k, v in config.spire_obs_flags_by_char
+        }
+        self._pin_slot_character: bool = bool(self._spire_flags_by_char) and len(config.characters) > 1
+        self._slot_characters: list[str] = [
+            config.characters[i % len(config.characters)].upper() for i in range(config.num_workers)
+        ]
+
         try:
             futures = [self._pool.submit(self._worker_factory, config.worker_id_offset + i) for i in range(self._active_workers)]
             for i, fut in enumerate(futures):
@@ -106,7 +114,15 @@ class Sts2VecEnv:
             self.close()
             raise
 
+    def _slot_character(self, slot: int) -> str:
+        if 0 <= slot < len(self._slot_characters):
+            return self._slot_characters[slot]
+        return self.config.characters[slot % len(self.config.characters)].upper()
+
     def _default_worker_factory(self, worker_id: int) -> Sts2WorkerEnv:
+        slot = max(0, int(worker_id) - int(self.config.worker_id_offset))
+        slot_char = self._slot_character(slot)
+        spire_flags = self._spire_flags_by_char.get(slot_char, self.config.spire_obs_flags)
         return Sts2WorkerEnv(
             worker_id=worker_id,
             backend=self.config.backend,
@@ -118,7 +134,7 @@ class Sts2VecEnv:
             job=self._job,
             decode_obs=self.config.verify_action_mask,
             use_stdio=self.config.headless_stdio,
-            spire_obs_flags=self.config.spire_obs_flags,
+            spire_obs_flags=spire_flags,
             spire_vocab_dir=self.config.spire_vocab_dir,
         )
 
@@ -166,6 +182,9 @@ class Sts2VecEnv:
         self._workers.extend([None] * add)
         self._current_obs.extend([None] * add)
         self._current_spire_obs.extend([(b"", ())] * add)
+        self._slot_characters.extend(
+            self.config.characters[(cur + i) % len(self.config.characters)].upper() for i in range(add)
+        )
         self._restarts.extend([0] * add)
         self._trackers.extend(
             EpisodeTracker(self.config.worker_id_offset + cur + i, self.config.reward) for i in range(add)
@@ -216,7 +235,7 @@ class Sts2VecEnv:
             self._trackers[slot].reset(trans, seed=seed, character=char, ascension=asc)
             return slot, worker, trans
 
-        specs = [self._next_episode_spec() for _ in new_slots]
+        specs = [self._next_episode_spec(slot=s) for s in new_slots]
         spawned: list[tuple[int, Sts2WorkerEnv, Transition]] = []
         try:
             for fut in [self._pool.submit(_spawn_and_reset, s, seed, char) for s, (seed, char) in zip(new_slots, specs)]:
@@ -265,8 +284,9 @@ class Sts2VecEnv:
             return new_n, train_ram_gb
         return self._active_workers, train_ram_gb
 
-    def _next_episode_spec(self) -> tuple[int, str]:
-        if self._hard_seeds is not None:
+    def _next_episode_spec(self, *, slot: int | None = None) -> tuple[int, str]:
+        pinned_char = self._slot_character(slot) if (self._pin_slot_character and slot is not None) else None
+        if self._hard_seeds is not None and pinned_char is None:
             with self._hard_seed_lock:
                 hard = self._hard_seeds.sample_hard(self._seed_rng)
             if hard is not None:
@@ -275,6 +295,8 @@ class Sts2VecEnv:
         if domain_of(seed) != self.config.seed_domain:
             raise RuntimeError(f"seed {seed} violated domain {self.config.seed_domain.name}")
         self._seed_cursor += 1
+        if pinned_char is not None:
+            return seed, pinned_char
         character = self.config.characters[self._char_cursor % len(self.config.characters)]
         self._char_cursor += 1
         return seed, character
@@ -393,7 +415,7 @@ class Sts2VecEnv:
                     self._char_cursor += 1
                     specs.append((s, char))
             else:
-                specs = [self._next_episode_spec() for _ in range(active_n)]
+                specs = [self._next_episode_spec(slot=s) for s in range(active_n)]
             transitions = [fut.result() for fut in [self._pool.submit(self._reset_slot, slot, seed, char) for slot, (seed, char) in enumerate(specs)]]
 
         features_list: list[FeatureBatch] = []
@@ -494,7 +516,8 @@ class Sts2VecEnv:
             if self.config.coop_players > 1:
                 trans = self._coordinate_coop_reset(slot, next_spec_fn)
             else:
-                next_seed, next_char = next_spec_fn()
+                next_seed, next_char = next_spec_fn(slot) if self._pin_slot_character else next_spec_fn()
+                self._slot_characters[slot] = next_char.upper()
                 trans = self._reset_slot(slot, next_seed, next_char)
         elif self.config.coop_players > 1 and self._group_needs_reset[slot // self.config.coop_players]:
             completed = tracker.build_summary(truncated=True, stalled=False)
@@ -509,9 +532,9 @@ class Sts2VecEnv:
             raise ValueError(f"expected {self.num_workers} actions, got {len(actions)}")
         spec_lock = threading.Lock()
 
-        def next_spec() -> tuple[int, str]:
+        def next_spec(slot: int | None = None) -> tuple[int, str]:
             with spec_lock:
-                return self._next_episode_spec()
+                return self._next_episode_spec(slot=slot)
 
         futures = [self._pool.submit(self._step_slot, slot, int(actions[slot]), next_spec) for slot in range(self.num_workers)]
         features, masks, rewards, terminateds, truncateds, completed, transitions, aux_metas = [], [], [], [], [], [], [], []

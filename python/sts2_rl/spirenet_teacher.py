@@ -217,21 +217,22 @@ class SpireNetTeacher:
         valid = np.zeros((bsz,), dtype=np.bool_)
 
         active_indices: list[int] = []
-        samples: list[Any] = []
+        frames: list[Any] = []
         n_actions_list: list[int] = []
         for i in range(bsz):
             raw = spire_frames[i]
             if not raw:
                 continue
             frame = self._parse_frame(raw)
-            samples.append(self.tok.encode(frame))
+            frames.append(frame)
             n_actions_list.append(int(frame.n_actions))
             active_indices.append(i)
 
-        if not samples:
+        if not frames:
             return probs_539, values, valid
 
-        batch_cpu = self.tok.collate(samples)
+        enc = self.tok.encode_batch(frames)
+        batch_cpu = self.tok.collate_encoded(enc)
         batch_dev = {k: v.to(device=self.device, non_blocking=True) for k, v in batch_cpu.items()}
         with torch.amp.autocast(device_type=self.device.type, dtype=torch.bfloat16, enabled=self.use_bf16):
             out = self.net(batch_dev)
@@ -255,11 +256,14 @@ class SpireNetTeacher:
         spire_frames: Sequence[bytes],
         spire_action_maps: Sequence[Sequence[tuple[int, int]]],
         action_masks: Sequence[np.ndarray | Sequence[bool]],
+        *,
+        characters: Sequence[str] | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Select rollout actions directly from the SpireNet teacher (Phase 0 behavior cloning).
 
         Returns (actions, log_probs, values, max_probs, teacher_probs_539, teacher_values, teacher_valid).
         """
+        del characters
         probs_539, t_vals, valid = self.predict_539(spire_frames, spire_action_maps, action_masks)
         bsz = len(spire_frames)
         actions = np.zeros((bsz,), dtype=np.int64)
@@ -364,4 +368,180 @@ class SpireNetTeacher:
         return total, pi_kl.detach(), v_loss.detach()
 
 
-__all__ = ["SpireNetTeacher", "SpireNetTeacherConfig", "project_spire_probs_to_539"]
+def _resolve_character_checkpoint(teacher_dir: Path, character: str) -> Path:
+    ch = character.upper()
+    matches = sorted(p for p in teacher_dir.glob("*.pt") if p.name.upper().startswith(f"{ch}-") or p.stem.upper() == ch)
+    if not matches:
+        raise FileNotFoundError(f"No SpireNet checkpoint matching character {ch!r} found in {teacher_dir}")
+    # Prefer EMA checkpoint if multiple exist.
+    ema_matches = [p for p in matches if "ema" in p.name.lower()]
+    return ema_matches[-1] if ema_matches else matches[-1]
+
+
+class SpireNetMultiTeacher:
+    """Routes each character's observations to its dedicated frozen SpireNet v2.1 19M specialist teacher.
+
+    All 6 characters' 19M teachers fit in ~233 MiB of bf16 GPU memory simultaneously, enabling
+    unified single-model multi-character distillation across all 6 characters at Ascension 10.
+    """
+
+    def __init__(
+        self,
+        config: SpireNetTeacherConfig,
+        *,
+        characters: Sequence[str],
+        device: torch.device,
+        use_bf16: bool = True,
+    ) -> None:
+        config.validate()
+        self.config = config
+        self.device = device
+        self.teachers: dict[str, SpireNetTeacher] = {}
+        self.reset_flags_by_character: dict[str, int] = {}
+
+        base_path = config.checkpoint_path
+        if base_path.is_dir():
+            for ch in characters:
+                ch_u = ch.upper()
+                if ch_u in self.teachers:
+                    continue
+                ckpt_p = _resolve_character_checkpoint(base_path, ch_u)
+                sub_cfg = SpireNetTeacherConfig(
+                    checkpoint_path=ckpt_p,
+                    phase=config.phase,
+                    pi_coef=config.pi_coef,
+                    v_coef=config.v_coef,
+                    fade_updates=config.fade_updates,
+                    strategic_smooth=config.strategic_smooth,
+                    temperature=config.temperature,
+                    wait_for_release_file=config.wait_for_release_file,
+                    vocab_dir=config.vocab_dir,
+                )
+                t = SpireNetTeacher(sub_cfg, device=device, use_bf16=use_bf16)
+                self.teachers[ch_u] = t
+                self.reset_flags_by_character[ch_u] = t.reset_flags
+        else:
+            t = SpireNetTeacher(config, device=device, use_bf16=use_bf16)
+            for ch in characters:
+                ch_u = ch.upper()
+                self.teachers[ch_u] = t
+                self.reset_flags_by_character[ch_u] = t.reset_flags
+
+        self._default_teacher = next(iter(self.teachers.values()))
+        self.reset_flags: int = self._default_teacher.reset_flags
+        logger.info(
+            "SpireNetMultiTeacher ready for %d character(s): %s",
+            len(self.teachers),
+            ", ".join(f"{k}(rf={v})" for k, v in self.reset_flags_by_character.items()),
+        )
+
+    def current_scale(self, update_idx: int, *, run_dir: Path | None = None) -> float:
+        return self._default_teacher.current_scale(update_idx, run_dir=run_dir)
+
+    @torch.inference_mode()
+    def predict_539(
+        self,
+        spire_frames: Sequence[bytes],
+        spire_action_maps: Sequence[Sequence[tuple[int, int]]],
+        action_masks: Sequence[np.ndarray | Sequence[bool]],
+        *,
+        characters: Sequence[str] | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        bsz = len(spire_frames)
+        if len(self.teachers) == 1 or characters is None:
+            return self._default_teacher.predict_539(spire_frames, spire_action_maps, action_masks)
+
+        probs_539 = np.zeros((bsz, ACTION_COUNT), dtype=np.float32)
+        values = np.zeros((bsz,), dtype=np.float32)
+        valid = np.zeros((bsz,), dtype=np.bool_)
+
+        groups: dict[str, list[int]] = {}
+        for i, ch in enumerate(characters):
+            groups.setdefault(ch.upper(), []).append(i)
+
+        for ch_u, idxs in groups.items():
+            teacher = self.teachers.get(ch_u, self._default_teacher)
+            sub_p, sub_v, sub_ok = teacher.predict_539(
+                [spire_frames[i] for i in idxs],
+                [spire_action_maps[i] for i in idxs],
+                [action_masks[i] for i in idxs],
+            )
+            for li, gi in enumerate(idxs):
+                probs_539[gi] = sub_p[li]
+                values[gi] = sub_v[li]
+                valid[gi] = sub_ok[li]
+        return probs_539, values, valid
+
+    @torch.inference_mode()
+    def select_actions_phase0(
+        self,
+        spire_frames: Sequence[bytes],
+        spire_action_maps: Sequence[Sequence[tuple[int, int]]],
+        action_masks: Sequence[np.ndarray | Sequence[bool]],
+        *,
+        characters: Sequence[str] | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        probs_539, t_vals, valid = self.predict_539(
+            spire_frames, spire_action_maps, action_masks, characters=characters
+        )
+        bsz = len(spire_frames)
+        actions = np.zeros((bsz,), dtype=np.int64)
+        log_probs = np.zeros((bsz,), dtype=np.float32)
+        max_probs = np.zeros((bsz,), dtype=np.float32)
+        temp = float(self.config.temperature)
+
+        for i in range(bsz):
+            p = probs_539[i]
+            if not valid[i]:
+                mask = np.asarray(action_masks[i], dtype=np.bool_)
+                legal = np.flatnonzero(mask)
+                act = int(legal[0]) if len(legal) > 0 else 0
+                actions[i] = act
+                log_probs[i] = 0.0
+                max_probs[i] = 1.0
+                continue
+            if temp <= 0.0:
+                act = int(np.argmax(p))
+                actions[i] = act
+                log_probs[i] = float(np.log(max(float(p[act]), 1e-12)))
+                max_probs[i] = float(np.max(p))
+            else:
+                if abs(temp - 1.0) > 1e-6:
+                    mask = p > 1e-12
+                    scaled = np.zeros_like(p, dtype=np.float64)
+                    scaled[mask] = np.power(p[mask].astype(np.float64), 1.0 / temp)
+                    s = float(scaled.sum())
+                    p_samp = (scaled / s) if s > 0.0 else p.astype(np.float64)
+                else:
+                    p_samp = p.astype(np.float64)
+                    p_samp /= max(float(p_samp.sum()), 1e-12)
+                act = int(np.random.choice(ACTION_COUNT, p=p_samp))
+                actions[i] = act
+                log_probs[i] = float(np.log(max(p_samp[act], 1e-12)))
+                max_probs[i] = float(np.max(p_samp))
+        return actions, log_probs, t_vals, max_probs, probs_539, t_vals, valid
+
+    def distillation_loss_from_targets(
+        self,
+        student_pv: PolicyValue,
+        action_mask: torch.Tensor,
+        teacher_probs: torch.Tensor,
+        teacher_values: torch.Tensor,
+        teacher_valid: torch.Tensor,
+        *,
+        is_strategic: torch.Tensor | None = None,
+        scale: float = 1.0,
+        student_cfg: ModelConfig | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        return self._default_teacher.distillation_loss_from_targets(
+            student_pv, action_mask, teacher_probs, teacher_values, teacher_valid,
+            is_strategic=is_strategic, scale=scale, student_cfg=student_cfg,
+        )
+
+
+__all__ = [
+    "SpireNetMultiTeacher",
+    "SpireNetTeacher",
+    "SpireNetTeacherConfig",
+    "project_spire_probs_to_539",
+]
