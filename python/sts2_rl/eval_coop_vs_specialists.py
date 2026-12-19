@@ -153,18 +153,13 @@ def run_specialists_eval(
         sys.path.insert(0, str(SPIRENET_PY))
     os.environ["SPIREHOST_LOCALIZATION"] = str(LOC_JSON)
 
-    from spire.actor import Actor, ActorConfig, JobList
-    from spire.schema import reset_flags_for
-    from spire.tokenize import Tokenizer, TokenizerConfig
+    from spire.schema import G, reset_flags_for
     from spire.train import HostSection, make_hosts
     from spire.vocab import Catalog, Vocab
+    from concurrent.futures import ThreadPoolExecutor
 
     vocab = Vocab.load(HOST_VOCAB_DIR / "vocab.json")
     catalog = Catalog.load(HOST_VOCAB_DIR / "catalog.json", vocab)
-    # Minimal placeholder tokenizer for Actor (PerSeatSpecialistPolicy encodes per-seat with each specialist's own tokenizer).
-    tok = Tokenizer(vocab, TokenizerConfig(pool_children=True, forecast=True, calc=True, map_tokens="no_combat",
-                                           route_summary=True, second_boss_table=True, known_draw_positions=True,
-                                           structured_obs=True, public_inputs_v2=True), native=False)
     policy = PerSeatSpecialistPolicy(vocab, catalog, device)
     jobs = build_eval_jobs(vocab, games, ascension, seed_offset)
     rf = int(reset_flags_for(True, calc=True, map_in_combat=True, known_draw_positions=True,
@@ -180,26 +175,41 @@ def run_specialists_eval(
         transport="stdio",
     )
     log_dir.mkdir(parents=True, exist_ok=True)
-    hosts = make_hosts(hsec, max(1, min(workers, games)), seed=EVAL_SEED_BASE + seed_offset, log_dir=log_dir, name="spec")
+    n_workers = max(1, min(workers, games))
+    hosts = make_hosts(hsec, n_workers, seed=EVAL_SEED_BASE + seed_offset, log_dir=log_dir, name="spec")
     records: list[dict[str, Any]] = []
 
-    def on_ep(rec: Any) -> None:
-        d = rec.as_dict()
-        if d.get("result") != "shutdown":
-            records.append(d)
-            print(f"  [Specialist {len(records):2d}/{games}] {d['lineup']:40s} -> {d['result']:4s} floor={d['floor']:2d} steps={d['decisions']}", flush=True)
+    import threading
+    lock = threading.Lock()
+    infer_lock = threading.Lock()
+
+    def _run_chunk(w_idx: int) -> None:
+        host = hosts[w_idx]
+        for job in jobs[w_idx::n_workers]:
+            f = host.reset_with(job.reset_cmd(rf, 12000))
+            steps = 0
+            while not f.is_terminal and steps < 12000:
+                with infer_lock:
+                    act = policy._score_frame(f)
+                f = host.step(act)
+                steps += 1
+            res_str = "win" if int(f.result) == 1 else "loss"
+            floor = int(f.global_vec[int(G.TOTAL_FLOOR)])
+            rec = {
+                "lineup": job.lineup,
+                "seed": job.seed,
+                "result": res_str,
+                "floor": floor,
+                "decisions": steps,
+            }
+            with lock:
+                records.append(rec)
+                print(f"  [Specialist {len(records):2d}/{games}] {job.lineup:40s} -> {res_str:4s} floor={floor:2d} steps={steps}", flush=True)
 
     t0 = time.monotonic()
     try:
-        actor = Actor(
-            hosts,
-            policy,
-            tok,
-            JobList(jobs),
-            ActorConfig(mode="eval", max_batch=max(1, min(workers, games)), min_group=1, reset_flags=rf, max_episode_decisions=12000),
-            on_episode=on_ep,
-        )
-        actor.run()
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            list(pool.map(_run_chunk, range(n_workers)))
     finally:
         for h in hosts:
             try:
