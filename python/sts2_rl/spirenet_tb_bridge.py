@@ -104,11 +104,28 @@ class SpireNetTbBridge:
                     self.writer.add_scalar("system/active_workers", float(r["envs_alive"]), step)
                 outcomes = r.get("outcomes") or {}
                 if outcomes:
-                    first_oc = next(iter(outcomes.values()))
-                    if "mean_floor" in first_oc:
-                        self.writer.add_scalar("spirenet/mean_floor_window", float(first_oc["mean_floor"]), step)
-                    if "win_rate" in first_oc:
-                        self.writer.add_scalar("spirenet/win_rate_window", float(first_oc["win_rate"]), step)
+                    total_n = 0
+                    total_wins = 0.0
+                    floor_sum = 0.0
+                    floor_n = 0
+                    for oc in outcomes.values():
+                        if not isinstance(oc, dict):
+                            continue
+                        n = int(oc.get("n") or 0)
+                        if n <= 0:
+                            continue
+                        total_n += n
+                        if oc.get("wins") is not None:
+                            total_wins += float(oc["wins"])
+                        elif oc.get("win_rate") is not None:
+                            total_wins += float(oc["win_rate"]) * n
+                        if oc.get("mean_floor") is not None:
+                            floor_sum += float(oc["mean_floor"]) * n
+                            floor_n += n
+                    if floor_n > 0:
+                        self.writer.add_scalar("spirenet/mean_floor_window", floor_sum / floor_n, step)
+                    if total_n > 0:
+                        self.writer.add_scalar("spirenet/win_rate_window", total_wins / total_n, step)
                 written += 1
             elif kind == "learner":
                 step = int(r.get("samples_seen", r.get("decisions", 0)))

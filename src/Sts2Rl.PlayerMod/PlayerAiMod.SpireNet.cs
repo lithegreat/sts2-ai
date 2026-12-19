@@ -107,7 +107,7 @@ public static partial class PlayerAiMod
         return false;
     }
 
-    private static bool TrySwitchSpireNetModel(string? characterKey)
+    private static bool TrySwitchSpireNetModel(string? characterKey, bool isMultiplayer = false)
     {
         if (_storage == null)
         {
@@ -115,15 +115,15 @@ public static partial class PlayerAiMod
         }
 
         ModStorage storage = _storage;
-        (string? relPath, string displayName) = CharacterModelResolver.ResolveSnm(
-            name => storage.Exists(name),
-            characterKey);
+        (string? relPath, string displayName) = isMultiplayer
+            ? CharacterModelResolver.ResolveCoopSnm(name => storage.Exists(name), characterKey)
+            : CharacterModelResolver.ResolveSnm(name => storage.Exists(name), characterKey);
         bool fromUserData = relPath != null;
         if (relPath == null)
         {
-            (relPath, displayName) = CharacterModelResolver.ResolveSnm(
-                name => storage.ModFolderFileExists(name),
-                characterKey);
+            (relPath, displayName) = isMultiplayer
+                ? CharacterModelResolver.ResolveCoopSnm(name => storage.ModFolderFileExists(name), characterKey)
+                : CharacterModelResolver.ResolveSnm(name => storage.ModFolderFileExists(name), characterKey);
         }
 
         if (string.IsNullOrEmpty(relPath))
@@ -362,14 +362,16 @@ public static partial class PlayerAiMod
             return false;
         }
 
+        bool isMultiplayer = run.Players.Count > 1;
         string charKey = localPlayer.Character.Id.Entry;
-        if (!string.Equals(_activeCharacterKey, charKey, StringComparison.OrdinalIgnoreCase) || _activeSnm == null)
+        string routeKey = isMultiplayer ? $"COOP:{charKey}" : charKey;
+        if (!string.Equals(_activeCharacterKey, routeKey, StringComparison.OrdinalIgnoreCase) || _activeSnm == null)
         {
-            if (!TrySwitchSpireNetModel(charKey))
+            if (!TrySwitchSpireNetModel(charKey, isMultiplayer))
             {
                 return false;
             }
-            _activeCharacterKey = charKey;
+            _activeCharacterKey = routeKey;
         }
 
         if (_activeSnm == null)
