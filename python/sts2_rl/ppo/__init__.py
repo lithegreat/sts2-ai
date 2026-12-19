@@ -27,10 +27,12 @@ from .rollout import (
     VariableRolloutBuffer,
     compute_trajectory_gae as _compute_trajectory_gae,
 )
+from .train_graph import BucketedTrainStepGraph
 from .update import PPOUpdateMetrics, ppo_update
 
 __all__ = [
     "BucketedInferenceGraph",
+    "BucketedTrainStepGraph",
     "EpisodeGatedRolloutBuffer",
     "ExponentialMovingAverage",
     "PPGUpdateMetrics",

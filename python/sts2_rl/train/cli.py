@@ -122,6 +122,7 @@ def build_arg_parser(*, recipe: str = "default") -> argparse.ArgumentParser:
     p.add_argument("--backend", choices=("godot", "headless-host"), default="godot")
     p.add_argument("--headless-stdio", action="store_true")
     p.add_argument("--cuda-graphs", action="store_true")
+    p.add_argument("--learner-cuda-graphs", action="store_true")
     p.add_argument("--torch-compile", action="store_true")
     p.add_argument("--num-workers", type=_parse_num_workers, default=6)
     p.add_argument("--actor-procs", type=int, default=0)

@@ -105,6 +105,7 @@ def hl_gauss_loss(
     num_bins: int = 51,
     sigma_ratio: float = 0.75,
     symlog_targets: bool = False,
+    reduction: str = "mean",
 ) -> torch.Tensor:
     """HL-Gauss categorical cross-entropy loss (Farebrother et al., 2024)."""
     logits_f32 = logits.float()
@@ -122,7 +123,8 @@ def hl_gauss_loss(
     cdf = 0.5 * (1.0 + torch.erf((edges.unsqueeze(0) - targets_f32.unsqueeze(-1)) / (math.sqrt(2.0) * sigma)))
     probs = (cdf[:, 1:] - cdf[:, :-1]).clamp_min(1e-8)
     probs = probs / probs.sum(dim=-1, keepdim=True)
-    return -(probs * F.log_softmax(logits_f32, dim=-1)).sum(dim=-1).mean()
+    per_sample = -(probs * F.log_softmax(logits_f32, dim=-1)).sum(dim=-1)
+    return per_sample if reduction == "none" else per_sample.mean()
 
 
 def project_scalar_value_head_to_hl_gauss(

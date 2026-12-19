@@ -21,6 +21,7 @@ from ..actor_pool import AsyncActorPool
 from ..observation import RunOutcome, ScreenKind
 from ..ppo import (
     BucketedInferenceGraph,
+    BucketedTrainStepGraph,
     EpisodeGatedRolloutBuffer,
     PopArtNormalizer,
     PpgReplayBuffer,
@@ -232,6 +233,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sync_buffer = RolloutBuffer(st.ppo_cfg.rollout_steps, args.num_workers)
     pipe_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sts2-pipe") if use_double_buffer else None
     actor_graph = BucketedInferenceGraph(actor_model or _acting_source(), device=device, use_bf16=st.ppo_cfg.use_bf16) if (args.cuda_graphs and device.type == "cuda") else None
+    train_graph = BucketedTrainStepGraph(st.model, st.ppo_cfg, device=device) if (getattr(args, "learner_cuda_graphs", False) and device.type == "cuda") else None
 
     def _sync_actor() -> None:
         nonlocal actor_popart
@@ -398,6 +400,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     kickstart_phase=st.kickstart_teacher.config.phase if st.kickstart_teacher is not None else 1,
                     removal_priority_table=st.removal_priority_table,
                     removal_coef=st.removal_cfg.current_coef(max(0, update - st.start_update)),
+                    train_graph=train_graph,
                 )
 
                 ppg_metrics = None
@@ -561,6 +564,7 @@ def _run_multiprocess_actor_learner(
         max_staleness=getattr(args, "max_staleness", 8),
     )
     evaluator = PeriodicEvaluator(args, st, pool, reward_cfg, writer, ckpt_dir, metrics_path)  # type: ignore[arg-type]
+    train_graph = BucketedTrainStepGraph(st.model, st.ppo_cfg, device=device) if (getattr(args, "learner_cuda_graphs", False) and device.type == "cuda") else None
     use_ema_acting = getattr(args, "acting_weights", "online") == "ema" and st.ema is not None
 
     def _mp_acting_model() -> Any:
@@ -613,6 +617,7 @@ def _run_multiprocess_actor_learner(
                     kickstart_phase=st.kickstart_teacher.config.phase if st.kickstart_teacher is not None else 1,
                     removal_priority_table=st.removal_priority_table,
                     removal_coef=st.removal_cfg.current_coef(max(0, update - st.start_update)),
+                    train_graph=train_graph,
                 )
                 pool.publish_weights(_mp_acting_model(), version=update, popart=st.popart)
 

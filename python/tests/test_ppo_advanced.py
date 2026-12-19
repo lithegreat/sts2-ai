@@ -730,6 +730,80 @@ def test_episode_gated_buffer_drops_pending_slots_on_scale_down() -> None:
     assert np.allclose(rets, [-0.088, -0.10], atol=1e-5)
 
 
+def test_packed_gpu_sample_block_and_learner_cuda_graph_parity() -> None:
+    import copy
+    from sts2_rl.actor_pool import PackedRolloutBatch, pack_buffer_to_chunk
+    from sts2_rl.ppo.batching import GpuSampleBlock
+    from sts2_rl.ppo.train_graph import BucketedTrainStepGraph
+
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required for GpuSampleBlock packed & BucketedTrainStepGraph parity test")
+
+    dev = torch.device("cuda")
+    obs = create_visible_base()
+    feat = extract_features(obs)
+    mask = build_action_mask(obs)
+
+    buf = VariableRolloutBuffer(num_workers=2)
+    for w in range(2):
+        for s in range(10):
+            buf.add_step(
+                w, feature=feat, action_mask=mask, action=0, log_prob=-0.7, value=0.15,
+                reward=0.01, terminated=(s == 9), truncated=False, floor=1 + s,
+                in_combat=True, combat_cleared=(s == 9), post_hp_ratio=0.80,
+                victory=(w == 1 and s == 9), final_floor=10, max_prob=0.5,
+            )
+    buf.compute_gae(np.zeros((2,), dtype=np.float32), gamma=1.0, gae_lambda=0.99)
+    chunk = pack_buffer_to_chunk(buf, actor_id=0, weight_version=1, episodes=[])
+    merged = PackedRolloutBatch([chunk])
+
+    # 1. Zero-copy packed GpuSampleBlock matches standard GpuSampleBlock bit-for-bit.
+    feats, masks, *_ = merged.flatten()
+    gb_ref = GpuSampleBlock.try_build(feats, masks, device=dev, token_counts=merged.lengths)
+    gb_packed = GpuSampleBlock.try_build_from_packed(
+        merged.flat_feat, merged.flat_meta, merged.ptrs, merged.action_masks, merged.lengths, device=dev
+    )
+    assert gb_ref is not None and gb_packed is not None
+    idx_t = torch.tensor([0, 5, 11, 19], dtype=torch.int64, device=dev)
+    g1 = gb_ref.gather(idx_t, int(merged.lengths.max()))
+    g2 = gb_packed.gather(idx_t, int(merged.lengths.max()))
+    for k in g1:
+        assert torch.equal(g1[k], g2[k])
+
+    # 2. BucketedTrainStepGraph matches eager ppo_update numerically on losses, KL, and updated weights.
+    torch.manual_seed(123)
+    m_cfg = ModelConfig(
+        d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16,
+        dropout=0.0, value_bins=51, value_min=-0.5, value_max=2.5, value_symlog=False,
+    )
+    m_eager = EntityTokenTransformer(m_cfg).to(dev)
+    m_graph = copy.deepcopy(m_eager).to(dev)
+    opt_eager = torch.optim.AdamW(m_eager.parameters(), lr=1e-4, weight_decay=0.0)
+    opt_graph = torch.optim.AdamW(m_graph.parameters(), lr=1e-4, weight_decay=0.0)
+    cfg = PPOConfig(
+        rollout_steps=10, ppo_epochs=1, minibatch_size=20, micro_batch_size=10,
+        use_bf16=False, confident_keep_prob=1.0,
+        exploration_by_screen=((1, 0.01), (4, 0.02)),
+        uniform_kl_by_screen=((1, 0.001), (4, 0.003)),
+    )
+    t_graph = BucketedTrainStepGraph(m_graph, cfg, device=dev)
+
+    np.random.seed(999)
+    res_eager = ppo_update(m_eager, opt_eager, merged, cfg, device=dev)  # type: ignore[arg-type]
+    np.random.seed(999)
+    res_graph = ppo_update(m_graph, opt_graph, merged, cfg, device=dev, train_graph=t_graph)  # type: ignore[arg-type]
+
+    assert res_graph.policy_loss == pytest.approx(res_eager.policy_loss, abs=1e-4)
+    assert res_graph.value_loss == pytest.approx(res_eager.value_loss, abs=1e-4)
+    assert res_graph.aux_loss == pytest.approx(res_eager.aux_loss, abs=1e-4)
+    assert res_graph.uniform_kl_loss == pytest.approx(res_eager.uniform_kl_loss, abs=1e-4)
+    assert res_graph.approx_kl == pytest.approx(res_eager.approx_kl, abs=1e-4)
+    assert res_graph.grad_norm == pytest.approx(res_eager.grad_norm, abs=1e-3)
+    for (k, pe), (_, pg) in zip(m_eager.state_dict().items(), m_graph.state_dict().items()):
+        assert torch.allclose(pe.float(), pg.float(), atol=1e-4), f"parameter mismatch on {k}"
+
+
+
 
 
 

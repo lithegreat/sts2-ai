@@ -416,6 +416,52 @@ class GpuSampleBlock:
         self._arange_gpu = torch.arange(MAX_TOKENS, dtype=torch.int64, device=device)
 
     @classmethod
+    def try_build_from_packed(
+        cls,
+        flat_feat: np.ndarray,
+        flat_meta: np.ndarray,
+        ptrs: np.ndarray,
+        action_masks: np.ndarray,
+        lengths: np.ndarray,
+        *,
+        device: torch.device,
+    ) -> "GpuSampleBlock | None":
+        """Direct zero-Python-object upload from contiguous PackedRolloutBatch arrays."""
+        if device.type != "cuda" or len(lengths) == 0:
+            return None
+        lens64 = np.asarray(lengths, dtype=np.int64)
+        total_tokens = int(lens64.sum())
+        if total_tokens <= 0:
+            return None
+        if total_tokens > _GPU_SAMPLE_BLOCK_MAX_TOKENS:
+            logger.warning(
+                "GpuSampleBlock (packed) bypassed: total_tokens=%d exceeds limit=%d; falling back to CPU collation",
+                total_tokens,
+                _GPU_SAMPLE_BLOCK_MAX_TOKENS,
+            )
+            return None
+        try:
+            obj = cls.__new__(cls)
+            n = int(len(lens64))
+            offsets = np.empty((n,), dtype=np.int64)
+            offsets[0] = 0
+            if n > 1:
+                np.cumsum(lens64[:-1], out=offsets[1:])
+            obj.device = device
+            obj.total_tokens = total_tokens
+            obj.feat_gpu = torch.from_numpy(np.ascontiguousarray(flat_feat)).to(device=device, non_blocking=True)
+            obj.meta_gpu = torch.from_numpy(np.ascontiguousarray(flat_meta.T)).to(device=device, dtype=torch.int32, non_blocking=True)
+            obj.ptr_gpu = torch.from_numpy(np.ascontiguousarray(ptrs)).to(device=device, dtype=torch.int64, non_blocking=True)
+            obj.amask_gpu = torch.from_numpy(np.ascontiguousarray(action_masks)).to(device=device, non_blocking=True)
+            obj.offsets_gpu = torch.from_numpy(offsets).to(device=device, non_blocking=True)
+            obj.lengths_gpu = torch.from_numpy(lens64).to(device=device, non_blocking=True)
+            obj._arange_gpu = torch.arange(MAX_TOKENS, dtype=torch.int64, device=device)
+            return obj
+        except RuntimeError as exc:
+            logger.warning("GpuSampleBlock (packed) allocation failed (%s); falling back to CPU collation", exc)
+            return None
+
+    @classmethod
     def try_build(
         cls,
         flat_features: Sequence[FeatureBatch | FastFeatureBatch],
