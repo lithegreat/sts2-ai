@@ -351,7 +351,7 @@ def run_blind_eval_4p_a10(
                 max_batch=max(4, min(32, workers)),
                 min_group=1,
                 reset_flags=rf,
-                max_episode_decisions=12000,
+                max_episode_decisions=6000,
             ),
             on_episode=on_ep,
         )
@@ -418,7 +418,7 @@ def _run_blind_eval_subprocess(
         "--eval-out",
         str(out_json),
     ]
-    subprocess.run(cmd, env=env, check=True)
+    subprocess.run(cmd, env=env, check=True, timeout=900)
     return json.loads(out_json.read_text(encoding="utf-8"))
 
 
