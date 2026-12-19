@@ -42,18 +42,12 @@ SNM_MAGIC = 0x314D4E53  # "SNM1"
 SNM_VERSION = 1
 
 SUPPORTED_DISABLED_MODULES = (
-    "relic_mech",
-    "class_mech",
-    "tactical_mech",
-    "fool_mech",
     "crystal_mech",
     "crystal_mech_v2",
     "class_deck_mech",
     "combat_tactical_v2",
     "pile_forecast_v1",
     "pile_forecast_v2",
-    "structured_obs",
-    "public_inputs_v2",
     "calc5_inputs",
     "calc6_inputs",
     "calc6r6_inputs_v1",
@@ -130,6 +124,7 @@ def export_spirenet_checkpoint(
         sys.path.insert(0, str(server_dir))
 
     from spire.model import ModelConfig, SpireNet
+    from spire.schema import reset_flags_for
     from spire.tokenize import AHEAD_TYPES, Ent, TokenLayout, Tokenizer, TokenizerConfig
     from spire.vocab import Catalog, Vocab
 
@@ -183,11 +178,24 @@ def export_spirenet_checkpoint(
         static_table = net.static(net.ids.weight).detach().float()
         merged_id_table = torch.cat([net.ids.weight.detach().float(), static_table], dim=0).cpu().numpy()
 
-    n_ent_export = int(layout.n_types)  # 25 for route_summary (Ent 0..24)
+    n_ent_type_emb = int(layout.n_types)  # 25 for route_summary (type_emb rows 0..24)
+    n_ent_all = 32 if tc.public_inputs_v2 else (26 if tc.structured_obs else n_ent_type_emb)
 
     # Build metadata JSON describing layout, configs, and lookup tables.
     train_cfg = ckpt.get("config", {})
     floors_scale = float(train_cfg.get("floors_scale", 50.0))
+
+    computed_rf = int(
+        reset_flags_for(
+            tc.forecast,
+            calc=tc.calc,
+            map_in_combat=tc.route_summary,
+            known_draw_positions=tc.known_draw_positions,
+            structured_obs=tc.structured_obs,
+            public_inputs_v2=tc.public_inputs_v2,
+        )
+    )
+    reset_flags = int(extra["actor_reset_flags"]) if extra.get("actor_reset_flags") else computed_rf
 
     char_name = character.strip().upper()
     if not char_name:
@@ -201,14 +209,202 @@ def export_spirenet_checkpoint(
     derived_slot_map: dict[str, dict[str, int]] = {}
     for e in Ent:
         ei = int(e)
-        if ei >= n_ent_export:
+        if ei >= n_ent_all:
             continue
-        slot_cols_map[str(ei)] = [int(c) for c in layout.slot_cols[e]]
-        derived_slot_map[str(ei)] = {k: int(v) for k, v in layout.derived_slot[e].items()}
+        if e in layout.slot_cols:
+            slot_cols_map[str(ei)] = [int(c) for c in layout.slot_cols[e]]
+            derived_slot_map[str(ei)] = {k: int(v) for k, v in layout.derived_slot[e].items()}
 
     static_meta: dict[str, dict[str, int]] = {}
     for cat, (off, rows, levels) in layout.static.items():
         static_meta[cat] = {"off": int(off), "rows": int(rows), "levels": int(levels)}
+
+    # Collect optional v2.1 mech & structured/pubv2 metadata and static lookup buffers.
+    mech_meta: dict[str, Any] = {}
+    extra_decoder_arrays: list[tuple[str, np.ndarray, int]] = []
+
+    def add_dec_buf(bname: str, tensor: torch.Tensor) -> None:
+        arr = tensor.detach().cpu().numpy()
+        if arr.dtype == np.bool_:
+            extra_decoder_arrays.append((bname, arr.astype(np.uint8), 2))
+        elif np.issubdtype(arr.dtype, np.floating):
+            extra_decoder_arrays.append((bname, arr.astype("<f4"), 0))
+        else:
+            extra_decoder_arrays.append((bname, arr.astype("<i4"), 1))
+
+    if net._mech_slots is not None:
+        ms = net._mech_slots
+        mech_meta["shared"] = {
+            "s_seat": int(ms.s_seat), "s_acts": int(ms.s_acts),
+            "r_seat": int(ms.r_seat), "r_zone": int(ms.r_zone), "r_flags": int(ms.r_flags),
+            "cr_kind": int(ms.cr_kind), "cr_seat": int(ms.cr_seat), "cr_hp": int(ms.cr_hp),
+            "cr_block": int(ms.cr_block), "cr_alive": int(ms.cr_alive), "cr_hit": int(ms.cr_hit),
+            "pw_pid": int(ms.pw_pid), "pw_amt": int(ms.pw_amt),
+            "orb_seat": int(ms.orb_seat), "orb_pos": int(ms.orb_pos), "orb_id": int(ms.orb_id),
+            "orb_pas": int(ms.orb_pas), "orb_evo": int(ms.orb_evo),
+            "c_zone": int(ms.c_zone), "c_seat": int(ms.c_seat),
+            "pt_zone": int(ms.pt_zone), "pt_seat": int(ms.pt_seat), "pt_flags": int(ms.pt_flags),
+            "has_turn": bool(ms.has_turn), "n_orb_rows": int(ms.n_orb_rows),
+            "seat_cols": [int(x) for x in ms.seat_cols_tuple],
+            "turn_cols": [int(x) for x in ms.turn_cols_tuple],
+        }
+        if net._mech_orb_type_tbl is not None:
+            add_dec_buf("mech.orb_type_tbl", net._mech_orb_type_tbl)
+
+    if net.relic_mech is not None:
+        rm = net.relic_mech
+        mech_meta["relic_mech"] = {
+            "n_relic_rows": int(rm.n_relic_rows),
+            "v2": bool(rm.v2),
+            "global_in_dim": int(rm.global_in_dim),
+            "active_status_id": int(rm._active_status_id),
+            "id_stone_calendar": int(rm._id_stone_calendar),
+            "id_brilliant_scarf": int(rm._id_brilliant_scarf),
+            "id_metronome": int(rm._id_metronome),
+            "id_joss_paper": int(rm._id_joss_paper),
+            "id_galactic_dust": int(rm._id_galactic_dust),
+            "r_rid": int(rm._r_rid), "r_cnt": int(rm._r_cnt), "r_status": int(rm._r_status),
+            "r_zone": int(rm._r_zone), "r_flags": int(rm._r_flags),
+        }
+        add_dec_buf("rm.relic_mech", rm.relic_mech)
+        add_dec_buf("rm.relic_thresh", rm._relic_thresh_i32)
+        add_dec_buf("rm.relic_countdown", rm.relic_countdown)
+        add_dec_buf("rm.is_rep_turn", rm._is_rep_turn_tbl)
+        add_dec_buf("rm.g_mech_table", rm._g_mech_table)
+        add_dec_buf("rm.g_scale_idx", rm._g_scale_idx)
+
+    if net.class_mech is not None:
+        cm = net.class_mech
+        mech_meta["class_mech"] = {
+            "n_card_rows": int(cm.n_card_rows),
+            "n_potion_rows": int(cm.n_potion_rows),
+            "n_var_rows": int(cm.n_var_rows),
+            "cr_maxhp": int(cm._cr_maxhp), "cr_model": int(cm._cr_model),
+            "osty_model_val": int(cm._osty_model_val),
+            "v_vid": int(cm._v_vid), "v_shown": int(cm._v_shown), "v_flags": int(cm._v_flags), "v_tgt": int(cm._v_tgt),
+            "r_rid": int(cm._r_rid),
+            "arr_seat": int(cm._arr_seat), "arr_status": int(cm._arr_status),
+            "c_id": int(cm._c_id), "c_up": int(cm._c_up), "c_hflags": int(cm._c_hflags), "c_replay": int(cm._c_replay),
+            "pt_id": int(cm._pt_id), "opt_reft": int(cm._opt_reft),
+            "id_doom": int(cm._id_doom), "id_accuracy": int(cm._id_accuracy),
+            "id_strength": int(cm._id_strength), "id_plating": int(cm._id_plating),
+            "id_orichalcum": int(cm._id_orichalcum), "id_fake_orichalcum": int(cm._id_fake_orichalcum),
+            "id_arr_avail": int(cm._id_arr_avail), "id_arr_away": int(cm._id_arr_away), "id_arr_dest": int(cm._id_arr_dest),
+            "id_knife_trap": int(cm._id_knife_trap), "id_sov_blade": int(cm._id_sov_blade),
+        }
+        add_dec_buf("cm.card_mech", cm.card_mech)
+        add_dec_buf("cm.potion_mech", cm.potion_mech)
+        add_dec_buf("cm.var_flags", cm.var_flags)
+        add_dec_buf("cm.var_agg_tbl", cm._var_agg_tbl)
+        add_dec_buf("cm.c_fool_shoot_tbl", cm._c_fool_shoot_tbl)
+
+    if net.tactical_mech is not None:
+        tm = net.tactical_mech
+        mech_meta["tactical_mech"] = {
+            "n_power_rows": int(tm.n_power_rows),
+            "n_event_opt_rows": int(tm.n_event_opt_rows),
+            "n_relic_rows": int(tm.n_relic_rows),
+            "n_mp_rows": int(tm._n_mp_rows),
+            "has_forecast": bool(tm._has_forecast),
+            "dark_orb_fix": bool(tm._dark_orb_fix),
+            "g_kind": int(tm._g_kind),
+            "cr_poison": int(tm._cr_poison),
+            "fc_dmg0": int(tm._fc_dmg0), "fc_hits": int(tm._fc_hits),
+            "fc_prob": int(tm._fc_prob), "fc_ahead": int(tm._fc_ahead),
+            "mn_type": int(tm._mn_type), "mn_state": int(tm._mn_state), "mn_flags": int(tm._mn_flags),
+            "r_rid": int(tm._r_rid), "r_cnt": int(tm._r_cnt),
+            "pt_id": int(tm._pt_id),
+            "opt_kind": int(tm._opt_kind), "opt_flags": int(tm._opt_flags),
+            "opt_price": int(tm._opt_price), "opt_key": int(tm._opt_key),
+            "event_opt_off": int(tm._event_opt_off),
+            "c_id": int(tm._c_id), "c_kw": int(tm._c_kw),
+            "id_foul_potion": int(tm._id_foul_potion), "id_shiv": int(tm._id_shiv),
+            "id_intangible": int(tm._id_intangible), "id_buffer": int(tm._id_buffer),
+            "id_slippery": int(tm._id_slippery), "id_hard_to_kill": int(tm._id_hard_to_kill),
+            "id_hardened_shell": int(tm._id_hardened_shell),
+        }
+        add_dec_buf("tm.power_mech", tm.power_mech)
+        add_dec_buf("tm.event_opt_mech", tm.event_opt_mech)
+        add_dec_buf("tm.mp_type_tbl", tm._mp_type_tbl)
+        add_dec_buf("tm.pw_g_table", tm._pw_g_table)
+        add_dec_buf("tm.pw_g_mask_idx", tm._pw_g_mask_idx)
+        add_dec_buf("tm.rel_flag_tbl", tm._rel_flag_tbl)
+
+    if net.fool_mech is not None:
+        fm = net.fool_mech
+        mech_meta["fool_mech"] = {
+            "n_card_rows": int(fm.n_card_rows),
+            "g_in_combat": int(fm._g_in_combat),
+            "c_zone": int(fm._c_zone), "c_seat": int(fm._c_seat), "c_cnt": int(fm._c_cnt),
+            "c_id": int(fm._c_id), "c_hflags": int(fm._c_hflags),
+            "arr_seat": int(fm._arr_seat), "arr_status": int(fm._arr_status),
+            "id_arr_avail": int(fm._id_arr_avail), "id_joy": int(fm._id_joy),
+            "id_aim": int(fm._id_aim), "id_stretch": int(fm._id_stretch), "id_quietus": int(fm._id_quietus),
+            "id_honing": int(fm._id_honing), "id_serrated": int(fm._id_serrated),
+            "id_explosive_arr": int(fm._id_explosive_arr), "id_ki_verse": int(fm._id_ki_verse),
+            "id_lullaby": int(fm._id_lullaby), "id_song_path": int(fm._id_song_path),
+            "id_impaled": int(fm._id_impaled), "id_yah": int(fm._id_yah),
+            "id_dislike_you": int(fm._id_dislike_you), "id_extra_turn": int(fm._id_extra_turn),
+            "deck_cols_idx": [int(x) for x in fm._deck_cols_idx.tolist()],
+        }
+        add_dec_buf("fm.fool_card_table", fm.fool_card_table)
+
+    if net.structured_obs is not None:
+        so = net.structured_obs
+        so_dict: dict[str, Any] = {
+            "has_forecast": bool(so.has_forecast),
+            "char_off": int(so._char_off), "char_rows": int(so._char_rows),
+            "card_off": int(so._card_off), "card_rows": int(so._card_rows),
+            "relic_off": int(so._relic_off), "relic_rows": int(so._relic_rows),
+            "ench_off": int(so._ench_off), "ench_rows": int(so._ench_rows),
+            "card_st_off": int(so._card_st_off), "card_st_rows": int(so._card_st_rows), "card_levels": int(so._card_levels),
+            "relic_st_off": int(so._relic_st_off), "relic_st_rows": int(so._relic_st_rows),
+            "it_off": int(so._it_off), "it_rows": int(so._it_rows),
+            "sr_role": int(so._sr_role), "sr_vid": int(so._sr_vid), "sr_up": int(so._sr_up),
+            "sr_ench": int(so._sr_ench), "sr_cnt": int(so._sr_cnt),
+        }
+        if so.has_forecast:
+            so_dict.update({
+                "fc_itype": int(so._fc_itype), "fc_hits": int(so._fc_hits), "fc_ccnt": int(so._fc_ccnt),
+                "fc_dmg0": int(so._fc_dmg0), "fc_dmg1": int(so._fc_dmg1), "fc_dmg2": int(so._fc_dmg2), "fc_dmg3": int(so._fc_dmg3),
+                "fc_flags": int(so._fc_flags), "fc_ahead": int(so._fc_ahead), "fc_cand": int(so._fc_cand),
+                "fc_ncand": int(so._fc_ncand), "fc_cls": int(so._fc_cls), "fc_prob": int(so._fc_prob),
+                "fc_mord": int(so._fc_mord), "fc_sord": int(so._fc_sord),
+            })
+        mech_meta["structured_obs"] = so_dict
+
+    if net.public_inputs_v2 is not None:
+        pv2 = net.public_inputs_v2
+        mech_meta["public_inputs_v2"] = {
+            "card_off": int(pv2._card_off), "card_rows": int(pv2._card_rows),
+            "card_st_off": int(pv2._card_st_off), "card_st_rows": int(pv2._card_st_rows), "card_levels": int(pv2._card_levels),
+            "ench_off": int(pv2._ench_off), "ench_rows": int(pv2._ench_rows),
+            "relic_off": int(pv2._relic_off), "relic_rows": int(pv2._relic_rows),
+            "enc_off": int(pv2._enc_off), "enc_rows": int(pv2._enc_rows),
+            "r_id": int(pv2._r_id), "r_flags": int(pv2._r_flags),
+            "dec_act_seat": int(pv2._dec_act_seat), "seat_id": int(pv2._seat_id), "seat_gold": int(pv2._seat_gold),
+            "cre_hp": int(pv2._cre_hp), "cre_block": int(pv2._cre_block),
+            "c_cnt": int(pv2._c_cnt), "c_zone": int(pv2._c_zone),
+            "pr_rem_used": int(pv2._pr_rem_used), "pr_rem_price": int(pv2._pr_rem_price),
+            "pr_norm_vis": int(pv2._pr_norm_vis), "pr_elite_vis": int(pv2._pr_elite_vis),
+            "pr_weak_len": int(pv2._pr_weak_len), "pr_last_norm": int(pv2._pr_last_norm), "pr_last_elite": int(pv2._pr_last_elite),
+            "pr_p_mon": int(pv2._pr_p_mon), "pr_p_el": int(pv2._pr_p_el), "pr_p_tr": int(pv2._pr_p_tr),
+            "pr_p_sh": int(pv2._pr_p_sh), "pr_p_ev": int(pv2._pr_p_ev),
+            "pcm_role": int(pv2._pcm_role), "pcm_cid": int(pv2._pcm_cid), "pcm_up": int(pv2._pcm_up),
+            "pcm_ench": int(pv2._pcm_ench), "pcm_eamt": int(pv2._pcm_eamt), "pcm_ecost": int(pv2._pcm_ecost),
+            "pcm_bdmg": int(pv2._pcm_bdmg), "pcm_bblk": int(pv2._pcm_bblk), "pcm_rep": int(pv2._pcm_rep),
+            "pcm_flags": int(pv2._pcm_flags), "pcm_cnt": int(pv2._pcm_cnt),
+            "pf_end": int(pv2._pf_end), "pf_next": int(pv2._pf_next), "pf_stuck": int(pv2._pf_stuck), "pf_flags": int(pv2._pf_flags),
+            "pce_ret": int(pv2._pce_ret), "pce_mstype": int(pv2._pce_mstype), "pce_msrider": int(pv2._pce_msrider),
+            "pce_vcnt": int(pv2._pce_vcnt), "pce_flags": int(pv2._pce_flags),
+            "pmno_mon": int(pv2._pmno_mon), "pmno_el": int(pv2._pmno_el), "pmno_tr": int(pv2._pmno_tr),
+            "pmno_sh": int(pv2._pmno_sh), "pmno_ev": int(pv2._pmno_ev), "pmno_fl": int(pv2._pmno_fl),
+            "ppm_pkind": int(pv2._ppm_pkind), "ppm_ikind": int(pv2._ppm_ikind), "ppm_vcat": int(pv2._ppm_vcat),
+            "ppm_vid": int(pv2._ppm_vid), "ppm_price": int(pv2._ppm_price), "ppm_amt": int(pv2._ppm_amt),
+            "ppm_fl": int(pv2._ppm_fl), "ppm_slot": int(pv2._ppm_slot),
+            "ppm_cat_off": [int(x) for x in pv2._ppm_cat_off.tolist()],
+            "ppm_cat_lim": [int(x) for x in pv2._ppm_cat_lim.tolist()],
+        }
 
     meta: dict[str, Any] = {
         "format": "SNM1",
@@ -217,7 +413,7 @@ def export_spirenet_checkpoint(
         "character": char_name,
         "vocab_hash": int(vocab.hash),
         "catalog_hash": int(catalog.hash),
-        "reset_flags": int(extra.get("actor_reset_flags", 795)),
+        "reset_flags": reset_flags,
         "floors_scale": floors_scale,
         "model_config": {
             "d_model": int(mc.d_model),
@@ -230,6 +426,13 @@ def export_spirenet_checkpoint(
             "value_bins": int(mc.value_bins),
             "value_vmin": float(mc.value_vmin),
             "value_vmax": float(mc.value_vmax),
+            "plan_slots": int(mc.plan_slots),
+            "relic_mech": bool(mc.relic_mech),
+            "class_mech": bool(mc.class_mech),
+            "tactical_mech": bool(mc.tactical_mech),
+            "fool_mech": bool(mc.fool_mech),
+            "structured_obs": bool(mc.structured_obs),
+            "public_inputs_v2": bool(mc.public_inputs_v2),
         },
         "tokenizer_config": {
             "pool_children": bool(tc.pool_children),
@@ -242,9 +445,13 @@ def export_spirenet_checkpoint(
             "second_boss_table": bool(tc.second_boss_table),
             "cycle_ban": bool(tc.cycle_ban),
             "rules_mode": str(tc.rules_mode),
+            "known_draw_positions": bool(tc.known_draw_positions),
+            "structured_obs": bool(tc.structured_obs),
+            "public_inputs_v2": bool(tc.public_inputs_v2),
         },
         "layout": {
-            "n_types": n_ent_export,
+            "n_types": n_ent_type_emb,
+            "n_ent_all": n_ent_all,
             "width": int(layout.width),
             "n_wide": int(layout.n_wide),
             "n_id_slots": int(layout.n_id_slots),
@@ -272,6 +479,7 @@ def export_spirenet_checkpoint(
             "ref_off": [int(x) for x in layout.ref_off.tolist()],
             "ref_rows": [int(x) for x in layout.ref_rows.tolist()],
         },
+        "mech": mech_meta,
     }
 
     dec = layout.decoder_tables()
@@ -281,15 +489,16 @@ def export_spirenet_checkpoint(
         "num_src", "num_src2", "num_mode", "num_arg",
         "num_scale", "num_null", "num_wcol",
     ):
-        arr = dec[name][:n_ent_export]
+        arr = dec[name][:n_ent_type_emb]
         if name == "num_scale":
             decoder_arrays.append((name, arr.astype("<f4"), 0))
         elif name == "num_null":
             decoder_arrays.append((name, arr.astype(np.uint8), 2))
         else:
             decoder_arrays.append((name, arr.astype("<i4"), 1))
+    decoder_arrays.extend(extra_decoder_arrays)
 
-    # Collect learned tensors (excluding static.mlps.* and raw ids.weight which are merged into merged_id_table).
+    # Collect learned tensors (excluding static.mlps.*, raw ids.weight, and unused random_ban_input ban_cond_proj).
     use_fp16 = dtype.lower() == "fp16"
     weight_tensors: list[tuple[str, np.ndarray, int]] = []
 
@@ -302,7 +511,7 @@ def export_spirenet_checkpoint(
 
     add_tensor("merged_id_table", merged_id_table)
     for k in sorted(sd.keys()):
-        if k == "ids.weight" or k.startswith("static."):
+        if k == "ids.weight" or k.startswith("static.") or k.startswith("ban_cond_proj."):
             continue
         add_tensor(k, sd[k].detach().float().cpu().numpy())
 

@@ -105,9 +105,23 @@ public sealed partial class SpireNetModel
     public bool DropMapInCombat { get; }
     public bool CoopFeatures { get; }
     public bool MendTarget { get; }
+    public bool StructuredObsEnabled { get; }
+    public bool PublicInputsV2Enabled { get; }
+    public int PlanSlots { get; }
 
     internal SpireNetLayoutMeta Layout { get; }
     internal SpireNetDecoderTables Decoder { get; }
+
+    private readonly MechSharedMeta? _mechShared;
+    private readonly RelicMechData? _relicMech;
+    private readonly ClassMechData? _classMech;
+    private readonly TacticalMechData? _tacticalMech;
+    private readonly FoolMechData? _foolMech;
+    private readonly StructuredObsData? _structuredObs;
+    private readonly PublicInputsV2Data? _pubV2;
+    private readonly float[]? _planCondEmbW;
+    private readonly float[]? _planGlobalEmbW;
+    private readonly float[]? _planPostEmbW;
 
     private sealed class BlockWeights
     {
@@ -159,6 +173,9 @@ public sealed partial class SpireNetModel
         JsonElement meta,
         SpireNetLayoutMeta layout,
         SpireNetDecoderTables decoder,
+        Dictionary<string, float[]> decF32,
+        Dictionary<string, int[]> decI32,
+        Dictionary<string, byte[]> decU8,
         Dictionary<string, (float[] Data, int[] Shape)> tensors)
     {
         Character = meta.TryGetProperty("character", out var ch) ? ch.GetString() ?? "" : "";
@@ -178,6 +195,7 @@ public sealed partial class SpireNetModel
         DCond = mc.GetProperty("d_cond").GetInt32();
         SeatSymmetry = mc.TryGetProperty("seat_symmetry", out var ss) && ss.GetBoolean();
         ValueBins = mc.TryGetProperty("value_bins", out var vb) ? vb.GetInt32() : 0;
+        PlanSlots = mc.TryGetProperty("plan_slots", out var ps) ? ps.GetInt32() : 0;
 
         JsonElement tc = meta.GetProperty("tokenizer_config");
         ForecastEnabled = tc.TryGetProperty("forecast", out var fc) && fc.GetBoolean();
@@ -186,9 +204,22 @@ public sealed partial class SpireNetModel
         DropMapInCombat = tc.TryGetProperty("map_tokens", out var mt) && mt.GetString() == "no_combat";
         CoopFeatures = tc.TryGetProperty("coop_features", out var cf) && cf.GetBoolean();
         MendTarget = tc.TryGetProperty("mend_target", out var mend) && mend.GetBoolean();
+        StructuredObsEnabled = tc.TryGetProperty("structured_obs", out var soFlag) && soFlag.GetBoolean();
+        PublicInputsV2Enabled = tc.TryGetProperty("public_inputs_v2", out var pv2Flag) && pv2Flag.GetBoolean();
 
         Layout = layout;
         Decoder = decoder;
+
+        if (meta.TryGetProperty("mech", out var mechEl) && mechEl.ValueKind == JsonValueKind.Object)
+        {
+            _mechShared = SpireNetMechParser.ParseShared(mechEl, decF32);
+            _relicMech = SpireNetMechParser.ParseRelicMech(mechEl, decF32, decI32, decU8, tensors);
+            _classMech = SpireNetMechParser.ParseClassMech(mechEl, decF32, decU8, tensors);
+            _tacticalMech = SpireNetMechParser.ParseTacticalMech(mechEl, decF32, decI32, tensors);
+            _foolMech = SpireNetMechParser.ParseFoolMech(mechEl, decF32, tensors);
+            _structuredObs = SpireNetMechParser.ParseStructuredObs(mechEl, tensors);
+            _pubV2 = SpireNetMechParser.ParsePublicInputsV2(mechEl, tensors);
+        }
 
         float[] Req(string name) => tensors.TryGetValue(name, out var t)
             ? t.Data
@@ -289,6 +320,10 @@ public sealed partial class SpireNetModel
         _aux0B = Req("aux_head.1.0.bias");
         _aux2W = Req("aux_head.1.2.weight");
         _aux2B = Req("aux_head.1.2.bias");
+
+        _planCondEmbW = Opt("plan_cond_emb.weight");
+        _planGlobalEmbW = Opt("plan_global_emb.weight");
+        _planPostEmbW = Opt("plan_post_emb.weight");
     }
 
     public static SpireNetModel LoadFromBytes(byte[] bytes)
@@ -404,17 +439,18 @@ public sealed partial class SpireNetModel
             tensors[name] = (data, shape);
         }
 
-        return new SpireNetModel(meta, layout, decoder, tensors);
+        return new SpireNetModel(meta, layout, decoder, decF32, decInt, decU8, tensors);
     }
 
     private static SpireNetLayoutMeta ParseLayoutMeta(JsonElement l)
     {
         int nTypes = l.GetProperty("n_types").GetInt32();
-        var slotCols = new int[nTypes][];
-        var derivedSlots = new Dictionary<string, int>[nTypes];
+        int nEntAll = l.TryGetProperty("n_ent_all", out var nea) ? nea.GetInt32() : nTypes;
+        var slotCols = new int[nEntAll][];
+        var derivedSlots = new Dictionary<string, int>[nEntAll];
         JsonElement scObj = l.GetProperty("slot_cols");
         JsonElement dsObj = l.GetProperty("derived_slot");
-        for (int e = 0; e < nTypes; e++)
+        for (int e = 0; e < nEntAll; e++)
         {
             string key = e.ToString();
             slotCols[e] = scObj.TryGetProperty(key, out var arr) ? ReadIntArray(arr) : Array.Empty<int>();

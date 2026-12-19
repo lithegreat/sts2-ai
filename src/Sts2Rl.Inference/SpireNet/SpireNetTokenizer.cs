@@ -30,9 +30,9 @@ internal static class SpireNetTokenizer
         SpireNetLayoutMeta L = model.Layout;
         int width = L.Width;
 
-        // Effective row counts per table (0..19) + AHEAD slot (20)
-        int[] effCounts = new int[TotalTablesWithCalc + 1];
-        for (int t = 0; t < TotalTablesWithCalc; t++)
+        // Effective row counts per table (0..26) + virtual AHEAD slot (27)
+        int[] effCounts = new int[TotalTablesWithPubV2 + 1];
+        for (int t = 0; t < TotalTablesWithPubV2; t++)
         {
             effCounts[t] = frame.RowCounts[t];
         }
@@ -43,22 +43,31 @@ internal static class SpireNetTokenizer
             effCounts[TFoe] = 0;
             effCounts[TRoute] = 0;
         }
+        if (!model.StructuredObsEnabled)
+        {
+            effCounts[TStructRef] = 0;
+        }
+        if (!model.PublicInputsV2Enabled)
+        {
+            for (int t = TPubRun; t <= TPubParentMenu; t++) effCounts[t] = 0;
+        }
 
         // 1. Compute AHEAD 30-slot row from ROUTE + MAP_NODES *before* the combat DROP rule.
         int[]? aheadRow = model.RouteSummaryEnabled ? ComputeAheadSlots(frame, L.PtIds) : null;
 
-        // 2. DROP rule: map_tokens == "no_combat" drops MAP_NODES, MAP_EDGES, ROUTE when IN_COMBAT=1 && KIND!=MAP.
+        // 2. DROP rule: map_tokens == "no_combat" drops MAP_NODES, MAP_EDGES, ROUTE, PUB_MAP_NODE_ODDS when IN_COMBAT=1 && KIND!=MAP.
         if (model.DropMapInCombat && frame.InCombat && frame.Kind != KindMap)
         {
             effCounts[TMapNodes] = 0;
             effCounts[TMapEdges] = 0;
             effCounts[TRoute] = 0;
+            effCounts[TPubMapNodeOdds] = 0;
         }
 
         effCounts[AheadTableSlot] = model.RouteSummaryEnabled ? 1 : 0;
 
-        // 3. Build segment bases (sample-relative row indices) matching _SEG_TABS_AH / _SEG_TABS_CC / _SEG_TABS_FC / _SEG_TABS_POOLED.
-        int[] bt = new int[TotalTablesWithCalc + 1];
+        // 3. Build segment bases (sample-relative row indices) matching _SEG_TABS_PV2 / _SEG_TABS_SR / _SEG_TABS_AH.
+        int[] bt = new int[TotalTablesWithPubV2 + 1];
         Array.Fill(bt, -1);
 
         int cursor = 2; // 0 = GLOBAL, 1 = DECISION
@@ -70,8 +79,16 @@ internal static class SpireNetTokenizer
         }
         int nTokens = cursor;
 
-        int[] kidTables = { TPowers, TIntents, TRefs, TForecast, TTurn, TFoe, TRoute, AheadTableSlot };
-        int[] kidEnts = { EntPower, EntIntent, EntRef, EntForecast, EntTurn, EntFoe, EntRoute, EntAhead };
+        int[] kidTables =
+        {
+            TPowers, TIntents, TRefs, TForecast, TTurn, TFoe, TRoute, AheadTableSlot,
+            TStructRef, TPubRun, TPubCardMeta, TPubFoePassive, TPubCardRowExtra, TPubMapNodeOdds, TPubParentMenu
+        };
+        int[] kidEnts =
+        {
+            EntPower, EntIntent, EntRef, EntForecast, EntTurn, EntFoe, EntRoute, EntAhead,
+            EntStructRef, EntPubRun, EntPubCardMeta, EntPubFoePassive, EntPubCardRowExtra, EntPubMapNodeOdds, EntPubParentMenu
+        };
         for (int i = 0; i < kidTables.Length; i++)
         {
             int t = kidTables[i];
@@ -97,7 +114,7 @@ internal static class SpireNetTokenizer
         // Helper: resolve (table, row) reference to entity index (-1 if none)
         int ResolveRef(int table, int row)
         {
-            if (table < 0 || table >= BaseTables || row < 0) return -1;
+            if (table < 0 || table >= BaseTables || row < 0 || row >= effCounts[table]) return -1;
             int b = bt[table];
             return b >= 0 ? b + row : -1;
         }
@@ -119,7 +136,7 @@ internal static class SpireNetTokenizer
         {
             int[] cols = L.SlotCols[entType];
             int rowBase = entRow * width;
-            int srcBase = frame.TableWordOff[table] + tRow * NCols20[table];
+            int srcBase = frame.TableWordOff[table] + tRow * NCols[table];
             int[] words = frame.Words;
             for (int j = 0; j < cols.Length; j++)
             {
@@ -377,6 +394,40 @@ internal static class SpireNetTokenizer
                     case TRoute:
                         rel[r * 3 + 0] = btNodes + frame.GetCell(TRoute, i, RouteColOwnerRow);
                         break;
+                    case TStructRef:
+                        rel[r * 3 + 0] = ResolveRef(
+                            frame.GetCell(TStructRef, i, StructRefColOwnerTable),
+                            frame.GetCell(TStructRef, i, StructRefColOwnerRow));
+                        break;
+                    case TPubRun:
+                        rel[r * 3 + 0] = 0; // GLOBAL token
+                        break;
+                    case TPubCardMeta:
+                        rel[r * 3 + 0] = ResolveRef(
+                            frame.GetCell(TPubCardMeta, i, PubCardMetaColOwnerTable),
+                            frame.GetCell(TPubCardMeta, i, PubCardMetaColOwnerRow));
+                        break;
+                    case TPubFoePassive:
+                    {
+                        int orow = frame.GetCell(TPubFoePassive, i, PubFoePassiveColOwnerRow);
+                        rel[r * 3 + 0] = orow >= 0 && orow < nCre ? btCre + orow : -1;
+                        break;
+                    }
+                    case TPubCardRowExtra:
+                    {
+                        int orow = frame.GetCell(TPubCardRowExtra, i, PubCardRowExtraColOwnerCardRow);
+                        rel[r * 3 + 0] = orow >= 0 && orow < effCounts[TCards] ? btCards + orow : -1;
+                        break;
+                    }
+                    case TPubMapNodeOdds:
+                    {
+                        int orow = frame.GetCell(TPubMapNodeOdds, i, PubMapNodeOddsColOwnerMapNodeRow);
+                        rel[r * 3 + 0] = orow >= 0 && orow < effCounts[TMapNodes] ? btNodes + orow : -1;
+                        break;
+                    }
+                    case TPubParentMenu:
+                        rel[r * 3 + 0] = 0; // GLOBAL token
+                        break;
                 }
             }
         }
@@ -387,10 +438,17 @@ internal static class SpireNetTokenizer
             int r = v0 + i;
             types[r] = EntVar;
             CopySlotColsFromTable(r, EntVar, TVars, i);
-            int own = ResolveRef(
-                frame.GetCell(TVars, i, VarColOwnerTable),
-                frame.GetCell(TVars, i, VarColOwnerRow));
+            int ownerT = frame.GetCell(TVars, i, VarColOwnerTable);
+            int own = ResolveRef(ownerT, frame.GetCell(TVars, i, VarColOwnerRow));
             rel[r * 3 + 0] = varAct[i] >= 0 ? a0 + varAct[i] : own;
+            if (model.StructuredObsEnabled && varAct[i] < 0 && ownerT == TCards)
+            {
+                int vt = frame.GetCell(TVars, i, VarColTargetRow);
+                if (vt >= 0 && vt < nCre)
+                {
+                    rel[r * 3 + 1] = btCre + vt;
+                }
+            }
         }
 
         // 8. Fill ACTIONS

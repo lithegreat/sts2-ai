@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using static Sts2Rl.Inference.SpireNet.SpireNetSchema;
 using static Sts2Rl.Inference.TensorOps;
 
@@ -44,15 +45,17 @@ public sealed partial class SpireNetModel
 
         SpireNetDecoderTables dec = Decoder;
         int[] missCols = Layout.IntentMissingColumns;
+        bool hasExt = _structuredObs != null || _pubV2 != null;
 
         for (int r = 0; r < N; r++)
         {
             int t = sample.Types[r];
+            int decT = (hasExt && t >= EntStructRef) ? 0 : t;
             int rawOff = r * sample.Width;
 
             // 1a. EmbeddingBag sum over K id slots into featBuf[0..dId)
             Array.Clear(featBuf, 0, dId);
-            int idBase = t * K;
+            int idBase = decT * K;
             for (int k = 0; k < K; k++)
             {
                 int slot = dec.IdSlot[idBase + k];
@@ -69,7 +72,7 @@ public sealed partial class SpireNetModel
 
             // 1b. Table-driven FeatureDecoder numeric normalization into wideBuf[0..nWide)
             Array.Clear(wideBuf, 0, nWide);
-            int numBase = t * F;
+            int numBase = decT * F;
             for (int j = 0; j < F; j++)
             {
                 int wcol = dec.NumWCol[numBase + j];
@@ -127,7 +130,7 @@ public sealed partial class SpireNetModel
 
             // Multiseat intent_missing override (exact parity with _project_entities)
             if (isMultiSeat && _multiseatIntentMissing != null &&
-                (t == EntIntent || (ForecastEnabled && t == EntForecast)))
+                (decT == EntIntent || (ForecastEnabled && decT == EntForecast)))
             {
                 for (int o = 0; o < d; o++)
                 {
@@ -143,8 +146,8 @@ public sealed partial class SpireNetModel
                 }
             }
 
-            // + type_emb[t]
-            AddRow(_typeEmbW, t, dst, d);
+            // + type_emb[decT]
+            AddRow(_typeEmbW, decT, dst, d);
 
             // + coop_screen (SEATS only)
             if (_coopScreenW != null && t == EntSeat)
@@ -172,6 +175,20 @@ public sealed partial class SpireNetModel
                 LinearNoBiasInto(wideBuf.AsSpan(ahLo, ahDim), _aheadInW, tmpD, ahDim, d);
                 AddInPlace(dst, tmpD, d);
             }
+        }
+
+        // 1.5. Mechanism modules (RelicMech, ClassMech, TacticalMech, FoolMech)
+        float[]? mechGlobalPre = null;
+        float[]? mechGlobalPost = null;
+        if (_mechShared != null && (_relicMech != null || _classMech != null || _tacticalMech != null || _foolMech != null))
+        {
+            mechGlobalPre = new float[d];
+            mechGlobalPost = new float[d];
+            MechSharedState sh = BuildMechShared(sample);
+            if (_relicMech != null) ApplyRelicMech(sample, sh, H, mechGlobalPre, mechGlobalPost, tmpD);
+            if (_classMech != null) ApplyClassMech(sample, sh, H, mechGlobalPre, mechGlobalPost, tmpD);
+            if (_tacticalMech != null) ApplyTacticalMech(sample, sh, H, mechGlobalPre, mechGlobalPost, tmpD);
+            if (_foolMech != null) ApplyFoolMech(sample, sh, H, mechGlobalPre, mechGlobalPost, tmpD);
         }
 
         // 2. Relations: tok + link_own + link_rel, kid + link_rel, edge = type_emb + link_rel
@@ -227,14 +244,19 @@ public sealed partial class SpireNetModel
             }
         }
 
+        // 3a.5 Pre-phi_kid structured / pub_v2 hooks (STRUCT_REF Table 20 & PUB_CARD_META Table 22)
+        if (_structuredObs != null) ApplyStructuredObsPreKid(sample, P_v0, k0, v0, tmpD);
+        if (_pubV2 != null) ApplyPublicInputsV2PreKid(sample, P_v0, k0, v0, tmpD);
+
         // 3b. Pool KIDS + EDGES -> tokens via phi_kid (with forecast / calc / ahead gates)
         for (int ki = 0; ki < Nk; ki++)
         {
             int row = k0 + ki;
+            int kt = sample.Types[row];
+            if (hasExt && kt >= EntStructRef) continue; // handled solely by StructuredObs / PublicInputsV2
             int dstTok = sample.Rel[row * 3 + 0];
             if (dstTok < 0 || dstTok >= T) continue;
 
-            int kt = sample.Types[row];
             float gate = 1f;
             if (kt == EntForecast && _forecastInW != null) gate = _forecastGate;
             else if (kt >= EntTurn && kt <= EntRoute && _calcGate != null) gate = _calcGate[kt - EntTurn];
@@ -272,10 +294,14 @@ public sealed partial class SpireNetModel
             AddInPlace(P_v0.AsSpan(owner * d, d), tmpD, d);
         }
 
+        // 3c. Post-phi_kid structured / pub_v2 hooks (FORECAST grouping, AoE vars, Relic Armed, Tables 21 & 23..26)
+        if (_structuredObs != null) ApplyStructuredObsPostKid(sample, P_v0, H, k0, v0, a0, tmpD);
+        if (_pubV2 != null) ApplyPublicInputsV2PostKid(sample, P_v0, k0, v0, tmpD);
+
         // 4. Conditioning vector c (d_cond)
         int cDim = DCond;
         float[] cRaw = new float[cDim];
-        int ascIdx = Math.Clamp(sample.Cond[0], 0, 15);
+        int ascIdx = Math.Clamp(sample.Cond[0] & 0xFF, 0, 15);
         int seatsIdx = Math.Clamp(sample.Cond[1], 0, 4);
         AddRow(_condAscW, ascIdx, cRaw, cDim);
         AddRow(_condSeatsW, seatsIdx, cRaw, cDim);
@@ -301,36 +327,56 @@ public sealed partial class SpireNetModel
         LinearInto(cRaw, _condMlp0W, _condMlp0B, condHid, cDim, cDim);
         GeluTanhInPlace(condHid);
         LinearInto(condHid, _condMlp2W, _condMlp2B, condVec, cDim, cDim);
+        if (_planCondEmbW != null)
+        {
+            AddRow(_planCondEmbW, 0, condVec, cDim); // free plan_idx = 0
+        }
 
-        // 5. FiLM Pre-LN Transformer over T tokens
+        // 5. FiLM Pre-LN Transformer over T tokens (multi-core Parallel.For when T >= 16)
         float[] h = new float[T * d];
         for (int i = 0; i < T; i++)
         {
             LayerNorm(P_v0.AsSpan(i * d, d), _inNormW, _inNormB, h.AsSpan(i * d, d));
         }
+        if (mechGlobalPre != null)
+        {
+            AddInPlace(h.AsSpan(0, d), mechGlobalPre, d);
+        }
+        if (_planGlobalEmbW != null)
+        {
+            AddRow(_planGlobalEmbW, 0, h.AsSpan(0, d), d);
+        }
 
         float[] film4 = new float[4 * d];
         float[] qkv = new float[T * 3 * d];
         float[] attnOut = new float[T * d];
-        float[] scores = new float[T];
-        float[] ffnHid = new float[DFf];
         float attnScale = 1f / MathF.Sqrt(HeadDim);
+        bool useParallel = T >= 16 && d >= 256;
 
         for (int layer = 0; layer < NLayers; layer++)
         {
             BlockWeights blk = _blocks[layer];
             LinearInto(condVec, blk.FilmW, blk.FilmB, film4, cDim, 4 * d);
-            ReadOnlySpan<float> s1 = film4.AsSpan(0, d);
-            ReadOnlySpan<float> b1 = film4.AsSpan(d, d);
-            ReadOnlySpan<float> s2 = film4.AsSpan(2 * d, d);
-            ReadOnlySpan<float> b2 = film4.AsSpan(3 * d, d);
 
-            // 5a. Attention sublayer
-            for (int i = 0; i < T; i++)
+            // 5a. Attention sublayer: QKV projection
+            if (useParallel)
             {
-                LayerNormNoAffine(h.AsSpan(i * d, d), normBuf);
-                ApplyFilm(normBuf, s1, b1, d);
-                LinearInto(normBuf, blk.QkvW, blk.QkvB, qkv.AsSpan(i * 3 * d, 3 * d), d, 3 * d);
+                Parallel.For(0, T, i =>
+                {
+                    float[] lnLocal = new float[d];
+                    LayerNormNoAffine(h.AsSpan(i * d, d), lnLocal);
+                    ApplyFilm(lnLocal, film4.AsSpan(0, d), film4.AsSpan(d, d), d);
+                    LinearInto(lnLocal, blk.QkvW, blk.QkvB, qkv.AsSpan(i * 3 * d, 3 * d), d, 3 * d);
+                });
+            }
+            else
+            {
+                for (int i = 0; i < T; i++)
+                {
+                    LayerNormNoAffine(h.AsSpan(i * d, d), normBuf);
+                    ApplyFilm(normBuf, film4.AsSpan(0, d), film4.AsSpan(d, d), d);
+                    LinearInto(normBuf, blk.QkvW, blk.QkvB, qkv.AsSpan(i * 3 * d, 3 * d), d, 3 * d);
+                }
             }
 
             Array.Clear(attnOut, 0, attnOut.Length);
@@ -338,58 +384,123 @@ public sealed partial class SpireNetModel
             int kOffBase = d;
             int vOffBase = 2 * d;
 
-            for (int hd = 0; hd < NHeads; hd++)
+            if (useParallel)
             {
-                int hdOff = hd * HeadDim;
-                for (int i = 0; i < T; i++)
+                Parallel.For(0, NHeads, hd =>
                 {
-                    ReadOnlySpan<float> qi = qkv.AsSpan(i * stride3 + hdOff, HeadDim);
-                    float maxS = float.NegativeInfinity;
-                    for (int j = 0; j < T; j++)
+                    float[] scLocal = new float[T];
+                    int hdOff = hd * HeadDim;
+                    for (int i = 0; i < T; i++)
                     {
-                        float sc = Dot(qi, qkv.AsSpan(j * stride3 + kOffBase + hdOff, HeadDim)) * attnScale;
-                        scores[j] = sc;
-                        if (sc > maxS) maxS = sc;
+                        ReadOnlySpan<float> qi = qkv.AsSpan(i * stride3 + hdOff, HeadDim);
+                        float maxS = float.NegativeInfinity;
+                        for (int j = 0; j < T; j++)
+                        {
+                            float sc = Dot(qi, qkv.AsSpan(j * stride3 + kOffBase + hdOff, HeadDim)) * attnScale;
+                            scLocal[j] = sc;
+                            if (sc > maxS) maxS = sc;
+                        }
+                        float sumExp = 0f;
+                        for (int j = 0; j < T; j++)
+                        {
+                            float ex = MathF.Exp(scLocal[j] - maxS);
+                            scLocal[j] = ex;
+                            sumExp += ex;
+                        }
+                        float invSum = 1f / sumExp;
+                        Span<float> outSlice = attnOut.AsSpan(i * d + hdOff, HeadDim);
+                        for (int j = 0; j < T; j++)
+                        {
+                            Axpy(outSlice, qkv.AsSpan(j * stride3 + vOffBase + hdOff, HeadDim), scLocal[j] * invSum);
+                        }
                     }
-                    float sumExp = 0f;
-                    for (int j = 0; j < T; j++)
+                });
+            }
+            else
+            {
+                float[] scores = new float[T];
+                for (int hd = 0; hd < NHeads; hd++)
+                {
+                    int hdOff = hd * HeadDim;
+                    for (int i = 0; i < T; i++)
                     {
-                        float ex = MathF.Exp(scores[j] - maxS);
-                        scores[j] = ex;
-                        sumExp += ex;
-                    }
-                    float invSum = 1f / sumExp;
-                    Span<float> outSlice = attnOut.AsSpan(i * d + hdOff, HeadDim);
-                    for (int j = 0; j < T; j++)
-                    {
-                        Axpy(outSlice, qkv.AsSpan(j * stride3 + vOffBase + hdOff, HeadDim), scores[j] * invSum);
+                        ReadOnlySpan<float> qi = qkv.AsSpan(i * stride3 + hdOff, HeadDim);
+                        float maxS = float.NegativeInfinity;
+                        for (int j = 0; j < T; j++)
+                        {
+                            float sc = Dot(qi, qkv.AsSpan(j * stride3 + kOffBase + hdOff, HeadDim)) * attnScale;
+                            scores[j] = sc;
+                            if (sc > maxS) maxS = sc;
+                        }
+                        float sumExp = 0f;
+                        for (int j = 0; j < T; j++)
+                        {
+                            float ex = MathF.Exp(scores[j] - maxS);
+                            scores[j] = ex;
+                            sumExp += ex;
+                        }
+                        float invSum = 1f / sumExp;
+                        Span<float> outSlice = attnOut.AsSpan(i * d + hdOff, HeadDim);
+                        for (int j = 0; j < T; j++)
+                        {
+                            Axpy(outSlice, qkv.AsSpan(j * stride3 + vOffBase + hdOff, HeadDim), scores[j] * invSum);
+                        }
                     }
                 }
             }
 
-            for (int i = 0; i < T; i++)
+            // 5b. Output projection + FFN sublayer (fused per-token parallel pass)
+            if (useParallel)
             {
-                LinearInto(attnOut.AsSpan(i * d, d), blk.ProjW, blk.ProjB, tmpD, d, d);
-                AddInPlace(h.AsSpan(i * d, d), tmpD, d);
-            }
+                Parallel.For(0, T, i =>
+                {
+                    float[] projLocal = new float[d];
+                    float[] lnLocal = new float[d];
+                    float[] ffnLocal = new float[DFf];
+                    Span<float> hi = h.AsSpan(i * d, d);
+                    LinearInto(attnOut.AsSpan(i * d, d), blk.ProjW, blk.ProjB, projLocal, d, d);
+                    AddInPlace(hi, projLocal, d);
 
-            // 5b. FFN sublayer
-            for (int i = 0; i < T; i++)
+                    LayerNormNoAffine(hi, lnLocal);
+                    ApplyFilm(lnLocal, film4.AsSpan(2 * d, d), film4.AsSpan(3 * d, d), d);
+                    LinearInto(lnLocal, blk.Ff1W, blk.Ff1B, ffnLocal, d, DFf);
+                    GeluTanhInPlace(ffnLocal);
+                    LinearInto(ffnLocal, blk.Ff2W, blk.Ff2B, projLocal, DFf, d);
+                    AddInPlace(hi, projLocal, d);
+                });
+            }
+            else
             {
-                LayerNormNoAffine(h.AsSpan(i * d, d), normBuf);
-                ApplyFilm(normBuf, s2, b2, d);
-                LinearInto(normBuf, blk.Ff1W, blk.Ff1B, ffnHid, d, DFf);
-                GeluTanhInPlace(ffnHid);
-                LinearInto(ffnHid, blk.Ff2W, blk.Ff2B, tmpD, DFf, d);
-                AddInPlace(h.AsSpan(i * d, d), tmpD, d);
+                float[] ffnHid = new float[DFf];
+                for (int i = 0; i < T; i++)
+                {
+                    Span<float> hi = h.AsSpan(i * d, d);
+                    LinearInto(attnOut.AsSpan(i * d, d), blk.ProjW, blk.ProjB, tmpD, d, d);
+                    AddInPlace(hi, tmpD, d);
+
+                    LayerNormNoAffine(hi, normBuf);
+                    ApplyFilm(normBuf, film4.AsSpan(2 * d, d), film4.AsSpan(3 * d, d), d);
+                    LinearInto(normBuf, blk.Ff1W, blk.Ff1B, ffnHid, d, DFf);
+                    GeluTanhInPlace(ffnHid);
+                    LinearInto(ffnHid, blk.Ff2W, blk.Ff2B, tmpD, DFf, d);
+                    AddInPlace(hi, tmpD, d);
+                }
             }
         }
 
-        // Final out_norm
+        // Final out_norm + post-norm global residuals
         for (int i = 0; i < T; i++)
         {
             LayerNorm(h.AsSpan(i * d, d), _outNormW, _outNormB, normBuf);
             normBuf.CopyTo(h.AsSpan(i * d, d));
+        }
+        if (mechGlobalPost != null)
+        {
+            AddInPlace(h.AsSpan(0, d), mechGlobalPost, d);
+        }
+        if (_planPostEmbW != null)
+        {
+            AddRow(_planPostEmbW, 0, h.AsSpan(0, d), d);
         }
 
         // 6. Action scoring head

@@ -19,7 +19,8 @@ public static class SpireNetSchema
     public const int DataWordOffset = 160;    // 640 bytes / 4
     public const int BaseTables = 16;
     public const int TotalTablesWithCalc = 20;
-    public const int AheadTableSlot = 20;
+    public const int TotalTablesWithPubV2 = 27; // 0..19 + STRUCT_REF(20) + PUB_V2(21..26)
+    public const int AheadTableSlot = 27;       // virtual table slot for AHEAD
     public const int AheadSlots = 30;
     public const float SymlogClip = 8.0f;
 
@@ -67,24 +68,56 @@ public static class SpireNetSchema
     public const int TTurn = 17;
     public const int TFoe = 18;
     public const int TRoute = 19;
+    public const int TStructRef = 20;
+    public const int TPubRun = 21;
+    public const int TPubCardMeta = 22;
+    public const int TPubFoePassive = 23;
+    public const int TPubCardRowExtra = 24;
+    public const int TPubMapNodeOdds = 25;
+    public const int TPubParentMenu = 26;
 
-    public static readonly int[] NCols20 =
+    public static readonly int[] NCols =
     {
         32, 25, 8, 16, 10, 10, 9, 7, 5, 3, 6, 2, 14, 6, 6, 7, // base 0..15
         17,                                                   // FORECAST 16
-        11, 5, 12                                             // TURN 17, FOE 18, ROUTE 19
+        11, 5, 12,                                            // TURN 17, FOE 18, ROUTE 19
+        7,                                                    // STRUCT_REF 20
+        12, 13, 5, 6, 7, 8                                    // PUB_V2 21..26
     };
 
     // Kind & Zone & Enum constants
     public const int KindMap = 1;
+    public const int KindCardReward = 5;
+    public const int KindShop = 7;
+    public const int KindRest = 8;
+    public const int ZoneHand = 1;
+    public const int ZoneDraw = 2;
+    public const int ZoneDiscard = 3;
+    public const int ZonePlay = 5;
+    public const int ZoneDeck = 6;
     public const int ZoneChoice = 7;
     public const int ZoneOffer = 8;
     public const int CreatureKindPlayer = 1;
+    public const int CreatureKindPet = 2;
+    public const int CreatureKindEnemy = 3;
+    public const int OptionKindEventOption = 1;
     public const int OptionKindRestOption = 2;
+    public const int OptionKindShopEntry = 4;
+    public const int ItemZoneOwned = 1;
+    public const int ItemZoneOffer = 2;
+    public const int RelicFlagUsedUp = 1;
+    public const int RelicFlagTriggerArmed = 8;
+    public const int PotionFlagUsable = 1;
+    public const int HandFlagCanPlay = 1;
+    public const int OptionFlagOnSale = 4;
+    public const int OptionFlagStocked = 8;
+    public const int MapNodeStateReachable = 1;
+    public const int MapNodeStateCurrent = 3;
+    public const int VarFlagEnchantment = 4;
     public const int MapNodeFlagQuest = 1;
     public const int MapNodeFlagBossMask = 2 | 4; // BOSS | SECOND_BOSS
 
-    // Entity type ids (Ent 0..24)
+    // Entity type ids (Ent 0..31)
     public const int EntPad = 0;
     public const int EntGlobal = 1;
     public const int EntDecision = 2;
@@ -110,6 +143,22 @@ public static class SpireNetSchema
     public const int EntFoe = 22;
     public const int EntRoute = 23;
     public const int EntAhead = 24;
+    public const int EntStructRef = 25;
+    public const int EntPubRun = 26;
+    public const int EntPubCardMeta = 27;
+    public const int EntPubFoePassive = 28;
+    public const int EntPubCardRowExtra = 29;
+    public const int EntPubMapNodeOdds = 30;
+    public const int EntPubParentMenu = 31;
+
+    // StructRef & PubV2 owner column indices
+    public const int StructRefColOwnerTable = 0;
+    public const int StructRefColOwnerRow = 1;
+    public const int PubCardMetaColOwnerTable = 0;
+    public const int PubCardMetaColOwnerRow = 1;
+    public const int PubFoePassiveColOwnerRow = 0;
+    public const int PubCardRowExtraColOwnerCardRow = 0;
+    public const int PubMapNodeOddsColOwnerMapNodeRow = 0;
 
     // FeatureDecoder modes
     public const int ModeLin = 0;
@@ -197,8 +246,8 @@ public static class SpireNetSchema
 public sealed class SpireNetFrame
 {
     public int[] Words { get; }
-    public int[] RowCounts { get; }     // length 20 (tables 0..19)
-    public int[] TableWordOff { get; }  // length 20 (word offset of row 0 in Words)
+    public int[] RowCounts { get; }     // length 27 (tables 0..26)
+    public int[] TableWordOff { get; }  // length 27 (word offset of row 0 in Words)
     public int VocabHash { get; }
     public int CatalogHash { get; }
     public int StepId { get; }
@@ -238,8 +287,8 @@ public sealed class SpireNetFrame
             throw new InvalidOperationException($"Invalid SpireHost frame magic: 0x{words[SpireNetSchema.HMagic]:X8}");
         }
 
-        int[] counts = new int[SpireNetSchema.TotalTablesWithCalc];
-        int[] offsets = new int[SpireNetSchema.TotalTablesWithCalc];
+        int[] counts = new int[SpireNetSchema.TotalTablesWithPubV2];
+        int[] offsets = new int[SpireNetSchema.TotalTablesWithPubV2];
 
         int dataEndWord = SpireNetSchema.DataWordOffset;
         for (int t = 0; t < SpireNetSchema.BaseTables; t++)
@@ -253,7 +302,7 @@ public sealed class SpireNetFrame
             dataEndWord += rows * cols;
         }
 
-        // Walk chained trailer directory entries (FORECAST=16, TURN=17, FOE=18, ROUTE=19, etc.)
+        // Walk chained trailer directory entries (FORECAST=16, TURN=17, FOE=18, ROUTE=19, STRUCT_REF=20, PUB_V2=21..26, etc.)
         int cursor = dataEndWord;
         int nTablesHdr = words[SpireNetSchema.HNTables];
         int remaining = Math.Max(0, nTablesHdr - SpireNetSchema.BaseTables);
@@ -264,7 +313,7 @@ public sealed class SpireNetFrame
             int cols = words[cursor + 2];
             int byteOff = words[cursor + 3];
             int wordOff = byteOff >> 2;
-            if (tid >= SpireNetSchema.BaseTables && tid < SpireNetSchema.TotalTablesWithCalc)
+            if (tid >= SpireNetSchema.BaseTables && tid < SpireNetSchema.TotalTablesWithPubV2)
             {
                 counts[tid] = rows;
                 offsets[tid] = wordOff;
@@ -279,5 +328,5 @@ public sealed class SpireNetFrame
     public int GetGlobal(int col) => Words[SpireNetSchema.GlobalWordOffset + col];
 
     public int GetCell(int table, int row, int col)
-        => Words[TableWordOff[table] + row * SpireNetSchema.NCols20[table] + col];
+        => Words[TableWordOff[table] + row * SpireNetSchema.NCols[table] + col];
 }
