@@ -280,6 +280,7 @@ def ppo_update(
             micro_iter = iter_prefetched_microbatches(flat_micros, flat_features, flat_masks, device=device, prefetch=False)
 
         mb_kl_acc = torch.zeros((), dtype=torch.float64, device=device)
+        early_stopped = False
         for step_i, (mb_idx, batch_inputs) in enumerate(micro_iter):
             is_first, is_last, mb_n, mb_pol, mb_win_d, mb_hp_d, mb_fl_d = micro_meta[step_i]
             mb_amask = batch_inputs.pop("action_mask")
@@ -406,10 +407,12 @@ def ppo_update(
                 mb_kl_acc += approx_kl_t.to(torch.float64)
 
             if is_last:
+                mb_kl_val: float | None = None
+                if use_intra_kl_brake or config.target_kl is not None:
+                    mb_kl_val = float(mb_kl_acc.item())
                 # SpireNet intra-iteration KL brake: damp Adam LR within this update if minibatch KL > target,
                 # retaining the lowest scale through the rest of the iteration and restoring base LR next update.
-                if use_intra_kl_brake and config.kl_lr_target is not None:
-                    mb_kl_val = float(mb_kl_acc.item())
+                if use_intra_kl_brake and config.kl_lr_target is not None and mb_kl_val is not None:
                     if np.isfinite(mb_kl_val) and mb_kl_val > config.kl_lr_target:
                         scale = min(kl_lr_scale_min, float(config.kl_lr_target) / mb_kl_val)
                         if scale < kl_lr_scale_min:
@@ -424,7 +427,14 @@ def ppo_update(
                     stats_acc[7] += grad_norm_t.detach().to(torch.float64)
                 epoch_mb_count += 1
                 mb_total_count += 1
+                # SpireNet per-minibatch hard KL early stop (active even when ppo_epochs == 1).
+                if config.target_kl is not None and mb_kl_val is not None and np.isfinite(mb_kl_val):
+                    if mb_kl_val > config.target_kl:
+                        early_stopped = True
+                        break
 
+        if early_stopped:
+            break
         if config.target_kl is not None and epoch_mb_count > 0:
             if float(epoch_kl_acc.item()) / float(epoch_mb_count) > 1.5 * config.target_kl:
                 break

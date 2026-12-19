@@ -138,7 +138,7 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 ```
 
 常用参数说明：
-- `--recipe spirenet`：推荐的 SpireNet 对齐高吞吐训练配方（一键开启 `--reward-preset unbiased` 势能无偏奖励与线性 `[-0.5, 2.5]` HL-Gauss、`--gamma 0.9998 --gae-gamma 1.0 --gae-lambda 0.99 --macro-gae-lambda 0.99`、`--ppo-epochs 1 --ppg-every 0 --dropout 0.0`、`--minibatch-size 4096 --micro-batch-size 512` 梯度累积、`--lr 1.4e-4 --lr-schedule constant --kl-lr-target 0.01`、`--uniform-kl-by-screen` 防坍塌势垒及 `--episode-gated-rollout` 整局门控跨段 GAE；仍可用任意显式 CLI 参数逐项覆盖）。
+- `--recipe spirenet`：推荐的 SpireNet 对齐高吞吐训练配方（一键开启 `--reward-preset unbiased` 势能无偏奖励与线性 `[-0.5, 2.5]` HL-Gauss、`--gamma 0.9998 --gae-gamma 1.0 --gae-lambda 0.99 --macro-gae-lambda 0.99`、`--ppo-epochs 1 --ppg-every 0 --dropout 0.0`、`--minibatch-size 4096 --micro-batch-size 512` 梯度累积、`--lr 7.5e-5 --lr-schedule constant --kl-lr-target 0.01 --target-kl 0.03`、`--uniform-kl-by-screen` 防坍塌势垒及 `--episode-gated-rollout` 整局门控跨段 GAE；仍可用任意显式 CLI 参数逐项覆盖）。
 - `--actor-procs <K>`：启用 `K` 个独立多进程异步 Actor（`actor_pool.py`，突破单进程 Python GIL，单卡 Windows WDDM 推荐 `--actor-procs 2 --num-workers 80` 配合 `--headless-stdio --cuda-graphs`）。
 - `--resume <checkpoint.pt>`：从上次中断的检查点恢复训练（保留优化器状态与步数）。
 - `--init-weights <checkpoint.pt>`：仅加载模型权重进行热启动（重置优化器与计数器），适用于课程学习阶段切换（例如从 A0 迁移到 A10）。

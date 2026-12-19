@@ -685,11 +685,14 @@ def test_linear_hl_gauss_refuses_popart_normalization() -> None:
     opt_kl = torch.optim.AdamW(model.parameters(), lr=1e-3)
     cfg_kl = PPOConfig(
         rollout_steps=8, ppo_epochs=1, minibatch_size=4, micro_batch_size=4,
-        kl_lr_target=0.01, min_learning_rate=1e-5, use_bf16=False,
+        kl_lr_target=0.01, target_kl=0.03, min_learning_rate=1e-5, use_bf16=False,
     )
     m_kl = ppo_update(model, opt_kl, buf_big_kl, cfg_kl, device=device)
     assert m_kl.kl_lr_scale_min < 1.0
     assert opt_kl.param_groups[0]["lr"] == pytest.approx(1e-3)
+    # Per-minibatch target_kl stops after the first over-KL minibatch even when ppo_epochs == 1.
+    step_counts = [st.get("step", 0) for st in opt_kl.state.values()]
+    assert step_counts and int(max(step_counts)) == 1
 
 
 
