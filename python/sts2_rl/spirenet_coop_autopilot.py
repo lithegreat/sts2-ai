@@ -540,16 +540,18 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
         train_pids = _spire_train_pids(args.run_name)
         metrics_path = run_dir / "metrics.jsonl"
         stale_s = (time.time() - metrics_path.stat().st_mtime) if metrics_path.exists() else 0.0
-        cur_lr = float(state.get("lr", 2e-5))
+        cur_lr = float(state.get("lr", 2.6e-5))
         if not train_pids:
             log(f"Trainer not running; launching with profile={state['profile']} lr={cur_lr:.2e} (--resume)...")
             _launch_trainer(args.run_name, args.run_root, state["profile"], lr=cur_lr)
+            state["last_launch_time"] = time.time()
             time.sleep(20)
         elif stale_s > args.stall_timeout_s:
             log(f"Trainer metrics stale for {stale_s:.0f}s (> {args.stall_timeout_s}s); restarting with --resume...")
             _terminate_run_processes(args.run_name)
             time.sleep(5)
             _launch_trainer(args.run_name, args.run_root, state["profile"], lr=cur_lr)
+            state["last_launch_time"] = time.time()
             time.sleep(20)
         _ensure_tb_bridge(args.run_name, run_dir)
 
@@ -578,44 +580,68 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
         latest_samples = int(recent_learners[-1].get("samples_seen", 0)) if recent_learners else 0
 
         # 3b. Automated regression / policy-destabilization detector & self-healing rollback.
+        # Guard against post-restart survivorship bias (early deaths finish first after a fresh launch):
+        # only evaluate rollback after >= 360s uptime since last launch AND >= 25 updates since last rollback.
         a10_4p_80 = [
             e for e in episodes[-160:]
             if int(e.get("ascension", 10)) == 10 and len(str(e.get("lineup", "")).split("+")) == 4
         ][-80:]
         latest_ckpt = run_dir / "ckpt" / "latest.pt"
         healthy_ckpt = run_dir / "ckpt" / "healthy_best.pt"
+        uptime_since_launch = time.time() - float(state.get("last_launch_time", 0.0))
         if len(a10_4p_80) >= 60 and len(recent_learners) >= 5 and latest_ckpt.exists():
             roll_floor = sum(float(e.get("floor", 0)) for e in a10_4p_80) / len(a10_4p_80)
+            roll_wr = sum(1 for e in a10_4p_80 if e.get("result") == "win") / len(a10_4p_80)
             die_act1 = sum(1 for e in a10_4p_80 if int(e.get("floor", 0)) <= 16) / len(a10_4p_80)
             last5_kl = sum(float(r.get("approx_kl", 0.0)) for r in recent_learners[-5:]) / 5.0
             last5_comb_ent = sum(float(r.get("entropy_base_combat", 0.0)) for r in recent_learners[-5:]) / 5.0
             best_h_floor = float(state.get("best_healthy_floor", 0.0))
+            best_h_wr = float(state.get("best_healthy_wr", 0.0))
             last_rollback_u = int(state.get("last_rollback_updates", -999))
 
-            # Snapshot a verified healthy checkpoint whenever rolling floor stays strong & KL is calm.
-            if die_act1 <= 0.12 and last5_kl <= 0.009 and (roll_floor >= best_h_floor - 0.5 or not healthy_ckpt.exists()):
+            # Snapshot a verified healthy checkpoint whenever win-rate or floor is strong and KL is calm.
+            is_healthy = die_act1 <= 0.14 and last5_kl <= 0.009 and uptime_since_launch >= 240.0
+            improved_or_fresh = (
+                (roll_wr >= best_h_wr)
+                or (roll_floor >= best_h_floor - 1.5)
+                or (not healthy_ckpt.exists())
+            )
+            if is_healthy and improved_or_fresh:
                 if roll_floor > best_h_floor:
                     state["best_healthy_floor"] = round(roll_floor, 2)
-                if latest_updates - int(state.get("last_healthy_save_u", -999)) >= 10 or not healthy_ckpt.exists():
+                if roll_wr > best_h_wr:
+                    state["best_healthy_wr"] = round(roll_wr, 4)
+                if latest_updates - int(state.get("last_healthy_save_u", -999)) >= 15 or not healthy_ckpt.exists():
                     shutil.copy2(latest_ckpt, healthy_ckpt)
                     state["last_healthy_save_u"] = latest_updates
                     log(
                         f"HEALTHY SNAPSHOT saved -> {healthy_ckpt.name} "
-                        f"(u={latest_updates}, floor80={roll_floor:.1f}, die_Act1={die_act1*100:.1f}%, kl5={last5_kl:.4f})"
+                        f"(u={latest_updates}, wr80={roll_wr*100:.1f}%, floor80={roll_floor:.1f}, die_Act1={die_act1*100:.1f}%, kl5={last5_kl:.4f})"
                     )
 
-            # Detect severe destabilization (sharp floor collapse + Act1 death spike, or runaway KL+entropy).
-            floor_collapsed = best_h_floor >= 34.0 and (best_h_floor - roll_floor) >= 6.5 and die_act1 >= 0.18
-            kl_runaway = last5_kl >= 0.015 and last5_comb_ent >= 1.62
-            if (floor_collapsed or kl_runaway) and healthy_ckpt.exists() and (latest_updates - last_rollback_u) >= 25:
-                new_lr = max(1e-5, round(cur_lr * 0.7, 7))
+            # Only trigger rollback on true catastrophic collapse (never on healthy high-WR or post-restart variance).
+            floor_collapsed = (
+                best_h_floor >= 35.0
+                and roll_floor <= 28.5
+                and roll_wr < 0.05
+                and die_act1 >= 0.25
+            )
+            kl_runaway = last5_kl >= 0.018 and last5_comb_ent >= 1.68
+            if (
+                (floor_collapsed or kl_runaway)
+                and uptime_since_launch >= 360.0
+                and healthy_ckpt.exists()
+                and (latest_updates - last_rollback_u) >= 25
+            ):
+                new_lr = max(1e-5, round(cur_lr * 0.75, 7))
                 log(
-                    f"REGRESSION DETECTED (floor80={roll_floor:.1f} vs best={best_h_floor:.1f}, "
+                    f"REGRESSION DETECTED (wr80={roll_wr*100:.1f}%, floor80={roll_floor:.1f} vs best={best_h_floor:.1f}, "
                     f"die_Act1={die_act1*100:.1f}%, kl5={last5_kl:.4f}, comb_ent5={last5_comb_ent:.3f})! "
                     f"Rolling back to {healthy_ckpt.name} and lowering lr {cur_lr:.2e} -> {new_lr:.2e}."
                 )
                 state["lr"] = new_lr
                 state["last_rollback_updates"] = latest_updates
+                state["last_launch_time"] = time.time()
                 _terminate_run_processes(args.run_name)
                 time.sleep(5)
                 shutil.copy2(healthy_ckpt, latest_ckpt)
