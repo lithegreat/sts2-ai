@@ -18,7 +18,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Mapping, Sequence
 
 MAGIC = b"S2RL"
 PROTOCOL_VERSION = 3
@@ -95,6 +95,22 @@ class MEMORYSTATUSEX(ctypes.Structure):
     ]
 
 
+class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("PageFaultCount", wintypes.DWORD),
+        ("PeakWorkingSetSize", ctypes.c_size_t),
+        ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t),
+        ("PeakPagefileUsage", ctypes.c_size_t),
+        ("PrivateUsage", ctypes.c_size_t),
+    ]
+
+
 def get_system_memory_gb() -> tuple[float, float]:
     """Return (available_ram_gb, total_ram_gb) via Win32 GlobalMemoryStatusEx."""
     if os.name != "nt":
@@ -106,6 +122,60 @@ def get_system_memory_gb() -> tuple[float, float]:
         return (16.0, 32.0)
     gib = float(1024 ** 3)
     return (stat.ullAvailPhys / gib, stat.ullTotalPhys / gib)
+
+
+def get_process_memory_gb(pid: int) -> tuple[float, float]:
+    """Return (working_set_gb, private_commit_gb) for a single PID via Win32 PSAPI."""
+    if os.name != "nt" or pid <= 0:
+        return (0.0, 0.0)
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    psapi.GetProcessMemoryInfo.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(PROCESS_MEMORY_COUNTERS_EX),
+        wintypes.DWORD,
+    ]
+    psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    if not handle:
+        return (0.0, 0.0)
+    try:
+        pmc = PROCESS_MEMORY_COUNTERS_EX()
+        pmc.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS_EX)
+        if not psapi.GetProcessMemoryInfo(handle, ctypes.byref(pmc), pmc.cb):
+            return (0.0, 0.0)
+        gib = float(1024 ** 3)
+        return (pmc.WorkingSetSize / gib, pmc.PrivateUsage / gib)
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def get_training_ram_gb(worker_pids: Sequence[int]) -> float:
+    """Measure real physical RAM (GiB) used ONLY by training (Python + active workers).
+
+    Ignores Windows and unrelated apps (VS Code, Chrome, Steam, etc.) so OS Memory
+    Compression / paging can reclaim idle background apps without throttling workers.
+    With DOTNET_EnableWriteXorExecute=0, worker PrivateUsage captures both GC heap and
+    per-process JIT code while excluding shared read-only OS/.NET/sts2.dll image pages
+    (counted once as a 0.15 GiB shared baseline).
+    """
+    py_ws, _ = get_process_memory_gb(os.getpid())
+    workers_ram = 0.0
+    alive = 0
+    for pid in worker_pids:
+        if pid <= 0:
+            continue
+        ws, priv = get_process_memory_gb(pid)
+        if ws > 0.0 or priv > 0.0:
+            alive += 1
+            workers_ram += min(ws, priv) if (ws > 0.0 and priv > 0.0) else max(ws, priv)
+    shared_img = 0.15 if alive > 0 else 0.0
+    return py_ws + workers_ram + shared_img
 
 
 class JobObject:
@@ -288,6 +358,9 @@ def launch_headless_host(
     env["DOTNET_GCConserveMemory"] = "9"
     env["DOTNET_PROCESSOR_COUNT"] = "1"
     env["DOTNET_EnableDiagnostics"] = "0"
+    # Disable W^X anonymous dual-mapping so JIT code lives in standard PrivateUsage
+    # (saves ~22 MiB commit/worker and makes per-worker physical RAM directly measurable).
+    env["DOTNET_EnableWriteXorExecute"] = "0"
 
     args = [str(exe_path), "--game-dir", str(game_dir)]
     paths.stdout_log.parent.mkdir(parents=True, exist_ok=True)

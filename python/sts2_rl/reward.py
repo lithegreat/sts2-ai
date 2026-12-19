@@ -15,17 +15,17 @@ from .observation import OptionKind, RunOutcome, ScreenKind
 
 @dataclass(frozen=True)
 class RewardConfig:
-    victory_reward: float = 50.0
+    victory_reward: float = 80.0
     defeat_penalty: float = -3.0
     abandoned_penalty: float = -4.0
     floor_advance_reward: float = 1.5
-    act_advance_bonus: float = 10.0
+    act_advance_bonus: float = 15.0
     combat_clear_reward: float = 1.0
     enemy_kill_reward: float = 0.20
     enemy_damage_coef: float = 0.006
     enemy_damage_cap: int = 200
-    hp_loss_ratio_coef: float = -2.0
-    hp_gain_ratio_coef: float = 0.5
+    hp_loss_ratio_coef: float = -0.9
+    hp_gain_ratio_coef: float = 0.15
     max_hp_gain_coef: float = 0.02
     gold_gain_coef: float = 0.006
     relic_gain_reward: float = 0.35
@@ -33,7 +33,7 @@ class RewardConfig:
     card_gain_base_reward: float = 0.16
     card_gain_baseline_deck: int = 10
     card_gain_soft_cap: int = 18
-    card_upgrade_reward: float = 0.18
+    card_upgrade_reward: float = 0.65
     skip_free_reward_penalty: float = -1.50
     step_penalty: float = -0.002
     stall_penalty: float = -8.0
@@ -288,7 +288,9 @@ class EpisodeTracker:
             else curr.observation.summary.act_index
         )
         if curr_act > self.max_act_seen:
-            reward += shaping * cfg.act_advance_bonus * (curr_act - self.max_act_seen)
+            # Give a 1.5x milestone boost for clearing Act 2 Boss into Act 3 (act_index >= 2).
+            act_mult = 1.5 if curr_act >= 2 else 1.0
+            reward += shaping * cfg.act_advance_bonus * act_mult * (curr_act - self.max_act_seen)
             self.max_act_seen = curr_act
 
         # Loot & progression shaping (zero-bloat, monotonic watermarks, anti-farm).

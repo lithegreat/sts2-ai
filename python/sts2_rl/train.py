@@ -12,7 +12,7 @@ import statistics
 import time
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Sequence
 
@@ -44,6 +44,12 @@ from .reward import EpisodeSummary, RewardConfig
 from .seeds import SeedDomain, evaluation_seeds
 from .steam_presence import SteamPresenceThread
 from .vec_env import Sts2VecEnv, VecEnvConfig
+from .vocab import VocabTable
+from .watchdog import (
+    LocalOptimumWatchdog,
+    WatchdogConfig,
+    compute_rollout_diversity,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -114,9 +120,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--ascension", type=int, default=10)
     p.add_argument("--backend", choices=("godot", "headless-host"), default="godot", help="Worker backend: godot or pure-.NET headless-host.")
     p.add_argument("--num-workers", type=int, default=6)
-    p.add_argument("--auto-workers", action="store_true", help="Dynamically scale active workers based on free system RAM between updates.")
+    p.add_argument("--auto-workers", action="store_true", help="Dynamically scale active workers based on training RAM budget between updates.")
     p.add_argument("--min-workers", type=int, default=8, help="Minimum active workers when --auto-workers is enabled.")
-    p.add_argument("--min-free-ram-gb", type=float, default=4.0, help="Free RAM reserve (GiB) before --auto-workers scales down.")
+    p.add_argument("--min-free-ram-gb", type=float, default=4.0, help="OS safety margin subtracted from total RAM when --max-training-ram-gb=0.")
+    p.add_argument("--max-training-ram-gb", type=float, default=0.0, help="Dedicated physical RAM budget (GiB) for training only (ignores other apps). 0 = total_ram - min_free_ram_gb.")
     p.add_argument("--coop-players", type=int, default=1, help="1=singleplayer, 2..4=local ENet self-play co-op rooms.")
     p.add_argument("--coop-base-port", type=int, default=34500, help="Starting localhost UDP port for co-op rooms.")
     p.add_argument("--rollout-steps", type=int, default=128)
@@ -130,6 +137,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-macro-micro-gae", action="store_true", help="Disable Semi-MDP Macro/Micro dual-stream GAE.")
     p.add_argument("--macro-gae-lambda", type=float, default=0.99, help="GAE lambda for out-of-combat strategic Macro stream.")
     p.add_argument("--combat-temperature", type=float, default=1.0, help="Behavior sampling temperature inside combat (<1.0 = more decisive).")
+    p.add_argument("--strategic-temperature", type=float, default=1.0, help="Behavior sampling temperature on strategic non-combat screens (>1.0 = broader deck/route exploration).")
+    p.add_argument("--strategic-epsilon", type=float, default=0.0, help="Uniform exploration mixture on multi-action strategic screens (e.g. 0.06 penetrates saturated REST_SITE/REWARD logits).")
+    p.add_argument("--value-bins", type=int, default=51, help="Number of HL-Gauss value bins (51 = distributional critic, 1 = scalar MSE critic).")
     p.add_argument("--max-mb-tokens", type=int, default=98304, help="Max padded tokens per GPU minibatch to prevent VRAM spills on late-game decks.")
     p.add_argument("--ent-coef", type=float, default=0.015)
     p.add_argument("--ent-coef-final", type=float, default=0.005)
@@ -159,6 +169,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-popart", action="store_true", help="Disable PopArt adaptive value normalization.")
     p.add_argument("--hard-seed-prob", type=float, default=0.25, help="Probability of replaying near-miss high-floor TRAINING seeds.")
     p.add_argument("--hard-floor-threshold", type=int, default=14, help="Minimum floor reached for a defeat seed to enter prioritized pool.")
+    p.add_argument("--card-ban-prob", type=float, default=0.0, help="Training-only per-episode random card ban fraction on REWARD screens (e.g. 0.25 prevents single-archetype collapse).")
+    p.add_argument("--no-watchdog", action="store_true", help="Disable continuous local-optimum detection and automatic self-correction.")
     p.add_argument("--no-entity-priors", action="store_true", help="Disable structured entity prior initialization on fresh runs.")
     p.add_argument("--prior-blend", type=float, default=0.0, help="Optional >0 blend factor to inject entity priors even on --resume/--init-weights.")
     p.add_argument("--max-vram-fraction", type=float, default=0.75)
@@ -207,6 +219,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         macro_micro_gae=not args.no_macro_micro_gae,
         macro_gae_lambda=args.macro_gae_lambda,
         combat_temperature=args.combat_temperature,
+        strategic_temperature=args.strategic_temperature,
+        strategic_epsilon=args.strategic_epsilon,
         max_mb_tokens=args.max_mb_tokens,
         ppo_epochs=args.ppo_epochs,
         minibatch_size=args.minibatch_size,
@@ -229,7 +243,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     ppo_cfg.validate()
 
-    model_cfg = ModelConfig()
+    resume_ckpt: dict[str, object] | None = None
+    if args.resume is not None:
+        resume_ckpt = load_checkpoint(args.resume, map_location=device)
+        raw_cfg = dict(resume_ckpt["model_config"])  # type: ignore[arg-type]
+        if "value_bins" not in raw_cfg:
+            raw_cfg["value_bins"] = 1
+        model_cfg = ModelConfig(**raw_cfg)
+    else:
+        model_cfg = ModelConfig(value_bins=args.value_bins)
     model = EntityTokenTransformer(model_cfg).to(device)
     ema = ExponentialMovingAverage(model, decay=ppo_cfg.ema_decay)
     optimizer = torch.optim.AdamW(
@@ -245,9 +267,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     seed_cursor = args.seed_start
     best_eval_score = float("-inf")
     popart: PopArtNormalizer | None = None if args.no_popart else PopArtNormalizer()
+    watchdog = LocalOptimumWatchdog(WatchdogConfig(enabled=not args.no_watchdog))
+    try:
+        diag_vocab: VocabTable | None = VocabTable.load()
+    except Exception:
+        diag_vocab = None
 
-    if args.resume is not None:
-        ckpt = load_checkpoint(args.resume, map_location=device)
+    if resume_ckpt is not None:
+        ckpt = resume_ckpt
         model.load_state_dict(ckpt["model_state"])
         if ckpt.get("ema_state") is not None:
             ema.load_state_dict(ckpt["ema_state"])
@@ -262,6 +289,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         saved_popart = ckpt.get("extra", {}).get("popart_state")
         if saved_popart is not None and popart is not None:
             popart = PopArtNormalizer.from_state_dict(saved_popart)
+        saved_wd = ckpt.get("extra", {}).get("watchdog_state")
+        if saved_wd is not None:
+            watchdog.load_state_dict(saved_wd)
         if args.prior_blend > 0.0 and DEFAULT_PRIORS_PATH.exists():
             n_priors = apply_entity_priors(
                 model,
@@ -373,10 +403,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         coop_base_port=args.coop_base_port,
         hard_seed_prob=args.hard_seed_prob,
         hard_floor_threshold=args.hard_floor_threshold,
+        card_ban_prob=args.card_ban_prob,
         backend=args.backend,
         auto_workers=args.auto_workers,
         min_workers=args.min_workers,
         min_free_ram_gb=args.min_free_ram_gb,
+        max_training_ram_gb=args.max_training_ram_gb,
         reward=reward_cfg,
     )
 
@@ -450,6 +482,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     use_bf16=ppo_cfg.use_bf16,
                     greedy=False,
                     combat_temperature=ppo_cfg.combat_temperature,
+                    strategic_temperature=ppo_cfg.strategic_temperature,
+                    strategic_epsilon=ppo_cfg.strategic_epsilon,
                     popart=infer_popart,
                     return_max_probs=True,
                 )
@@ -461,6 +495,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             use_bf16=ppo_cfg.use_bf16,
             greedy=False,
             combat_temperature=ppo_cfg.combat_temperature,
+            strategic_temperature=ppo_cfg.strategic_temperature,
+            strategic_epsilon=ppo_cfg.strategic_epsilon,
             popart=infer_popart,
             return_max_probs=True,
         )
@@ -527,7 +563,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     # Sync latest learner weights -> actor_model while no worker is reading it,
                     # optionally auto-tune active worker count based on live free RAM,
                     # then immediately overlap next rollout collection with this update's GPU training!
-                    if args.auto_workers and (update % 3 == 0):
+                    if args.auto_workers and (update % 2 == 0):
                         vec_env.auto_tune_workers()
                     next_slot = 1 - cur_slot
                     if update < args.total_updates and not stop_requested and not will_eval_this_update:
@@ -537,7 +573,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         )
                     cur_slot = next_slot
                 elif use_async:
-                    if args.auto_workers and (update % 3 == 0):
+                    if args.auto_workers and (update % 2 == 0):
                         vec_env.auto_tune_workers()
                     active_buffer = buf_slots[0]
                     last_values, update_episodes, steps_collected, rollout_sec = (
@@ -559,6 +595,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                             device=device,
                             use_bf16=ppo_cfg.use_bf16,
                             greedy=False,
+                            combat_temperature=ppo_cfg.combat_temperature,
+                            strategic_temperature=ppo_cfg.strategic_temperature,
+                            strategic_epsilon=ppo_cfg.strategic_epsilon,
                             popart=popart,
                             return_max_probs=True,
                         )
@@ -606,9 +645,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     macro_gae_lambda=ppo_cfg.macro_gae_lambda,
                 )
 
+                flat_f, flat_m, flat_act, _, _, _, flat_ret = active_buffer.flatten()
                 if ppg_replay is not None:
-                    flat_f, flat_m, _, _, _, _, flat_ret = active_buffer.flatten()
                     ppg_replay.add_rollout(flat_f, flat_m, flat_ret)
+                diversity = compute_rollout_diversity(flat_f, flat_act, vocab=diag_vocab)
 
                 vram_pre = check_vram_budget(
                     device, max_fraction=ppo_cfg.max_vram_fraction, enforce=True
@@ -695,6 +735,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "kept_fraction": round(metrics.kept_fraction, 4),
                     "shaping_scale": round(current_shaping, 4),
                     "entropy": round(metrics.entropy, 5),
+                    "combat_entropy": round(metrics.combat_entropy, 5),
+                    "strategic_entropy": round(metrics.strategic_entropy, 5),
+                    "reward_entropy": round(metrics.reward_entropy, 5),
+                    "rest_entropy": round(metrics.rest_entropy, 5),
+                    "card_pick_unique": diversity.unique_cards_picked,
+                    "card_pick_top5_share": round(diversity.top5_card_share, 4),
+                    "card_ban_prob": round(vec_env.card_ban_prob, 3),
+                    "strategic_temperature": round(ppo_cfg.strategic_temperature, 3),
+                    "strategic_ent_mult": round(ppo_cfg.strategic_ent_mult, 2),
+                    "strategic_epsilon": round(ppo_cfg.strategic_epsilon, 3),
                     "approx_kl": round(metrics.approx_kl, 6),
                     "clip_fraction": round(metrics.clip_fraction, 4),
                     "grad_norm": round(metrics.grad_norm, 4),
@@ -730,6 +780,109 @@ def main(argv: Sequence[str] | None = None) -> int:
                 writer.add_scalar("rollout/win_rate_100", win_rate, total_env_steps)
                 writer.add_scalar("system/vram_allocated_mb", vram_mb, total_env_steps)
                 writer.add_scalar("system/active_workers", vec_env.active_workers, total_env_steps)
+                writer.add_scalar("diag/combat_entropy", metrics.combat_entropy, total_env_steps)
+                writer.add_scalar("diag/strategic_entropy", metrics.strategic_entropy, total_env_steps)
+                writer.add_scalar("diag/reward_entropy", metrics.reward_entropy, total_env_steps)
+                writer.add_scalar("diag/rest_entropy", metrics.rest_entropy, total_env_steps)
+                writer.add_scalar("diag/card_pick_unique", diversity.unique_cards_picked, total_env_steps)
+                writer.add_scalar("diag/card_pick_top5_share", diversity.top5_card_share, total_env_steps)
+                writer.add_scalar("watchdog/card_ban_prob", vec_env.card_ban_prob, total_env_steps)
+                writer.add_scalar("watchdog/strategic_temp", ppo_cfg.strategic_temperature, total_env_steps)
+                writer.add_scalar("watchdog/strategic_ent_mult", ppo_cfg.strategic_ent_mult, total_env_steps)
+                writer.add_scalar("watchdog/strategic_epsilon", ppo_cfg.strategic_epsilon, total_env_steps)
+
+                # Continuous local-optimum watchdog: diagnose root cause and apply live fixes.
+                wd_action = watchdog.observe(
+                    update,
+                    mean_floor=mean_floor,
+                    win_rate=win_rate,
+                    explained_variance=metrics.explained_variance,
+                    combat_entropy=metrics.combat_entropy,
+                    strategic_entropy=metrics.strategic_entropy,
+                    reward_entropy=metrics.reward_entropy,
+                    rest_entropy=metrics.rest_entropy,
+                    diversity=diversity,
+                    cur_card_ban_prob=vec_env.card_ban_prob,
+                    cur_strategic_temp=ppo_cfg.strategic_temperature,
+                    cur_strategic_ent_mult=ppo_cfg.strategic_ent_mult,
+                    cur_hard_floor_threshold=vec_env.hard_floor_threshold,
+                    cur_strategic_epsilon=ppo_cfg.strategic_epsilon,
+                )
+                if wd_action is not None:
+                    changes: list[str] = []
+                    if wd_action.new_card_ban_prob is not None:
+                        vec_env.set_card_ban_prob(wd_action.new_card_ban_prob)
+                        changes.append(f"card_ban={wd_action.new_card_ban_prob:.2f}")
+                    if wd_action.new_hard_floor_threshold is not None:
+                        vec_env.set_hard_floor_threshold(wd_action.new_hard_floor_threshold)
+                        changes.append(f"hard_floor={wd_action.new_hard_floor_threshold}")
+                    if (
+                        wd_action.new_strategic_temperature is not None
+                        or wd_action.new_strategic_ent_mult is not None
+                        or wd_action.new_strategic_epsilon is not None
+                    ):
+                        ppo_cfg = replace(
+                            ppo_cfg,
+                            strategic_temperature=(
+                                wd_action.new_strategic_temperature
+                                if wd_action.new_strategic_temperature is not None
+                                else ppo_cfg.strategic_temperature
+                            ),
+                            strategic_ent_mult=(
+                                wd_action.new_strategic_ent_mult
+                                if wd_action.new_strategic_ent_mult is not None
+                                else ppo_cfg.strategic_ent_mult
+                            ),
+                            strategic_epsilon=(
+                                wd_action.new_strategic_epsilon
+                                if wd_action.new_strategic_epsilon is not None
+                                else ppo_cfg.strategic_epsilon
+                            ),
+                        )
+                        if wd_action.new_strategic_temperature is not None:
+                            changes.append(f"strat_temp={ppo_cfg.strategic_temperature:.2f}")
+                        if wd_action.new_strategic_ent_mult is not None:
+                            changes.append(f"strat_ent_mult={ppo_cfg.strategic_ent_mult:.1f}")
+                        if wd_action.new_strategic_epsilon is not None:
+                            changes.append(f"strat_eps={ppo_cfg.strategic_epsilon:.2f}")
+                    if wd_action.lr_multiplier is not None and ppo_cfg.kl_lr_target is not None:
+                        adaptive_lr = max(
+                            ppo_cfg.min_learning_rate,
+                            min(ppo_cfg.learning_rate, current_lr * wd_action.lr_multiplier),
+                        )
+                        changes.append(f"lr={adaptive_lr:.2e}")
+                    if wd_action.trigger_extra_ppg and ppg_replay is not None and len(ppg_replay) > 0:
+                        _set_optimizer_lr(optimizer, current_lr * 0.5)
+                        extra_ppg = ppg_auxiliary_update(
+                            model,
+                            optimizer,
+                            ppg_replay,
+                            ppo_cfg,
+                            device=device,
+                            ema=ema,
+                            popart=popart,
+                        )
+                        _set_optimizer_lr(optimizer, current_lr)
+                        changes.append(f"extra_PPG(v={extra_ppg.aux_value_loss:.4f})")
+                    logger.warning(
+                        "[WATCHDOG #%d @ upd %d] %s: %s | applied: %s",
+                        watchdog.interventions,
+                        update,
+                        wd_action.diagnosis,
+                        wd_action.reason,
+                        ", ".join(changes) if changes else "none",
+                    )
+                    _append_jsonl(
+                        metrics_path,
+                        {
+                            "event": "watchdog",
+                            "update": update,
+                            "env_steps": total_env_steps,
+                            "diagnosis": wd_action.diagnosis,
+                            "reason": wd_action.reason,
+                            "applied": changes,
+                        },
+                    )
 
                 ppg_tag = (
                     f" | PPG(n={ppg_metrics.samples_used} v={ppg_metrics.aux_value_loss:.4f} kl={ppg_metrics.clone_kl:.4f})"
@@ -763,6 +916,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         "characters": list(characters),
                         "ascension": args.ascension,
                         "popart_state": popart.state_dict() if popart is not None else None,
+                        "watchdog_state": watchdog.state_dict(),
                     }
                     latest_path = ckpt_dir / "latest.pt"
                     save_checkpoint(
@@ -800,13 +954,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                     and not stop_requested
                 ):
                     eval_seeds = evaluation_seeds(count=args.eval_episodes, start=0)
+                    eval_worker_offset = max(1000, args.num_workers + 100)
                     eval_report = evaluate_policy(
                         ema.shadow,  # type: ignore[arg-type]
                         seeds=eval_seeds,
                         character=characters[0],
                         ascension=args.ascension,
                         num_workers=args.eval_workers,
-                        worker_id_offset=100,
+                        worker_id_offset=eval_worker_offset,
                         device=device,
                         use_bf16=ppo_cfg.use_bf16,
                         backend=args.backend,
@@ -814,6 +969,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                         reward_config=reward_cfg,
                     )
                     eval_score = 100.0 * eval_report.win_rate + eval_report.mean_floor
+                    watchdog.observe_eval(
+                        update,
+                        eval_win_rate=eval_report.win_rate,
+                        eval_mean_floor=eval_report.mean_floor,
+                    )
                     writer.add_scalar("eval/win_rate", eval_report.win_rate, total_env_steps)
                     writer.add_scalar("eval/mean_floor", eval_report.mean_floor, total_env_steps)
                     writer.add_scalar("eval/max_floor", eval_report.max_floor, total_env_steps)

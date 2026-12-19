@@ -916,7 +916,9 @@ def test_macro_micro_gae_token_budget_minibatches_and_combat_temperature() -> No
     assert mp_t05[1] == pytest.approx(mp_t1[1], abs=1e-6)  # Strategic screen untouched
 
 
-def test_dynamic_auto_workers_scale_down_and_up() -> None:
+def test_dynamic_auto_workers_scale_down_and_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sts2_rl.vec_env as vec_env_mod
+
     created: list[_MockWorker] = []
 
     def factory(wid: int) -> _MockWorker:
@@ -928,6 +930,7 @@ def test_dynamic_auto_workers_scale_down_and_up() -> None:
         num_workers=4,
         min_workers=2,
         auto_workers=True,
+        max_training_ram_gb=20.0,
         seed_domain=SeedDomain.TRAINING,
     )
     device = torch.device("cpu")
@@ -940,8 +943,11 @@ def test_dynamic_auto_workers_scale_down_and_up() -> None:
         env.reset()
         assert env.active_workers == 4
 
-        # Scale down 4 -> 2: workers 2 and 3 must close cleanly and rollout must continue on 0..1.
-        assert env.adjust_active_workers(2) == 2
+        # Training RAM exceeds its dedicated budget (22.0 > 20.0) -> auto_tune_workers scales DOWN.
+        monkeypatch.setattr(vec_env_mod, "get_training_ram_gb", lambda _pids: 22.0)
+        new_n, measured = env.auto_tune_workers()
+        assert measured == pytest.approx(22.0)
+        assert new_n == 2
         assert created[2].closed and created[3].closed
         assert not created[0].closed and not created[1].closed
 
@@ -955,8 +961,10 @@ def test_dynamic_auto_workers_scale_down_and_up() -> None:
         assert len(buf.worker_actions[2]) == 0 and len(buf.worker_actions[3]) == 0
         buf.compute_gae(last_vals, gamma=0.99, gae_lambda=0.95)
 
-        # Scale back up 2 -> 4: fresh workers spawn, reset, and participate in rollout.
-        assert env.adjust_active_workers(4) == 4
+        # Training RAM comfortably below budget (10.0 vs 20.0) -> auto_tune_workers scales UP to max.
+        monkeypatch.setattr(vec_env_mod, "get_training_ram_gb", lambda _pids: 10.0)
+        new_n2, _ = env.auto_tune_workers()
+        assert new_n2 == 4
         buf.reset()
         last_vals2, _, steps2 = env.collect_async_rollout(
             12,
@@ -990,4 +998,198 @@ def test_steam_presence_concise_formatting() -> None:
     )
     assert act3 == "GLORY"
     assert detail3 == "10 · 2人联机AI训练中 · 胜率35% · 最高48层"
+
+
+def test_hl_gauss_distributional_critic_strategic_temp_and_random_card_bans() -> None:
+    from sts2_rl.action_mask import SELECT_OPTION_START
+    from sts2_rl.model import hl_gauss_loss
+    from sts2_rl.observation import ChoiceState, OptionKind, OptionToken
+    from sts2_rl.ppo import PopArtNormalizer, PpgReplayBuffer, ppg_auxiliary_update
+
+    # 1. HL-Gauss 51-bin critic works across PPO, PPG, and PopArt without corrupting logits.
+    from sts2_rl.ppo import masked_categorical_stats
+
+    # Strategic epsilon penetrates completely saturated logits (+30 vs -30) on multi-action states.
+    sat_logits = torch.full((1, 539), -30.0)
+    sat_logits[0, 0] = 30.0
+    sat_mask = torch.zeros((1, 539), dtype=torch.bool)
+    sat_mask[0, 0] = True
+    sat_mask[0, 1] = True
+    _, lp_eps, _ = masked_categorical_stats(sat_logits, sat_mask, actions=torch.tensor([1]), epsilon=0.10)
+    assert float(torch.exp(lp_eps).item()) == pytest.approx(0.05, abs=1e-5)  # 0.10 / 2 legal actions
+
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16, value_bins=51)
+    ).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    popart = PopArtNormalizer()
+
+    obs = create_visible_base()
+    map_obs = replace(
+        obs,
+        summary=replace(obs.summary, screen_kind=ScreenKind.MAP),
+        choices=replace(obs.choices, options=()),
+    )
+    c_feat, m_feat = extract_features(obs), extract_features(map_obs)
+    c_mask = build_action_mask(obs)
+    m_mask = tuple([True, True] + [False] * (len(c_mask) - 2))
+
+    # Strategic temperature softens strategic screens while combat_temperature sharpens combat.
+    _, _, _, mp_base = select_actions(
+        model, [c_feat, m_feat], [c_mask, m_mask], device=device, use_bf16=False,
+        combat_temperature=1.0, strategic_temperature=1.0, return_max_probs=True,
+    )
+    _, _, _, mp_split = select_actions(
+        model, [c_feat, m_feat], [c_mask, m_mask], device=device, use_bf16=False,
+        combat_temperature=0.7, strategic_temperature=1.5, return_max_probs=True,
+    )
+    assert mp_split[0] >= mp_base[0] - 1e-6
+    assert mp_split[1] <= mp_base[1] + 1e-6
+
+    buf = RolloutBuffer(rollout_steps=4, num_workers=2)
+    for _ in range(4):
+        acts, lps, vals, mps = select_actions(
+            model, [c_feat, m_feat], [c_mask, m_mask], device=device, use_bf16=False,
+            combat_temperature=0.85, strategic_temperature=1.35, strategic_epsilon=0.06,
+            popart=popart, return_max_probs=True,
+        )
+        buf.add([c_feat, m_feat], [c_mask, m_mask], acts, lps, vals, [1.0, 2.0], [False, False], [False, False], max_probs=mps)
+    buf.compute_gae(np.zeros((2,), dtype=np.float32), gamma=0.99, gae_lambda=0.95)
+    ppo_cfg = PPOConfig(
+        rollout_steps=4, ppo_epochs=1, minibatch_size=8,
+        combat_temperature=0.85, strategic_temperature=1.35, strategic_epsilon=0.06,
+        strategic_ent_mult=10.0, use_bf16=False,
+        ppg_epochs=1, ppg_minibatch_size=8,
+    )
+    metrics = ppo_update(model, opt, buf, ppo_cfg, device=device, popart=popart)
+    assert np.isfinite(metrics.value_loss) and metrics.value_loss > 0.0
+    assert abs(metrics.approx_kl) < 0.05
+
+    replay = PpgReplayBuffer(max_rollouts=2)
+    f_all, m_all, _, _, _, _, ret_all = buf.flatten()
+    replay.add_rollout(f_all, m_all, ret_all)
+    ppg_m = ppg_auxiliary_update(model, opt, replay, ppo_cfg, device=device, popart=popart)
+    assert np.isfinite(ppg_m.aux_value_loss) and ppg_m.aux_value_loss > 0.0
+
+    # HL-Gauss loss is lower when logits peak smoothly around the target bin than on the wrong side.
+    good_logits = torch.full((2, 51), -2.0)
+    good_logits[0, 24:27] = torch.tensor([1.0, 2.0, 1.0])  # centered at 0.0
+    good_logits[1, 49:51] = torch.tensor([1.0, 2.0])       # centered at +4.0
+    wrong_logits = torch.full((2, 51), -2.0)
+    wrong_logits[0, 0:3] = torch.tensor([2.0, 1.0, 0.5])   # far away at -4.0
+    wrong_logits[1, 0:3] = torch.tensor([2.0, 1.0, 0.5])
+    targets = torch.tensor([0.0, 4.0])
+    assert float(hl_gauss_loss(good_logits, targets)) < float(hl_gauss_loss(wrong_logits, targets))
+
+    # 2. Per-episode random card bans mask banned CARD_REWARD options while keeping >=1 legal card.
+    reward_obs = replace(
+        obs,
+        summary=replace(obs.summary, screen_kind=ScreenKind.REWARD),
+        choices=ChoiceState(
+            options=(
+                OptionToken(option_kind=int(OptionKind.CARD_REWARD), entity_id=101, upgrade_level=0, price=0, enabled=1, amount=0),
+                OptionToken(option_kind=int(OptionKind.CARD_REWARD), entity_id=102, upgrade_level=0, price=0, enabled=1, amount=0),
+                OptionToken(option_kind=int(OptionKind.CARD_REWARD), entity_id=103, upgrade_level=0, price=0, enabled=1, amount=0),
+            )
+        ),
+    )
+    reward_mask = build_action_mask(reward_obs)
+    reward_tr = replace(
+        _make_transition(screen_kind=ScreenKind.REWARD, in_combat=False, total_floor=5),
+        action_mask=reward_mask,
+        observation=reward_obs,
+    )
+    env_cfg = VecEnvConfig(num_workers=1, seed_domain=SeedDomain.TRAINING, card_ban_prob=0.25)
+    with Sts2VecEnv(env_cfg, worker_factory=lambda wid: _MockWorker(wid)) as env:  # type: ignore[arg-type]
+        # Ban 2 of 3 offered cards -> those 2 masked out, 3rd kept legal.
+        env._slot_banned_cards[0] = frozenset({101, 102})
+        _, m_banned = env._prepare_obs(reward_tr, slot=0)
+        assert not m_banned[SELECT_OPTION_START + 0]
+        assert not m_banned[SELECT_OPTION_START + 1]
+        assert m_banned[SELECT_OPTION_START + 2]
+
+        # Ban all 3 offered cards -> safety guard keeps at least 1 card choice legal.
+        env._slot_banned_cards[0] = frozenset({101, 102, 103})
+        _, m_all = env._prepare_obs(reward_tr, slot=0)
+        legal_cards = sum(int(bool(m_all[SELECT_OPTION_START + k])) for k in range(3))
+        assert legal_cards == 1
+
+
+def test_local_optimum_watchdog_diagnoses_and_self_corrects() -> None:
+    from sts2_rl.action_mask import END_TURN_OR_CONFIRM, SELECT_OPTION_START
+    from sts2_rl.observation import ChoiceState, OptionKind, OptionToken
+    from sts2_rl.watchdog import (
+        LocalOptimumWatchdog,
+        RolloutDiversityStats,
+        WatchdogConfig,
+        compute_rollout_diversity,
+    )
+
+    # 1. Rollout diversity helper accurately measures card picks, skips, and top-5 concentration.
+    base_obs = create_visible_base()
+    rew_obs = replace(
+        base_obs,
+        summary=replace(base_obs.summary, screen_kind=ScreenKind.REWARD),
+        choices=ChoiceState(
+            options=(
+                OptionToken(option_kind=int(OptionKind.CARD_REWARD), entity_id=101, upgrade_level=0, price=0, enabled=1, amount=0),
+                OptionToken(option_kind=int(OptionKind.CARD_REWARD), entity_id=102, upgrade_level=0, price=0, enabled=1, amount=0),
+            )
+        ),
+    )
+    rew_feat = extract_features(rew_obs)
+    feats = [rew_feat] * 12
+    acts = [SELECT_OPTION_START + 0] * 8 + [SELECT_OPTION_START + 1] * 2 + [END_TURN_OR_CONFIRM] * 2
+    div = compute_rollout_diversity(feats, acts)
+    assert div.card_picks == 10 and div.card_skips == 2 and div.unique_cards_picked == 2
+    assert div.top5_card_share == pytest.approx(1.0)
+
+    # 2. Watchdog detects STRATEGIC_COLLAPSE, DECK_FIXATION, CRITIC_STAGNATION, OVER_EXPLORATION, FLOOR_PLATEAU.
+    wd = LocalOptimumWatchdog(
+        WatchdogConfig(
+            warmup_updates=1,
+            cooldown_updates=2,
+            streak_threshold=2,
+            critic_streak_threshold=2,
+            plateau_patience=4,
+        )
+    )
+    healthy_div = RolloutDiversityStats(card_picks=80, card_skips=10, unique_cards_picked=40, top5_card_share=0.25)
+    fixated_div = RolloutDiversityStats(
+        card_picks=80, card_skips=5, unique_cards_picked=10, top5_card_share=0.72,
+        top5_cards=(("CARD.ANGER", 30), ("CARD.SETUP_STRIKE", 15)),
+    )
+
+    # Strategic collapse (REST_SITE entropy -> 0.004).
+    assert wd.observe(1, mean_floor=20.0, win_rate=0.0, explained_variance=0.75, combat_entropy=0.55, strategic_entropy=0.18, reward_entropy=0.15, rest_entropy=0.01, diversity=healthy_div, cur_card_ban_prob=0.20, cur_strategic_temp=1.1, cur_strategic_ent_mult=5.0, cur_hard_floor_threshold=24) is None
+    act1 = wd.observe(2, mean_floor=20.0, win_rate=0.0, explained_variance=0.75, combat_entropy=0.55, strategic_entropy=0.18, reward_entropy=0.15, rest_entropy=0.01, diversity=healthy_div, cur_card_ban_prob=0.20, cur_strategic_temp=1.1, cur_strategic_ent_mult=5.0, cur_hard_floor_threshold=24)
+    assert act1 is not None and act1.diagnosis == "STRATEGIC_COLLAPSE"
+    assert act1.new_strategic_ent_mult is not None and act1.new_strategic_ent_mult > 5.0
+    assert act1.new_strategic_temperature is not None and act1.new_strategic_temperature > 1.1
+
+    # Deck fixation -> boosts card_ban_prob and names over-picked cards.
+    wd.observe(3, mean_floor=20.0, win_rate=0.0, explained_variance=0.75, combat_entropy=0.55, strategic_entropy=0.55, reward_entropy=0.50, rest_entropy=0.40, diversity=fixated_div, cur_card_ban_prob=0.20, cur_strategic_temp=1.2, cur_strategic_ent_mult=10.0, cur_hard_floor_threshold=24)
+    act2 = wd.observe(4, mean_floor=20.0, win_rate=0.0, explained_variance=0.75, combat_entropy=0.55, strategic_entropy=0.55, reward_entropy=0.50, rest_entropy=0.40, diversity=fixated_div, cur_card_ban_prob=0.20, cur_strategic_temp=1.2, cur_strategic_ent_mult=10.0, cur_hard_floor_threshold=24)
+    assert act2 is not None and act2.diagnosis == "DECK_FIXATION"
+    assert "CARD.ANGER" in act2.reason
+    assert act2.new_card_ban_prob is not None and act2.new_card_ban_prob > 0.20
+
+    # Critic stagnation -> triggers extra PPG phase.
+    wd.observe(5, mean_floor=20.0, win_rate=0.0, explained_variance=0.20, combat_entropy=0.55, strategic_entropy=0.55, reward_entropy=0.50, rest_entropy=0.40, diversity=healthy_div, cur_card_ban_prob=0.28, cur_strategic_temp=1.2, cur_strategic_ent_mult=10.0, cur_hard_floor_threshold=24)
+    act3 = wd.observe(6, mean_floor=20.0, win_rate=0.0, explained_variance=0.20, combat_entropy=0.55, strategic_entropy=0.55, reward_entropy=0.50, rest_entropy=0.40, diversity=healthy_div, cur_card_ban_prob=0.28, cur_strategic_temp=1.2, cur_strategic_ent_mult=10.0, cur_hard_floor_threshold=24)
+    assert act3 is not None and act3.diagnosis == "CRITIC_STAGNATION" and act3.trigger_extra_ppg
+
+    # Over-exploration -> cools down exploration parameters.
+    wd.observe(7, mean_floor=15.0, win_rate=0.0, explained_variance=0.75, combat_entropy=1.30, strategic_entropy=1.25, reward_entropy=1.10, rest_entropy=0.90, diversity=healthy_div, cur_card_ban_prob=0.35, cur_strategic_temp=1.5, cur_strategic_ent_mult=20.0, cur_hard_floor_threshold=24)
+    act4 = wd.observe(8, mean_floor=15.0, win_rate=0.0, explained_variance=0.75, combat_entropy=1.30, strategic_entropy=1.25, reward_entropy=1.10, rest_entropy=0.90, diversity=healthy_div, cur_card_ban_prob=0.35, cur_strategic_temp=1.5, cur_strategic_ent_mult=20.0, cur_hard_floor_threshold=24)
+    assert act4 is not None and act4.diagnosis == "OVER_EXPLORATION"
+    assert act4.new_strategic_temperature is not None and act4.new_strategic_temperature < 1.5
+    assert act4.new_card_ban_prob is not None and act4.new_card_ban_prob < 0.35
+
+    # State round-trip preserves counters cleanly.
+    wd2 = LocalOptimumWatchdog(wd.config)
+    wd2.load_state_dict(wd.state_dict())
+    assert wd2.interventions == wd.interventions == 4
+    assert wd2.best_floor == pytest.approx(wd.best_floor)
 

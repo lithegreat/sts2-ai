@@ -77,6 +77,7 @@ public sealed class S2AiModel
     private readonly float[] _ctxLinearW, _ctxLinearB;
     private readonly float[] _ctxNormW, _ctxNormB;
     private readonly float[] _valueW, _valueB;
+    private readonly float[]? _valueBinCenters;
     private readonly float[]? _winProbW, _winProbB;
     private readonly float[]? _postHpW, _postHpB;
     private readonly float[]? _remFloorsW, _remFloorsB;
@@ -165,6 +166,10 @@ public sealed class S2AiModel
         _ctxNormB = Get("context_proj.2.bias");
         _valueW = Get("value_head.weight");
         _valueB = Get("value_head.bias");
+        if (tensors.TryGetValue("value_bin_centers", out float[]? vCenters))
+        {
+            _valueBinCenters = vCenters;
+        }
         if (tensors.TryGetValue("win_prob_head.weight", out float[]? wpW) &&
             tensors.TryGetValue("win_prob_head.bias", out float[]? wpB) &&
             tensors.TryGetValue("post_hp_head.weight", out float[]? hpW) &&
@@ -366,8 +371,39 @@ public sealed class S2AiModel
         float[] ctx = new float[D];
         LayerNorm(ctxPre, _ctxNormW, _ctxNormB, ctx);
 
-        // 5. Value, auxiliary heads (v2), & EndTurn/Confirm heads.
-        float value = Dot(ctx, _valueW) + _valueB[0];
+        // 5. Value (scalar or HL-Gauss distributional), auxiliary heads (v2), & EndTurn/Confirm heads.
+        float value;
+        if (_valueB.Length > 1)
+        {
+            int bins = _valueB.Length;
+            float[] vLogits = new float[bins];
+            LinearInto(ctx, _valueW, _valueB, vLogits, D, bins);
+            float maxVl = float.NegativeInfinity;
+            for (int k = 0; k < bins; k++)
+            {
+                if (vLogits[k] > maxVl) maxVl = vLogits[k];
+            }
+            float sumExp = 0f;
+            for (int k = 0; k < bins; k++)
+            {
+                float e = MathF.Exp(vLogits[k] - maxVl);
+                vLogits[k] = e;
+                sumExp += e;
+            }
+            float invSum = sumExp > 0f ? 1f / sumExp : 0f;
+            value = 0f;
+            for (int k = 0; k < bins; k++)
+            {
+                float center = _valueBinCenters != null && k < _valueBinCenters.Length
+                    ? _valueBinCenters[k]
+                    : -4f + 8f * k / (bins - 1);
+                value += vLogits[k] * invSum * center;
+            }
+        }
+        else
+        {
+            value = Dot(ctx, _valueW) + _valueB[0];
+        }
         float winProb = float.NaN;
         float postHpRatio = float.NaN;
         float remFloors = float.NaN;

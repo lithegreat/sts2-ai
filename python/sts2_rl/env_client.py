@@ -261,6 +261,10 @@ class Sts2WorkerEnv:
                 raise TimeoutError(f"worker {self.worker_id} not ready: {text}")
             time.sleep(0.05)
 
+    @property
+    def pid(self) -> int | None:
+        return self._proc.pid if self._proc is not None else None
+
     def ping(self) -> str:
         assert self._client is not None
         return self._client.ping()

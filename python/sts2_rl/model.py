@@ -49,6 +49,9 @@ class ModelConfig:
     max_seq_len: int = MAX_TOKENS
     action_dim: int = ACTION_COUNT
     dropout: float = 0.02
+    value_bins: int = 51
+    value_min: float = -4.0
+    value_max: float = 4.0
 
     def validate(self) -> None:
         if self.d_model % self.n_heads != 0:
@@ -61,6 +64,42 @@ class ModelConfig:
             raise ValueError(f"action_dim must match ACTION_COUNT ({ACTION_COUNT})")
         if not 0.0 <= self.dropout < 1.0:
             raise ValueError("dropout must be in [0, 1)")
+        if self.value_bins < 1:
+            raise ValueError("value_bins must be >= 1")
+        if self.value_bins > 1 and not (self.value_max > self.value_min):
+            raise ValueError("value_max must be strictly greater than value_min")
+
+
+def hl_gauss_loss(
+    logits: torch.Tensor,
+    targets: torch.Tensor,
+    *,
+    v_min: float = -4.0,
+    v_max: float = 4.0,
+    num_bins: int = 51,
+    sigma_ratio: float = 0.75,
+) -> torch.Tensor:
+    """HL-Gauss categorical cross-entropy loss (Farebrother et al., 2024).
+
+    Projects scalar targets onto Gaussian-smoothed histogram bins across [v_min, v_max]
+    so the critic learns multimodal / long-tail return distributions cleanly.
+    """
+    logits_f32 = logits.float()
+    targets_f32 = targets.float().clamp(v_min, v_max)
+    bin_width = (v_max - v_min) / float(num_bins - 1)
+    sigma = sigma_ratio * bin_width
+    edges = torch.linspace(
+        v_min - 0.5 * bin_width,
+        v_max + 0.5 * bin_width,
+        num_bins + 1,
+        device=logits_f32.device,
+        dtype=torch.float32,
+    )
+    cdf = 0.5 * (1.0 + torch.erf((edges.unsqueeze(0) - targets_f32.unsqueeze(-1)) / (math.sqrt(2.0) * sigma)))
+    probs = (cdf[:, 1:] - cdf[:, :-1]).clamp_min(1e-8)
+    probs = probs / probs.sum(dim=-1, keepdim=True)
+    log_probs = F.log_softmax(logits_f32, dim=-1)
+    return -(probs * log_probs).sum(dim=-1).mean()
 
 
 @dataclass(frozen=True)
@@ -70,6 +109,7 @@ class PolicyValue:
     win_logit: torch.Tensor | None = None
     post_hp_logit: torch.Tensor | None = None
     rem_floors_logit: torch.Tensor | None = None
+    value_logits: torch.Tensor | None = None
 
     def action_probabilities(self, temperature: float = 1.0) -> torch.Tensor:
         """Calibrated probability distribution over legal actions (for Advisor & Auto-Play)."""
@@ -180,7 +220,14 @@ class EntityTokenTransformer(nn.Module):
             nn.LayerNorm(c.d_model),
         )
 
-        self.value_head = nn.Linear(c.d_model, 1)
+        self.value_head = nn.Linear(c.d_model, c.value_bins)
+        if c.value_bins > 1:
+            self.register_buffer(
+                "value_bin_centers",
+                torch.linspace(c.value_min, c.value_max, c.value_bins, dtype=torch.float32),
+            )
+        else:
+            self.register_buffer("value_bin_centers", None)
         self.win_prob_head = nn.Linear(c.d_model, 1)
         self.post_hp_head = nn.Linear(c.d_model, 1)
         self.rem_floors_head = nn.Linear(c.d_model, 1)
@@ -289,7 +336,13 @@ class EntityTokenTransformer(nn.Module):
         mean_pooled = (h * weights).sum(dim=1) / denom
         ctx = self.context_proj(torch.cat([h[:, 0, :], mean_pooled], dim=-1))
 
-        value = self.value_head(ctx).squeeze(-1)
+        if self.config.value_bins > 1:
+            value_logits = self.value_head(ctx)
+            assert self.value_bin_centers is not None
+            value = (F.softmax(value_logits.float(), dim=-1) * self.value_bin_centers).sum(dim=-1)
+        else:
+            value_logits = None
+            value = self.value_head(ctx).squeeze(-1)
         win_logit = self.win_prob_head(ctx).squeeze(-1)
         post_hp_logit = self.post_hp_head(ctx).squeeze(-1)
         rem_floors_logit = self.rem_floors_head(ctx).squeeze(-1)
@@ -345,6 +398,7 @@ class EntityTokenTransformer(nn.Module):
             win_logit=win_logit,
             post_hp_logit=post_hp_logit,
             rem_floors_logit=rem_floors_logit,
+            value_logits=value_logits,
         )
 
     def parameter_count(self) -> int:

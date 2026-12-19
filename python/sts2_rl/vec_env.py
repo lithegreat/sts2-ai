@@ -12,13 +12,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from .action_mask import ACTION_COUNT, build_action_mask
+from .action_mask import ACTION_COUNT, SELECT_OPTION_START, build_action_mask
 from .env_client import Sts2WorkerEnv, Transition
 from .features import FastFeatureBatch, FeatureBatch, extract_features
-from .observation import RunOutcome, ScreenKind
+from .observation import OptionKind, RunOutcome, ScreenKind
 from .reward import EpisodeSummary, EpisodeTracker, RewardConfig
-from .runtime_isolation import DEFAULT_GAME_ROOT, DEFAULT_WORKERS_ROOT, JobObject, get_system_memory_gb
+from .runtime_isolation import (
+    DEFAULT_GAME_ROOT,
+    DEFAULT_WORKERS_ROOT,
+    JobObject,
+    get_system_memory_gb,
+    get_training_ram_gb,
+)
 from .seeds import PrioritizedTrainingSeedSampler, SeedDomain, domain_of, make_seed
+from .vocab import VocabTable
 
 logger = logging.getLogger(__name__)
 
@@ -39,10 +46,12 @@ class VecEnvConfig:
     coop_base_port: int = 34500
     hard_seed_prob: float = 0.0
     hard_floor_threshold: int = 14
+    card_ban_prob: float = 0.0
     backend: str = "godot"
     auto_workers: bool = False
     min_workers: int = 8
     min_free_ram_gb: float = 4.0
+    max_training_ram_gb: float = 0.0
     game_root: Path = DEFAULT_GAME_ROOT
     workers_root: Path = DEFAULT_WORKERS_ROOT
     reward: RewardConfig = RewardConfig()
@@ -117,6 +126,11 @@ class Sts2VecEnv:
             else None
         )
         self._restarts = [0] * config.num_workers
+        self._card_ban_prob: float = float(config.card_ban_prob)
+        self._slot_banned_cards: list[frozenset[int]] = [frozenset()] * config.num_workers
+        self._bannable_card_ids: tuple[int, ...] = ()
+        if self._card_ban_prob > 0.0 and config.seed_domain == SeedDomain.TRAINING:
+            self._ensure_bannable_card_ids()
         self._trackers = [
             EpisodeTracker(config.worker_id_offset + i, config.reward)
             for i in range(config.num_workers)
@@ -130,19 +144,28 @@ class Sts2VecEnv:
         self._current_obs: list[tuple[FeatureBatch, tuple[bool, ...]] | None] = [None] * config.num_workers
         self._active_workers: int = config.num_workers
         self._min_workers: int = max(1, min(config.min_workers, config.num_workers))
-        self._est_worker_ram_gb: float = 0.16 if config.backend == "headless-host" else 0.55
+        self._est_worker_ram_gb: float = 0.13 if config.backend == "headless-host" else 0.55
+        _, total_gb = get_system_memory_gb()
+        self._training_ram_budget_gb: float = (
+            float(config.max_training_ram_gb)
+            if config.max_training_ram_gb > 0.0
+            else max(4.0, total_gb - config.min_free_ram_gb)
+        )
         if config.auto_workers and config.coop_players == 1 and worker_factory is None:
-            avail_gb, _ = get_system_memory_gb()
-            budget_gb = max(0.0, avail_gb - config.min_free_ram_gb)
-            safe_start = int(budget_gb / self._est_worker_ram_gb)
-            self._active_workers = max(self._min_workers, min(config.num_workers, safe_start))
+            # Budget strictly against training's own physical RAM (ignoring other apps so
+            # Windows Memory Compression / paging reclaims idle apps automatically).
+            # Cap initial cold-start burst at 144 workers and ramp up smoothly per update.
+            worker_budget_gb = max(0.0, self._training_ram_budget_gb - 4.5)
+            safe_start = int(worker_budget_gb / self._est_worker_ram_gb)
+            initial_cap = min(config.num_workers, 144) if config.num_workers > 144 else config.num_workers
+            self._active_workers = max(self._min_workers, min(initial_cap, safe_start))
             if self._active_workers < config.num_workers:
                 logger.info(
-                    "Auto-workers initial clamp: starting %d/%d workers (free_ram=%.1f GiB, reserve=%.1f GiB)",
+                    "Auto-workers initial start: %d/%d workers (train_budget=%.1f GiB / total=%.1f GiB, ignoring other apps)",
                     self._active_workers,
                     config.num_workers,
-                    avail_gb,
-                    config.min_free_ram_gb,
+                    self._training_ram_budget_gb,
+                    total_gb,
                 )
         self._num_groups = config.num_workers // config.coop_players
         self._group_conds = [threading.Condition() for _ in range(self._num_groups)]
@@ -232,6 +255,7 @@ class Sts2VecEnv:
         def _spawn_and_reset(slot: int, seed: int, char: str) -> tuple[int, Sts2WorkerEnv, Transition]:
             worker = self._worker_factory(self.config.worker_id_offset + slot)
             trans = worker.reset(seed=str(seed), character=char, ascension=self.config.ascension)
+            self._sample_slot_card_bans(slot, seed)
             self._trackers[slot].reset(
                 trans, seed=seed, character=char, ascension=self.config.ascension
             )
@@ -256,43 +280,54 @@ class Sts2VecEnv:
 
         for slot, worker, trans in spawned:
             self._workers[slot] = worker
-            self._current_obs[slot] = self._prepare_obs(trans)
+            self._current_obs[slot] = self._prepare_obs(trans, slot=slot)
         self._active_workers = clamped
         return self._active_workers
 
     def auto_tune_workers(self) -> tuple[int, float]:
-        """Adjust active_workers smoothly based on live system free RAM (with hysteresis)."""
-        avail_gb, _ = get_system_memory_gb()
-        if not self.config.auto_workers or self.config.coop_players > 1:
-            return self._active_workers, avail_gb
+        """Adjust active_workers based ONLY on training's real physical RAM vs budget.
 
-        reserve = self.config.min_free_ram_gb
-        if avail_gb < reserve and self._active_workers > self._min_workers:
-            deficit_gb = (reserve + 1.0) - avail_gb
+        Ignores Windows and unrelated apps (Chrome/VS Code/Steam) so OS memory compression
+        can reclaim idle apps while training smoothly scales up to its dedicated budget.
+        """
+        worker_pids = [
+            int(pid)
+            for w in self._workers[: self._active_workers]
+            if w is not None and (pid := getattr(w, "pid", None)) is not None
+        ]
+        train_ram_gb = get_training_ram_gb(worker_pids)
+        if not self.config.auto_workers or self.config.coop_players > 1:
+            return self._active_workers, train_ram_gb
+
+        budget = self._training_ram_budget_gb
+        headroom_gb = budget - train_ram_gb
+
+        if headroom_gb < 0.0 and self._active_workers > self._min_workers:
+            deficit_gb = (-headroom_gb) + 0.8
             shed = max(4, min(16, int(deficit_gb / self._est_worker_ram_gb) + 1))
             new_n = self.adjust_active_workers(self._active_workers - shed)
             logger.info(
-                "Auto-workers scaled DOWN to %d/%d (free_ram=%.2f GiB < %.1f GiB)",
+                "Auto-workers scaled DOWN to %d/%d (train_ram=%.2f GiB > budget=%.1f GiB)",
                 new_n,
                 self.config.num_workers,
-                avail_gb,
-                reserve,
+                train_ram_gb,
+                budget,
             )
-            return new_n, avail_gb
+            return new_n, train_ram_gb
 
-        if avail_gb > reserve + 2.5 and self._active_workers < self.config.num_workers:
-            headroom_gb = avail_gb - (reserve + 1.5)
-            add = max(2, min(8, int(headroom_gb / self._est_worker_ram_gb)))
+        if headroom_gb > 1.2 and self._active_workers < self.config.num_workers:
+            add = max(2, min(16, int((headroom_gb - 0.6) / self._est_worker_ram_gb)))
             new_n = self.adjust_active_workers(self._active_workers + add)
             logger.info(
-                "Auto-workers scaled UP to %d/%d (free_ram=%.2f GiB)",
+                "Auto-workers scaled UP to %d/%d (train_ram=%.2f / %.1f GiB)",
                 new_n,
                 self.config.num_workers,
-                avail_gb,
+                train_ram_gb,
+                budget,
             )
-            return new_n, avail_gb
+            return new_n, train_ram_gb
 
-        return self._active_workers, avail_gb
+        return self._active_workers, train_ram_gb
 
     def _next_episode_spec(self) -> tuple[int, str]:
         if self._hard_seeds is not None:
@@ -310,8 +345,60 @@ class Sts2VecEnv:
         self._char_cursor += 1
         return seed, character
 
+    def _ensure_bannable_card_ids(self) -> None:
+        if self._bannable_card_ids:
+            return
+        try:
+            vocab = VocabTable.load()
+            starters = {
+                "CARD.STRIKE_IRONCLAD",
+                "CARD.DEFEND_IRONCLAD",
+                "CARD.BASH",
+                "CARD.ASCENDERS_BANE",
+            }
+            self._bannable_card_ids = tuple(
+                idx
+                for idx, key in enumerate(vocab.entries)
+                if isinstance(key, str) and key.startswith("CARD.") and key not in starters
+            )
+        except Exception as exc:
+            logger.warning("Failed to load vocab for random card bans: %s", exc)
+
+    @property
+    def card_ban_prob(self) -> float:
+        return self._card_ban_prob
+
+    def set_card_ban_prob(self, prob: float) -> None:
+        if self.config.seed_domain != SeedDomain.TRAINING:
+            return
+        self._card_ban_prob = max(0.0, min(0.85, float(prob)))
+        if self._card_ban_prob > 0.0:
+            self._ensure_bannable_card_ids()
+
+    @property
+    def hard_floor_threshold(self) -> int:
+        if self._hard_seeds is not None:
+            return self._hard_seeds.hard_floor_threshold
+        return self.config.hard_floor_threshold
+
+    def set_hard_floor_threshold(self, floor: int) -> None:
+        if self._hard_seeds is not None:
+            with self._hard_seed_lock:
+                self._hard_seeds.hard_floor_threshold = max(1, int(floor))
+
+    def _sample_slot_card_bans(self, slot: int, seed: int) -> None:
+        if not self._bannable_card_ids or self._card_ban_prob <= 0.0:
+            self._slot_banned_cards[slot] = frozenset()
+            return
+        k = int(round(len(self._bannable_card_ids) * min(0.85, self._card_ban_prob)))
+        if k <= 0:
+            self._slot_banned_cards[slot] = frozenset()
+            return
+        rng = random.Random((int(seed) * 2654435761 + slot * 1013904223) & 0xFFFFFFFF)
+        self._slot_banned_cards[slot] = frozenset(rng.sample(self._bannable_card_ids, k))
+
     def _prepare_obs(
-        self, transition: Transition
+        self, transition: Transition, *, slot: int = -1
     ) -> tuple[FastFeatureBatch | FeatureBatch, Any]:
         if transition.fast_features is not None:
             features: FastFeatureBatch | FeatureBatch = transition.fast_features
@@ -329,6 +416,48 @@ class Sts2VecEnv:
                     transition.screen_kind.name,
                     transition.total_floor,
                 )
+
+        # Training-only per-episode random card bans (spirenet anti-local-optimum technique):
+        # mask out banned CARD_REWARD options while always keeping >=1 unbanned card choice.
+        if (
+            0 <= slot < len(self._slot_banned_cards)
+            and self._slot_banned_cards[slot]
+            and transition.screen_kind == ScreenKind.REWARD
+            and not transition.is_run_over
+        ):
+            banned = self._slot_banned_cards[slot]
+            card_actions: list[tuple[int, int]] = []
+            opt_indices = features.option_token_indices
+            subtypes = features.subtype_ids
+            primaries = features.primary_ids
+            tcount = features.token_count
+            for k in range(len(opt_indices)):
+                ti = int(opt_indices[k])
+                if ti < 0 or ti >= tcount:
+                    continue
+                act = SELECT_OPTION_START + k
+                if not bool(mask[act]):
+                    continue
+                if int(subtypes[ti]) != int(OptionKind.CARD_REWARD):
+                    continue
+                eid = int(primaries[ti])
+                if eid > 0:
+                    card_actions.append((act, eid))
+            if len(card_actions) >= 2:
+                to_ban = [act for act, eid in card_actions if eid in banned]
+                if to_ban:
+                    if len(to_ban) >= len(card_actions):
+                        to_ban = to_ban[:-1]
+                    if hasattr(mask, "copy"):
+                        mask = mask.copy()
+                        for act in to_ban:
+                            mask[act] = False
+                    else:
+                        mask_list = list(mask)
+                        for act in to_ban:
+                            mask_list[act] = False
+                        mask = tuple(mask_list)
+
         if not bool(mask.any() if hasattr(mask, "any") else any(mask)):
             # Defensive fallback so Categorical never receives all -inf logits.
             fallback = [False] * ACTION_COUNT
@@ -372,6 +501,7 @@ class Sts2VecEnv:
                     character=character,
                     ascension=self.config.ascension,
                 )
+                self._sample_slot_card_bans(slot, seed)
                 self._trackers[slot].reset(
                     trans,
                     seed=seed,
@@ -502,7 +632,7 @@ class Sts2VecEnv:
             features_list: list[FeatureBatch] = []
             masks_list: list[tuple[bool, ...]] = []
             for slot, trans in enumerate(transitions):
-                feat, mask = self._prepare_obs(trans)
+                feat, mask = self._prepare_obs(trans, slot=slot)
                 self._current_obs[slot] = (feat, mask)
                 features_list.append(feat)
                 masks_list.append(mask)
@@ -537,7 +667,7 @@ class Sts2VecEnv:
         features_list: list[FeatureBatch] = []
         masks_list: list[tuple[bool, ...]] = []
         for slot, trans in enumerate(transitions):
-            feat, mask = self._prepare_obs(trans)
+            feat, mask = self._prepare_obs(trans, slot=slot)
             self._current_obs[slot] = (feat, mask)
             features_list.append(feat)
             masks_list.append(mask)
@@ -657,7 +787,7 @@ class Sts2VecEnv:
                 truncated = True
                 trans = self._coordinate_coop_reset(slot, next_spec_fn)
 
-        feat, mask = self._prepare_obs(trans)
+        feat, mask = self._prepare_obs(trans, slot=slot)
         return feat, mask, reward, terminated, truncated, completed, trans, aux_meta
 
     def step(self, actions: Sequence[int]) -> VecStepResult:
@@ -757,7 +887,7 @@ class Sts2VecEnv:
             while True:
                 if self.config.coop_players > 1 and self._group_needs_reset[group_id]:
                     trans = self._coordinate_coop_reset(slot, next_spec)
-                    self._current_obs[slot] = self._prepare_obs(trans)
+                    self._current_obs[slot] = self._prepare_obs(trans, slot=slot)
                 with reserve_lock:
                     if reserved >= target_steps:
                         # In co-op mode, if a teammate is mid-step waiting on our EndTurn or
@@ -813,7 +943,7 @@ class Sts2VecEnv:
             # Drain any pending co-op room reset initiated by a peer on the final step.
             if self.config.coop_players > 1 and self._group_needs_reset[group_id]:
                 trans = self._coordinate_coop_reset(slot, next_spec)
-                self._current_obs[slot] = self._prepare_obs(trans)
+                self._current_obs[slot] = self._prepare_obs(trans, slot=slot)
 
         futures = [self._pool.submit(worker_loop, slot) for slot in range(active_n)]
         served = 0

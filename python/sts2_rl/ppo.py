@@ -23,7 +23,7 @@ from .action_mask import (
     SELECT_OPTION_SLOTS,
 )
 from .features import FEATURE_DIM, MAX_TOKENS, FastFeatureBatch, FeatureBatch, FeatureLimitError
-from .model import EntityTokenTransformer, ModelConfig
+from .model import EntityTokenTransformer, ModelConfig, hl_gauss_loss
 from .observation import MAX_ALLIES, MAX_ENEMIES, ScreenKind
 
 NEG_INF_MASK = -1e9
@@ -37,6 +37,8 @@ class PPOConfig:
     macro_micro_gae: bool = True
     macro_gae_lambda: float = 0.99
     combat_temperature: float = 1.0
+    strategic_temperature: float = 1.0
+    strategic_epsilon: float = 0.0
     max_mb_tokens: int = 98304
     ppo_epochs: int = 4
     minibatch_size: int = 64
@@ -139,7 +141,7 @@ def check_vram_budget(
     return status
 
 
-_INFER_STAGE_MAX_B = 128
+_INFER_STAGE_MAX_B = 256
 _INFER_STAGE_LOCAL = threading.local()
 
 
@@ -248,17 +250,23 @@ def collate_feature_batches(
         ally_np[i] = b.ally_token_indices
         opt_np[i] = b.option_token_indices
 
-    # Only pay OS page-lock overhead for large training batches; small actor inference
-    # microbatches reuse thread-local staging and copy synchronously into fresh GPU tensors.
-    use_pin = dev.type == "cuda" and (not reuse_stage) and bsz >= 128
+    # Avoid OS page-locking giant rollout tensors (>32 MiB): pin_memory() allocates a
+    # second non-pageable host copy via cudaHostAlloc, which can OOM on Windows under
+    # high worker concurrency while only saving a few milliseconds once per update.
+    _PIN_MAX_BYTES = 32 * 1024 * 1024
+    allow_pin = dev.type == "cuda" and (not reuse_stage) and bsz >= 128
 
     def _to_dev(arr: np.ndarray) -> torch.Tensor:
         if not arr.flags.c_contiguous:
             arr = np.ascontiguousarray(arr)
         t = torch.from_numpy(arr)
-        if use_pin:
-            t = t.pin_memory()
-        return t.to(device=dev, non_blocking=use_pin)
+        if allow_pin and arr.nbytes <= _PIN_MAX_BYTES:
+            try:
+                t = t.pin_memory()
+                return t.to(device=dev, non_blocking=True)
+            except RuntimeError:
+                pass
+        return t.to(device=dev)
 
     out: dict[str, torch.Tensor] = {
         "token_features": _to_dev(feat_np),
@@ -295,9 +303,12 @@ def masked_categorical_stats(
     actions: torch.Tensor | None = None,
     *,
     temperature: float | torch.Tensor = 1.0,
+    epsilon: float | torch.Tensor = 0.0,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Numerically stable float32 masked Categorical sampling / log_prob / entropy.
 
+    Optional epsilon mixes uniform exploration over legal actions (on multi-action states
+    only) with exact behavior log-probabilities so PPO importance ratios start at 1.0.
     Returns (actions, log_probs, entropy).
     """
     mask = action_mask.to(torch.bool)
@@ -330,6 +341,27 @@ def masked_categorical_stats(
         torch.zeros_like(probs),
     )
     entropy = neg_p_log_p.sum(dim=-1)
+
+    use_eps = isinstance(epsilon, torch.Tensor) or float(epsilon) > 0.0
+    if use_eps:
+        if isinstance(epsilon, torch.Tensor):
+            eps_t = epsilon.to(device=logits_f32.device, dtype=torch.float32)
+            if eps_t.ndim == 1:
+                eps_t = eps_t.unsqueeze(-1)
+        else:
+            eps_t = torch.full(
+                (logits_f32.shape[0], 1), float(epsilon), device=logits_f32.device, dtype=torch.float32
+            )
+        eps_t = eps_t.clamp(0.0, 0.5)
+        n_legal = mask.sum(dim=-1, keepdim=True).float().clamp_min(1.0)
+        eps_eff = torch.where(n_legal > 1.5, eps_t, torch.zeros_like(eps_t))
+        uniform_probs = torch.where(mask, 1.0 / n_legal, torch.zeros_like(probs))
+        sample_probs = (1.0 - eps_eff) * probs + eps_eff * uniform_probs
+        if actions is None:
+            actions = torch.distributions.Categorical(probs=sample_probs).sample()
+        chosen_prob = sample_probs.gather(-1, actions.unsqueeze(-1)).squeeze(-1)
+        chosen_log_prob = torch.log(chosen_prob.clamp_min(1e-12))
+        return actions, chosen_log_prob, entropy
 
     if actions is None:
         dist = torch.distributions.Categorical(probs=probs)
@@ -485,13 +517,19 @@ class PopArtNormalizer:
         if extra_heads:
             heads.extend(extra_heads)
         for head in heads:
+            # Linear output preservation only applies to scalar (1-output) value heads;
+            # HL-Gauss distributional heads output softmax logits over fixed normalized bins.
+            if head.out_features != 1:
+                continue
             head.weight.mul_(scale)
             if head.bias is not None:
                 head.bias.mul_(scale).add_(bias_shift)
 
     @torch.no_grad()
     def fold_into_linear(self, value_head: nn.Linear) -> None:
-        """Fold (mean, std) into value_head so exported .s2m outputs true unnormalized values."""
+        """Fold (mean, std) into scalar value_head so exported .s2m outputs true unnormalized values."""
+        if value_head.out_features != 1:
+            return
         value_head.weight.mul_(self.std)
         if value_head.bias is not None:
             value_head.bias.mul_(self.std).add_(self.mean)
@@ -533,6 +571,8 @@ def select_actions(
     greedy: bool = False,
     temperature: float = 1.0,
     combat_temperature: float = 1.0,
+    strategic_temperature: float | None = None,
+    strategic_epsilon: float = 0.0,
     popart: PopArtNormalizer | None = None,
     return_max_probs: bool = False,
 ) -> tuple[np.ndarray, ...]:
@@ -553,15 +593,23 @@ def select_actions(
         safe_logits = torch.where(
             amask, pv.logits.float(), torch.full_like(pv.logits.float(), float("-inf"))
         )
+        strat_temp = temperature if strategic_temperature is None else strategic_temperature
+        is_combat = inputs["subtype_id"][:, 0] == int(ScreenKind.COMBAT)
         eff_temp: float | torch.Tensor = temperature
-        if not greedy and combat_temperature != temperature:
-            if combat_temperature <= 0.0:
-                raise ValueError("combat_temperature must be positive")
-            is_combat = inputs["subtype_id"][:, 0] == int(ScreenKind.COMBAT)
+        if not greedy and (combat_temperature != temperature or strat_temp != temperature):
+            if combat_temperature <= 0.0 or strat_temp <= 0.0:
+                raise ValueError("combat_temperature and strategic_temperature must be positive")
             eff_temp = torch.where(
                 is_combat,
                 torch.full((len(batches),), float(combat_temperature), device=device, dtype=torch.float32),
-                torch.full((len(batches),), float(temperature), device=device, dtype=torch.float32),
+                torch.full((len(batches),), float(strat_temp), device=device, dtype=torch.float32),
+            )
+        eff_eps: float | torch.Tensor = 0.0
+        if not greedy and strategic_epsilon > 0.0:
+            eff_eps = torch.where(
+                is_combat,
+                torch.zeros((len(batches),), device=device, dtype=torch.float32),
+                torch.full((len(batches),), float(strategic_epsilon), device=device, dtype=torch.float32),
             )
 
         if greedy:
@@ -571,7 +619,7 @@ def select_actions(
             )
         else:
             actions, log_probs, _ = masked_categorical_stats(
-                pv.logits, amask, actions=None, temperature=eff_temp
+                pv.logits, amask, actions=None, temperature=eff_temp, epsilon=eff_eps
             )
 
         vals = pv.value.float()
@@ -1195,6 +1243,10 @@ class PPOUpdateMetrics:
     epochs_run: int
     aux_loss: float = 0.0
     kept_fraction: float = 1.0
+    combat_entropy: float = 0.0
+    strategic_entropy: float = 0.0
+    reward_entropy: float = 0.0
+    rest_entropy: float = 0.0
 
 
 def ppo_update(
@@ -1296,12 +1348,23 @@ def ppo_update(
         1.0,
     ).astype(np.float32)
     ent_weights_all = torch.from_numpy(ent_weights_np).to(device=device)
-    use_combat_temp = config.combat_temperature != 1.0
+    use_custom_temp = config.combat_temperature != 1.0 or config.strategic_temperature != 1.0
     behavior_temps_all = (
         torch.from_numpy(
-            np.where(is_strategic_np, 1.0, float(config.combat_temperature)).astype(np.float32)
+            np.where(
+                is_strategic_np,
+                float(config.strategic_temperature),
+                float(config.combat_temperature),
+            ).astype(np.float32)
         ).to(device=device)
-        if use_combat_temp
+        if use_custom_temp
+        else None
+    )
+    behavior_eps_all = (
+        torch.from_numpy(
+            np.where(is_strategic_np, float(config.strategic_epsilon), 0.0).astype(np.float32)
+        ).to(device=device)
+        if config.strategic_epsilon > 0.0
         else None
     )
     win_t_all = torch.from_numpy(win_t_np).to(device=device)
@@ -1328,6 +1391,10 @@ def ppo_update(
     approx_kls: list[float] = []
     clip_fracs: list[float] = []
     grad_norms: list[float] = []
+    c_ent_sum, c_ent_cnt = 0.0, 0
+    s_ent_sum, s_ent_cnt = 0.0, 0
+    r_ent_sum, r_ent_cnt = 0.0, 0
+    rest_ent_sum, rest_ent_cnt = 0.0, 0
 
     epochs_run = 0
 
@@ -1361,11 +1428,15 @@ def ppo_update(
                 pv = model(**batch_inputs, action_mask=mb_amask)
 
             # Policy & value losses in float32 for numerical stability.
-            # Match behavior temperature on new_log_probs so ratio==1.0 and approx_kl==0.0 at
-            # epoch 0 (no fake KL bias from combat_temperature < 1.0), while keeping entropy on T=1.0.
-            if behavior_temps_all is not None:
+            # Match behavior temperature & strategic epsilon on new_log_probs so ratio==1.0 and
+            # approx_kl==0.0 at epoch 0, while keeping entropy evaluated cleanly on T=1.0, eps=0.
+            if behavior_temps_all is not None or behavior_eps_all is not None:
                 _, new_log_probs, _ = masked_categorical_stats(
-                    pv.logits, mb_amask, actions=mb_actions, temperature=behavior_temps_all[idx_t]
+                    pv.logits,
+                    mb_amask,
+                    actions=mb_actions,
+                    temperature=behavior_temps_all[idx_t] if behavior_temps_all is not None else 1.0,
+                    epsilon=behavior_eps_all[idx_t] if behavior_eps_all is not None else 0.0,
                 )
                 _, _, entropy = masked_categorical_stats(
                     pv.logits, mb_amask, actions=mb_actions, temperature=1.0
@@ -1381,18 +1452,27 @@ def ppo_update(
             surr2 = mb_adv * torch.clamp(ratio, 1.0 - config.clip_eps, 1.0 + config.clip_eps)
             pg_loss = -torch.min(surr1, surr2).mean()
 
-            values_f32 = pv.value.float()
-            if config.value_clip_eps > 0.0:
-                v_clipped = mb_old_values + torch.clamp(
-                    values_f32 - mb_old_values,
-                    -config.value_clip_eps,
-                    config.value_clip_eps,
+            if pv.value_logits is not None and model.config.value_bins > 1:
+                v_loss = hl_gauss_loss(
+                    pv.value_logits,
+                    mb_returns,
+                    v_min=model.config.value_min,
+                    v_max=model.config.value_max,
+                    num_bins=model.config.value_bins,
                 )
-                v_loss_unclipped = (values_f32 - mb_returns).pow(2)
-                v_loss_clipped = (v_clipped - mb_returns).pow(2)
-                v_loss = 0.5 * torch.max(v_loss_unclipped, v_loss_clipped).mean()
             else:
-                v_loss = 0.5 * (values_f32 - mb_returns).pow(2).mean()
+                values_f32 = pv.value.float()
+                if config.value_clip_eps > 0.0:
+                    v_clipped = mb_old_values + torch.clamp(
+                        values_f32 - mb_old_values,
+                        -config.value_clip_eps,
+                        config.value_clip_eps,
+                    )
+                    v_loss_unclipped = (values_f32 - mb_returns).pow(2)
+                    v_loss_clipped = (v_clipped - mb_returns).pow(2)
+                    v_loss = 0.5 * torch.max(v_loss_unclipped, v_loss_clipped).mean()
+                else:
+                    v_loss = 0.5 * (values_f32 - mb_returns).pow(2).mean()
 
             aux_loss = torch.zeros((), dtype=torch.float32, device=device)
             if config.aux_coef > 0.0 and pv.win_logit is not None:
@@ -1439,6 +1519,30 @@ def ppo_update(
             with torch.no_grad():
                 approx_kl = float(((ratio - 1.0) - log_ratio).mean().item())
                 clip_frac = float(((ratio - 1.0).abs() > config.clip_eps).float().mean().item())
+                # Measure per-screen entropy strictly on multi-action states (n_legal > 1) so
+                # forced single-action Proceed frames never drag rest/reward entropy toward 0.
+                has_choice = mb_amask.sum(dim=-1) > 1
+                mb_screens = all_inputs["subtype_id"][idx_t, 0]
+                is_c = (mb_screens == int(ScreenKind.COMBAT)) & has_choice
+                is_s = (mb_screens != int(ScreenKind.COMBAT)) & has_choice
+                is_rew = (mb_screens == int(ScreenKind.REWARD)) & has_choice
+                is_rest = (mb_screens == int(ScreenKind.REST_SITE)) & has_choice
+                n_c = int(is_c.sum().item())
+                if n_c > 0:
+                    c_ent_sum += float(entropy[is_c].sum().item())
+                    c_ent_cnt += n_c
+                n_s = int(is_s.sum().item())
+                if n_s > 0:
+                    s_ent_sum += float(entropy[is_s].sum().item())
+                    s_ent_cnt += n_s
+                n_r = int(is_rew.sum().item())
+                if n_r > 0:
+                    r_ent_sum += float(entropy[is_rew].sum().item())
+                    r_ent_cnt += n_r
+                n_rest = int(is_rest.sum().item())
+                if n_rest > 0:
+                    rest_ent_sum += float(entropy[is_rest].sum().item())
+                    rest_ent_cnt += n_rest
 
             pg_losses.append(float(pg_loss.item()))
             v_losses.append(float(v_loss.item()))
@@ -1467,6 +1571,10 @@ def ppo_update(
         epochs_run=epochs_run,
         aux_loss=float(np.mean(aux_losses)) if aux_losses else 0.0,
         kept_fraction=kept_fraction,
+        combat_entropy=(c_ent_sum / c_ent_cnt) if c_ent_cnt > 0 else 0.0,
+        strategic_entropy=(s_ent_sum / s_ent_cnt) if s_ent_cnt > 0 else 0.0,
+        reward_entropy=(r_ent_sum / r_ent_cnt) if r_ent_cnt > 0 else 0.0,
+        rest_entropy=(rest_ent_sum / rest_ent_cnt) if rest_ent_cnt > 0 else 0.0,
     )
 
 
@@ -1616,7 +1724,16 @@ def ppg_auxiliary_update(
                 torch.zeros_like(mb_p_old),
             )
             kl_loss = kl_terms.sum(dim=-1).mean()
-            aux_v_loss = 0.5 * (pv.value.float() - mb_returns).pow(2).mean()
+            if pv.value_logits is not None and model.config.value_bins > 1:
+                aux_v_loss = hl_gauss_loss(
+                    pv.value_logits,
+                    mb_returns,
+                    v_min=model.config.value_min,
+                    v_max=model.config.value_max,
+                    num_bins=model.config.value_bins,
+                )
+            else:
+                aux_v_loss = 0.5 * (pv.value.float() - mb_returns).pow(2).mean()
             loss = aux_v_loss + config.ppg_beta_clone * kl_loss
 
             if not torch.isfinite(loss):

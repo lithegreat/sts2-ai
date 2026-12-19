@@ -19,7 +19,7 @@ S2AI_VERSION = 2
 _HEADER_STRUCT = struct.Struct("<4sI12II")
 
 
-def _tensor_order(n_layers: int) -> list[str]:
+def _tensor_order(n_layers: int, *, include_value_bins: bool = False) -> list[str]:
     names = [
         "feature_proj.weight",
         "feature_proj.bias",
@@ -59,6 +59,7 @@ def _tensor_order(n_layers: int) -> list[str]:
             "context_proj.2.bias",
             "value_head.weight",
             "value_head.bias",
+            *(["value_bin_centers"] if include_value_bins else []),
             "win_prob_head.weight",
             "win_prob_head.bias",
             "post_hp_head.weight",
@@ -104,7 +105,7 @@ def export_model_to_s2m(
 
     cfg = model.config
     state = model.state_dict()
-    expected_names = _tensor_order(cfg.n_layers)
+    expected_names = _tensor_order(cfg.n_layers, include_value_bins=(cfg.value_bins > 1))
     missing = [name for name in expected_names if name not in state]
     if missing:
         raise KeyError(f"missing tensors for export: {missing}")
@@ -156,7 +157,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.checkpoint is not None:
         ckpt = load_checkpoint(args.checkpoint, map_location="cpu")
-        cfg = ModelConfig(**ckpt["model_config"])
+        raw_cfg = dict(ckpt["model_config"])
+        if "value_bins" not in raw_cfg:
+            raw_cfg["value_bins"] = 1
+        cfg = ModelConfig(**raw_cfg)
         model = EntityTokenTransformer(cfg)
         weights = (
             ckpt["model_state"]
@@ -166,7 +170,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         model.load_state_dict(weights)
         popart_state = ckpt.get("extra", {}).get("popart_state") or ckpt.get("popart_state")
         if popart_state is not None:
-            PopArtNormalizer.from_state_dict(popart_state).fold_into_linear(model.value_head)
+            pa = PopArtNormalizer.from_state_dict(popart_state)
+            if cfg.value_bins > 1 and model.value_bin_centers is not None:
+                model.value_bin_centers.mul_(pa.std).add_(pa.mean)
+            else:
+                pa.fold_into_linear(model.value_head)
     else:
         torch.manual_seed(0)
         model = EntityTokenTransformer(ModelConfig())

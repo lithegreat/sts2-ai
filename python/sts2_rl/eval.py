@@ -180,7 +180,7 @@ def evaluate_policy(
     character: str = "IRONCLAD",
     ascension: int = 10,
     num_workers: int = 4,
-    worker_id_offset: int = 100,
+    worker_id_offset: int = 1000,
     device: torch.device,
     use_bf16: bool = True,
     greedy: bool = True,
@@ -370,7 +370,7 @@ def evaluate_ascension_ladder(
     advance_threshold: float = 0.5,
     sweep_all: bool = False,
     num_workers: int = 4,
-    worker_id_offset: int = 100,
+    worker_id_offset: int = 1000,
     device: torch.device,
     use_bf16: bool = True,
     greedy: bool = True,
@@ -473,7 +473,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--num-episodes", type=int, default=16)
     p.add_argument("--seed-start", type=int, default=0)
     p.add_argument("--num-workers", type=int, default=4)
-    p.add_argument("--worker-id-offset", type=int, default=100)
+    p.add_argument("--worker-id-offset", type=int, default=1000)
     p.add_argument("--temperature", type=float, default=0.0, help="0.0 = greedy argmax.")
     p.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--no-bf16", action="store_true")
@@ -491,7 +491,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     check_vram_budget(device, max_fraction=0.75, enforce=True)
 
     ckpt = load_checkpoint(args.checkpoint, map_location="cpu")
-    model_cfg = ModelConfig(**ckpt["model_config"])
+    raw_cfg = dict(ckpt["model_config"])
+    if "value_bins" not in raw_cfg:
+        raw_cfg["value_bins"] = 1
+    model_cfg = ModelConfig(**raw_cfg)
     model = EntityTokenTransformer(model_cfg).to(device)
     weights = (
         ckpt["model_state"]
