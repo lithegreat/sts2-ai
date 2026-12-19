@@ -184,7 +184,6 @@ def ppo_update(
         )
         token_counts = np.asarray([int(f.token_count) for f in flat_features], dtype=np.int32)
 
-    norm_adv_np = (advantages_np - float(advantages_np.mean())) / (float(advantages_np.std()) + 1e-8)
     y_var = float(np.var(returns_np))
     explained_var = float(1.0 - np.var(returns_np - old_values_np) / (y_var + 1e-8)) if y_var > 1e-8 else 0.0
 
@@ -217,7 +216,7 @@ def ppo_update(
                 token_counts = token_counts[keep_idx]
                 has_choice_np = has_choice_np[keep_idx]
                 actions_np, old_log_probs_np, old_values_np = actions_np[keep_idx], old_log_probs_np[keep_idx], old_values_np[keep_idx]
-                norm_adv_np, returns_np = norm_adv_np[keep_idx], returns_np[keep_idx]
+                advantages_np, returns_np = advantages_np[keep_idx], returns_np[keep_idx]
                 screen_ids_np, is_strategic_np = screen_ids_np[keep_idx], is_strategic_np[keep_idx]
                 win_t_np, win_m_np = win_t_np[keep_idx], win_m_np[keep_idx]
                 hp_t_np, hp_m_np = hp_t_np[keep_idx], hp_m_np[keep_idx]
@@ -226,6 +225,15 @@ def ppo_update(
                 plan_ids_np = plan_ids_np[keep_idx] if plan_ids_np is not None else None
                 taste_keep = taste_keep[keep_idx] if taste_keep is not None else None
                 taste_add = taste_add[keep_idx] if taste_add is not None else None
+
+    # Normalize advantages strictly over kept policy rows (has_choice > 0.5) matching SpireNet learner.py,
+    # preventing dropped confident rows or single-action forced rows from biasing E[mb_adv] away from 0.
+    pol_mask_np = has_choice_np > 0.5
+    if int(pol_mask_np.sum()) > 1:
+        pol_adv = advantages_np[pol_mask_np]
+        norm_adv_np = (advantages_np - float(pol_adv.mean())) / (float(pol_adv.std()) + 1e-8)
+    else:
+        norm_adv_np = (advantages_np - float(advantages_np.mean())) / (float(advantages_np.std()) + 1e-8)
 
     if gpu_block is None:
         gpu_block = GpuSampleBlock.try_build(flat_features, flat_masks, device=device, token_counts=token_counts)

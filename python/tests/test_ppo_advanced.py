@@ -824,6 +824,41 @@ def test_packed_gpu_sample_block_and_learner_cuda_graph_parity() -> None:
     assert torch.allclose(ref_pv.value, g_val, atol=1e-4)
 
 
+def test_adv_norm_excludes_single_action_and_dropped_confident_rows() -> None:
+    obs = create_visible_base()
+    feat = extract_features(obs)
+    multi_mask = build_action_mask(obs)
+    single_mask = tuple(i == 0 for i in range(len(multi_mask)))
+
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16, dropout=0.0)
+    ).to(device).eval()
+
+    # Exact on-policy log_probs so ratio == 1.0 on the single minibatch: pg_loss == -E[mb_adv | kept & has_choice].
+    acts_m, lps_m, vals_m = select_actions(model, [feat], [multi_mask], device=device, use_bf16=False)
+    acts_s, lps_s, vals_s = select_actions(model, [feat], [single_mask], device=device, use_bf16=False)
+
+    buf = RolloutBuffer(rollout_steps=8, num_workers=1)
+    for t in range(8):
+        if t < 4:
+            # Forced single-action states with massive positive reward/advantage (must NOT bias choice adv mean).
+            buf.add([feat], [single_mask], acts_s, lps_s, vals_s, [10.0], [True], [False], max_probs=[0.99])
+        else:
+            # Uncertain multi-action states with small varied rewards.
+            buf.add([feat], [multi_mask], acts_m, lps_m, vals_m, [0.1 * (t - 4)], [True], [False], max_probs=[0.40])
+    buf.compute_gae(np.zeros((1,), dtype=np.float32), gamma=1.0, gae_lambda=0.99)
+
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-4)
+    cfg = PPOConfig(
+        rollout_steps=8, ppo_epochs=1, minibatch_size=8, use_bf16=False,
+        confident_threshold=0.90, confident_keep_prob=0.01,
+    )
+    res = ppo_update(model, opt, buf, cfg, device=device)
+    assert abs(res.policy_loss) < 1e-4, f"expected zero-centered pg_loss at ratio=1, got {res.policy_loss}"
+
+
+
 
 
 
