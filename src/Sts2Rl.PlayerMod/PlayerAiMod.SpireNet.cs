@@ -6,6 +6,7 @@ using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Modding;
+using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Runs;
 using SpireAdvisor.Advisor;
 using SpireAdvisor.Decisions;
@@ -19,6 +20,8 @@ namespace Sts2AiAutoPlay;
 public static partial class PlayerAiMod
 {
     private static readonly Dictionary<string, SpireNetModel> SnmCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly SpireNetCycleGuard SpireCycleGuard = new();
+    private static readonly HashSet<CardReward> SkippedCardRewards = new();
 
     private static FrameSource? _spireFrameSource;
     private static Scanner? _spireScanner;
@@ -30,6 +33,9 @@ public static partial class PlayerAiMod
     private static ulong _lastSpireDispatchedHash;
     private static int _lastSpireDispatchedAction = -1;
     private static long _lastSpireDispatchedAtMs;
+    private static RewardsSet? _trackedRewardsSet;
+    private static CardReward? _lastViewedCardReward;
+    private static int _trackedRelicCount;
 
     private static void InitSpireNetSubsystem(ModStorage storage)
     {
@@ -159,7 +165,164 @@ public static partial class PlayerAiMod
         _lastSpireDispatchedHash = 0;
         _lastSpireDispatchedAction = -1;
         _lastSpireDispatchedAtMs = 0;
+        _trackedRewardsSet = null;
+        _lastViewedCardReward = null;
+        _trackedRelicCount = 0;
+        SkippedCardRewards.Clear();
+        SpireCycleGuard.Reset();
         Assist.CurrentSelection = null;
+    }
+
+    private static void TrackCardRewardSkipState(Decision decision, Player localPlayer)
+    {
+        if (decision.Kind == DecisionKind.CardReward && decision.Context is CardRewardContext crc)
+        {
+            _lastViewedCardReward = crc.Reward;
+            return;
+        }
+
+        if (decision.Kind == DecisionKind.Reward && decision.Context is RewardContext rc)
+        {
+            if (!ReferenceEquals(rc.Set, _trackedRewardsSet))
+            {
+                _trackedRewardsSet = rc.Set;
+                _trackedRelicCount = localPlayer.Relics.Count;
+                SkippedCardRewards.Clear();
+                _lastViewedCardReward = null;
+            }
+            else
+            {
+                // Acquiring a new relic (e.g., Egg/Lens) on the same reward screen allows one fresh re-evaluation.
+                if (localPlayer.Relics.Count > _trackedRelicCount)
+                {
+                    _trackedRelicCount = localPlayer.Relics.Count;
+                    SkippedCardRewards.Clear();
+                }
+
+                // Returned from a CardReward screen to the same RewardsSet without picking a card -> mark skipped.
+                if (_lastViewedCardReward != null)
+                {
+                    if (!_lastViewedCardReward.SuccessfullySelected
+                        && rc.Set.Rewards.Contains(_lastViewedCardReward))
+                    {
+                        SkippedCardRewards.Add(_lastViewedCardReward);
+                    }
+                    _lastViewedCardReward = null;
+                }
+            }
+            return;
+        }
+
+        if (decision.Kind != DecisionKind.Map)
+        {
+            _lastViewedCardReward = null;
+        }
+    }
+
+    private static List<int> BuildSpireNetExtraBans(Decision decision)
+    {
+        var bans = new List<int>(4);
+        int n = decision.Actions.Count;
+        if (n <= 1)
+        {
+            return bans;
+        }
+
+        // 1. Always suppress re-opening CardRewards that were already opened and skipped on this RewardsSet.
+        if (decision.Kind == DecisionKind.Reward && SkippedCardRewards.Count > 0)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                LegalAction a = decision.Actions[i];
+                if (a.Verb == Verb.ChooseOption
+                    && a.Source.Kind == RefKind.Reward
+                    && a.Source.Reward is CardReward cr
+                    && SkippedCardRewards.Contains(cr))
+                {
+                    bans.Add(i);
+                }
+            }
+        }
+
+        if (!GuardOptions.Enabled)
+        {
+            return bans;
+        }
+
+        // 2. On Reward screen, claim unclaimed Gold / Relic rewards before opening CardReward.
+        if (decision.Kind == DecisionKind.Reward && GuardOptions.PrioritizeFreeRewards)
+        {
+            bool hasUnclaimedGoldOrRelic = false;
+            for (int i = 0; i < n; i++)
+            {
+                LegalAction a = decision.Actions[i];
+                if (a.Verb == Verb.ChooseOption
+                    && a.Source.Kind == RefKind.Reward
+                    && a.Source.Reward is GoldReward or RelicReward)
+                {
+                    hasUnclaimedGoldOrRelic = true;
+                    break;
+                }
+            }
+            if (hasUnclaimedGoldOrRelic)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    LegalAction a = decision.Actions[i];
+                    if (a.Verb == Verb.ChooseOption
+                        && a.Source.Kind == RefKind.Reward
+                        && a.Source.Reward is CardReward
+                        && !bans.Contains(i))
+                    {
+                        bans.Add(i);
+                    }
+                }
+            }
+        }
+
+        // 3. Block pointless DiscardPotion (combat / map / rest / reward without PotionReward).
+        if (GuardOptions.BlockPointlessPotionDiscard)
+        {
+            bool allowDiscard = decision.Kind == DecisionKind.Shop || decision.Kind == DecisionKind.Event;
+            if (decision.Kind == DecisionKind.Reward)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    LegalAction a = decision.Actions[i];
+                    if (a.Source.Kind == RefKind.Reward && a.Source.Reward is PotionReward)
+                    {
+                        allowDiscard = true;
+                        break;
+                    }
+                }
+            }
+            if (!allowDiscard)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    if (decision.Actions[i].Verb == Verb.DiscardPotion && !bans.Contains(i))
+                    {
+                        bans.Add(i);
+                    }
+                }
+            }
+        }
+
+        // 4. Commit-select: prevent Cancel loop on out-of-combat DeckUpgrade / DeckEnchant prompts.
+        if (decision.Kind == DecisionKind.CardSelect
+            && decision.Context is CardSelectContext csc
+            && csc.Kind is CardSelectKind.DeckUpgrade or CardSelectKind.DeckEnchant)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                if (decision.Actions[i].Verb == Verb.Cancel && !bans.Contains(i))
+                {
+                    bans.Add(i);
+                }
+            }
+        }
+
+        return bans;
     }
 
     /// <summary>
@@ -265,6 +428,8 @@ public static partial class PlayerAiMod
             return true;
         }
 
+        TrackCardRewardSkipState(scan.Decision, localPlayer);
+
         byte[] frameBytes;
         try
         {
@@ -278,13 +443,24 @@ public static partial class PlayerAiMod
         }
 
         ulong frameHash = FrameSource.ContentHash(frameBytes);
+        SpireNetFrame parsedFrame = SpireNetFrame.Parse(frameBytes);
+        SpireNetRoomKey roomKey = SpireNetCycleGuard.ExtractRoomKey(parsedFrame, _spireScanner.Episode);
+        List<int> extraBans = BuildSpireNetExtraBans(scan.Decision);
+        int[] bannedActions = SpireCycleGuard.Observe(
+            frameHash,
+            roomKey,
+            parsedFrame.InCombat,
+            parsedFrame.Kind,
+            parsedFrame.NActions,
+            extraBans);
+
         SpireNetModel activeSnm = _activeSnm;
         SpireNetPrediction pred;
         double inferMs;
         try
         {
             var sw = Stopwatch.StartNew();
-            pred = await Task.Run(() => activeSnm.Predict(frameBytes));
+            pred = await Task.Run(() => activeSnm.Predict(parsedFrame, bannedActions));
             sw.Stop();
             inferMs = sw.Elapsed.TotalMilliseconds;
         }
@@ -347,6 +523,14 @@ public static partial class PlayerAiMod
             _lastSpireDispatchedHash = frameHash;
             _lastSpireDispatchedAction = chosen;
             _lastSpireDispatchedAtMs = nowMs;
+            SpireCycleGuard.RecordDispatched(frameHash, chosen, parsedFrame.InCombat, parsedFrame.Kind);
+            if (scan.Decision.Kind == DecisionKind.CardReward
+                && scan.Decision.Context is CardRewardContext skipCtx
+                && scan.Decision.Actions[chosen].Source.Kind == RefKind.CardRewardAlt
+                && string.Equals(scan.Decision.Actions[chosen].Source.CardRewardAlt.OptionId, "Skip", StringComparison.OrdinalIgnoreCase))
+            {
+                SkippedCardRewards.Add(skipCtx.Reward);
+            }
             await ExecuteSpireNetActionAsync(scan.Decision, chosen);
         }
 

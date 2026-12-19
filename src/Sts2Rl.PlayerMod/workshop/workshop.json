@@ -1,7 +1,7 @@
 {
   "title": "AI 自动战斗与决策辅助 | AI Auto-Play & AI Copilot",
   "visibility": "private",
-  "changeNote": "Added pure-.NET 9 SpireNet inference engine with bundled Ironclad A10 79.5% win-rate model (zero Python, full ModStorage compliance) + automatic fallback.",
+  "changeNote": "Fixed Reward <-> CardReward skip ping-pong loop by adding SpireNetCycleGuard, skipped CardReward tracking, and cross-screen cycle-banning.",
   "tags": [
     "QoL"
   ],

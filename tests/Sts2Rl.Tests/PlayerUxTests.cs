@@ -182,14 +182,78 @@ internal static partial class Program
         Assert(!dedup.ShouldSuppressDuplicate(hashB, ActionSpace.SelectOption(1), 2050),
             "Progressed state must allow immediate next selection.");
 
-        // Simulate A -> B -> A loop and verify cycle-ban on B's returning action.
+        // Simulate A -> B -> A loop (including cross-screen Reward -> CardSelect -> Reward)
+        // and verify cycle-ban on A's loop-entry action so we proceed instead of bouncing back and forth.
         int act1 = ActionSpace.SelectOption(1);
         dedup.RecordDispatched(hashB, act1, 2100);
         dedup.ObserveState(stateA, out ulong hashA2);
         Assert(hashA2 == hashA, "Returning to identical state must match original hash.");
-        var bannedFromB = dedup.GetCycleBannedActions(hashB);
-        Assert(bannedFromB != null && bannedFromB.Contains(act1),
-            "Returning to a previously seen non-combat state must ban the cycling action.");
+        var bannedFromA = dedup.GetCycleBannedActions(hashA);
+        Assert(bannedFromA != null && bannedFromA.Contains(act0),
+            "Returning to a previously seen non-combat state must ban the action that left A and looped back.");
+
+        // Cross-screen ping-pong: Reward (open card reward) -> CardSelect (skip) -> Reward must ban open-card-reward.
+        dedup.Reset();
+        var rewardState = new ObservationSnapshot
+        {
+            Summary = new SummaryState { ScreenKind = ScreenKind.Reward, TotalFloor = 6 },
+            Player = new PlayerState { CharacterId = 2, Hp = 60, MaxHp = 80 },
+            Choices = new ChoiceState
+            {
+                Options =
+                [
+                    new OptionToken { OptionKind = OptionKind.CardReward, Enabled = 1 },
+                    new OptionToken { OptionKind = OptionKind.Proceed, Enabled = 1 }
+                ]
+            }
+        };
+        var cardRewardState = new ObservationSnapshot
+        {
+            Summary = new SummaryState { ScreenKind = ScreenKind.CardSelect, TotalFloor = 6 },
+            Player = new PlayerState { CharacterId = 2, Hp = 60, MaxHp = 80 },
+            Choices = new ChoiceState
+            {
+                Options =
+                [
+                    new OptionToken { OptionKind = OptionKind.CardSelectChoice, EntityId = 10, Enabled = 1 },
+                    new OptionToken { OptionKind = OptionKind.Skip, Enabled = 1 }
+                ]
+            }
+        };
+        int openCardAct = ActionSpace.SelectOption(0);
+        int skipCardAct = ActionSpace.SelectOption(1);
+        dedup.ObserveState(rewardState, out ulong rewHash);
+        dedup.RecordDispatched(rewHash, openCardAct, 3000);
+        dedup.ObserveState(cardRewardState, out ulong crHash);
+        dedup.RecordDispatched(crHash, skipCardAct, 3200);
+        dedup.ObserveState(rewardState, out ulong rewHashBack);
+        Assert(rewHashBack == rewHash, "Returned reward frame must match original reward hash.");
+        var bannedOnReward = dedup.GetCycleBannedActions(rewHash);
+        Assert(bannedOnReward != null && bannedOnReward.Contains(openCardAct),
+            "Cross-screen Reward -> CardReward -> Skip -> Reward loop must ban re-opening the skipped CardReward.");
+
+        // SpireNetCycleGuard regression: polled Reward -> Open CardReward -> CardReward -> Skip -> Reward.
+        var spireGuard = new Sts2Rl.Inference.SpireNet.SpireNetCycleGuard();
+        var room = new Sts2Rl.Inference.SpireNet.SpireNetRoomKey(1, 0, 6, 3, 2, 1);
+        const ulong hReward = 0x1111_2222UL;
+        const ulong hCardReward = 0x3333_4444UL;
+        // Repeated polls before dispatch must NOT trigger a false cycle ban.
+        Assert(spireGuard.Observe(hReward, room, false, 4, 2).Length == 0, "Initial Reward poll must have no bans.");
+        Assert(spireGuard.Observe(hReward, room, false, 4, 2).Length == 0, "Repeated Reward poll must not false-ban.");
+        spireGuard.RecordDispatched(hReward, 0, false, 4); // action 0 = open CardReward
+        // Untransitioned poll on same frame before screen opens must NOT trigger a false ban.
+        Assert(spireGuard.Observe(hReward, room, false, 4, 2).Length == 0, "Untransitioned poll must not false-ban.");
+        // CardReward opens -> AI chooses Skip (action 3).
+        Assert(spireGuard.Observe(hCardReward, room, false, 5, 4).Length == 0, "CardReward open must have no bans.");
+        spireGuard.RecordDispatched(hCardReward, 3, false, 5); // action 3 = Skip
+        // Returns to Reward screen -> action 0 (open CardReward) MUST be banned!
+        int[] bansAfterSkip = spireGuard.Observe(hReward, room, false, 4, 2);
+        Assert(bansAfterSkip.Length == 1 && bansAfterSkip[0] == 0,
+            "SpireNetCycleGuard must ban re-opening skipped CardReward on first bounce back to Reward.");
+        // Safety invariant: extraBans trying to ban all legal actions must always leave at least 1 legal action.
+        int[] safeBans = spireGuard.Observe(hReward, room, false, 4, 2, new[] { 0, 1 });
+        Assert(safeBans.Length == 1 && safeBans[0] == 0,
+            "SpireNetCycleGuard must never ban all legal actions.");
     }
 
     private static void PlayerFailureCircuitBreakerTest()
