@@ -150,7 +150,7 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 - `--hard-seed-prob 0.25` / `--hard-floor-threshold 24`：按概率回放高楼层惜败的**训练种子**（不影响评估种子隔离），加速攻克难点。
 - `--no-popart` / `--no-entity-priors` / `--prior-blend`：控制 PopArt 自适应价值归一化与结构化实体先验初始化（`schemas/entity_priors_v1.json`）。
 - `--max-vram-fraction 0.75`：强制限制 PyTorch 显存预算比例，超出前自动保护。
-- `--steam-presence`：在 Steam 好友列表中实时展示当前 AI 训练进度（AppID 2868840）。
+- `--steam-presence`：可选开启在 Steam 好友列表中实时展示当前 AI 训练进度（AppID 2868840，**默认关闭**）。
 - `--no-bf16`：如果显卡不支持 `bfloat16`，可加此参数关闭。
 
 #### 第 4 步：离线评估与配对对比（含分遭遇战损归因与自动进阶爬梯）
