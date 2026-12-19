@@ -67,8 +67,8 @@ def format_training_presence(
 ) -> tuple[str, str, str]:
     """Return concise, human-friendly (act_entry, ascension_detail, status_line) for Steam Friends."""
     if coop_players > 1:
-        if ("多人" in custom_tag) or ("联机" in custom_tag):
-            mode_tag = f"{coop_players}P {custom_tag}"
+        if ("多人" in custom_tag) or ("联机" in custom_tag) or ("全6角色" in custom_tag):
+            mode_tag = custom_tag
         else:
             mode_tag = f"{coop_players}人联机{custom_tag}"
     else:
