@@ -209,7 +209,7 @@ class SpireNetTeacher:
         *,
         batch_size: int = 256,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Run batched SpireNet inference (chunked by batch_size) and project onto sts2_rl's 539-action space.
+        """Run length-sorted batched SpireNet inference and project onto sts2_rl's 539-action space.
 
         Returns (teacher_probs_539 [B, 539] float32, teacher_values [B] float32, valid [B] bool).
         """
@@ -218,20 +218,29 @@ class SpireNetTeacher:
         values = np.zeros((bsz,), dtype=np.float32)
         valid = np.zeros((bsz,), dtype=np.bool_)
 
-        active_indices: list[int] = []
-        frames: list[Any] = []
-        n_actions_list: list[int] = []
+        skip_single_action = self.config.phase == 1 and self.config.v_coef <= 0.0
+        active_items: list[tuple[int, int, bytes]] = []
         for i in range(bsz):
             raw = spire_frames[i]
             if not raw:
                 continue
-            frame = self._parse_frame(raw)
-            frames.append(frame)
-            n_actions_list.append(int(frame.n_actions))
-            active_indices.append(i)
+            if skip_single_action:
+                m = action_masks[i]
+                n_leg = int(np.count_nonzero(m)) if isinstance(m, np.ndarray) else sum(1 for x in m if x)
+                if n_leg <= 1:
+                    continue
+            active_items.append((len(raw), i, raw))
 
-        if not frames:
+        if not active_items:
             return probs_539, values, valid
+
+        # Sort by raw SpireNet frame byte length so every chunk has homogeneous token lengths (minimal padding).
+        if len(active_items) > batch_size:
+            active_items.sort(key=lambda item: item[0])
+
+        active_indices = [item[1] for item in active_items]
+        frames = [self._parse_frame(item[2]) for item in active_items]
+        n_actions_list = [int(f.n_actions) for f in frames]
 
         chunk_cap = max(1, int(batch_size))
         for start in range(0, len(frames), chunk_cap):
@@ -357,7 +366,9 @@ class SpireNetTeacher:
         pi_denom = has_choice.sum().clamp_min(1.0)
         pi_kl = (kl_per * has_choice).sum() / pi_denom
 
-        if student_pv.value_logits is not None and student_cfg is not None and student_cfg.value_bins > 1:
+        if self.config.v_coef <= 0.0:
+            v_loss = zero
+        elif student_pv.value_logits is not None and student_cfg is not None and student_cfg.value_bins > 1:
             v_per = hl_gauss_loss(
                 student_pv.value_logits,
                 teacher_values.float(),

@@ -107,6 +107,7 @@ def build_arg_parser(*, recipe: str = "default") -> argparse.ArgumentParser:
     p.add_argument("--kickstart-teacher", type=Path, default=None)
     p.add_argument("--spirenet-teacher", type=Path, default=None)
     p.add_argument("--spirenet-teacher-temp", type=float, default=1.0)
+    p.add_argument("--spirenet-strategic-smooth", type=float, default=0.0)
     p.add_argument("--spirenet-vocab-dir", type=Path, default=None)
     p.add_argument("--kickstart-phase", type=int, choices=(0, 1), default=1)
     p.add_argument("--kickstart-pi-coef", type=float, default=1.0)

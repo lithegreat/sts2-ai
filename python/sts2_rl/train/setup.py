@@ -196,6 +196,7 @@ def init_train_state(args: argparse.Namespace, characters: tuple[str, ...], devi
             pi_coef=args.kickstart_pi_coef,
             v_coef=args.kickstart_v_coef,
             fade_updates=args.kickstart_fade_updates,
+            strategic_smooth=float(getattr(args, "spirenet_strategic_smooth", 0.0)),
             temperature=float(getattr(args, "spirenet_teacher_temp", 1.0)),
             wait_for_release_file=args.kickstart_wait_release,
         )
