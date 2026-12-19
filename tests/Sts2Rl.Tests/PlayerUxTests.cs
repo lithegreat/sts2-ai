@@ -441,6 +441,51 @@ internal static partial class Program
             "Changed CombatState during async inference must fail generation check.");
     }
 
+    private static void CoopYieldGuardTest()
+    {
+        var guard = new CoopYieldGuard(minTeammateProb: 0.20f, endTurnYieldMinProb: 0.25f, leadRatio: 1.15f, timeoutMs: 6500);
+
+        // Actions: [0]=Local Strike (seat 0), [1]=Local EndTurn (seat 0), [2]=Ally Bash/Vulnerable (seat 1)
+        int[] seats = { 0, 0, 1 };
+        bool[] isEndTurn = { false, true, false };
+        bool[] isYieldable = { false, false, true };
+
+        // 1. Model strongly prefers Ally Bash (0.62) over Local Strike (0.30) -> yield & renormalize local probs.
+        float[] probsYield = { 0.30f, 0.08f, 0.62f };
+        CoopYieldDecision r1 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xAAA1UL, turnKey: 1, nowMs: 1000);
+        Assert(r1.ShouldYield && r1.TeammateActionIndex == 2 && r1.TeammateSeat == 1,
+            "Strong ally lead must trigger Co-op Yield.");
+        Assert(r1.LocalBestAction == 0 && r1.LocalProbabilities[2] == 0f && MathF.Abs(r1.LocalProbabilities[0] + r1.LocalProbabilities[1] - 1f) < 1e-4f,
+            "Local recommendation probabilities must exclude ally actions and sum to 1.");
+
+        // 2. Still waiting at +3000ms (remaining 3500ms).
+        CoopYieldDecision r2 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xAAA1UL, turnKey: 1, nowMs: 4000);
+        Assert(r2.ShouldYield && r2.RemainingWaitMs == 3500, "Must keep waiting until timeout expires.");
+
+        // 3. Timeout expires at +6500ms -> release AI to play local card and remember timed-out state hash.
+        CoopYieldDecision r3 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xAAA1UL, turnKey: 1, nowMs: 7500);
+        Assert(!r3.ShouldYield && r3.TimedOut && r3.LocalBestAction == 0,
+            "Must release auto-play after timeout so AFK teammate never deadlocks.");
+        CoopYieldDecision r4 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xAAA1UL, turnKey: 1, nowMs: 7800);
+        Assert(!r4.ShouldYield && r4.TimedOut, "Must not re-enter yield loop for an already timed-out state.");
+
+        // 4. Premature EndTurn guard: local best is EndTurn (0.45), active ally has playable card (0.35) -> yield!
+        float[] probsEndTurn = { 0.20f, 0.45f, 0.35f };
+        CoopYieldDecision r5 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsEndTurn, stateHash: 0xBBB2UL, turnKey: 1, nowMs: 9000);
+        Assert(r5.ShouldYield && r5.LocalBestAction == 1 && r5.TeammateActionIndex == 2,
+            "Must yield before local EndTurn when an active ally still has high-priority playable buff/support.");
+
+        // 5. Local best leads cleanly (0.70 vs ally 0.25) -> do NOT yield, play immediately.
+        float[] probsLocalLead = { 0.70f, 0.05f, 0.25f };
+        CoopYieldDecision r6 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsLocalLead, stateHash: 0xCCC3UL, turnKey: 1, nowMs: 10000);
+        Assert(!r6.ShouldYield && r6.LocalBestAction == 0, "Must play immediately when local card leads.");
+
+        // 6. Disabling yield via Guard toggle immediately bypasses yield while still filtering local actions.
+        CoopYieldDecision r7 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xDDD4UL, turnKey: 2, nowMs: 11000, yieldEnabled: false);
+        Assert(!r7.ShouldYield && r7.LocalBestAction == 0 && r7.LocalProbabilities[2] == 0f,
+            "Disabling yield must never pause auto-play while still keeping actions local-only.");
+    }
+
     private static MapNodeToken Node(byte col, byte row, MapNodeKind kind, byte visited) => new()
     {
         Col = col,

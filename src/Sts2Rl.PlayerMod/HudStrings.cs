@@ -153,9 +153,9 @@ internal sealed class HudStrings
         ? Pick("防呆+", "防呆+", "Guard+")
         : Pick("防呆", "防呆", "Guard");
     public string GuardTooltip => Pick(
-        "安全防呆开关：避免乱扔药水、优先领免费金币/遗物、防止卡循环",
-        "安全防呆開關：避免亂扔藥水、優先領免費金幣/遺物、防止卡循環",
-        "Safety guard: avoids wasting potions, claims free gold/relics, prevents loops");
+        "安全防呆开关：避免乱扔药水、优先领免费金币/遗物、防止卡循环、联机等队友先上 buff",
+        "安全防呆開關：避免亂扔藥水、優先領免費金幣/遺物、防止卡循環、連線等隊友先上 buff",
+        "Safety guard: avoids wasting potions, claims free gold/relics, prevents loops, yields to ally buffs in co-op");
     public string BadgesButton(bool enabled) => enabled
         ? Pick("角标+", "角標+", "Tags+")
         : Pick("角标", "角標", "Tags");
@@ -209,6 +209,10 @@ internal sealed class HudStrings
         $"防呆已介入：{FormatGuardReason(reason)}",
         $"防呆已介入：{FormatGuardReason(reason)}",
         $"Safety guard active: {reason}");
+    public string StatusWaitingTeammate(string allyName, string actionLabel, float remainSec) => Pick(
+        $"等队友先出：{allyName} · {actionLabel} ({remainSec:0.0}s) [F7 跳过]",
+        $"等隊友先出：{allyName} · {actionLabel} ({remainSec:0.0}s) [F7 跳過]",
+        $"Waiting for ally: {allyName} · {actionLabel} ({remainSec:0.0}s) [F7 skip]");
 
     public string ScreenName(ScreenKind kind) => kind switch
     {

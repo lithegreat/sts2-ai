@@ -22,6 +22,7 @@ public static partial class PlayerAiMod
 {
     private static readonly Dictionary<string, SpireNetModel> SnmCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly SpireNetCycleGuard SpireCycleGuard = new();
+    private static readonly CoopYieldGuard CoopYield = new();
     private static readonly HashSet<CardReward> SkippedCardRewards = new();
 
     private static FrameSource? _spireFrameSource;
@@ -177,6 +178,7 @@ public static partial class PlayerAiMod
         _trackedRelicCount = 0;
         SkippedCardRewards.Clear();
         SpireCycleGuard.Reset();
+        CoopYield.Reset();
         Assist.CurrentSelection = null;
     }
 
@@ -226,7 +228,7 @@ public static partial class PlayerAiMod
         }
     }
 
-    private static List<int> BuildSpireNetExtraBans(Decision decision)
+    private static List<int> BuildSpireNetExtraBans(Decision decision, int localSeat)
     {
         var bans = new List<int>(4);
         int n = decision.Actions.Count;
@@ -241,7 +243,8 @@ public static partial class PlayerAiMod
             for (int i = 0; i < n; i++)
             {
                 LegalAction a = decision.Actions[i];
-                if (a.Verb == Verb.ChooseOption
+                if (a.Seat == localSeat
+                    && a.Verb == Verb.ChooseOption
                     && a.Source.Kind == RefKind.Reward
                     && a.Source.Reward is CardReward cr
                     && SkippedCardRewards.Contains(cr))
@@ -307,7 +310,9 @@ public static partial class PlayerAiMod
             {
                 for (int i = 0; i < n; i++)
                 {
-                    if (decision.Actions[i].Verb == Verb.DiscardPotion && !bans.Contains(i))
+                    if (decision.Actions[i].Seat == localSeat
+                        && decision.Actions[i].Verb == Verb.DiscardPotion
+                        && !bans.Contains(i))
                     {
                         bans.Add(i);
                     }
@@ -385,9 +390,10 @@ public static partial class PlayerAiMod
         }
 
         ScanResult scan;
+        bool enableCoopYieldScan = isMultiplayer && GuardOptions.Enabled;
         try
         {
-            scan = _spireScanner.Scan();
+            scan = _spireScanner.Scan(includeTeammateActions: enableCoopYieldScan);
         }
         catch (Exception ex)
         {
@@ -437,7 +443,7 @@ public static partial class PlayerAiMod
                 _stepOnceRequested = false;
                 _pendingManualActionId = -1;
                 actionTimer.Restart();
-                await ExecuteSpireNetActionAsync(scan.Decision, scan.AutoIndex, autoGen);
+                await ExecuteSpireNetActionAsync(scan.Decision, scan.AutoIndex, scan.LocalSeat, autoGen);
             }
             return true;
         }
@@ -464,7 +470,7 @@ public static partial class PlayerAiMod
         ulong frameHash = FrameSource.ContentHash(frameBytes);
         SpireNetFrame parsedFrame = SpireNetFrame.Parse(frameBytes);
         SpireNetRoomKey roomKey = SpireNetCycleGuard.ExtractRoomKey(parsedFrame, _spireScanner.Episode);
-        List<int> extraBans = BuildSpireNetExtraBans(scan.Decision);
+        List<int> extraBans = BuildSpireNetExtraBans(scan.Decision, scan.LocalSeat);
         int[] bannedActions = SpireCycleGuard.Observe(
             frameHash,
             roomKey,
@@ -503,6 +509,70 @@ public static partial class PlayerAiMod
             return true;
         }
 
+        long nowMs = clock.ElapsedMilliseconds;
+        SpireNetPrediction displayPred = pred;
+        bool shouldYieldToTeammate = false;
+        string bannerText = _pauseBanner;
+        bool bannerIsError = true;
+
+        if (scan.HasTeammateActions && scan.Decision.Kind == DecisionKind.Combat)
+        {
+            int nAct = scan.Decision.Actions.Count;
+            int[] seats = new int[nAct];
+            bool[] isEndTurn = new bool[nAct];
+            bool[] isYieldable = new bool[nAct];
+            for (int i = 0; i < nAct; i++)
+            {
+                LegalAction a = scan.Decision.Actions[i];
+                seats[i] = a.Seat;
+                isEndTurn[i] = a.Verb == Verb.EndTurn;
+                isYieldable[i] = a.Seat != scan.LocalSeat && (a.Verb == Verb.PlayCard || a.Verb == Verb.UsePotion);
+            }
+
+            ulong turnKey = ((ulong)(uint)_spireScanner.Episode << 32)
+                | ((ulong)(uint)run.TotalFloor << 16)
+                | (uint)Math.Max(0, genBefore.CombatRound);
+
+            CoopYieldDecision yieldRes = CoopYield.Evaluate(
+                scan.LocalSeat,
+                seats,
+                isEndTurn,
+                isYieldable,
+                pred.Probabilities,
+                frameHash,
+                turnKey,
+                nowMs,
+                yieldEnabled: GuardOptions.Enabled);
+
+            displayPred = new SpireNetPrediction
+            {
+                Logits = pred.Logits,
+                Probabilities = yieldRes.LocalProbabilities,
+                BestAction = yieldRes.LocalBestAction,
+                Value = pred.Value,
+                WinProbability = pred.WinProbability,
+                PredictedRemainingFloors = pred.PredictedRemainingFloors,
+                PredictedPostHpRatio = pred.PredictedPostHpRatio,
+            };
+
+            if (yieldRes.ShouldYield && yieldRes.TeammateActionIndex >= 0 && yieldRes.TeammateActionIndex < nAct)
+            {
+                shouldYieldToTeammate = true;
+                if (string.IsNullOrEmpty(bannerText))
+                {
+                    string allyName = FormatTeammateName(run, yieldRes.TeammateSeat);
+                    string allyAction = Labels.Of(scan.Decision, yieldRes.TeammateActionIndex);
+                    float remainSec = MathF.Max(0.1f, yieldRes.RemainingWaitMs / 1000f);
+                    bannerText = strings.StatusWaitingTeammate(allyName, allyAction, remainSec);
+                    bannerIsError = false;
+                }
+            }
+        }
+        else if (scan.Decision.Kind != DecisionKind.Combat)
+        {
+            CoopYield.Reset();
+        }
+
         bool showBadges = !shouldAutoAct;
         int totalFloor = run.TotalFloor;
         int maxHp = localPlayer.Creature.MaxHp;
@@ -510,21 +580,22 @@ public static partial class PlayerAiMod
         _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
         _overlay?.UpdateSpireNetRecommendations(
             scan.Decision,
-            pred,
+            displayPred,
             totalFloor,
             maxHp,
             scan.PlayerCount,
             inferMs,
             _activeSnmTag,
-            _pauseBanner,
-            showBadges);
+            bannerText,
+            showBadges,
+            bannerIsError);
 
         bool stepNow = _stepOnceRequested;
         int manualIdx = _pendingManualActionId;
-        int chosen = pred.BestAction;
+        int chosen = displayPred.BestAction;
         if (stepNow && manualIdx >= 0)
         {
-            if (manualIdx < scan.Decision.Actions.Count)
+            if (manualIdx < scan.Decision.Actions.Count && scan.Decision.Actions[manualIdx].Seat == scan.LocalSeat)
             {
                 chosen = manualIdx;
             }
@@ -536,16 +607,19 @@ public static partial class PlayerAiMod
             }
         }
 
-        long nowMs = clock.ElapsedMilliseconds;
         bool isDup = frameHash == _lastSpireDispatchedHash
             && chosen == _lastSpireDispatchedAction
             && (nowMs - _lastSpireDispatchedAtMs) < 1500;
         bool allowAutoDispatch = shouldAutoAct
+            && !shouldYieldToTeammate
             && !SaveLoadTracker.IsInSettleGrace(nowMs)
             && actionTimer.Elapsed.TotalSeconds >= delaySec
             && !isDup;
 
-        if (chosen >= 0 && chosen < scan.Decision.Actions.Count && (stepNow || allowAutoDispatch))
+        if (chosen >= 0
+            && chosen < scan.Decision.Actions.Count
+            && scan.Decision.Actions[chosen].Seat == scan.LocalSeat
+            && (stepNow || allowAutoDispatch))
         {
             _stepOnceRequested = false;
             _pendingManualActionId = -1;
@@ -561,18 +635,49 @@ public static partial class PlayerAiMod
             {
                 SkippedCardRewards.Add(skipCtx.Reward);
             }
-            await ExecuteSpireNetActionAsync(scan.Decision, chosen, genBefore);
+            await ExecuteSpireNetActionAsync(scan.Decision, chosen, scan.LocalSeat, genBefore);
         }
 
         return true;
     }
 
-    private static async Task ExecuteSpireNetActionAsync(Decision decision, int actionIndex, SaveLoadSnapshot genBefore)
+    private static string FormatTeammateName(RunState run, int seat)
     {
+        if (seat >= 0 && seat < run.Players.Count)
+        {
+            try
+            {
+                string localized = run.Players[seat].Character.Title.GetFormattedText();
+                if (!string.IsNullOrWhiteSpace(localized))
+                {
+                    return localized;
+                }
+            }
+            catch
+            {
+                // Fall back to character entry ID below.
+            }
+            return run.Players[seat].Character.Id.Entry;
+        }
+        return $"P{seat + 1}";
+    }
+
+    private static async Task ExecuteSpireNetActionAsync(Decision decision, int actionIndex, int localSeat, SaveLoadSnapshot genBefore)
+    {
+        if (actionIndex < 0 || actionIndex >= decision.Actions.Count)
+        {
+            return;
+        }
+        LegalAction action = decision.Actions[actionIndex];
+        if (action.Seat != localSeat)
+        {
+            // Hard safety invariant: never execute a remote teammate's action on the local client.
+            return;
+        }
+
         _isExecuting = true;
         try
         {
-            LegalAction action = decision.Actions[actionIndex];
             bool ok = await Assist.Perform(decision.Kind, action, decision.Context);
             Assist.DismissStuckHoverTips(releaseFocus: true);
             if (ok)

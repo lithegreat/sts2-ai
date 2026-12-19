@@ -68,6 +68,9 @@ public sealed class ScanResult
     /// <summary>Local player seat index (0..3) and total players in run (1 for solo, 2..4 for co-op).</summary>
     public int LocalSeat;
     public int PlayerCount = 1;
+
+    /// <summary>True when active teammates' playable cards/potions were included read-only for Co-op Yield scoring.</summary>
+    public bool HasTeammateActions;
 }
 
 /// <summary>
@@ -213,13 +216,14 @@ public sealed class Scanner
         return Context;
     }
 
-    public ScanResult Scan()
+    public ScanResult Scan(bool includeTeammateActions = false)
     {
         ScanResult r = _result;
         r.AutoIndex = -1;
         r.Selection = null;
         r.UiOnly = false;
         r.MapPeek = false;
+        r.HasTeammateActions = false;
         r.Note = "";
         RunManager rm = RunManager.Instance;
         if (rm == null || rm.IsCleaningUp)
@@ -337,7 +341,7 @@ public sealed class Scanner
                 return r;
             }
             WinHistory.Fill(run, Counters);
-            built = BuildDecision(rm, run, me, localSeat, r);
+            built = BuildDecision(rm, run, me, localSeat, includeTeammateActions, r);
         }
         if (!built)
         {
@@ -367,7 +371,7 @@ public sealed class Scanner
                 }
             }
         }
-        if (d.Actions.Count == 1)
+        if (d.Actions.Count == 1 && !r.HasTeammateActions)
         {
             r.State = ScanState.Auto;
             r.AutoIndex = 0;
@@ -412,7 +416,7 @@ public sealed class Scanner
         return true;
     }
 
-    private bool BuildDecision(RunManager rm, RunState run, Player me, int localSeat, ScanResult r)
+    private bool BuildDecision(RunManager rm, RunState run, Player me, int localSeat, bool includeTeammateActions, ScanResult r)
     {
         IOverlayScreen? top = NOverlayStack.Instance?.Peek();
 
@@ -518,12 +522,22 @@ public sealed class Scanner
         CombatManager cm = CombatManager.Instance;
         if (cm.IsInProgress)
         {
-            NotReady why = CombatDecision.Enumerate(cm, rm, run, me, localSeat, _combat, _d.Reset(DecisionKind.Combat, null, actingSeat: localSeat, context: _combat));
+            NotReady why = CombatDecision.Enumerate(
+                cm,
+                rm,
+                run,
+                me,
+                localSeat,
+                _combat,
+                _d.Reset(DecisionKind.Combat, null, actingSeat: localSeat, context: _combat),
+                includeTeammateActions,
+                out bool hasTeammateActions);
             if (why != NotReady.Ready)
             {
                 r.Note = why.ToString();
                 return false;
             }
+            r.HasTeammateActions = hasTeammateActions;
             NPlayerHand? hand = NPlayerHand.Instance;
             if (hand != null && hand.IsInCardSelection)
             {
