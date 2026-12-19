@@ -1,0 +1,446 @@
+"""Advanced PPO/PPG, PopArt, HL-Gauss, Macro/Micro GAE, and exploration tests."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+from sts2_rl.action_mask import action_mask_bytes, build_action_mask
+from sts2_rl.env_client import Transition
+from sts2_rl.eval import evaluate_policy
+from sts2_rl.features import extract_features
+from sts2_rl.model import EntityTokenTransformer, ModelConfig
+from sts2_rl.observation import RunOutcome, ScreenKind, encode_observation
+from sts2_rl.ppo import (
+    ExponentialMovingAverage,
+    PPOConfig,
+    PpgReplayBuffer,
+    RolloutBuffer,
+    VariableRolloutBuffer,
+    check_vram_budget,
+    collate_feature_batches,
+    load_checkpoint,
+    masked_categorical_stats,
+    ppg_auxiliary_update,
+    ppo_update,
+    save_checkpoint,
+    select_actions,
+)
+from sts2_rl.reward import EpisodeTracker, RewardConfig
+from sts2_rl.seeds import SeedDomain, domain_of, evaluation_seeds, training_seeds
+from sts2_rl.vec_env import Sts2VecEnv, VecEnvConfig
+
+from fixture_support import create_visible_base
+from pipeline_fixtures import _MockWorker, _make_transition
+
+
+def test_length_bucketed_minibatches_and_popart_and_priors_and_hard_seeds() -> None:
+    import json
+    import random as _random
+    from sts2_rl.entity_priors import DEFAULT_PRIORS_PATH, DEFAULT_VOCAB_PATH, apply_entity_priors
+    from sts2_rl.ppo import PopArtNormalizer, _length_bucketed_minibatches
+    from sts2_rl.seeds import PrioritizedTrainingSeedSampler, SeedDomainError
+
+    # 1. Length-bucketed minibatching covers every index once and shrinks per-batch padding.
+    lengths = np.asarray([30] * 64 + [160] * 64, dtype=np.int32)
+    mbs = _length_bucketed_minibatches(lengths, mb_size=32, noise_scale=2.0)
+    flat_idx = np.concatenate(mbs)
+    assert sorted(flat_idx.tolist()) == list(range(128))
+    mean_padded_len = float(np.mean([int(lengths[mb].max()) for mb in mbs]))
+    assert mean_padded_len < 120.0  # Much lower than 160 under unbucketed mixing.
+
+    # 2. PopArt preserves exact unnormalized predictions before/after update and folds cleanly for .s2m.
+    torch.manual_seed(7)
+    head = torch.nn.Linear(32, 1)
+    ema_head = torch.nn.Linear(32, 1)
+    ema_head.load_state_dict(head.state_dict())
+    x = torch.randn(16, 32)
+    popart = PopArtNormalizer()
+    with torch.no_grad():
+        before = popart.denormalize(head(x).squeeze(-1))
+        ema_before = popart.denormalize(ema_head(x).squeeze(-1))
+    returns = np.linspace(5.0, 55.0, 64, dtype=np.float32)
+    popart.update_and_preserve(returns, head, extra_heads=[ema_head])
+    with torch.no_grad():
+        after = popart.denormalize(head(x).squeeze(-1))
+        ema_after = popart.denormalize(ema_head(x).squeeze(-1))
+    assert torch.allclose(before, after, atol=1e-5)
+    assert torch.allclose(ema_before, ema_after, atol=1e-5)
+
+    # Fold into linear for .s2m export and confirm direct head(x) matches denormalized values.
+    restored = PopArtNormalizer.from_state_dict(popart.state_dict())
+    restored.fold_into_linear(head)
+    with torch.no_grad():
+        folded = head(x).squeeze(-1)
+    assert torch.allclose(after, folded, atol=1e-5)
+
+    # 3. PrioritizedTrainingSeedSampler enforces SeedDomain.TRAINING and caps replays per seed.
+    sampler = PrioritizedTrainingSeedSampler(
+        hard_seed_prob=0.89, hard_floor_threshold=14, min_pool_size=2, max_replays_per_seed=2
+    )
+    with pytest.raises(SeedDomainError):
+        sampler.record_episode(
+            seed=evaluation_seeds(1)[0], character="IRONCLAD", final_floor=17, is_victory=False, stalled=False
+        )
+    t_seeds = training_seeds(3, start=10)
+    sampler.record_episode(seed=t_seeds[0], character="IRONCLAD", final_floor=16, is_victory=False, stalled=False)
+    sampler.record_episode(seed=t_seeds[1], character="IRONCLAD", final_floor=20, is_victory=False, stalled=False)
+    sampler.record_episode(seed=t_seeds[2], character="IRONCLAD", final_floor=8, is_victory=False, stalled=False)
+    assert sampler.pool_size == 2  # Floor 8 below threshold ignored.
+    rng = _random.Random(42)
+    replays: list[int] = []
+    for _ in range(30):
+        pick = sampler.sample_hard(rng)
+        if pick is not None:
+            assert domain_of(pick[0]) == SeedDomain.TRAINING
+            replays.append(pick[0])
+    assert len(replays) >= 2 and all(replays.count(s) <= 2 for s in set(replays))
+
+    # 4. Structured entity priors give higher cosine similarity to functionally similar cards.
+    if DEFAULT_PRIORS_PATH.exists():
+        vocab_raw = json.loads(DEFAULT_VOCAB_PATH.read_text(encoding="utf-8"))
+        entries = vocab_raw["entries"]
+        key_to_id = {str(k): i for i, k in enumerate(entries)} if isinstance(entries, list) else {str(k): int(v) for k, v in entries.items()}
+        tiny = EntityTokenTransformer(ModelConfig(d_model=128, n_layers=1, n_heads=2, ffn_dim=256, pointer_dim=64))
+        updated = apply_entity_priors(tiny, vocab_path=DEFAULT_VOCAB_PATH, priors_path=DEFAULT_PRIORS_PATH, blend=1.0)
+        assert updated > 1400
+        assert float(tiny.entity_embedding.weight[0].abs().sum().item()) == 0.0
+        w = tiny.entity_embedding.weight.detach()
+        cos = torch.nn.functional.cosine_similarity
+        s_strike = w[key_to_id["CARD.STRIKE_IRONCLAD"]].unsqueeze(0)
+        s_twin = w[key_to_id["CARD.TWIN_STRIKE"]].unsqueeze(0)
+        s_defend = w[key_to_id["CARD.DEFEND_IRONCLAD"]].unsqueeze(0)
+        assert float(cos(s_strike, s_twin).item()) > float(cos(s_strike, s_defend).item())
+
+
+def test_aux_heads_supervised_loss_and_encounter_diagnostics_and_ladder() -> None:
+    from sts2_rl.eval import aggregate_encounter_diagnostics, evaluate_ascension_ladder
+
+    # 1. Verify RolloutBuffer backfills exact victory, post-combat HP, and remaining-floor targets.
+    obs = create_visible_base()
+    feat = extract_features(obs)
+    mask = build_action_mask(obs)
+    buf = RolloutBuffer(rollout_steps=3, num_workers=1)
+    buf.add([feat], [mask], np.array([0]), np.array([-0.5], dtype=np.float32), np.array([0.1], dtype=np.float32),
+            [0.1], [False], [False], floors=[1], in_combat=[True], combat_cleared=[False], post_hp_ratios=[0.9], victory=[False], final_floors=[1])
+    buf.add([feat], [mask], np.array([0]), np.array([-0.5], dtype=np.float32), np.array([0.2], dtype=np.float32),
+            [1.0], [False], [False], floors=[1], in_combat=[True], combat_cleared=[True], post_hp_ratios=[0.75], victory=[False], final_floors=[1])
+    buf.add([feat], [mask], np.array([0]), np.array([-0.5], dtype=np.float32), np.array([0.3], dtype=np.float32),
+            [30.0], [True], [False], floors=[10], in_combat=[False], combat_cleared=[False], post_hp_ratios=[0.75], victory=[True], final_floors=[16])
+    buf.compute_gae(np.array([0.0], dtype=np.float32), gamma=0.99, gae_lambda=0.95)
+    win_t, win_m, hp_t, hp_m, fl_t, fl_m = buf.flatten_aux()
+    assert win_m.tolist() == [1.0, 1.0, 1.0]
+    assert win_t.tolist() == [1.0, 1.0, 1.0]
+    assert hp_m.tolist() == [1.0, 1.0, 0.0]
+    assert hp_t[0] == pytest.approx(0.75) and hp_t[1] == pytest.approx(0.75)
+    assert fl_m.tolist() == [1.0, 1.0, 1.0]
+    assert fl_t[0] == pytest.approx(15.0 / 60.0) and fl_t[2] == pytest.approx(6.0 / 60.0)
+
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16)
+    ).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    ppo_cfg = PPOConfig(rollout_steps=3, ppo_epochs=1, minibatch_size=3, aux_coef=0.2, use_bf16=False)
+    metrics = ppo_update(model, opt, buf, ppo_cfg, device=device)
+    assert np.isfinite(metrics.aux_loss) and metrics.aux_loss > 0.0
+
+    # 2. Verify EncounterRecord tracking and Ascension Ladder progression/stopping.
+    class _LadderMockWorker:
+        def __init__(self, wid: int) -> None:
+            self.worker_id = wid
+            self.asc = 0
+            self.step_idx = 0
+
+        def reset(self, *, seed: str, character: str = "IRONCLAD", ascension: int = 0) -> Transition:
+            self.asc = ascension
+            self.step_idx = 0
+            return _make_transition(hp=80, max_hp=80, total_floor=1, in_combat=True)
+
+        def step(self, action_id: int) -> Transition:
+            self.step_idx += 1
+            if self.asc <= 1:
+                return _make_transition(
+                    hp=64, max_hp=80, total_floor=2, in_combat=False,
+                    is_run_over=True, outcome=RunOutcome.VICTORY, screen_kind=ScreenKind.GAME_OVER,
+                )
+            return _make_transition(
+                hp=0, max_hp=80, total_floor=1, in_combat=True,
+                is_run_over=True, outcome=RunOutcome.DEFEAT, screen_kind=ScreenKind.GAME_OVER,
+            )
+
+        def close(self) -> None:
+            pass
+
+    ladder = evaluate_ascension_ladder(
+        model,
+        seeds=evaluation_seeds(count=2, start=0),
+        character="IRONCLAD",
+        start_ascension=0,
+        max_ascension=5,
+        advance_threshold=0.5,
+        num_workers=2,
+        device=device,
+        use_bf16=False,
+        worker_factory=lambda wid: _LadderMockWorker(wid),  # type: ignore[arg-type]
+    )
+    assert ladder.highest_cleared_ascension == 1
+    assert [lvl.ascension for lvl in ladder.levels] == [0, 1, 2]
+    assert ladder.levels[0].passed and ladder.levels[1].passed and not ladder.levels[2].passed
+    assert len(ladder.levels[2].report.encounter_breakdown) == 1
+    diag = ladder.levels[2].report.encounter_breakdown[0]
+    assert diag.deaths == 2 and diag.death_rate == pytest.approx(1.0)
+    assert aggregate_encounter_diagnostics(ladder.levels[0].report.episodes)[0].mean_hp_loss == pytest.approx(16.0)
+
+
+def test_tier1_confidence_filter_strategic_entropy_shaping_anneal_and_kl_lr() -> None:
+    from sts2_rl.ppo import adapt_learning_rate
+
+    # 1. Adaptive KL learning-rate controller clamps cleanly in both directions.
+    assert adapt_learning_rate(2e-4, approx_kl=0.02, target_kl=0.008, min_lr=3e-5, max_lr=3e-4) == pytest.approx(2e-4 * 0.85)
+    assert adapt_learning_rate(2e-4, approx_kl=0.002, target_kl=0.008, min_lr=3e-5, max_lr=3e-4) == pytest.approx(2e-4 * 1.10)
+    assert adapt_learning_rate(3e-5, approx_kl=0.05, target_kl=0.008, min_lr=3e-5, max_lr=3e-4) == pytest.approx(3e-5)
+    assert adapt_learning_rate(3e-4, approx_kl=0.001, target_kl=0.008, min_lr=3e-5, max_lr=3e-4) == pytest.approx(3e-4)
+
+    # 2. Reward shaping annealing scales intermediate floor/combat shaping but preserves terminal victory.
+    cfg = RewardConfig()
+    tr_full = EpisodeTracker(0, cfg)
+    tr_annealed = EpisodeTracker(1, cfg)
+    tr_annealed.set_shaping_scale(0.25)
+    t0 = _make_transition(hp=80, max_hp=80, total_floor=1, in_combat=True, alive_enemies=1, total_enemy_hp=20)
+    t1 = _make_transition(
+        hp=80, max_hp=80, total_floor=2, in_combat=False, alive_enemies=0, total_enemy_hp=0,
+        is_run_over=True, outcome=RunOutcome.VICTORY, screen_kind=ScreenKind.GAME_OVER,
+    )
+    tr_full.reset(t0, seed=1, character="IRONCLAD", ascension=0)
+    tr_annealed.reset(t0, seed=1, character="IRONCLAD", ascension=0)
+    r_full = tr_full.step(t1).reward
+    r_ann = tr_annealed.step(t1).reward
+    expected_diff = 0.75 * (cfg.floor_advance_reward + cfg.combat_clear_reward)
+    assert (r_full - r_ann) == pytest.approx(expected_diff, abs=1e-6)
+
+    # 3. Unbiased state-only confidence filter drops confident combat steps while keeping 100% of strategic steps.
+    np.random.seed(0)
+    combat_obs = create_visible_base()
+    map_obs = replace(
+        combat_obs,
+        summary=replace(combat_obs.summary, screen_kind=ScreenKind.MAP),
+        choices=replace(combat_obs.choices, options=()),
+    )
+    combat_feat = extract_features(combat_obs)
+    map_feat = extract_features(map_obs)
+    combat_mask = build_action_mask(combat_obs)
+    map_mask = tuple([True] + [False] * (len(combat_mask) - 1))
+
+    buf = VariableRolloutBuffer(num_workers=2)
+    for _ in range(40):
+        buf.add_step(0, feature=combat_feat, action_mask=combat_mask, action=0, log_prob=-0.05,
+                     value=0.1, reward=0.1, terminated=False, truncated=False, max_prob=0.98)
+    for _ in range(10):
+        buf.add_step(1, feature=map_feat, action_mask=map_mask, action=0, log_prob=-0.05,
+                     value=0.1, reward=0.1, terminated=False, truncated=False, max_prob=0.99)
+    buf.compute_gae(np.zeros((2,), dtype=np.float32), gamma=0.99, gae_lambda=0.95)
+
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16)
+    ).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    ppo_cfg = PPOConfig(
+        rollout_steps=16,
+        ppo_epochs=1,
+        minibatch_size=16,
+        strategic_ent_mult=1.5,
+        confident_threshold=0.92,
+        confident_keep_prob=0.2,
+        use_bf16=False,
+    )
+    metrics = ppo_update(model, opt, buf, ppo_cfg, device=device)
+    assert np.isfinite(metrics.policy_loss) and np.isfinite(metrics.value_loss)
+    # 10 strategic steps are 100% kept + ~20% of 40 confident combat steps -> kept_fraction around 0.2..0.6.
+    assert 0.2 <= metrics.kept_fraction < 0.75
+
+
+def test_macro_micro_gae_token_budget_minibatches_and_combat_temperature() -> None:
+    from sts2_rl.ppo import _compute_trajectory_gae, _length_bucketed_minibatches
+
+    # 1. Macro/Micro Semi-MDP GAE propagates terminal victory across a 30-step combat far better than flat GAE.
+    # Step 0: strategic CardReward (in_combat=False)
+    # Steps 1..30: 30-step combat (in_combat=True, r=0)
+    # Step 31: strategic Victory step (in_combat=False, r=50, terminated=True)
+    n = 32
+    vals = np.zeros((n,), dtype=np.float32)
+    rews = np.zeros((n,), dtype=np.float32)
+    rews[-1] = 50.0
+    terms = np.zeros((n,), dtype=np.bool_)
+    terms[-1] = True
+    truncs = np.zeros((n,), dtype=np.bool_)
+    in_combat = np.zeros((n,), dtype=np.bool_)
+    in_combat[1:31] = True
+
+    adv_flat = _compute_trajectory_gae(
+        vals, rews, terms, truncs, 0.0, gamma=0.9985, gae_lambda=0.95, in_combat=in_combat, macro_micro=False
+    )
+    adv_mm = _compute_trajectory_gae(
+        vals, rews, terms, truncs, 0.0, gamma=0.9985, gae_lambda=0.95,
+        in_combat=in_combat, macro_micro=True, macro_gae_lambda=0.99,
+    )
+    # Under flat GAE, step 0 decays by 0.95^31 (~0.20x); under Macro/Micro GAE, step 0 decays only by gamma^31 * 0.99 (~0.94x).
+    assert adv_mm[0] > 40.0
+    assert adv_mm[0] > 3.5 * adv_flat[0]
+    # Micro combat step 30 bootstraps cleanly on V(step 31) = 0 (not leaking step 31's strategic reward backward).
+    assert abs(float(adv_mm[30])) < 1e-5
+
+    # 2. Token-budgeted minibatches strictly enforce padded token cap while covering all indices once.
+    counts = np.asarray([60] * 100 + [320] * 100, dtype=np.int32)
+    budget = 16000
+    mbs = _length_bucketed_minibatches(counts, mb_size=256, max_mb_tokens=budget)
+    assert sorted(np.concatenate(mbs).tolist()) == list(range(200))
+    for mb in mbs:
+        assert len(mb) * int(counts[mb].max()) <= budget
+
+    # 3. Per-screen combat_temperature sharpens combat sampling while leaving strategic screens at T=1.0.
+    combat_obs = create_visible_base()
+    map_obs = replace(
+        combat_obs,
+        summary=replace(combat_obs.summary, screen_kind=ScreenKind.MAP),
+        choices=replace(combat_obs.choices, options=()),
+    )
+    c_feat, m_feat = extract_features(combat_obs), extract_features(map_obs)
+    c_mask = build_action_mask(combat_obs)
+    m_mask = tuple([True, True] + [False] * (len(c_mask) - 2))
+    model = EntityTokenTransformer(ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16))
+    _, _, _, mp_t1 = select_actions(
+        model, [c_feat, m_feat], [c_mask, m_mask], device=torch.device("cpu"),
+        use_bf16=False, temperature=1.0, combat_temperature=1.0, return_max_probs=True,
+    )
+    _, _, _, mp_t05 = select_actions(
+        model, [c_feat, m_feat], [c_mask, m_mask], device=torch.device("cpu"),
+        use_bf16=False, temperature=1.0, combat_temperature=0.5, return_max_probs=True,
+    )
+    assert mp_t05[0] >= mp_t1[0] - 1e-6  # Combat sharpened
+    assert mp_t05[1] == pytest.approx(mp_t1[1], abs=1e-6)  # Strategic screen untouched
+
+
+
+
+def test_hl_gauss_distributional_critic_strategic_temp_and_random_card_bans() -> None:
+    from sts2_rl.action_mask import SELECT_OPTION_START
+    from sts2_rl.model import hl_gauss_loss
+    from sts2_rl.observation import ChoiceState, OptionKind, OptionToken
+    from sts2_rl.ppo import PopArtNormalizer, PpgReplayBuffer, ppg_auxiliary_update
+
+    # 1. HL-Gauss 51-bin critic works across PPO, PPG, and PopArt without corrupting logits.
+    from sts2_rl.ppo import masked_categorical_stats
+
+    # Strategic epsilon penetrates completely saturated logits (+30 vs -30) on multi-action states.
+    sat_logits = torch.full((1, 539), -30.0)
+    sat_logits[0, 0] = 30.0
+    sat_mask = torch.zeros((1, 539), dtype=torch.bool)
+    sat_mask[0, 0] = True
+    sat_mask[0, 1] = True
+    _, lp_eps, _ = masked_categorical_stats(sat_logits, sat_mask, actions=torch.tensor([1]), epsilon=0.10)
+    assert float(torch.exp(lp_eps).item()) == pytest.approx(0.05, abs=1e-5)  # 0.10 / 2 legal actions
+
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16, value_bins=51)
+    ).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    popart = PopArtNormalizer()
+
+    obs = create_visible_base()
+    map_obs = replace(
+        obs,
+        summary=replace(obs.summary, screen_kind=ScreenKind.MAP),
+        choices=replace(obs.choices, options=()),
+    )
+    c_feat, m_feat = extract_features(obs), extract_features(map_obs)
+    c_mask = build_action_mask(obs)
+    m_mask = tuple([True, True] + [False] * (len(c_mask) - 2))
+
+    # Strategic temperature softens strategic screens while combat_temperature sharpens combat.
+    _, _, _, mp_base = select_actions(
+        model, [c_feat, m_feat], [c_mask, m_mask], device=device, use_bf16=False,
+        combat_temperature=1.0, strategic_temperature=1.0, return_max_probs=True,
+    )
+    _, _, _, mp_split = select_actions(
+        model, [c_feat, m_feat], [c_mask, m_mask], device=device, use_bf16=False,
+        combat_temperature=0.7, strategic_temperature=1.5, return_max_probs=True,
+    )
+    assert mp_split[0] >= mp_base[0] - 1e-6
+    assert mp_split[1] <= mp_base[1] + 1e-6
+
+    buf = RolloutBuffer(rollout_steps=4, num_workers=2)
+    for _ in range(4):
+        acts, lps, vals, mps = select_actions(
+            model, [c_feat, m_feat], [c_mask, m_mask], device=device, use_bf16=False,
+            combat_temperature=0.85, strategic_temperature=1.35, strategic_epsilon=0.06,
+            popart=popart, return_max_probs=True,
+        )
+        buf.add([c_feat, m_feat], [c_mask, m_mask], acts, lps, vals, [1.0, 2.0], [False, False], [False, False], max_probs=mps)
+    buf.compute_gae(np.zeros((2,), dtype=np.float32), gamma=0.99, gae_lambda=0.95)
+    ppo_cfg = PPOConfig(
+        rollout_steps=4, ppo_epochs=1, minibatch_size=8,
+        combat_temperature=0.85, strategic_temperature=1.35, strategic_epsilon=0.06,
+        strategic_ent_mult=10.0, use_bf16=False,
+        ppg_epochs=1, ppg_minibatch_size=8,
+    )
+    metrics = ppo_update(model, opt, buf, ppo_cfg, device=device, popart=popart)
+    assert np.isfinite(metrics.value_loss) and metrics.value_loss > 0.0
+    assert abs(metrics.approx_kl) < 0.05
+
+    replay = PpgReplayBuffer(max_rollouts=2)
+    f_all, m_all, _, _, _, _, ret_all = buf.flatten()
+    replay.add_rollout(f_all, m_all, ret_all)
+    ppg_m = ppg_auxiliary_update(model, opt, replay, ppo_cfg, device=device, popart=popart)
+    assert np.isfinite(ppg_m.aux_value_loss) and ppg_m.aux_value_loss > 0.0
+
+    # HL-Gauss loss is lower when logits peak smoothly around the target bin than on the wrong side.
+    good_logits = torch.full((2, 51), -2.0)
+    good_logits[0, 24:27] = torch.tensor([1.0, 2.0, 1.0])  # centered at 0.0
+    good_logits[1, 49:51] = torch.tensor([1.0, 2.0])       # centered at +4.0
+    wrong_logits = torch.full((2, 51), -2.0)
+    wrong_logits[0, 0:3] = torch.tensor([2.0, 1.0, 0.5])   # far away at -4.0
+    wrong_logits[1, 0:3] = torch.tensor([2.0, 1.0, 0.5])
+    targets = torch.tensor([0.0, 4.0])
+    assert float(hl_gauss_loss(good_logits, targets)) < float(hl_gauss_loss(wrong_logits, targets))
+
+    # 2. Per-episode random card bans mask banned CARD_REWARD options while keeping >=1 legal card.
+    reward_obs = replace(
+        obs,
+        summary=replace(obs.summary, screen_kind=ScreenKind.REWARD),
+        choices=ChoiceState(
+            options=(
+                OptionToken(option_kind=int(OptionKind.CARD_REWARD), entity_id=101, upgrade_level=0, price=0, enabled=1, amount=0),
+                OptionToken(option_kind=int(OptionKind.CARD_REWARD), entity_id=102, upgrade_level=0, price=0, enabled=1, amount=0),
+                OptionToken(option_kind=int(OptionKind.CARD_REWARD), entity_id=103, upgrade_level=0, price=0, enabled=1, amount=0),
+            )
+        ),
+    )
+    reward_mask = build_action_mask(reward_obs)
+    reward_tr = replace(
+        _make_transition(screen_kind=ScreenKind.REWARD, in_combat=False, total_floor=5),
+        action_mask=reward_mask,
+        observation=reward_obs,
+    )
+    env_cfg = VecEnvConfig(num_workers=1, seed_domain=SeedDomain.TRAINING, card_ban_prob=0.25)
+    with Sts2VecEnv(env_cfg, worker_factory=lambda wid: _MockWorker(wid)) as env:  # type: ignore[arg-type]
+        # Ban 2 of 3 offered cards -> those 2 masked out, 3rd kept legal.
+        env._slot_banned_cards[0] = frozenset({101, 102})
+        _, m_banned = env._prepare_obs(reward_tr, slot=0)
+        assert not m_banned[SELECT_OPTION_START + 0]
+        assert not m_banned[SELECT_OPTION_START + 1]
+        assert m_banned[SELECT_OPTION_START + 2]
+
+        # Ban all 3 offered cards -> safety guard keeps at least 1 card choice legal.
+        env._slot_banned_cards[0] = frozenset({101, 102, 103})
+        _, m_all = env._prepare_obs(reward_tr, slot=0)
+        legal_cards = sum(int(bool(m_all[SELECT_OPTION_START + k])) for k in range(3))
+        assert legal_cards == 1
+
+
