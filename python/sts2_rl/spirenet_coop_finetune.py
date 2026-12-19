@@ -86,10 +86,10 @@ PROFILES: dict[str, dict[str, Any]] = {
     "full": {
         "topology": "threads",
         "actors": 1,
-        "envs_per_actor": 50,
+        "envs_per_actor": 60,
         "max_batch": 64,
-        "min_group": 24,
-        "max_wait_ms": 3.5,
+        "min_group": 28,
+        "max_wait_ms": 3.0,
         "iteration_samples": 24576,
         "minibatch": 4096,
         "micro_batch": 512,
@@ -99,6 +99,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "transport": "pipe",
         "use_graphs": True,
         "cuda_graphs": True,
+        "actor_compile": False,
         "compile": False,
         "pipeline_prepare": False,
         "blocking_sync": False,
@@ -207,7 +208,7 @@ def build_coop_config(
             "adam_eps": 1e-05,
             "grad_clip": 1.0,
             "target_kl": 0.02,
-            "kl_lr_target": 0.006,
+            "kl_lr_target": 0.005,
             "ema_decay": 0.990,
             "bf16": True,
             "recompute_values": False,
@@ -268,7 +269,7 @@ def build_coop_config(
             "cpus": "",
             "gpu_priority": prof.get("actor_gpu_priority", ""),
             "switch_interval_ms": 2.0 if prof["topology"] == "threads" else 0.0,
-            "compile": prof["compile"],
+            "compile": prof.get("actor_compile", False),
         },
         "hosts": {
             "command": [],
@@ -497,7 +498,7 @@ def main() -> int:
     ap.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
     ap.add_argument("--ascension", type=int, default=10)
     ap.add_argument("--profile", choices=tuple(PROFILES.keys()), default="lite")
-    ap.add_argument("--lr", type=float, default=3.0e-5)
+    ap.add_argument("--lr", type=float, default=2.2e-5)
     ap.add_argument("--max-updates", type=int, default=None)
     ap.add_argument("--duration", type=float, default=None)
     ap.add_argument("--seed", type=int, default=20269001)

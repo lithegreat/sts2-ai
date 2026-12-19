@@ -331,7 +331,7 @@ def run_blind_eval_4p_a10(
         log_dir=eval_log_dir,
         name=f"eval{seed_offset}",
     )
-    policy = TorchPolicy(net, tok, mode="greedy", use_graphs=False, compile_model=False, version=version)
+    policy = TorchPolicy(net, tok, mode="greedy", use_graphs=True, compile_model=False, version=version)
     records: list[dict[str, Any]] = []
 
     def on_ep(rec: Any) -> None:
@@ -732,7 +732,9 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                     _terminate_run_processes(args.run_name)
                     return 0
             except Exception as exc:
-                log(f"Blind eval failed (will retry later): {exc!r}")
+                log(f"Blind eval failed (will retry next cycle): {exc!r}")
+                state["last_eval_updates"] = latest_updates
+                state["last_eval_time"] = time.time()
 
         state["last_tick"] = time.strftime("%Y-%m-%d %H:%M:%S")
         state["latest_updates"] = latest_updates
