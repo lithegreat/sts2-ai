@@ -1,7 +1,7 @@
 {
   "title": "AI 自动战斗与决策辅助 | AI Auto-Play & AI Copilot",
-  "visibility": "private",
-  "changeNote": "Bundled all 6 high-win-rate SpireNet v2.1 19M character models (Ironclad 87.6%, Silent 89.9%, Defect 90.4%, Regent 86.8%, Necrobinder 81.7%, Fool 72.6% A10) with pure .NET 9 SIMD multi-core inference and DrawKnowledgeTracker.",
+  "visibility": "friends_only",
+  "changeNote": "Default Workshop visibility to friends_only; auto-play in-combat CardSelect (discard/pick) in AutoCombat; add floating probability tags on CardSelect & EndTurn and keep HUD populated on single-action/EndTurn screens.",
   "tags": [
     "QoL"
   ],

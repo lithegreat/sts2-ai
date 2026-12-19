@@ -469,7 +469,7 @@ public static partial class PlayerAiMod
                 0.0,
                 _activeSnmTag,
                 _pauseBanner,
-                showFloatingBadges: !shouldAutoAct);
+                showFloatingBadges: true);
 
             long autoNowMs = clock.ElapsedMilliseconds;
             bool allowAutoStep = shouldAutoAct
@@ -611,7 +611,8 @@ public static partial class PlayerAiMod
             CoopYield.Reset();
         }
 
-        bool showBadges = !shouldAutoAct;
+        // Let the HUD's Tags+ toggle control floating probability badges in all active modes (Advisor, AutoCombat, FullAuto).
+        bool showBadges = true;
         int totalFloor = run.TotalFloor;
         int maxHp = localPlayer.Creature.MaxHp;
 
