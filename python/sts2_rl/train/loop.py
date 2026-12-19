@@ -169,6 +169,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.reward_preset == "unbiased"
         else RewardConfig(max_steps_per_episode=args.max_steps_per_episode)
     )
+    if st.spirenet_teacher is not None and args.backend != "headless-host":
+        raise ValueError("--spirenet-teacher requires --backend headless-host (dual-view SpireHost.Obs is only emitted by Sts2Rl.HeadlessHost)")
+
     vec_cfg = VecEnvConfig(
         num_workers=args.num_workers, seed_domain=SeedDomain.TRAINING, seed_start=st.seed_cursor,
         characters=characters, ascension=args.ascension, coop_players=args.coop_players,
