@@ -81,19 +81,39 @@ class PerSeatSpecialistPolicy:
             ck_file = next(f for f in sorted(V21_DIR.glob("*.pt")) if role in f.stem.upper())
             ck = torch.load(ck_file, map_location="cpu", weights_only=False)
             extra = ck["extra"]
-            tc_dict = dict(extra["tokenizer"])
-            # Accept unified 27-table host frames across all 6 specialists; each SpireNet's own ModelConfig
-            # ignores extension tables (structured_obs / public_inputs_v2) that it was not trained with.
-            tc_dict["structured_obs"] = True
-            tc_dict["public_inputs_v2"] = True
-            tc = build(TokenizerConfig, tc_dict)
+            tc = build(TokenizerConfig, extra["tokenizer"])
             tok = Tokenizer(vocab, tc, native=False)
             mc = build(ModelConfig, extra["model_config"])
             net = SpireNet(tok.layout, mc, catalog)
             net.load_state_dict(ck.get("ema") or ck["model"], strict=True)
             net = net.to(self.device).eval()
             self.models[cid] = (net, tok)
-            print(f"Loaded specialist {role:12s} (cid={cid}) <- {ck_file.name}", flush=True)
+            print(f"Loaded specialist {role:12s} (cid={cid}, sr={tc.structured_obs}, pub={tc.public_inputs_v2}) <- {ck_file.name}", flush=True)
+
+    @staticmethod
+    def _adapt_frame(frame: Any, tok: Any) -> Any:
+        import struct
+        from spire.proto import parse_frame
+        from spire.schema import DIR_STRIDE, H
+
+        want_sr = bool(tok.config.structured_obs)
+        want_pub = bool(tok.config.public_inputs_v2)
+        if want_sr and want_pub:
+            return frame
+        if want_sr and not want_pub:
+            if frame.pub_off is None:
+                return frame
+            cut_bytes = (int(frame.pub_off[0]) - DIR_STRIDE) * 4
+            new_ntab = 21
+        else:
+            if frame.sr_off < 0:
+                return frame
+            cut_bytes = (int(frame.sr_off) - DIR_STRIDE) * 4
+            new_ntab = 20
+        buf = bytearray(frame.payload[:cut_bytes])
+        struct.pack_into("<i", buf, int(H.N_TABLES) * 4, new_ntab)
+        struct.pack_into("<i", buf, int(H.FRAME_BYTES) * 4, len(buf))
+        return parse_frame(buf)
 
     def _score_frame(self, frame: Any, seat_char_ids: tuple[int, ...]) -> int:
         acts = frame.table(self._Table.ACTIONS)
@@ -108,7 +128,8 @@ class PerSeatSpecialistPolicy:
         for seat in unique_seats:
             cid = int(seat_char_ids[seat])
             net, tok = self.models[cid]
-            sample = tok.encode(frame)
+            adapted = self._adapt_frame(frame, tok)
+            sample = tok.encode(adapted)
             batch = self._batch_to(tok.collate([sample]), self.device)
             with torch.no_grad(), torch.amp.autocast(
                 device_type=self.device.type, dtype=torch.bfloat16, enabled=(self.device.type == "cuda")
