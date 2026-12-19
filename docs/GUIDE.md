@@ -145,7 +145,7 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 - `--init-weights <checkpoint.pt>`：仅加载模型权重进行热启动（重置优化器与计数器；自动兼容特征维数零扩展与标量→HL-Gauss 价值头投影），适用于课程学习阶段切换（例如从 A0 迁移到 A10）。
 - `--model-preset 4m|5m|12m|19m`：选择 SpireNet 风格 v3 模型容量规格（`4m` 对应 `d=224, ffn=1024, 4L` ~4.1M 高吞吐起点；默认搭配 100 维公平 CALC/DAG/FORECAST 特征与 `--value-bins 51` HL-Gauss 分布式 Critic）。
 - `--backend headless-host`（默认 `godot`，可选 `--headless-stdio` 与 `--auto-workers`）：切换到基于 `SpireHost.Core` + `SpireHost.Driver.*` 的纯 .NET 9 无 Godot 高速无头后端（单 Worker 仅 ~145 MiB 内存，支持零 TCP 二进制管道与 200-Worker 动态内存预算）。
-- `--auto-curriculum` / `--kickstart-teacher <ckpt.pt>`：开启基于滚动胜率的 A0→A20 自动进阶课程（`curriculum.py`），或使用小模型→大模型 Kickstart 蒸馏（`kickstart.py`）。
+- `--auto-curriculum` / `--kickstart-teacher <ckpt.pt>` / `--spirenet-teacher <spirenet_ema.pt>`：开启基于滚动胜率的 A0→A20 自动进阶课程（`curriculum.py`），使用自研小模型→大模型 Kickstart 蒸馏（`kickstart.py`），或直接加载 SpireNet v2.1 19M/4M EMA 权重进行跨架构在线双帧蒸馏（`spirenet_teacher.py`，通过 `Sts2Rl.HeadlessHost` 按需同步输出 `SpireHost.Obs` 公开帧并 1:1 投影至 539 维动作空间，支持 `--kickstart-phase 0` 老师带飞纯监督与 `--kickstart-phase 1` 在线 DAgger+PPO 线性淡出）。
 - `--no-watchdog`：关闭内置的防局部最优持续监控与自动纠偏看门狗（`watchdog.py`）。
 - `--num-workers`：并行无头游戏数量（支持正整数或 `auto`；设为 `auto` 时自动开启无硬上限动态扩缩容，仅按物理内存预算 `--min-free-ram-gb` / `--max-training-ram-gb` 自动增减 Worker，不再受固定上限截断）。
 - `--hard-seed-prob 0.25` / `--hard-floor-threshold 24`：按概率回放高楼层惜败的**训练种子**（不影响评估种子隔离），加速攻克难点。
