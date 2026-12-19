@@ -21,8 +21,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import torch
-
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPIRENET_ROOT = REPO_ROOT / "third_party" / "spirenet"
@@ -65,16 +63,17 @@ PROFILES: dict[str, dict[str, Any]] = {
     "lite": {
         "topology": "threads",
         "actors": 1,
-        "envs_per_actor": 10,
-        "max_batch": 16,
-        "min_group": 8,
-        "iteration_samples": 8192,
-        "minibatch": 1024,
-        "micro_batch": 256,
-        "micro_tokens": 6144,
-        "ring_capacity_samples": 32768,
-        "shm_mb": 48,
-        "use_graphs": False,
+        "envs_per_actor": 16,
+        "max_batch": 32,
+        "min_group": 10,
+        "max_wait_ms": 2.0,
+        "iteration_samples": 12288,
+        "minibatch": 1536,
+        "micro_batch": 384,
+        "micro_tokens": 8192,
+        "ring_capacity_samples": 49152,
+        "shm_mb": 64,
+        "use_graphs": True,
         "cuda_graphs": False,
         "compile": False,
         "pipeline_prepare": False,
@@ -84,16 +83,17 @@ PROFILES: dict[str, dict[str, Any]] = {
     "full": {
         "topology": "threads",
         "actors": 1,
-        "envs_per_actor": 32,
-        "max_batch": 48,
+        "envs_per_actor": 36,
+        "max_batch": 64,
         "min_group": 24,
+        "max_wait_ms": 2.0,
         "iteration_samples": 24576,
         "minibatch": 2048,
         "micro_batch": 512,
-        "micro_tokens": 10240,
+        "micro_tokens": 12288,
         "ring_capacity_samples": 98304,
         "shm_mb": 96,
-        "use_graphs": False,
+        "use_graphs": True,
         "cuda_graphs": False,
         "compile": False,
         "pipeline_prepare": False,
@@ -169,13 +169,13 @@ def build_coop_config(
             "fool_mech": use_fool_mech,
         },
         "ppo": {
-            "epochs": 1,
+            "epochs": 2,
             "minibatch": prof["minibatch"],
             "micro_batch": prof["micro_batch"],
             "micro_tokens": prof["micro_tokens"],
             "clip": 0.2,
             "adv_norm": True,
-            "ent_coef": 0.0008,
+            "ent_coef": 0.0005,
             "ent_coef_by_kind": [[8, 0.02], [5, 0.02], [7, 0.02]],
             "ent_coef_seat_scaled": False,
             "exploration_by_kind": [[8, 0.015], [5, 0.015], [7, 0.015], [1, 0.01], [6, 0.015]],
@@ -198,15 +198,15 @@ def build_coop_config(
             "betas": [0.9, 0.999],
             "adam_eps": 1e-05,
             "grad_clip": 1.0,
-            "target_kl": 0.03,
-            "kl_lr_target": 0.006,
-            "ema_decay": 0.992,
+            "target_kl": 0.025,
+            "kl_lr_target": 0.008,
+            "ema_decay": 0.99,
             "bf16": True,
             "recompute_values": False,
             "decoupled_clip_anchor": False,
             "advice": [],
             "rules": {"coef_removal": 0.0, "fade_updates": 1000, "floor_removal": 0.0},
-            "combat_temperature": 0.70,
+            "combat_temperature": 0.90,
             "gae": {
                 "gamma": 1.0,
                 "lam": 0.99,
@@ -216,8 +216,8 @@ def build_coop_config(
                 "stitch_segments": True,
             },
             "seed": 0,
-            "shaping_end_scale": 0.25,
-            "shaping_fade_updates": 2000,
+            "shaping_end_scale": 0.15,
+            "shaping_fade_updates": 600,
         },
         "rewards": {
             "floor": 0.01,
@@ -248,18 +248,18 @@ def build_coop_config(
             "use_graphs": prof["use_graphs"],
             "temperature": 1.0,
             "max_batch": prof["max_batch"],
-            "max_wait_ms": 1.0,
+            "max_wait_ms": prof["max_wait_ms"],
             "min_group": prof["min_group"],
             "max_inflight": 2,
             "report_interval": 15.0,
-            "weight_poll_interval": 1.0,
+            "weight_poll_interval": 0.5,
             "reset_flags": reset_flags,
             "max_episode_decisions": 12000,
             "pile_cap": 600,
             "priority": "",
             "cpus": "",
             "gpu_priority": "",
-            "switch_interval_ms": 0.0,
+            "switch_interval_ms": 1.0,
             "compile": prof["compile"],
         },
         "hosts": {
@@ -293,16 +293,16 @@ def build_coop_config(
             "fast": True,
             "cuda_graphs": prof["cuda_graphs"],
             "compile": prof["compile"],
-            "bag_atomic": False,
+            "bag_atomic": True,
             "backpressure": "throttle",
             "backlog_high_iterations": 1.25,
             "backlog_low_iterations": 1.0,
             "heartbeat_s": 1800.0,
             "pipeline_prepare": prof["pipeline_prepare"],
             "replica_device": "",
-            "acting_weights": "ema",
-            "confident_keep": 0.25,
-            "confident_tau": 0.9,
+            "acting_weights": "online",
+            "confident_keep": 0.20,
+            "confident_tau": 0.92,
             "confident_exempt_kinds": [1, 5, 6, 7, 8],
         },
         "shm_mb": prof["shm_mb"],
@@ -330,10 +330,42 @@ def prepare_seed_checkpoint_and_config(
     duration_s: float | None,
     seed: int,
 ) -> tuple[Path, Path]:
+    run_dir = run_root / run_name
+    run_dir.mkdir(parents=True, exist_ok=True)
+    cfg_path = run_dir / "coop_train_config.json"
+    seed_ckpt_path = run_dir / "ckpt" / "seed_init.pt"
+
+    # Zero-PyTorch fast path on resume: reuse existing model architecture flags from saved config
+    # so the launcher wrapper consumes ~25 MB RAM instead of ~540 MB.
+    prev_cfg_file = (run_dir / "config.json") if (run_dir / "config.json").exists() else cfg_path
+    if seed_ckpt_path.exists() and prev_cfg_file.exists():
+        prev = json.loads(prev_cfg_file.read_text(encoding="utf-8"))
+        prev_m = prev.get("model", {})
+        prev_a = prev.get("actor", {})
+        cfg_dict = build_coop_config(
+            run_name=run_name,
+            run_root=run_root,
+            ascension=ascension,
+            profile_name=profile_name,
+            lr=lr,
+            max_updates=max_updates,
+            duration_s=duration_s,
+            use_fool_mech=bool(prev_m.get("fool_mech", True)),
+            plan_slots=int(prev_m.get("plan_slots", 1)),
+            structured_obs=bool(prev_m.get("structured_obs", True)),
+            public_inputs_v2=bool(prev_m.get("public_inputs_v2", True)),
+            reset_flags=int(prev_a.get("reset_flags", 15131)),
+            seed=seed,
+        )
+        cfg_path.write_text(json.dumps(cfg_dict, indent=2), encoding="utf-8")
+        print(f"Reusing existing seed checkpoint (zero-torch fast path) -> {seed_ckpt_path}")
+        return cfg_path, seed_ckpt_path
+
     if str(SPIRENET_PY) not in sys.path:
         sys.path.insert(0, str(SPIRENET_PY))
     os.environ["SPIREHOST_LOCALIZATION"] = str(DEFAULT_LOC_JSON)
 
+    import torch
     from spire.learner import Learner, PPOConfig
     from spire.model import ModelConfig, SpireNet, model_config_dict
     from spire.schema import reset_flags_for
@@ -379,12 +411,7 @@ def prepare_seed_checkpoint_and_config(
         seed=seed,
     )
 
-    run_dir = run_root / run_name
-    run_dir.mkdir(parents=True, exist_ok=True)
-    cfg_path = run_dir / "coop_train_config.json"
     cfg_path.write_text(json.dumps(cfg_dict, indent=2), encoding="utf-8")
-
-    seed_ckpt_path = run_dir / "ckpt" / "seed_init.pt"
     if not seed_ckpt_path.exists():
         vocab = Vocab.load(HOST_VOCAB_DIR / "vocab.json")
         catalog = Catalog.load(HOST_VOCAB_DIR / "catalog.json", vocab)
@@ -462,7 +489,7 @@ def main() -> int:
     ap.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
     ap.add_argument("--ascension", type=int, default=10)
     ap.add_argument("--profile", choices=tuple(PROFILES.keys()), default="lite")
-    ap.add_argument("--lr", type=float, default=4e-5)
+    ap.add_argument("--lr", type=float, default=3.5e-5)
     ap.add_argument("--max-updates", type=int, default=None)
     ap.add_argument("--duration", type=float, default=None)
     ap.add_argument("--seed", type=int, default=20269001)

@@ -29,12 +29,8 @@ import shutil
 import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
-
-import numpy as np
-import torch
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -276,6 +272,8 @@ def run_blind_eval_4p_a10(
         sys.path.insert(0, str(SPIRENET_PY))
     os.environ["SPIREHOST_LOCALIZATION"] = str(LOC_JSON)
 
+    import numpy as np
+    import torch
     from spire.actor import Actor, ActorConfig, EpisodeJob, JobList, TorchPolicy, parse_lineup, random_seed
     from spire.evalpanel import load_policy_net
     from spire.schema import reset_flags_for

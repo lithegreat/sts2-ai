@@ -16,7 +16,30 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Sequence
 
-from torch.utils.tensorboard import SummaryWriter
+from tensorboard.compat.proto import event_pb2, summary_pb2
+from tensorboard.summary.writer.event_file_writer import EventFileWriter
+
+
+class _LightSummaryWriter:
+    """Zero-PyTorch TensorBoard scalar writer (~35 MB RSS vs ~500 MB for torch.utils.tensorboard)."""
+
+    def __init__(self, log_dir: str) -> None:
+        self._writer = EventFileWriter(log_dir)
+
+    def add_scalar(self, tag: str, value: float, step: int) -> None:
+        ev = event_pb2.Event(
+            wall_time=time.time(),
+            step=int(step),
+            summary=summary_pb2.Summary(value=[summary_pb2.Summary.Value(tag=tag, simple_value=float(value))]),
+        )
+        self._writer.add_event(ev)
+
+    def flush(self) -> None:
+        self._writer.flush()
+
+    def close(self) -> None:
+        self._writer.flush()
+        self._writer.close()
 
 
 class SpireNetTbBridge:
@@ -35,7 +58,7 @@ class SpireNetTbBridge:
                     old.unlink()
                 except OSError:
                     pass
-        self.writer = SummaryWriter(log_dir=str(self.tb_dir))
+        self.writer = _LightSummaryWriter(log_dir=str(self.tb_dir))
 
         self._metrics_offset = 0
         self._episodes_offset = 0
