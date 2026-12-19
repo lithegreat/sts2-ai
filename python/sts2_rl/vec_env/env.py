@@ -88,6 +88,7 @@ class Sts2VecEnv:
         self._group_reset_gen = [0] * self._num_groups
         self._group_reset_results: list[dict[int, Transition]] = [{} for _ in range(self._num_groups)]
         self._group_needs_reset = [False] * self._num_groups
+        self._on_slots_closed: Callable[[Sequence[int]], Any] | None = None
         self._closed = False
 
         if worker_factory is not None:
@@ -145,6 +146,9 @@ class Sts2VecEnv:
             with self._hard_seed_lock:
                 self._hard_seeds.hard_floor_threshold = max(1, int(floor))
 
+    def set_on_slots_closed_callback(self, cb: Callable[[Sequence[int]], Any] | None) -> None:
+        self._on_slots_closed = cb
+
     def get_slot_conditioning(self, slots: Sequence[int] | None = None, *, max_ban_cards: int = 48) -> tuple[np.ndarray, np.ndarray]:
         return self._cond.pack_slots(list(range(self._active_workers)) if slots is None else slots, max_ban_cards=max_ban_cards)
 
@@ -182,6 +186,8 @@ class Sts2VecEnv:
         if clamped < self._active_workers:
             slots_to_close = list(range(clamped, self._active_workers))
             self._active_workers = clamped
+            if self._on_slots_closed is not None:
+                self._on_slots_closed(slots_to_close)
             futs = []
             for slot in slots_to_close:
                 w, self._workers[slot], self._current_obs[slot] = self._workers[slot], None, None

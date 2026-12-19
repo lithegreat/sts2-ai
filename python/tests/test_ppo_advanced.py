@@ -695,6 +695,34 @@ def test_linear_hl_gauss_refuses_popart_normalization() -> None:
     assert step_counts and int(max(step_counts)) == 1
 
 
+def test_episode_gated_buffer_drops_pending_slots_on_scale_down() -> None:
+    from sts2_rl.ppo.rollout import EpisodeGatedRolloutBuffer
+
+    obs = create_visible_base()
+    feat = extract_features(obs)
+    mask = build_action_mask(obs)
+
+    buf = EpisodeGatedRolloutBuffer(num_workers=3, segment_len=16, max_pending_steps=64)
+    # Slot 0 and slot 2 both accumulate unfinished steps.
+    for _ in range(3):
+        buf.add_step(0, feature=feat, action_mask=mask, action=0, log_prob=-0.5, value=0.2, reward=0.05, terminated=False, truncated=False, floor=1)
+        buf.add_step(2, feature=feat, action_mask=mask, action=0, log_prob=-0.5, value=0.8, reward=0.50, terminated=False, truncated=False, floor=15)
+
+    dropped = buf.drop_pending_slots([2])
+    assert dropped == 3
+
+    # Slot 2 respawns later with a brand-new 2-step episode; it must NOT contain the dropped 3 steps.
+    buf.add_step(2, feature=feat, action_mask=mask, action=0, log_prob=-0.5, value=0.1, reward=0.01, terminated=False, truncated=False, floor=1)
+    buf.add_step(2, feature=feat, action_mask=mask, action=0, log_prob=-0.5, value=0.1, reward=-0.10, terminated=True, truncated=False, floor=2, final_floor=2)
+    assert buf.ready_steps == 2
+
+    buf.compute_gae(np.zeros((3,), dtype=np.float32), gamma=1.0, gae_lambda=0.99, max_batch_steps=None)
+    feats, _, _, _, _, _, rets = buf.flatten()
+    assert len(feats) == 2
+    assert np.allclose(rets, [-0.088, -0.10], atol=1e-5)
+
+
+
 
 
 

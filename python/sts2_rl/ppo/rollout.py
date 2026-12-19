@@ -537,6 +537,16 @@ class EpisodeGatedRolloutBuffer:
             self._ready.clear()
             self._ready_step_count = 0
 
+    def drop_pending_slots(self, slots: Sequence[int]) -> int:
+        """Discard unfinished trajectories for closed worker slots so future respawns never stitch across episodes."""
+        dropped = 0
+        for slot in slots:
+            idx = int(slot)
+            if 0 <= idx < len(self._pending):
+                dropped += len(self._pending[idx])
+                self._pending[idx] = _PendingEpisode.empty()
+        return dropped
+
     def _seal(self, ep: _PendingEpisode, bootstrap_value: float) -> None:
         if len(ep) == 0:
             return

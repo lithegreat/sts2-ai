@@ -253,6 +253,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return select_actions(net, f, m, **kwargs)
 
     with Sts2VecEnv(vec_cfg, curriculum=st.curriculum if args.auto_curriculum else None) as vec_env:
+        if ep_gated_buffer is not None:
+            vec_env.set_on_slots_closed_callback(ep_gated_buffer.drop_pending_slots)
         obs_feats, obs_masks, _ = vec_env.reset()
         update = st.start_update
         evaluator = PeriodicEvaluator(args, st, vec_env, reward_cfg, writer, ckpt_dir, metrics_path)
