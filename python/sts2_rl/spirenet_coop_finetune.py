@@ -79,13 +79,13 @@ PROFILES: dict[str, dict[str, Any]] = {
         "pipeline_prepare": False,
         "checkpoint_interval_s": 180.0,
     },
-    # Dedicated single-RTX-5070 12 GB / 32 GB RAM workstation run.
+    # Dedicated single-RTX-5070 12 GB / 32 GB RAM workstation run (dual Actor + Learner CUDA graphs).
     "full": {
         "topology": "threads",
         "actors": 1,
-        "envs_per_actor": 48,
-        "max_batch": 64,
-        "min_group": 24,
+        "envs_per_actor": 32,
+        "max_batch": 48,
+        "min_group": 16,
         "max_wait_ms": 1.5,
         "iteration_samples": 24576,
         "minibatch": 2048,
@@ -94,9 +94,9 @@ PROFILES: dict[str, dict[str, Any]] = {
         "ring_capacity_samples": 131072,
         "shm_mb": 128,
         "use_graphs": True,
-        "cuda_graphs": False,
+        "cuda_graphs": True,
         "compile": False,
-        "pipeline_prepare": True,
+        "pipeline_prepare": False,
         "checkpoint_interval_s": 300.0,
     },
 }
