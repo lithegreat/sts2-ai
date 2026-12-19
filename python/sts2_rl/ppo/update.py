@@ -1,0 +1,358 @@
+"""Clipped PPO minibatch update with bf16 autocast, HL-Gauss/PopArt, aux heads, and zero-sync stats."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+from ..features import IDX as FEAT_IDX
+from ..model import EntityTokenTransformer, hl_gauss_loss
+from ..observation import ScreenKind
+from .batching import collate_feature_batches, length_bucketed_minibatches
+from .config import (
+    ExponentialMovingAverage,
+    PPOConfig,
+    PopArtNormalizer,
+    REST_ENTROPY_HP_THRESHOLD,
+    screen_lookup_table,
+    uses_symlog_distributional_value,
+)
+from .distributions import is_elite_or_boss_combat, masked_behavior_and_entropy, masked_categorical_stats
+from .rollout import RolloutBuffer, VariableRolloutBuffer
+
+
+@dataclass(frozen=True)
+class PPOUpdateMetrics:
+    policy_loss: float
+    value_loss: float
+    entropy: float
+    total_loss: float
+    approx_kl: float
+    clip_fraction: float
+    grad_norm: float
+    explained_variance: float
+    epochs_run: int
+    aux_loss: float = 0.0
+    kept_fraction: float = 1.0
+    combat_entropy: float = 0.0
+    strategic_entropy: float = 0.0
+    reward_entropy: float = 0.0
+    rest_entropy: float = 0.0
+    kickstart_pi_kl: float = 0.0
+    kickstart_v_loss: float = 0.0
+
+
+def _compute_value_loss(
+    pv: Any,
+    model: EntityTokenTransformer,
+    mb_returns: torch.Tensor,
+    mb_old_values: torch.Tensor,
+    value_clip_eps: float,
+) -> torch.Tensor:
+    if pv.value_logits is not None and model.config.value_bins > 1:
+        return hl_gauss_loss(
+            pv.value_logits,
+            mb_returns,
+            v_min=model.config.value_min,
+            v_max=model.config.value_max,
+            num_bins=model.config.value_bins,
+            symlog_targets=model.config.value_symlog,
+        )
+    values_f32 = pv.value.float()
+    if value_clip_eps > 0.0:
+        v_clipped = mb_old_values + torch.clamp(values_f32 - mb_old_values, -value_clip_eps, value_clip_eps)
+        return 0.5 * torch.max((values_f32 - mb_returns).pow(2), (v_clipped - mb_returns).pow(2)).mean()
+    return 0.5 * (values_f32 - mb_returns).pow(2).mean()
+
+
+def _compute_aux_loss(
+    pv: Any,
+    idx_t: torch.Tensor,
+    win_t: torch.Tensor,
+    win_m: torch.Tensor,
+    hp_t: torch.Tensor,
+    hp_m: torch.Tensor,
+    fl_t: torch.Tensor,
+    fl_m: torch.Tensor,
+    zero: torch.Tensor,
+) -> torch.Tensor:
+    if pv.win_logit is None:
+        return zero
+    mb_win_m = win_m[idx_t]
+    bce = F.binary_cross_entropy_with_logits(pv.win_logit.float(), win_t[idx_t], reduction="none")
+    aux = torch.where(mb_win_m.sum() > 0.0, (bce * mb_win_m).sum() / mb_win_m.sum().clamp_min(1.0), zero)
+    for logit, target, mask in (
+        (pv.post_hp_logit, hp_t, hp_m),
+        (pv.rem_floors_logit, fl_t, fl_m),
+    ):
+        if logit is not None:
+            m = mask[idx_t]
+            mse = (torch.sigmoid(logit.float()) - target[idx_t]).pow(2)
+            aux = aux + torch.where(m.sum() > 0.0, (mse * m).sum() / m.sum().clamp_min(1.0), zero)
+    return aux
+
+
+def ppo_update(
+    model: EntityTokenTransformer,
+    optimizer: torch.optim.Optimizer,
+    buffer: RolloutBuffer | VariableRolloutBuffer,
+    config: PPOConfig,
+    *,
+    device: torch.device,
+    ent_coef: float | None = None,
+    ema: ExponentialMovingAverage | None = None,
+    popart: PopArtNormalizer | None = None,
+    kickstart_teacher: Any | None = None,
+    kickstart_scale: float = 0.0,
+    kickstart_phase: int = 1,
+    taste_keep: np.ndarray | None = None,
+    taste_add: np.ndarray | None = None,
+    removal_priority_table: torch.Tensor | None = None,
+    removal_coef: float = 0.0,
+) -> PPOUpdateMetrics:
+    """Run clipped PPO minibatch updates with bf16 autocast, length bucketing, and optional PopArt."""
+    model.train()
+    flat_features, flat_masks, actions_np, old_log_probs_np, old_values_np, advantages_np, returns_np = buffer.flatten()
+    total_samples = len(flat_features)
+    if total_samples == 0:
+        raise RuntimeError("empty rollout buffer")
+
+    norm_adv_np = (advantages_np - float(advantages_np.mean())) / (float(advantages_np.std()) + 1e-8)
+    y_var = float(np.var(returns_np))
+    explained_var = float(1.0 - np.var(returns_np - old_values_np) / (y_var + 1e-8)) if y_var > 1e-8 else 0.0
+
+    active_popart = None if uses_symlog_distributional_value(model) else popart
+    if active_popart is not None:
+        extra_heads = [ema.shadow.value_head] if ema is not None else None  # type: ignore[union-attr]
+        active_popart.update_and_preserve(returns_np, model.value_head, extra_heads=extra_heads)
+
+    screen_ids_np = np.asarray([int(f.subtype_ids[0]) for f in flat_features], dtype=np.int32)
+    is_strategic_np = screen_ids_np != int(ScreenKind.COMBAT)
+    max_probs_np = buffer.flatten_max_probs()
+    win_t_np, win_m_np, hp_t_np, hp_m_np, fl_t_np, fl_m_np = buffer.flatten_aux()
+    ban_ids_np, plan_ids_np = buffer.flatten_conditioning()
+
+    # Unbiased state-only confidence filter: strategic screens are 100% exempt.
+    kept_fraction = 1.0
+    if 0.0 < config.confident_keep_prob < 1.0 and max_probs_np.shape[0] == total_samples:
+        confident_combat = (~is_strategic_np) & (max_probs_np >= config.confident_threshold)
+        if bool(confident_combat.any()):
+            keep_mask = (~confident_combat) | (np.random.random(total_samples) < config.confident_keep_prob)
+            if not bool(keep_mask.any()):
+                keep_mask[0] = True
+            keep_idx = np.nonzero(keep_mask)[0]
+            kept_fraction = float(len(keep_idx)) / float(total_samples)
+            if len(keep_idx) < total_samples:
+                flat_features = [flat_features[i] for i in keep_idx]
+                flat_masks = [flat_masks[i] for i in keep_idx]
+                actions_np, old_log_probs_np, old_values_np = actions_np[keep_idx], old_log_probs_np[keep_idx], old_values_np[keep_idx]
+                norm_adv_np, returns_np = norm_adv_np[keep_idx], returns_np[keep_idx]
+                screen_ids_np, is_strategic_np = screen_ids_np[keep_idx], is_strategic_np[keep_idx]
+                win_t_np, win_m_np = win_t_np[keep_idx], win_m_np[keep_idx]
+                hp_t_np, hp_m_np = hp_t_np[keep_idx], hp_m_np[keep_idx]
+                fl_t_np, fl_m_np = fl_t_np[keep_idx], fl_m_np[keep_idx]
+                ban_ids_np = ban_ids_np[keep_idx] if ban_ids_np is not None else None
+                plan_ids_np = plan_ids_np[keep_idx] if plan_ids_np is not None else None
+                taste_keep = taste_keep[keep_idx] if taste_keep is not None else None
+                taste_add = taste_add[keep_idx] if taste_add is not None else None
+
+    token_counts = np.asarray([int(f.token_count) for f in flat_features], dtype=np.int32)
+    to_dev = lambda arr: torch.from_numpy(arr).to(device=device)
+
+    taste_keep_all = to_dev(np.asarray(taste_keep, dtype=np.float32)) if taste_keep is not None else None
+    taste_add_all = to_dev(np.asarray(taste_add, dtype=np.float32)) if taste_add is not None else None
+    ban_ids_all = to_dev(ban_ids_np) if ban_ids_np is not None else None
+    plan_ids_all = to_dev(plan_ids_np) if plan_ids_np is not None else None
+
+    actions_all = to_dev(actions_np)
+    old_log_probs_all = to_dev(old_log_probs_np)
+    old_values_all = to_dev(old_values_np)
+    advantages_all = to_dev(norm_adv_np.astype(np.float32))
+    returns_all = to_dev(returns_np.astype(np.float32))
+    win_t_all, win_m_all = to_dev(win_t_np), to_dev(win_m_np)
+    hp_t_all, hp_m_all = to_dev(hp_t_np), to_dev(hp_m_np)
+    fl_t_all, fl_m_all = to_dev(fl_t_np), to_dev(fl_m_np)
+    is_strategic_all = to_dev(is_strategic_np)
+
+    ent_tbl_np = screen_lookup_table(config.ent_coef_by_screen, default_combat=1.0, default_strategic=float(config.strategic_ent_mult))
+    clamped_screens = np.clip(screen_ids_np, 0, len(ent_tbl_np) - 1)
+    ent_weights_all = to_dev(ent_tbl_np[clamped_screens].astype(np.float32))
+
+    behavior_temps_all = (
+        to_dev(np.where(is_strategic_np, float(config.strategic_temperature), float(config.combat_temperature)).astype(np.float32))
+        if (config.combat_temperature != 1.0 or config.strategic_temperature != 1.0)
+        else None
+    )
+    eps_tbl_np = screen_lookup_table(
+        config.exploration_by_screen, default_combat=0.0, default_strategic=float(config.strategic_epsilon), default_only_rew_rest=True
+    )
+    behavior_eps_all = (
+        to_dev(eps_tbl_np[clamped_screens].astype(np.float32))
+        if (config.strategic_epsilon > 0.0 or bool(config.exploration_by_screen))
+        else None
+    )
+
+    target_returns_all = active_popart.normalize(returns_all) if active_popart is not None else returns_all
+    target_old_values_all = active_popart.normalize(old_values_all) if active_popart is not None else old_values_all
+
+    effective_ent_coef = config.ent_coef if ent_coef is None else ent_coef
+    autocast_enabled = config.use_bf16 and device.type == "cuda"
+    zero_f32 = torch.zeros((), dtype=torch.float32, device=device)
+
+    # Device-side accumulators eliminate per-minibatch .item() GPU-CPU sync stalls.
+    stats_acc = torch.zeros(19, dtype=torch.float64, device=device)
+    mb_total_count = 0
+    epochs_run = 0
+
+    for _epoch in range(config.ppo_epochs):
+        epochs_run += 1
+        epoch_kl_acc = torch.zeros((), dtype=torch.float64, device=device)
+        epoch_mb_count = 0
+
+        for mb_idx in length_bucketed_minibatches(token_counts, config.minibatch_size, max_mb_tokens=config.max_mb_tokens):
+            idx_list = mb_idx.tolist()
+            batch_inputs = collate_feature_batches([flat_features[i] for i in idx_list], [flat_masks[i] for i in idx_list], device=device)
+            mb_amask = batch_inputs.pop("action_mask")
+            idx_t = torch.from_numpy(mb_idx).to(device=device, non_blocking=True)
+            mb_actions = actions_all[idx_t]
+            mb_adv = advantages_all[idx_t]
+
+            optimizer.zero_grad(set_to_none=True)
+            with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=autocast_enabled):
+                pv = model(
+                    **batch_inputs, action_mask=mb_amask,
+                    banned_card_ids=ban_ids_all[idx_t] if ban_ids_all is not None else None,
+                    plan_id=plan_ids_all[idx_t] if plan_ids_all is not None else None,
+                    trim_padding=False,
+                )
+
+            mb_pot_eps: torch.Tensor | None = None
+            if config.potion_exploration_eps > 0.0:
+                is_eb = is_elite_or_boss_combat(
+                    batch_inputs["token_type"], batch_inputs["subtype_id"], batch_inputs["token_features"], batch_inputs["token_mask"]
+                )
+                mb_pot_eps = torch.where(
+                    is_eb,
+                    torch.full((mb_amask.shape[0],), float(config.potion_exploration_eps), device=device),
+                    torch.zeros((mb_amask.shape[0],), device=device),
+                )
+
+            if behavior_temps_all is not None or behavior_eps_all is not None or mb_pot_eps is not None:
+                new_log_probs, entropy = masked_behavior_and_entropy(
+                    pv.logits, mb_amask, mb_actions,
+                    temperature=behavior_temps_all[idx_t] if behavior_temps_all is not None else None,
+                    epsilon=behavior_eps_all[idx_t] if behavior_eps_all is not None else None,
+                    potion_epsilon=mb_pot_eps, choice_uniform=config.use_choice_uniform,
+                )
+            else:
+                _, new_log_probs, entropy = masked_categorical_stats(pv.logits, mb_amask, actions=mb_actions, validate=False)
+
+            if taste_keep_all is not None and taste_add_all is not None:
+                from ..taste import taste_log_prob
+                new_log_probs = taste_log_prob(new_log_probs, taste_keep_all[idx_t], taste_add_all[idx_t])
+
+            log_ratio = new_log_probs - old_log_probs_all[idx_t]
+            ratio = torch.exp(log_ratio.clamp(-20.0, 20.0))
+            pg_loss = -torch.min(mb_adv * ratio, mb_adv * torch.clamp(ratio, 1.0 - config.clip_eps, 1.0 + config.clip_eps)).mean()
+            v_loss = _compute_value_loss(pv, model, target_returns_all[idx_t], target_old_values_all[idx_t], config.value_clip_eps)
+            aux_loss = (
+                _compute_aux_loss(pv, idx_t, win_t_all, win_m_all, hp_t_all, hp_m_all, fl_t_all, fl_m_all, zero_f32)
+                if config.aux_coef > 0.0 else zero_f32
+            )
+            weighted_entropy = (entropy * ent_weights_all[idx_t]).mean()
+
+            kick_pi_val: float | torch.Tensor = 0.0
+            kick_v_val: float | torch.Tensor = 0.0
+            if kickstart_teacher is not None and kickstart_scale > 0.0:
+                kick_loss, kick_pi_val, kick_v_val = kickstart_teacher.distillation_loss(
+                    pv, batch_inputs, mb_amask, is_strategic=is_strategic_all[idx_t],
+                    scale=kickstart_scale, student_cfg=model.config, return_tensors=True,
+                )
+                if kickstart_phase == 0:
+                    loss = kick_loss + config.vf_coef * v_loss + config.aux_coef * aux_loss
+                else:
+                    loss = pg_loss + config.vf_coef * v_loss + config.aux_coef * aux_loss - effective_ent_coef * weighted_entropy + kick_loss
+            else:
+                loss = pg_loss + config.vf_coef * v_loss + config.aux_coef * aux_loss - effective_ent_coef * weighted_entropy
+
+            if removal_priority_table is not None and removal_coef > 0.0:
+                from ..removal_rules import removal_teach_loss
+                rem_loss, _, _ = removal_teach_loss(pv.logits, mb_amask, batch_inputs, removal_priority_table, coef=removal_coef)
+                loss = loss + rem_loss
+
+            loss.backward()
+            grad_norm_t = nn.utils.clip_grad_norm_(model.parameters(), config.max_grad_norm)
+            optimizer.step()
+            if ema is not None:
+                ema.update(model)
+
+            with torch.no_grad():
+                approx_kl_t = ((ratio - 1.0) - log_ratio).mean()
+                clip_frac_t = ((ratio - 1.0).abs() > config.clip_eps).float().mean()
+                has_choice = mb_amask.sum(dim=-1) > 1
+                mb_screens = batch_inputs["subtype_id"][:, 0]
+                is_c = ((mb_screens == int(ScreenKind.COMBAT)) & has_choice).to(torch.float64)
+                is_s = ((mb_screens != int(ScreenKind.COMBAT)) & has_choice).to(torch.float64)
+                is_rew = ((mb_screens == int(ScreenKind.REWARD)) & has_choice).to(torch.float64)
+                is_rest = (
+                    (mb_screens == int(ScreenKind.REST_SITE))
+                    & has_choice
+                    & (batch_inputs["token_features"][:, 0, FEAT_IDX["hp_ratio"]] < REST_ENTROPY_HP_THRESHOLD)
+                ).to(torch.float64)
+                ent64 = entropy.detach().to(torch.float64)
+
+                stats_acc[0] += pg_loss.detach().to(torch.float64)
+                stats_acc[1] += v_loss.detach().to(torch.float64)
+                stats_acc[2] += aux_loss.detach().to(torch.float64)
+                stats_acc[3] += entropy.mean().detach().to(torch.float64)
+                stats_acc[4] += loss.detach().to(torch.float64)
+                stats_acc[5] += approx_kl_t.to(torch.float64)
+                stats_acc[6] += clip_frac_t.to(torch.float64)
+                stats_acc[7] += grad_norm_t.detach().to(torch.float64)
+                stats_acc[8] += (ent64 * is_c).sum()
+                stats_acc[9] += is_c.sum()
+                stats_acc[10] += (ent64 * is_s).sum()
+                stats_acc[11] += is_s.sum()
+                stats_acc[12] += (ent64 * is_rew).sum()
+                stats_acc[13] += is_rew.sum()
+                stats_acc[14] += (ent64 * is_rest).sum()
+                stats_acc[15] += is_rest.sum()
+                stats_acc[16] += kick_pi_val
+                stats_acc[17] += kick_v_val
+                stats_acc[18] += (~torch.isfinite(loss.detach())).to(torch.float64)
+                epoch_kl_acc += approx_kl_t.to(torch.float64)
+                epoch_mb_count += 1
+                mb_total_count += 1
+
+        if config.target_kl is not None and epoch_mb_count > 0:
+            if float(epoch_kl_acc.item()) / float(epoch_mb_count) > 1.5 * config.target_kl:
+                break
+
+    s = stats_acc.cpu().tolist()
+    if s[18] > 0.0:
+        raise RuntimeError(f"Non-finite PPO loss detected in {int(s[18])} minibatch(es)")
+    inv_mb = 1.0 / float(max(mb_total_count, 1))
+    return PPOUpdateMetrics(
+        policy_loss=float(s[0] * inv_mb),
+        value_loss=float(s[1] * inv_mb),
+        entropy=float(s[3] * inv_mb),
+        total_loss=float(s[4] * inv_mb),
+        approx_kl=float(s[5] * inv_mb),
+        clip_fraction=float(s[6] * inv_mb),
+        grad_norm=float(s[7] * inv_mb),
+        explained_variance=explained_var,
+        epochs_run=epochs_run,
+        aux_loss=float(s[2] * inv_mb),
+        kept_fraction=kept_fraction,
+        combat_entropy=float(s[8] / s[9]) if s[9] > 0.0 else 0.0,
+        strategic_entropy=float(s[10] / s[11]) if s[11] > 0.0 else 0.0,
+        reward_entropy=float(s[12] / s[13]) if s[13] > 0.0 else 0.0,
+        rest_entropy=float(s[14] / s[15]) if s[15] > 0.0 else 0.0,
+        kickstart_pi_kl=float(s[16] * inv_mb),
+        kickstart_v_loss=float(s[17] * inv_mb),
+    )
