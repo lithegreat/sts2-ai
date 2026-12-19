@@ -5,7 +5,7 @@
 ## 核心特性
 
 - **严格 POMDP 公平观测**：只提取玩家 UI 可见的白名单状态，Actor 与 Critic 共享完全一致的观测张量；不读取 RNG、抽牌顺序、未揭示事件或未来掉落。
-- **跨语言二进制线协议与零拷贝特征流**：C#（.NET 9）与 Python（3.12）共享版本化 Schema（`schemas/observation_v3.json`，含当前幕 Boss 遭遇 ID、敌人多意图位掩码与事件选项语义特征）与紧凑二进制帧协议，支持由 `Sts2Rl.HeadlessHost` / `Sts2Rl.Bridge` 直接流式传输原生 C# **80 维公平 CALC/DAG 特征张量**（可选 `--headless-stdio` 零 TCP 管道），消除 Python GIL 瓶颈。
+- **跨语言二进制线协议与零拷贝特征流**：C#（.NET 9）与 Python（3.12）共享版本化 Schema（`schemas/observation_v4.json`，含当前幕 Boss 遭遇 ID、敌人多意图位掩码、事件选项语义、被动致死与目标预览特征）与紧凑二进制帧协议，支持由 `Sts2Rl.HeadlessHost` / `Sts2Rl.Bridge` 通过共享的 `NativeFeaturePayload` 直接流式传输原生 C# **96 维公平 CALC/DAG 特征张量**（可选 `--headless-stdio` 零 TCP 管道），消除 Python GIL 瓶颈。
 - **Entity-Token Transformer v3 + HL-Gauss Critic + PPO/PPG**：采用 SpireNet 风格 v3 模型（`--model-preset 5m/12m/19m`）与 HL-Gauss 51-bin 分布式 Critic；基于 `F.scaled_dot_product_attention`、`bf16` 混合精度及可选 CUDA Graphs / `torch.compile` 训练，内置动作掩码、Macro/Micro 双流 GAE、EMA、PopArt、多任务辅助头（`P(win)` / 战后血量 / 剩余层数）、长度分桶、结构化实体先验（`schemas/entity_priors_v1.json`）、自动进阶课程学习（`curriculum.py`）、Kickstart 蒸馏（`kickstart.py`）、防局部最优看门狗（`watchdog.py`）、困难训练种子回放、配对评估（`eval.py --compare` / `--panel dev|blind`）与 `A0→A20` 自动进阶爬梯。
 - **零外部依赖玩家 Mod（`Sts2AiAutoPlay`）**：将训练好的模型导出为 `.s2m`（v2 FP16，兼容 v1），在纯 .NET 9 SIMD 引擎中本地推理（无需 Python / PyTorch / CUDA），HUD 直观显示 `Win %` / `Est.HP` / 剩余层数与本地化操作建议，支持单人与多人联机协作。
 
