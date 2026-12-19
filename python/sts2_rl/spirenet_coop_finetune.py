@@ -88,8 +88,8 @@ PROFILES: dict[str, dict[str, Any]] = {
         "actors": 1,
         "envs_per_actor": 50,
         "max_batch": 64,
-        "min_group": 20,
-        "max_wait_ms": 2.0,
+        "min_group": 24,
+        "max_wait_ms": 3.5,
         "iteration_samples": 24576,
         "minibatch": 4096,
         "micro_batch": 512,
@@ -183,7 +183,7 @@ def build_coop_config(
             "micro_tokens": prof["micro_tokens"],
             "clip": 0.2,
             "adv_norm": True,
-            "ent_coef": 0.0004,
+            "ent_coef": 0.0002,
             "ent_coef_by_kind": [[8, 0.015], [5, 0.015], [7, 0.015]],
             "ent_coef_seat_scaled": False,
             "exploration_by_kind": [[8, 0.012], [5, 0.012], [7, 0.012], [1, 0.008], [6, 0.012]],
@@ -207,14 +207,14 @@ def build_coop_config(
             "adam_eps": 1e-05,
             "grad_clip": 1.0,
             "target_kl": 0.02,
-            "kl_lr_target": 0.005,
+            "kl_lr_target": 0.006,
             "ema_decay": 0.990,
             "bf16": True,
             "recompute_values": False,
             "decoupled_clip_anchor": False,
             "advice": [],
             "rules": {"coef_removal": 0.0, "fade_updates": 1000, "floor_removal": 0.0},
-            "combat_temperature": 0.80,
+            "combat_temperature": 0.95,
             "gae": {
                 "gamma": 1.0,
                 "lam": 0.99,
@@ -260,14 +260,14 @@ def build_coop_config(
             "min_group": prof["min_group"],
             "max_inflight": 3,
             "report_interval": 15.0,
-            "weight_poll_interval": 0.5,
+            "weight_poll_interval": 2.0,
             "reset_flags": reset_flags,
             "max_episode_decisions": 12000,
             "pile_cap": 600,
             "priority": prof.get("actor_priority", ""),
             "cpus": "",
             "gpu_priority": prof.get("actor_gpu_priority", ""),
-            "switch_interval_ms": 1.0 if prof["topology"] == "threads" else 0.0,
+            "switch_interval_ms": 2.0 if prof["topology"] == "threads" else 0.0,
             "compile": prof["compile"],
         },
         "hosts": {
@@ -497,7 +497,7 @@ def main() -> int:
     ap.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
     ap.add_argument("--ascension", type=int, default=10)
     ap.add_argument("--profile", choices=tuple(PROFILES.keys()), default="lite")
-    ap.add_argument("--lr", type=float, default=2.5e-5)
+    ap.add_argument("--lr", type=float, default=3.0e-5)
     ap.add_argument("--max-updates", type=int, default=None)
     ap.add_argument("--duration", type=float, default=None)
     ap.add_argument("--seed", type=int, default=20269001)
