@@ -81,7 +81,12 @@ class PerSeatSpecialistPolicy:
             ck_file = next(f for f in sorted(V21_DIR.glob("*.pt")) if role in f.stem.upper())
             ck = torch.load(ck_file, map_location="cpu", weights_only=False)
             extra = ck["extra"]
-            tc = build(TokenizerConfig, extra["tokenizer"])
+            tc_dict = dict(extra["tokenizer"])
+            # Accept unified 27-table host frames across all 6 specialists; each SpireNet's own ModelConfig
+            # ignores extension tables (structured_obs / public_inputs_v2) that it was not trained with.
+            tc_dict["structured_obs"] = True
+            tc_dict["public_inputs_v2"] = True
+            tc = build(TokenizerConfig, tc_dict)
             tok = Tokenizer(vocab, tc, native=False)
             mc = build(ModelConfig, extra["model_config"])
             net = SpireNet(tok.layout, mc, catalog)
