@@ -20,6 +20,7 @@ from ..model import EntityTokenTransformer, ModelConfig
 from ..model_config import project_scalar_value_head_to_hl_gauss
 from ..ppo import ExponentialMovingAverage, PPOConfig, PopArtNormalizer, load_checkpoint
 from ..removal_rules import RemovalRuleConfig, build_removal_priority_table
+from ..spirenet_teacher import SpireNetTeacher, SpireNetTeacherConfig
 from ..vocab import VocabTable
 from ..watchdog import LocalOptimumWatchdog, WatchdogConfig
 from .cli import build_model_config, build_ppo_config
@@ -137,6 +138,7 @@ class TrainState:
     watchdog: LocalOptimumWatchdog
     curriculum: AscensionCurriculum
     kickstart_teacher: KickstartTeacher | None
+    spirenet_teacher: SpireNetTeacher | None
     removal_cfg: RemovalRuleConfig
     removal_priority_table: torch.Tensor | None
     diag_vocab: VocabTable | None
@@ -184,6 +186,27 @@ def init_train_state(args: argparse.Namespace, characters: tuple[str, ...], devi
         ), device=device)
         logger.info("Kickstart enabled: teacher=%s phase=%d pi=%.2f v=%.2f fade=%d", args.kickstart_teacher, args.kickstart_phase, args.kickstart_pi_coef, args.kickstart_v_coef, args.kickstart_fade_updates)
 
+    spirenet_teacher: SpireNetTeacher | None = None
+    if getattr(args, "spirenet_teacher", None) is not None:
+        if kickstart_teacher is not None:
+            raise ValueError("cannot enable both --kickstart-teacher and --spirenet-teacher simultaneously")
+        sp_kwargs: dict[str, Any] = dict(
+            checkpoint_path=args.spirenet_teacher,
+            phase=args.kickstart_phase,
+            pi_coef=args.kickstart_pi_coef,
+            v_coef=args.kickstart_v_coef,
+            fade_updates=args.kickstart_fade_updates,
+            temperature=float(getattr(args, "spirenet_teacher_temp", 1.0)),
+            wait_for_release_file=args.kickstart_wait_release,
+        )
+        if getattr(args, "spirenet_vocab_dir", None) is not None:
+            sp_kwargs["vocab_dir"] = args.spirenet_vocab_dir
+        spirenet_teacher = SpireNetTeacher(
+            SpireNetTeacherConfig(**sp_kwargs),
+            device=device,
+            use_bf16=ppo_cfg.use_bf16,
+        )
+
     adamw_kwargs: dict[str, Any] = {"lr": ppo_cfg.learning_rate, "weight_decay": ppo_cfg.weight_decay, "eps": 1e-5}
     if device.type == "cuda":
         adamw_kwargs["fused"] = True
@@ -204,8 +227,9 @@ def init_train_state(args: argparse.Namespace, characters: tuple[str, ...], devi
     state = TrainState(
         characters=characters, device=device, model_cfg=model_cfg, ppo_cfg=ppo_cfg,
         model=model, ema=ema, optimizer=optimizer, popart=popart, watchdog=watchdog,
-        curriculum=curriculum, kickstart_teacher=kickstart_teacher, removal_cfg=removal_cfg,
-        removal_priority_table=removal_table, diag_vocab=diag_vocab, seed_cursor=args.seed_start,
+        curriculum=curriculum, kickstart_teacher=kickstart_teacher, spirenet_teacher=spirenet_teacher,
+        removal_cfg=removal_cfg, removal_priority_table=removal_table, diag_vocab=diag_vocab,
+        seed_cursor=args.seed_start,
     )
 
     if resume_ckpt is not None:

@@ -36,6 +36,8 @@ from .runtime_isolation import (
 _TRANSITION_HEADER = struct.Struct("<BBBBiiiHHiIH")
 _OBS_LEN = struct.Struct("<I")
 _TELEMETRY_EXT = struct.Struct("<HHBBBB")
+_U16 = struct.Struct("<H")
+_PAIR_U16 = struct.Struct("<HH")
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,8 @@ class Transition:
     potion_count: int = 0
     has_unclaimed_free_reward: bool = False
     telemetry_present: bool = False
+    spire_obs_frame: bytes = b""
+    spire_action_map: tuple[tuple[int, int], ...] = ()
 
 
 def unpack_action_mask(mask_bytes: bytes) -> tuple[bool, ...]:
@@ -120,6 +124,7 @@ def parse_transition_reply(reply: bytes, *, decode_obs: bool = True) -> Transiti
 
     has_fast_feat = bool(flags & 16)
     has_telemetry_ext = bool(flags & 32)
+    has_spire_ext = bool(flags & 64)
     fast_features: FastFeatureBatch | None = None
     act_index = 0
     if has_fast_feat:
@@ -140,16 +145,39 @@ def parse_transition_reply(reply: bytes, *, decode_obs: bool = True) -> Transiti
     potion_count = 0
     has_unclaimed_free_reward = False
     if has_telemetry_ext:
-        if offset + _TELEMETRY_EXT.size != len(reply):
+        if offset + _TELEMETRY_EXT.size > len(reply):
             raise RuntimeError(
-                f"transition telemetry length mismatch: expected {offset + _TELEMETRY_EXT.size}, got {len(reply)}"
+                f"transition telemetry length mismatch: expected >= {offset + _TELEMETRY_EXT.size}, got {len(reply)}"
             )
         deck_size, upgraded_count, relic_count, potion_count, reward_flags, _pad = _TELEMETRY_EXT.unpack_from(
             reply, offset
         )
         has_unclaimed_free_reward = bool(reward_flags & 1)
         offset += _TELEMETRY_EXT.size
-    elif offset != len(reply):
+
+    spire_obs_frame = b""
+    spire_action_map: tuple[tuple[int, int], ...] = ()
+    if has_spire_ext:
+        if offset + _OBS_LEN.size > len(reply):
+            raise RuntimeError("truncated spire teacher frame header")
+        (spire_len,) = _OBS_LEN.unpack_from(reply, offset)
+        offset += _OBS_LEN.size
+        if offset + spire_len + _U16.size > len(reply):
+            raise RuntimeError("truncated spire teacher frame payload")
+        spire_obs_frame = reply[offset : offset + spire_len]
+        offset += spire_len
+        (pair_count,) = _U16.unpack_from(reply, offset)
+        offset += _U16.size
+        if offset + pair_count * _PAIR_U16.size > len(reply):
+            raise RuntimeError("truncated spire teacher action map")
+        pairs = []
+        for _ in range(pair_count):
+            aid, ci = _PAIR_U16.unpack_from(reply, offset)
+            offset += _PAIR_U16.size
+            pairs.append((aid, ci))
+        spire_action_map = tuple(pairs)
+
+    if offset != len(reply):
         raise RuntimeError(
             f"transition observation length mismatch: expected {offset}, got {len(reply)}"
         )
@@ -190,6 +218,8 @@ def parse_transition_reply(reply: bytes, *, decode_obs: bool = True) -> Transiti
         potion_count=potion_count,
         has_unclaimed_free_reward=has_unclaimed_free_reward,
         telemetry_present=has_telemetry_ext,
+        spire_obs_frame=spire_obs_frame,
+        spire_action_map=spire_action_map,
     )
 
 
@@ -211,6 +241,8 @@ class Sts2WorkerEnv:
         job: JobObject | None = None,
         decode_obs: bool = True,
         use_stdio: bool = False,
+        spire_obs_flags: int = 0,
+        spire_vocab_dir: Path | None = None,
     ) -> None:
         if backend not in ("godot", "headless-host"):
             raise ValueError(f"unsupported worker backend: {backend!r}")
@@ -237,6 +269,8 @@ class Sts2WorkerEnv:
                     game_dir=headless_game_dir,
                     job=self._job,
                     use_stdio=self.use_stdio,
+                    spire_obs_flags=spire_obs_flags,
+                    spire_vocab_dir=spire_vocab_dir,
                 )
             else:
                 self._proc, self._stdout_file = launch_worker(

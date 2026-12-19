@@ -126,6 +126,7 @@ def ppo_update(
     ema: ExponentialMovingAverage | None = None,
     popart: PopArtNormalizer | None = None,
     kickstart_teacher: Any | None = None,
+    spirenet_teacher: Any | None = None,
     kickstart_scale: float = 0.0,
     kickstart_phase: int = 1,
     taste_keep: np.ndarray | None = None,
@@ -196,10 +197,21 @@ def ppo_update(
     max_probs_np = buffer.flatten_max_probs()
     win_t_np, win_m_np, hp_t_np, hp_m_np, fl_t_np, fl_m_np = buffer.flatten_aux()
     ban_ids_np, plan_ids_np = buffer.flatten_conditioning()
+    t_probs_np, t_vals_np, t_valid_np = (
+        buffer.flatten_teacher_targets()
+        if (spirenet_teacher is not None and kickstart_scale > 0.0 and hasattr(buffer, "flatten_teacher_targets"))
+        else (None, None, None)
+    )
 
     # Unbiased state-only confidence filter: strategic screens are 100% exempt.
+    # During Phase 0 pure teacher distillation, keep 100% of teacher-generated demonstrations.
     kept_fraction = 1.0
-    if 0.0 < config.confident_keep_prob < 1.0 and max_probs_np.shape[0] == total_samples:
+    use_conf_filter = (
+        0.0 < config.confident_keep_prob < 1.0
+        and max_probs_np.shape[0] == total_samples
+        and not ((kickstart_teacher is not None or spirenet_teacher is not None) and kickstart_scale > 0.0 and kickstart_phase == 0)
+    )
+    if use_conf_filter:
         confident_combat = (~is_strategic_np) & (max_probs_np >= config.confident_threshold)
         if bool(confident_combat.any()):
             keep_mask = (~confident_combat) | (np.random.random(total_samples) < config.confident_keep_prob)
@@ -225,6 +237,10 @@ def ppo_update(
                 plan_ids_np = plan_ids_np[keep_idx] if plan_ids_np is not None else None
                 taste_keep = taste_keep[keep_idx] if taste_keep is not None else None
                 taste_add = taste_add[keep_idx] if taste_add is not None else None
+                if t_probs_np is not None:
+                    t_probs_np = t_probs_np[keep_idx]
+                    t_vals_np = t_vals_np[keep_idx] if t_vals_np is not None else None
+                    t_valid_np = t_valid_np[keep_idx] if t_valid_np is not None else None
 
     # Normalize advantages strictly over kept policy rows (has_choice > 0.5) matching SpireNet learner.py,
     # preventing dropped confident rows or single-action forced rows from biasing E[mb_adv] away from 0.
@@ -244,6 +260,9 @@ def ppo_update(
     taste_add_all = to_dev(np.asarray(taste_add, dtype=np.float32)) if taste_add is not None else None
     ban_ids_all = to_dev(ban_ids_np) if ban_ids_np is not None else None
     plan_ids_all = to_dev(plan_ids_np) if plan_ids_np is not None else None
+    t_probs_all = to_dev(t_probs_np) if t_probs_np is not None else None
+    t_vals_all = to_dev(t_vals_np) if t_vals_np is not None else None
+    t_valid_all = to_dev(t_valid_np) if t_valid_np is not None else None
 
     actions_all = to_dev(actions_np)
     old_log_probs_all = to_dev(old_log_probs_np)
@@ -290,7 +309,7 @@ def ppo_update(
         and train_graph.can_run(
             int(config.micro_batch_size if config.micro_batch_size > 0 else config.minibatch_size),
             has_conditioning=(ban_ids_all is not None or plan_ids_all is not None),
-            has_kickstart=(kickstart_teacher is not None and kickstart_scale > 0.0),
+            has_kickstart=((kickstart_teacher is not None or spirenet_teacher is not None) and kickstart_scale > 0.0),
             has_taste=(taste_keep_all is not None and taste_add_all is not None),
             has_removal=(removal_priority_table is not None and removal_coef > 0.0),
             has_potion_eps=(config.potion_exploration_eps > 0.0),
@@ -309,7 +328,7 @@ def ppo_update(
     use_intra_kl_brake = (
         config.kl_lr_target is not None
         and config.kl_lr_target > 0.0
-        and not (kickstart_teacher is not None and kickstart_scale > 0.0 and kickstart_phase == 0)
+        and not ((kickstart_teacher is not None or spirenet_teacher is not None) and kickstart_scale > 0.0 and kickstart_phase == 0)
     )
 
     try:
@@ -457,7 +476,25 @@ def ppo_update(
 
                 kick_pi_val: float | torch.Tensor = 0.0
                 kick_v_val: float | torch.Tensor = 0.0
-                if kickstart_teacher is not None and kickstart_scale > 0.0:
+                if spirenet_teacher is not None and t_probs_all is not None and t_vals_all is not None and t_valid_all is not None and kickstart_scale > 0.0:
+                    kick_loss, kick_pi_val, kick_v_val = spirenet_teacher.distillation_loss_from_targets(
+                        pv,
+                        mb_amask,
+                        t_probs_all[idx_t],
+                        t_vals_all[idx_t],
+                        t_valid_all[idx_t],
+                        is_strategic=is_strategic_all[idx_t],
+                        scale=kickstart_scale,
+                        student_cfg=model.config,
+                    )
+                    kick_loss = kick_loss * micro_weight
+                    kick_pi_val = kick_pi_val * micro_weight
+                    kick_v_val = kick_v_val * micro_weight
+                    if kickstart_phase == 0:
+                        loss = kick_loss + config.aux_coef * aux_loss
+                    else:
+                        loss = pg_loss + config.vf_coef * v_loss + config.aux_coef * aux_loss - effective_ent_coef * weighted_entropy + ukl_loss + kick_loss
+                elif kickstart_teacher is not None and kickstart_scale > 0.0:
                     kick_loss, kick_pi_val, kick_v_val = kickstart_teacher.distillation_loss(
                         pv, batch_inputs, mb_amask, is_strategic=is_strategic_all[idx_t],
                         scale=kickstart_scale, student_cfg=model.config, return_tensors=True,
@@ -537,8 +574,13 @@ def ppo_update(
                     stats_acc[7] += grad_norm_t.detach().to(torch.float64)
                 epoch_mb_count += 1
                 mb_total_count += 1
-                # SpireNet per-minibatch hard KL early stop (active even when ppo_epochs == 1).
-                if config.target_kl is not None and mb_kl_val is not None and np.isfinite(mb_kl_val):
+                # SpireNet per-minibatch hard KL early stop (active even when ppo_epochs == 1; skipped in Phase 0 BC).
+                if (
+                    config.target_kl is not None
+                    and mb_kl_val is not None
+                    and np.isfinite(mb_kl_val)
+                    and not ((kickstart_teacher is not None or spirenet_teacher is not None) and kickstart_scale > 0.0 and kickstart_phase == 0)
+                ):
                     if mb_kl_val > config.target_kl:
                         early_stopped = True
                         break

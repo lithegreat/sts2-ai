@@ -858,6 +858,73 @@ def test_adv_norm_excludes_single_action_and_dropped_confident_rows() -> None:
     assert abs(res.policy_loss) < 1e-4, f"expected zero-centered pg_loss at ratio=1, got {res.policy_loss}"
 
 
+def test_spirenet_teacher_projection_and_phase0_phase1_distillation() -> None:
+    from sts2_rl.ppo.rollout import EpisodeGatedRolloutBuffer
+    from sts2_rl.spirenet_teacher import SpireNetTeacher, SpireNetTeacherConfig, project_spire_probs_to_539
+
+    # 1. project_spire_probs_to_539 projects legal logits accurately and re-normalizes over legal sts2_rl actions.
+    mask = np.zeros((539,), dtype=np.bool_)
+    mask[0] = True
+    mask[5] = True
+    mask[475] = True
+    logits = np.array([0.0, 2.0, 1.0, 99.0], dtype=np.float32)  # choice 3 is unmapped
+    amap = ((0, 0), (5, 1), (475, 2))
+    p539 = project_spire_probs_to_539(logits, 3, amap, mask)
+    assert p539.sum() == pytest.approx(1.0, abs=1e-5)
+    assert p539[5] > p539[475] > p539[0] > 0.0
+    assert float(p539[~mask].sum()) == 0.0
+
+    # 2. Phase 0 & Phase 1 distillation via EpisodeGatedRolloutBuffer + ppo_update reduces KL & value loss cleanly.
+    obs = create_visible_base()
+    feat = extract_features(obs)
+    obs_mask = build_action_mask(obs)
+    legal_ids = [i for i, ok in enumerate(obs_mask) if ok]
+    assert len(legal_ids) >= 2
+    target_p = np.zeros((539,), dtype=np.float32)
+    target_p[legal_ids[0]] = 0.85
+    target_p[legal_ids[1]] = 0.15
+
+    # Lightweight stub teacher using real SpireNetTeacher.distillation_loss_from_targets (no external .pt needed).
+    stub_teacher = SpireNetTeacher.__new__(SpireNetTeacher)
+    stub_teacher.config = SpireNetTeacherConfig(
+        checkpoint_path=Path("dummy.pt"), phase=0, pi_coef=1.0, v_coef=0.5, fade_updates=100, strategic_smooth=0.0
+    )
+
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(
+            d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16, dropout=0.0,
+            value_bins=51, value_min=-0.5, value_max=2.5, value_symlog=False,
+        )
+    ).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=3e-3)
+    ppo_cfg = PPOConfig(rollout_steps=6, ppo_epochs=1, minibatch_size=6, use_bf16=False, target_kl=0.03, kl_lr_target=0.01)
+
+    def _make_buf() -> EpisodeGatedRolloutBuffer:
+        buf = EpisodeGatedRolloutBuffer(num_workers=1, segment_len=16, max_pending_steps=64)
+        for t in range(6):
+            buf.add_step(
+                0, feature=feat, action_mask=obs_mask, action=legal_ids[0], log_prob=-0.16, value=0.65,
+                reward=0.01, terminated=(t == 5), truncated=False, floor=1 + t, in_combat=True,
+                final_floor=6, max_prob=0.85,
+                teacher_probs=target_p, teacher_value=0.75, teacher_valid=True,
+            )
+        buf.compute_gae(np.zeros((1,), dtype=np.float32), gamma=1.0, gae_lambda=0.99, max_batch_steps=None)
+        return buf
+
+    # Phase 0: pure teacher distillation drives KL(teacher || student) down.
+    m0 = ppo_update(model, opt, _make_buf(), ppo_cfg, device=device, spirenet_teacher=stub_teacher, kickstart_scale=1.0, kickstart_phase=0)
+    for _ in range(4):
+        m_last = ppo_update(model, opt, _make_buf(), ppo_cfg, device=device, spirenet_teacher=stub_teacher, kickstart_scale=1.0, kickstart_phase=0)
+    assert m_last.kickstart_pi_kl < m0.kickstart_pi_kl
+    assert m_last.kickstart_v_loss < m0.kickstart_v_loss
+
+    # Phase 1: joint PPO + fading SpireNet teacher distillation runs cleanly.
+    m_p1 = ppo_update(model, opt, _make_buf(), ppo_cfg, device=device, spirenet_teacher=stub_teacher, kickstart_scale=0.5, kickstart_phase=1)
+    assert np.isfinite(m_p1.total_loss) and m_p1.kickstart_pi_kl >= 0.0
+
+
+
 
 
 

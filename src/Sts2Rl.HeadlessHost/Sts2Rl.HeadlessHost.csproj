@@ -24,6 +24,7 @@
     <ProjectReference Include="$(SpireHostRoot)SpireHost.Driver.Rooms\SpireHost.Driver.Rooms.csproj" />
     <ProjectReference Include="$(SpireHostRoot)SpireHost.Driver.Events\SpireHost.Driver.Events.csproj" />
     <ProjectReference Include="$(SpireHostRoot)SpireHost.Fidelity\SpireHost.Fidelity.csproj" />
+    <ProjectReference Include="$(SpireHostRoot)SpireHost.Obs\SpireHost.Obs.csproj" />
   </ItemGroup>
 
   <ItemGroup>

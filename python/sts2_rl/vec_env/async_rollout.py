@@ -51,6 +51,7 @@ def collect_async_rollout(
     *,
     batch_wait_ms: float = 0.4,
     pass_conditioning: bool = False,
+    pass_teacher_obs: bool = False,
 ) -> tuple[np.ndarray, list[EpisodeSummary], int]:
     """Collect ``target_steps`` on-policy transitions without lockstep straggler waits."""
     active_n = env._active_workers
@@ -68,8 +69,8 @@ def collect_async_rollout(
     completed_episodes: list[EpisodeSummary] = []
 
     slot_events = [threading.Event() for _ in range(active_n)]
-    slot_replies: list[tuple[int, float, float, float] | None] = [None] * active_n
-    req_queue: queue.Queue[tuple[int, FeatureBatch, tuple[bool, ...], tuple[int, ...], int]] = queue.Queue()
+    slot_replies: list[tuple[Any, ...] | None] = [None] * active_n
+    req_queue: queue.Queue[tuple[int, FeatureBatch, tuple[bool, ...], tuple[int, ...], int, bytes, tuple[tuple[int, int], ...]]] = queue.Queue()
 
     def next_spec() -> tuple[int, str]:
         with spec_lock:
@@ -83,6 +84,7 @@ def collect_async_rollout(
             if is_coop and env._group_needs_reset[group_id]:
                 trans = env._coordinate_coop_reset(slot, next_spec)
                 env._current_obs[slot] = env._prepare_obs(trans, slot=slot)
+                env._current_spire_obs[slot] = (trans.spire_obs_frame, trans.spire_action_map)
             with reserve_lock:
                 if reserved >= target_steps and (not is_coop or group_in_step[group_id] == 0):
                     break
@@ -93,35 +95,41 @@ def collect_async_rollout(
             feat, mask = cur
             step_bans = env._cond.slot_banned_tuples[slot]
             step_plan = env._cond.slot_plan_ids[slot]
+            spire_frame, spire_map = env._current_spire_obs[slot] if pass_teacher_obs else (b"", ())
             ev.clear()
             slot_replies[slot] = None
-            req_queue.put((slot, feat, mask, step_bans, step_plan))
+            req_queue.put((slot, feat, mask, step_bans, step_plan, spire_frame, spire_map))
             ev.wait()
             reply = slot_replies[slot]
             if reply is None:
                 break
-            action, log_prob, value, max_prob = reply
+            action, log_prob, value, max_prob, t_probs, t_val, t_valid = reply
 
             if is_coop:
                 with reserve_lock:
                     group_in_step[group_id] += 1
                 try:
-                    next_feat, next_mask, rew, term, trunc, ep, _trans, aux = env._step_slot(slot, int(action), next_spec)
+                    next_feat, next_mask, rew, term, trunc, ep, next_trans, aux = env._step_slot(slot, int(action), next_spec)
                 finally:
                     with reserve_lock:
                         group_in_step[group_id] -= 1
             else:
-                next_feat, next_mask, rew, term, trunc, ep, _trans, aux = env._step_slot(slot, int(action), next_spec)
+                next_feat, next_mask, rew, term, trunc, ep, next_trans, aux = env._step_slot(slot, int(action), next_spec)
 
             env._current_obs[slot] = (next_feat, next_mask)
-            buffer.add_step(
-                slot,
+            env._current_spire_obs[slot] = (next_trans.spire_obs_frame, next_trans.spire_action_map)
+            step_kwargs: dict[str, Any] = dict(
                 feature=feat, action_mask=mask, action=int(action), log_prob=float(log_prob),
                 value=float(value), reward=float(rew), terminated=bool(term), truncated=bool(trunc),
                 floor=aux.floor, in_combat=aux.in_combat, combat_cleared=aux.combat_cleared,
                 post_hp_ratio=aux.post_hp_ratio, victory=aux.victory, final_floor=aux.final_floor,
                 max_prob=float(max_prob), banned_cards=step_bans, plan_id=step_plan,
             )
+            if t_probs is not None:
+                step_kwargs["teacher_probs"] = t_probs
+                step_kwargs["teacher_value"] = float(t_val)
+                step_kwargs["teacher_valid"] = bool(t_valid)
+            buffer.add_step(slot, **step_kwargs)
             if ep is not None:
                 with ep_lock:
                     completed_episodes.append(ep)
@@ -129,23 +137,28 @@ def collect_async_rollout(
         if is_coop and env._group_needs_reset[group_id]:
             trans = env._coordinate_coop_reset(slot, next_spec)
             env._current_obs[slot] = env._prepare_obs(trans, slot=slot)
+            env._current_spire_obs[slot] = (trans.spire_obs_frame, trans.spire_action_map)
 
     def _invoke_infer(
         feats: list[FeatureBatch],
         masks: list[tuple[bool, ...]],
         bans_list: list[tuple[int, ...]] | None,
         plans_list: list[int] | None,
+        spire_frames: list[bytes] | None = None,
+        spire_maps: list[tuple[tuple[int, int], ...]] | None = None,
     ) -> tuple[Any, ...]:
-        if not pass_conditioning:
+        if not pass_conditioning and not pass_teacher_obs:
             return infer_fn(feats, masks)
         ban_arr: np.ndarray | None = None
-        if bans_list is not None and any(bans_list):
+        if pass_conditioning and bans_list is not None and any(bans_list):
             ban_arr = np.zeros((len(bans_list), 48), dtype=np.int64)
             for i, tup in enumerate(bans_list):
                 if tup:
                     k = min(len(tup), 48)
                     ban_arr[i, :k] = tup[:k]
-        plan_arr = np.asarray(plans_list, dtype=np.int64) if (plans_list is not None and any(plans_list)) else None
+        plan_arr = np.asarray(plans_list, dtype=np.int64) if (pass_conditioning and plans_list is not None and any(plans_list)) else None
+        if pass_teacher_obs:
+            return infer_fn(feats, masks, ban_arr, plan_arr, spire_frames, spire_maps)
         return infer_fn(feats, masks, ban_arr, plan_arr)
 
     futures = [env._pool.submit(worker_loop, slot) for slot in range(active_n)]
@@ -174,14 +187,22 @@ def collect_async_rollout(
                 feats, masks,
                 [item[3] for item in batch_items] if use_cond else None,
                 [item[4] for item in batch_items] if use_cond else None,
+                [item[5] for item in batch_items] if pass_teacher_obs else None,
+                [item[6] for item in batch_items] if pass_teacher_obs else None,
             )
             actions, log_probs, values = infer_out[0], infer_out[1], infer_out[2]
             max_probs = infer_out[3] if len(infer_out) >= 4 else None
+            t_probs_batch = infer_out[4] if len(infer_out) >= 7 else None
+            t_vals_batch = infer_out[5] if len(infer_out) >= 7 else None
+            t_valid_batch = infer_out[6] if len(infer_out) >= 7 else None
             for idx, item in enumerate(batch_items):
                 slot = item[0]
                 slot_replies[slot] = (
                     int(actions[idx]), float(log_probs[idx]), float(values[idx]),
                     float(max_probs[idx]) if max_probs is not None else 0.0,
+                    t_probs_batch[idx] if t_probs_batch is not None else None,
+                    float(t_vals_batch[idx]) if t_vals_batch is not None else 0.0,
+                    bool(t_valid_batch[idx]) if t_valid_batch is not None else False,
                 )
                 slot_events[slot].set()
             served += len(batch_items)
@@ -201,6 +222,8 @@ def collect_async_rollout(
         last_feats, last_masks,
         [env._cond.slot_banned_tuples[s] for s in range(active_n)] if use_cond else None,
         [env._cond.slot_plan_ids[s] for s in range(active_n)] if use_cond else None,
+        [env._current_spire_obs[s][0] for s in range(active_n)] if pass_teacher_obs else None,
+        [env._current_spire_obs[s][1] for s in range(active_n)] if pass_teacher_obs else None,
     )
     active_last_vals = last_out[2]
     total_slots = max(env.num_workers, active_n)

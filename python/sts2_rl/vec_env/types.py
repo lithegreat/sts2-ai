@@ -46,6 +46,8 @@ class VecEnvConfig:
     workers_root: Path = DEFAULT_WORKERS_ROOT
     reward: RewardConfig = RewardConfig()
     verify_action_mask: bool = False
+    spire_obs_flags: int = 0
+    spire_vocab_dir: Path | None = None
 
     def validate(self) -> None:
         if self.num_workers <= 0:

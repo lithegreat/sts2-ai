@@ -12,6 +12,9 @@ using SpireHost.Driver.Combat;
 using SpireHost.Driver.Events;
 using SpireHost.Driver.Rooms;
 using SpireHost.Fidelity;
+using SpireHost.Obs;
+using SpireHost.Obs.Encoding;
+using SpireHost.Obs.Schema;
 using Sts2Rl.Contracts.Observation;
 using Sts2Rl.Contracts.Vocab;
 using Sts2Rl.Inference;
@@ -107,10 +110,15 @@ internal static partial class BridgeServer
         private bool _autoSkipForced = true;
         private bool _nonInteractive = true;
         private uint _stepsExecuted;
+        private int _episodeId;
         private HeadlessProjection? _lastProjection;
         private bool _hasPendingTransitionReply;
         private byte[]? _queuedResetPayload;
         private bool _shutdownRequested;
+
+        // Optional SpireHost.Obs dual-view encoder for SpireNet teacher distillation (active iff STS2RL_SPIRE_OBS_FLAGS > 0).
+        private readonly ObsEncoder? _spireEncoder;
+        private bool _hasSpireFrameForLastDecision;
 
         // Reusable per-worker scratch buffers (eliminates per-step MemoryStream & LOH byte[] churn).
         private byte[] _featBuf = new byte[65536];
@@ -131,6 +139,37 @@ internal static partial class BridgeServer
             _transport = transport;
             _port = port;
             _shutdownCts = shutdownCts;
+
+            string? rawFlags = Environment.GetEnvironmentVariable("STS2RL_SPIRE_OBS_FLAGS");
+            if (!string.IsNullOrWhiteSpace(rawFlags)
+                && int.TryParse(rawFlags, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedFlags)
+                && parsedFlags > 0)
+            {
+                // Hard POMDP guarantee: never allow ResetFlag bit 10 (HIDDEN) even if requested via env var.
+                int safeFlags = parsedFlags & ~(1 << 10);
+                string? vocabDir = ResolveSpireVocabDir(Environment.GetEnvironmentVariable("STS2RL_SPIRE_VOCAB_DIR"));
+                ObsRuntime.Loaded loaded = ObsRuntime.Load(vocabDir, allowMissingNames: false);
+                _spireEncoder = ObsRuntime.NewEncoder(loaded);
+                _spireEncoder.Options = EncoderOptions.FromResetFlags(safeFlags, viewMode: 0, viewSeat: -1);
+            }
+        }
+
+        private static string ResolveSpireVocabDir(string? explicitDir)
+        {
+            if (!string.IsNullOrWhiteSpace(explicitDir) && Directory.Exists(explicitDir))
+            {
+                return Path.GetFullPath(explicitDir);
+            }
+            DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
+            for (int depth = 0; depth < 8 && dir != null; depth++, dir = dir.Parent)
+            {
+                string cand = Path.Combine(dir.FullName, "third_party", "spirenet", "host", "vocab");
+                if (File.Exists(Path.Combine(cand, "vocab.json")) && File.Exists(Path.Combine(cand, "catalog.json")))
+                {
+                    return cand;
+                }
+            }
+            return ObsRuntime.DefaultDir(explicitDir);
         }
 
         private void SendText(string text, byte status = 0)
@@ -301,12 +340,17 @@ internal static partial class BridgeServer
             }
         }
 
-        public void OnEpisodeStart(RunContext ctx) { }
+        public void OnEpisodeStart(RunContext ctx)
+        {
+            _episodeId++;
+            _hasSpireFrameForLastDecision = false;
+        }
         public void OnDecision(RunContext ctx, Decision decision, int chosen, bool auto) { }
         public void OnEpisodeEnd(EpisodeResult result) { }
 
         public void OnTerminalState(RunContext ctx, EpisodeResult provisional)
         {
+            _hasSpireFrameForLastDecision = false;
             HeadlessProjection terminal = _projector.ProjectTerminal(ctx, provisional);
             _lastProjection = terminal;
             if (_hasPendingTransitionReply)
@@ -319,6 +363,15 @@ internal static partial class BridgeServer
         public int Decide(Decision decision)
         {
             HeadlessProjection proj = _projector.ProjectDecision(decision.Episode, decision);
+            if (_spireEncoder != null)
+            {
+                _spireEncoder.EncodeDecision(decision, _episodeId, (int)_stepsExecuted, 0);
+                _hasSpireFrameForLastDecision = true;
+            }
+            else
+            {
+                _hasSpireFrameForLastDecision = false;
+            }
             _lastProjection = proj;
 
             if (_hasPendingTransitionReply)
@@ -409,13 +462,29 @@ internal static partial class BridgeServer
                 obsFrame = ObservationEncoder.Encode(state.Snapshot);
             }
 
+            bool emitSpire = _spireEncoder != null && _hasSpireFrameForLastDecision && state.IsDecisionReady && !state.IsRunOver;
+            ReadOnlySpan<byte> spirePayload = emitSpire ? _spireEncoder!.Payload : ReadOnlySpan<byte>.Empty;
+            int pairCount = 0;
+            if (emitSpire)
+            {
+                for (int aid = 0; aid < state.AuthoritativeActionMask.Length; aid++)
+                {
+                    if (state.AuthoritativeActionMask[aid] && state.ActionIdToChoiceIndex[aid] >= 0)
+                    {
+                        pairCount++;
+                    }
+                }
+            }
+
             byte flags = 16 | 32; // HAS_PRECOMPUTED_FEATURES | HAS_TELEMETRY_EXT
             if (state.IsDecisionReady) flags |= 1;
             if (state.IsRunOver) flags |= 2;
             if (state.InCombat) flags |= 4;
             if (_nonInteractive) flags |= 8;
+            if (emitSpire) flags |= 64; // HAS_SPIRE_TEACHER_EXT
 
-            int totalLen = 30 + maskBytes.Length + 4 + obsFrame.Length + 4 + featLen + 8;
+            int spireExtBytes = emitSpire ? (4 + spirePayload.Length + 2 + pairCount * 4) : 0;
+            int totalLen = 30 + maskBytes.Length + 4 + obsFrame.Length + 4 + featLen + 8 + spireExtBytes;
             if (_replyBuf.Length < totalLen)
             {
                 _replyBuf = new byte[Math.Max(totalLen, _replyBuf.Length * 2)];
@@ -446,6 +515,20 @@ internal static partial class BridgeServer
             buf[off++] = (byte)Math.Clamp(state.PotionCount, 0, byte.MaxValue);
             buf[off++] = (byte)(state.HasUnclaimedFreeReward ? 1 : 0);
             buf[off++] = 0;
+            if (emitSpire)
+            {
+                BitConverter.TryWriteBytes(buf.AsSpan(off, 4), (uint)spirePayload.Length); off += 4;
+                spirePayload.CopyTo(buf.AsSpan(off, spirePayload.Length)); off += spirePayload.Length;
+                BitConverter.TryWriteBytes(buf.AsSpan(off, 2), (ushort)pairCount); off += 2;
+                for (int aid = 0; aid < state.AuthoritativeActionMask.Length; aid++)
+                {
+                    if (state.AuthoritativeActionMask[aid] && state.ActionIdToChoiceIndex[aid] >= 0)
+                    {
+                        BitConverter.TryWriteBytes(buf.AsSpan(off, 2), (ushort)aid); off += 2;
+                        BitConverter.TryWriteBytes(buf.AsSpan(off, 2), (ushort)state.ActionIdToChoiceIndex[aid]); off += 2;
+                    }
+                }
+            }
             return off;
         }
     }

@@ -180,6 +180,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         unbounded_workers=bool(getattr(args, "unbounded_workers", False)),
         min_workers=args.min_workers, min_free_ram_gb=args.min_free_ram_gb,
         max_training_ram_gb=args.max_training_ram_gb, reward=reward_cfg,
+        spire_obs_flags=st.spirenet_teacher.reset_flags if st.spirenet_teacher is not None else 0,
+        spire_vocab_dir=st.spirenet_teacher.config.vocab_dir if st.spirenet_teacher is not None else None,
     )
 
     writer = SummaryWriter(log_dir=str(tb_dir))
@@ -189,7 +191,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     recent_episodes: deque[EpisodeSummary] = deque(maxlen=100)
     use_async = not args.sync_rollout
-    use_double_buffer = use_async and args.double_buffer and (not args.no_double_buffer)
+    has_spire_teacher = st.spirenet_teacher is not None
+    # SpireNet 19M teacher runs single-copy on GPU in main process; disable cross-stream double-buffer & MP actor pool.
+    use_double_buffer = use_async and args.double_buffer and (not args.no_double_buffer) and (not has_spire_teacher)
     target_rollout_steps = args.num_workers * st.ppo_cfg.rollout_steps
     ppg_replay = PpgReplayBuffer(max_rollouts=st.ppo_cfg.ppg_replay_rollouts) if st.ppo_cfg.ppg_every > 0 else None
 
@@ -212,7 +216,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if device.type == "cuda":
             actor_stream = torch.cuda.Stream(device=device)
 
-    if args.actor_procs > 0:
+    if args.actor_procs > 0 and not has_spire_teacher:
         return _run_multiprocess_actor_learner(
             args=args, st=st, characters=characters, device=device, run_dir=run_dir,
             ckpt_dir=ckpt_dir, metrics_path=metrics_path, vec_cfg=vec_cfg, reward_cfg=reward_cfg,
@@ -246,7 +250,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         actor_model.eval()
         actor_popart = PopArtNormalizer.from_state_dict(st.popart.state_dict()) if st.popart is not None else None
 
-    def _infer_actor(f: list, m: list, ban_arr: np.ndarray | None = None, plan_arr: np.ndarray | None = None) -> tuple[np.ndarray, ...]:
+    def _infer_actor(
+        f: list,
+        m: list,
+        ban_arr: np.ndarray | None = None,
+        plan_arr: np.ndarray | None = None,
+        spire_frames: list[bytes] | None = None,
+        spire_maps: list[tuple[tuple[int, int], ...]] | None = None,
+    ) -> tuple[np.ndarray, ...]:
+        if st.spirenet_teacher is not None and spire_frames is not None and spire_maps is not None:
+            if st.spirenet_teacher.config.phase == 0:
+                return st.spirenet_teacher.select_actions_phase0(spire_frames, spire_maps, m)
+            net, pa, gr = (actor_model or _acting_source()), (actor_popart if actor_model is not None else st.popart), actor_graph
+            s_out = select_actions(
+                net, f, m, device=device, use_bf16=st.ppo_cfg.use_bf16, greedy=False,
+                combat_temperature=st.ppo_cfg.combat_temperature, strategic_temperature=st.ppo_cfg.strategic_temperature,
+                strategic_epsilon=st.ppo_cfg.strategic_epsilon, exploration_by_screen=st.ppo_cfg.exploration_by_screen,
+                potion_exploration_eps=st.ppo_cfg.potion_exploration_eps, choice_uniform=st.ppo_cfg.use_choice_uniform,
+                popart=pa, return_max_probs=True, banned_card_ids=ban_arr, plan_id=plan_arr, cuda_graph_runner=gr,
+            )
+            t_probs, t_vals, t_valid = st.spirenet_teacher.predict_539(spire_frames, spire_maps, m)
+            return (*s_out, t_probs, t_vals, t_valid)
+
         if st.kickstart_teacher is not None and st.kickstart_teacher.config.phase == 0:
             net, pa, gr = st.kickstart_teacher.model, None, None
         else:
@@ -279,7 +304,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 else target_rollout_steps
             )
             t0 = time.perf_counter()
-            last_vals, eps, steps = vec_env.collect_async_rollout(cur_target, buf, _infer_actor, pass_conditioning=True)
+            last_vals, eps, steps = vec_env.collect_async_rollout(
+                cur_target, buf, _infer_actor, pass_conditioning=True, pass_teacher_obs=has_spire_teacher
+            )
             return last_vals, eps, steps, time.perf_counter() - t0
 
         pending_rollout: Future | None = None
@@ -394,11 +421,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                     torch.cuda.reset_peak_memory_stats(device)
 
                 t_train = time.perf_counter()
-                kick_scale = st.kickstart_teacher.current_scale(update, run_dir=run_dir) if st.kickstart_teacher is not None else 0.0
+                if st.spirenet_teacher is not None:
+                    kick_scale = st.spirenet_teacher.current_scale(update, run_dir=run_dir)
+                    kick_phase = st.spirenet_teacher.config.phase
+                elif st.kickstart_teacher is not None:
+                    kick_scale = st.kickstart_teacher.current_scale(update, run_dir=run_dir)
+                    kick_phase = st.kickstart_teacher.config.phase
+                else:
+                    kick_scale = 0.0
+                    kick_phase = 1
                 metrics = ppo_update(
                     st.model, st.optimizer, active_buffer, st.ppo_cfg, device=device, ent_coef=current_ent,
-                    ema=st.ema, popart=st.popart, kickstart_teacher=st.kickstart_teacher, kickstart_scale=kick_scale,
-                    kickstart_phase=st.kickstart_teacher.config.phase if st.kickstart_teacher is not None else 1,
+                    ema=st.ema, popart=st.popart, kickstart_teacher=st.kickstart_teacher,
+                    spirenet_teacher=st.spirenet_teacher, kickstart_scale=kick_scale, kickstart_phase=kick_phase,
                     removal_priority_table=st.removal_priority_table,
                     removal_coef=st.removal_cfg.current_coef(max(0, update - st.start_update)),
                     train_graph=train_graph,
@@ -480,6 +515,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     writer.add_scalar(tag, val, st.total_env_steps)
                 if low_hp_heal_rate is not None:
                     writer.add_scalar("diag/low_hp_heal_rate", low_hp_heal_rate, st.total_env_steps)
+                if kick_scale > 0.0:
+                    writer.add_scalar("kickstart/scale", kick_scale, st.total_env_steps)
+                    writer.add_scalar("kickstart/pi_kl", metrics.kickstart_pi_kl, st.total_env_steps)
+                    writer.add_scalar("kickstart/v_loss", metrics.kickstart_v_loss, st.total_env_steps)
 
                 adaptive_lr, watchdog_lr_scale = _apply_watchdog(
                     st, vec_env, ppg_replay, update, metrics, diversity, mean_floor, win_rate,
@@ -487,11 +526,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
 
                 ppg_tag = f" | PPG(n={ppg_metrics.samples_used} v={ppg_metrics.aux_value_loss:.4f} kl={ppg_metrics.clone_kl:.4f})" if ppg_metrics else ""
+                kick_tag = f" | KICK(s={kick_scale:.2f} pi={metrics.kickstart_pi_kl:.4f} v={metrics.kickstart_v_loss:.4f})" if kick_scale > 0.0 else ""
                 logger.info(
-                    "Upd %d/%d | steps=%d (%.1f sps, roll=%.1fs tr=%.2fs) | eps=%d fl=%.2f(max=%d) wr=%.1f%% rew=%.2f | pg=%.4f vf=%.4f ent=%.3f kl=%.4f ev=%.3f%s",
+                    "Upd %d/%d | steps=%d (%.1f sps, roll=%.1fs tr=%.2fs) | eps=%d fl=%.2f(max=%d) wr=%.1f%% rew=%.2f | pg=%.4f vf=%.4f ent=%.3f kl=%.4f ev=%.3f%s%s",
                     update, args.total_updates, st.total_env_steps, sps, rollout_sec, train_sec, st.episodes_completed,
                     mean_floor, max_floor, 100.0 * win_rate, mean_ep_reward, metrics.policy_loss, metrics.value_loss,
-                    metrics.entropy, metrics.approx_kl, metrics.explained_variance, ppg_tag,
+                    metrics.entropy, metrics.approx_kl, metrics.explained_variance, ppg_tag, kick_tag,
                 )
 
                 if update % args.save_every == 0 or update == args.total_updates or stop_requested:

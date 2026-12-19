@@ -139,6 +139,8 @@ def launch_headless_host(
     parent_pid: int | None = None,
     watch_stdin: bool = True,
     use_stdio: bool = False,
+    spire_obs_flags: int = 0,
+    spire_vocab_dir: Path | None = None,
 ) -> tuple[subprocess.Popen[bytes], object]:
     if not exe_path.exists():
         raise FileNotFoundError(exe_path)
@@ -156,6 +158,11 @@ def launch_headless_host(
         "DOTNET_EnableDiagnostics": "0",
         "DOTNET_EnableWriteXorExecute": "0",
     })
+    if spire_obs_flags > 0:
+        # Never permit ResetFlag.HIDDEN (bit 10) across the fair-play boundary.
+        env["STS2RL_SPIRE_OBS_FLAGS"] = str(int(spire_obs_flags) & ~(1 << 10))
+        if spire_vocab_dir is not None:
+            env["STS2RL_SPIRE_VOCAB_DIR"] = str(spire_vocab_dir)
 
     args = [str(exe_path), "--game-dir", str(game_dir)]
     if use_stdio:

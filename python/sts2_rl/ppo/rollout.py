@@ -289,6 +289,9 @@ class RolloutBuffer:
         flat_bans = [b for step in self.banned_cards for b in step]
         return _pack_conditioning(flat_bans, self.plan_ids.reshape(-1), has_conditioning=self._has_conditioning, max_ban_cards=max_ban_cards)
 
+    def flatten_teacher_targets(self) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+        return None, None, None
+
     def flatten(self) -> tuple[list[FeatureBatch], list[tuple[bool, ...]], np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         return (
             [f for step in self.features for f in step],
@@ -306,6 +309,7 @@ class VariableRolloutBuffer:
         "worker_rewards", "worker_terminated", "worker_truncated", "worker_floors", "worker_in_combat",
         "worker_combat_cleared", "worker_post_hp_ratios", "worker_victory", "worker_final_floors",
         "worker_max_probs", "worker_banned_cards", "worker_plan_ids",
+        "worker_teacher_probs", "worker_teacher_values", "worker_teacher_valid",
     )
 
     def __init__(self, num_workers: int) -> None:
@@ -313,6 +317,7 @@ class VariableRolloutBuffer:
         for name in self._LIST_FIELDS:
             setattr(self, name, [[] for _ in range(num_workers)])
         self._has_conditioning = False
+        self._has_teacher_targets = False
         self._flat_advantages = self._flat_returns = np.empty((0,), dtype=np.float32)
         self._flat_aux = tuple(np.empty((0,), dtype=np.float32) for _ in range(6))
 
@@ -321,6 +326,7 @@ class VariableRolloutBuffer:
             for lst in getattr(self, name):
                 lst.clear()
         self._has_conditioning = False
+        self._has_teacher_targets = False
         self._flat_advantages = self._flat_returns = np.empty((0,), dtype=np.float32)
         self._flat_aux = tuple(np.empty((0,), dtype=np.float32) for _ in range(6))
 
@@ -353,6 +359,9 @@ class VariableRolloutBuffer:
         max_prob: float = 0.0,
         banned_cards: tuple[int, ...] = (),
         plan_id: int = 0,
+        teacher_probs: np.ndarray | None = None,
+        teacher_value: float = 0.0,
+        teacher_valid: bool = False,
     ) -> None:
         self._ensure_slot(worker_slot)
         self.worker_features[worker_slot].append(feature)
@@ -375,6 +384,15 @@ class VariableRolloutBuffer:
         self.worker_plan_ids[worker_slot].append(pid)
         if banned_cards or pid != 0:
             self._has_conditioning = True
+        if teacher_probs is not None:
+            self.worker_teacher_probs[worker_slot].append(np.asarray(teacher_probs, dtype=np.float16))
+            self.worker_teacher_values[worker_slot].append(float(teacher_value))
+            self.worker_teacher_valid[worker_slot].append(bool(teacher_valid))
+            self._has_teacher_targets = True
+        else:
+            self.worker_teacher_probs[worker_slot].append(None)
+            self.worker_teacher_values[worker_slot].append(0.0)
+            self.worker_teacher_valid[worker_slot].append(False)
 
     def compute_gae(
         self, last_values: np.ndarray, *, gamma: float, gae_lambda: float, macro_micro: bool = False, macro_gae_lambda: float = 0.99
@@ -419,6 +437,25 @@ class VariableRolloutBuffer:
         plan_flat = np.asarray([p for w in self.worker_plan_ids for p in w], dtype=np.int64)
         return _pack_conditioning(flat_bans, plan_flat, has_conditioning=self._has_conditioning, max_ban_cards=max_ban_cards)
 
+    def flatten_teacher_targets(self) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+        if not self._has_teacher_targets:
+            return None, None, None
+        probs_list = [p for w in self.worker_teacher_probs for p in w]
+        n = len(probs_list)
+        if n == 0:
+            return None, None, None
+        first_valid = next((p for p in probs_list if p is not None), None)
+        if first_valid is None:
+            return None, None, None
+        act_dim = int(first_valid.shape[0])
+        probs_arr = np.zeros((n, act_dim), dtype=np.float16)
+        for i, p in enumerate(probs_list):
+            if p is not None:
+                probs_arr[i] = p
+        vals_arr = np.asarray([v for w in self.worker_teacher_values for v in w], dtype=np.float32)
+        valid_arr = np.asarray([b for w in self.worker_teacher_valid for b in w], dtype=np.bool_)
+        return probs_arr, vals_arr, valid_arr
+
     def flatten(self) -> tuple[list[FeatureBatch], list[tuple[bool, ...]], np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         return (
             [f for w in self.worker_features for f in w],
@@ -450,10 +487,13 @@ class _PendingEpisode:
     max_probs: list[float]
     banned_cards: list[tuple[int, ...]]
     plan_ids: list[int]
+    teacher_probs: list[np.ndarray | None]
+    teacher_values: list[float]
+    teacher_valid: list[bool]
 
     @classmethod
     def empty(cls) -> "_PendingEpisode":
-        return cls([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [])
+        return cls([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [])
 
     def __len__(self) -> int:
         return len(self.actions)
@@ -464,11 +504,13 @@ class _PendingEpisode:
             self.values[:n], self.rewards[:n], self.terminated[:n], self.truncated[:n],
             self.floors[:n], self.in_combat[:n], self.combat_cleared[:n], self.post_hp_ratios[:n],
             self.victory[:n], self.final_floors[:n], self.max_probs[:n], self.banned_cards[:n], self.plan_ids[:n],
+            self.teacher_probs[:n], self.teacher_values[:n], self.teacher_valid[:n],
         )
         del self.features[:n], self.masks[:n], self.actions[:n], self.log_probs[:n]
         del self.values[:n], self.rewards[:n], self.terminated[:n], self.truncated[:n]
         del self.floors[:n], self.in_combat[:n], self.combat_cleared[:n], self.post_hp_ratios[:n]
         del self.victory[:n], self.final_floors[:n], self.max_probs[:n], self.banned_cards[:n], self.plan_ids[:n]
+        del self.teacher_probs[:n], self.teacher_values[:n], self.teacher_valid[:n]
         return prefix
 
 
@@ -517,6 +559,9 @@ class EpisodeGatedRolloutBuffer:
         self._active_bans: list[tuple[int, ...]] = []
         self._active_plans = np.empty((0,), dtype=np.int64)
         self._active_has_cond = False
+        self._active_teacher_probs: np.ndarray | None = None
+        self._active_teacher_values: np.ndarray | None = None
+        self._active_teacher_valid: np.ndarray | None = None
 
     @property
     def ready_steps(self) -> int:
@@ -528,6 +573,9 @@ class EpisodeGatedRolloutBuffer:
         self._active_masks.clear()
         self._active_bans.clear()
         self._active_has_cond = False
+        self._active_teacher_probs = None
+        self._active_teacher_values = None
+        self._active_teacher_valid = None
 
     def clear_all(self) -> None:
         """Full reset (e.g. environment reset or episode restart)."""
@@ -582,6 +630,9 @@ class EpisodeGatedRolloutBuffer:
         max_prob: float = 0.0,
         banned_cards: tuple[int, ...] = (),
         plan_id: int = 0,
+        teacher_probs: np.ndarray | None = None,
+        teacher_value: float = 0.0,
+        teacher_valid: bool = False,
     ) -> None:
         self._ensure_slot(worker_slot)
         p = self._pending[worker_slot]
@@ -602,6 +653,14 @@ class EpisodeGatedRolloutBuffer:
         p.max_probs.append(float(max_prob))
         p.banned_cards.append(banned_cards)
         p.plan_ids.append(int(plan_id))
+        if teacher_probs is not None:
+            p.teacher_probs.append(np.asarray(teacher_probs, dtype=np.float16))
+            p.teacher_values.append(float(teacher_value))
+            p.teacher_valid.append(bool(teacher_valid))
+        else:
+            p.teacher_probs.append(None)
+            p.teacher_values.append(0.0)
+            p.teacher_valid.append(False)
 
         if terminated or truncated:
             self._pending[worker_slot] = _PendingEpisode.empty()
@@ -656,7 +715,11 @@ class EpisodeGatedRolloutBuffer:
         mp_chunks: list[np.ndarray] = []
         plan_chunks: list[np.ndarray] = []
         aux_chunks: list[list[np.ndarray]] = [[] for _ in range(6)]
+        t_probs_list: list[np.ndarray | None] = []
+        t_vals_chunks: list[np.ndarray] = []
+        t_valid_chunks: list[np.ndarray] = []
         has_cond = False
+        has_teacher = False
 
         for seg in trajs:
             ep = seg.ep
@@ -689,6 +752,11 @@ class EpisodeGatedRolloutBuffer:
             bans.extend(ep.banned_cards)
             if not has_cond and (any(ep.banned_cards) or any(p != 0 for p in ep.plan_ids)):
                 has_cond = True
+            t_probs_list.extend(ep.teacher_probs)
+            t_vals_chunks.append(np.asarray(ep.teacher_values, dtype=np.float32))
+            t_valid_chunks.append(np.asarray(ep.teacher_valid, dtype=np.bool_))
+            if not has_teacher and any(ep.teacher_valid):
+                has_teacher = True
             act_chunks.append(np.asarray(ep.actions, dtype=np.int64))
             lp_chunks.append(np.asarray(ep.log_probs, dtype=np.float32))
             val_chunks.append(vals)
@@ -715,6 +783,21 @@ class EpisodeGatedRolloutBuffer:
         self._active_max_probs = np.concatenate(mp_chunks, axis=0)
         self._active_plans = np.concatenate(plan_chunks, axis=0)
         self._active_aux = tuple(np.concatenate(chunks, axis=0) for chunks in aux_chunks)
+        if has_teacher:
+            first_valid = next((p for p in t_probs_list if p is not None), None)
+            if first_valid is not None:
+                act_dim = int(first_valid.shape[0])
+                t_probs_arr = np.zeros((len(t_probs_list), act_dim), dtype=np.float16)
+                for i, p in enumerate(t_probs_list):
+                    if p is not None:
+                        t_probs_arr[i] = p
+                self._active_teacher_probs = t_probs_arr
+                self._active_teacher_values = np.concatenate(t_vals_chunks, axis=0)
+                self._active_teacher_valid = np.concatenate(t_valid_chunks, axis=0)
+            else:
+                self._active_teacher_probs = self._active_teacher_values = self._active_teacher_valid = None
+        else:
+            self._active_teacher_probs = self._active_teacher_values = self._active_teacher_valid = None
 
     def flatten_aux(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         return self._active_aux  # type: ignore[return-value]
@@ -724,6 +807,9 @@ class EpisodeGatedRolloutBuffer:
 
     def flatten_conditioning(self, *, max_ban_cards: int = 48) -> tuple[np.ndarray | None, np.ndarray | None]:
         return _pack_conditioning(self._active_bans, self._active_plans, has_conditioning=self._active_has_cond, max_ban_cards=max_ban_cards)
+
+    def flatten_teacher_targets(self) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+        return self._active_teacher_probs, self._active_teacher_values, self._active_teacher_valid
 
     def flatten(self) -> tuple[list[FeatureBatch], list[tuple[bool, ...]], np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         return (

@@ -60,6 +60,7 @@ class Sts2VecEnv:
         self._pool = ThreadPoolExecutor(max_workers=config.num_workers, thread_name_prefix="sts2-vec")
         self._workers: list[Sts2WorkerEnv | None] = [None] * config.num_workers
         self._current_obs: list[tuple[FeatureBatch, tuple[bool, ...]] | None] = [None] * config.num_workers
+        self._current_spire_obs: list[tuple[bytes, tuple[tuple[int, int], ...]]] = [(b"", ())] * config.num_workers
         self._active_workers = config.num_workers
         self._min_workers = max(1, min(config.min_workers, config.num_workers))
         self._est_worker_ram_gb = 0.13 if config.backend == "headless-host" else 0.55
@@ -117,6 +118,8 @@ class Sts2VecEnv:
             job=self._job,
             decode_obs=self.config.verify_action_mask,
             use_stdio=self.config.headless_stdio,
+            spire_obs_flags=self.config.spire_obs_flags,
+            spire_vocab_dir=self.config.spire_vocab_dir,
         )
 
     @property
@@ -162,6 +165,7 @@ class Sts2VecEnv:
         add = size - cur
         self._workers.extend([None] * add)
         self._current_obs.extend([None] * add)
+        self._current_spire_obs.extend([(b"", ())] * add)
         self._restarts.extend([0] * add)
         self._trackers.extend(
             EpisodeTracker(self.config.worker_id_offset + cur + i, self.config.reward) for i in range(add)
@@ -191,6 +195,7 @@ class Sts2VecEnv:
             futs = []
             for slot in slots_to_close:
                 w, self._workers[slot], self._current_obs[slot] = self._workers[slot], None, None
+                self._current_spire_obs[slot] = (b"", ())
                 if w is not None:
                     futs.append(self._pool.submit(w.close))
             for fut in futs:
@@ -227,6 +232,7 @@ class Sts2VecEnv:
         for slot, worker, trans in spawned:
             self._workers[slot] = worker
             self._current_obs[slot] = self._prepare_obs(trans, slot=slot)
+            self._current_spire_obs[slot] = (trans.spire_obs_frame, trans.spire_action_map)
         self._active_workers = clamped
         return self._active_workers
 
@@ -395,6 +401,7 @@ class Sts2VecEnv:
         for slot, trans in enumerate(transitions):
             feat, mask = self._prepare_obs(trans, slot=slot)
             self._current_obs[slot] = (feat, mask)
+            self._current_spire_obs[slot] = (trans.spire_obs_frame, trans.spire_action_map)
             features_list.append(feat)
             masks_list.append(mask)
         return features_list, masks_list, transitions
@@ -511,6 +518,7 @@ class Sts2VecEnv:
         for slot, fut in enumerate(futures):
             feat, mask, rew, term, trunc, ep, trans, aux = fut.result()
             self._current_obs[slot] = (feat, mask)
+            self._current_spire_obs[slot] = (trans.spire_obs_frame, trans.spire_action_map)
             features.append(feat); masks.append(mask); rewards.append(rew)
             terminateds.append(term); truncateds.append(trunc); transitions.append(trans); aux_metas.append(aux)
             if ep is not None:
@@ -525,8 +533,12 @@ class Sts2VecEnv:
         *,
         batch_wait_ms: float = 1.0,
         pass_conditioning: bool = False,
+        pass_teacher_obs: bool = False,
     ) -> tuple[Any, list[EpisodeSummary], int]:
-        return _collect_async(self, target_steps, buffer, infer_fn, batch_wait_ms=batch_wait_ms, pass_conditioning=pass_conditioning)
+        return _collect_async(
+            self, target_steps, buffer, infer_fn,
+            batch_wait_ms=batch_wait_ms, pass_conditioning=pass_conditioning, pass_teacher_obs=pass_teacher_obs,
+        )
 
     def close(self) -> None:
         if self._closed:
