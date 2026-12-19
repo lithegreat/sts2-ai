@@ -97,19 +97,19 @@ class WatchdogConfig:
     plateau_patience: int = 40
     min_floor_gain: float = 0.8
     min_win_rate_gain: float = 0.015
-    min_strategic_entropy: float = 0.25
-    min_rest_entropy: float = 0.08
-    min_reward_entropy: float = 0.22
+    min_strategic_entropy: float = 0.22
+    min_rest_entropy: float = 0.04
+    min_reward_entropy: float = 0.18
     max_top5_card_share: float = 0.50
     min_unique_cards: int = 22
     min_picks_for_fixation: int = 50
     min_explained_variance: float = 0.45
     max_combat_entropy: float = 0.95
     max_strategic_entropy: float = 1.10
-    card_ban_bounds: tuple[float, float] = (0.05, 0.45)
-    strategic_temp_bounds: tuple[float, float] = (1.00, 1.45)
-    strategic_ent_mult_bounds: tuple[float, float] = (3.0, 14.0)
-    strategic_epsilon_bounds: tuple[float, float] = (0.02, 0.12)
+    card_ban_bounds: tuple[float, float] = (0.00, 0.28)
+    strategic_temp_bounds: tuple[float, float] = (1.00, 1.20)
+    strategic_ent_mult_bounds: tuple[float, float] = (1.5, 6.0)
+    strategic_epsilon_bounds: tuple[float, float] = (0.00, 0.03)
 
 
 @dataclass(frozen=True)
@@ -196,13 +196,25 @@ class LocalOptimumWatchdog:
             return None
 
         # Update consecutive diagnostic streaks.
-        strat_collapsed = (
+        # Distinguish genuine broad strategic collapse from an isolated low-HP REST_SITE dip
+        # so an already-healthy Map/Shop/Reward policy is never flooded with global noise.
+        broad_strat_collapsed = (
             (strategic_entropy > 0.0 and strategic_entropy < cfg.min_strategic_entropy)
-            or (rest_entropy > 0.0 and rest_entropy < cfg.min_rest_entropy)
-            or (reward_entropy > 0.0 and reward_entropy < cfg.min_reward_entropy)
+            or (
+                reward_entropy > 0.0
+                and reward_entropy < cfg.min_reward_entropy
+                and (strategic_entropy <= 0.0 or strategic_entropy < 0.35)
+            )
+        )
+        rest_only_collapsed = (
+            not broad_strat_collapsed
+            and rest_entropy > 0.0
+            and rest_entropy < cfg.min_rest_entropy
         )
         self._strategic_collapse_streak = (
-            self._strategic_collapse_streak + 1 if strat_collapsed else 0
+            self._strategic_collapse_streak + 1
+            if (broad_strat_collapsed or rest_only_collapsed)
+            else 0
         )
 
         deck_fixated = diversity.card_picks >= cfg.min_picks_for_fixation and (
@@ -225,31 +237,59 @@ class LocalOptimumWatchdog:
         if (update - self.last_action_update) < cfg.cooldown_updates:
             return None
 
-        # Priority 1: Strategic screen policy collapse (e.g. REST_SITE or REWARD saturated).
-        # Use strategic epsilon to penetrate softmax saturation instead of cranking ent_mult so
-        # high that it leaks noise into the shared combat trunk.
+        # Priority 1: Strategic screen policy collapse.
+        # - Broad collapse (overall strategic or reward entropy collapsed): gentle nudge within tight bounds.
+        # - Isolated low-HP rest collapse while Map/Reward are healthy: only apply minimal REWARD/REST
+        #   epsilon (<=0.02) without raising global strategic_temperature, and stop once capped.
         if self._strategic_collapse_streak >= cfg.streak_threshold:
-            new_mult = _clamp(cur_strategic_ent_mult * 1.20, *cfg.strategic_ent_mult_bounds)
-            new_temp = _clamp(cur_strategic_temp + 0.05, *cfg.strategic_temp_bounds)
-            new_eps = _clamp(cur_strategic_epsilon + 0.02, *cfg.strategic_epsilon_bounds)
-            self._strategic_collapse_streak = 0
-            self.last_action_update = update
-            self.interventions += 1
-            return WatchdogAction(
-                diagnosis="STRATEGIC_COLLAPSE",
-                reason=(
-                    f"strategic_ent={strategic_entropy:.3f} reward_ent={reward_entropy:.3f} "
-                    f"rest_ent={rest_entropy:.3f} collapsed for {cfg.streak_threshold} updates"
-                ),
-                new_strategic_ent_mult=new_mult,
-                new_strategic_temperature=new_temp,
-                new_strategic_epsilon=new_eps,
-            )
+            if broad_strat_collapsed:
+                new_mult = _clamp(cur_strategic_ent_mult * 1.15, *cfg.strategic_ent_mult_bounds)
+                new_temp = _clamp(cur_strategic_temp + 0.03, *cfg.strategic_temp_bounds)
+                new_eps = _clamp(cur_strategic_epsilon + 0.01, *cfg.strategic_epsilon_bounds)
+                if (
+                    abs(new_mult - cur_strategic_ent_mult) > 1e-6
+                    or abs(new_temp - cur_strategic_temp) > 1e-6
+                    or abs(new_eps - cur_strategic_epsilon) > 1e-6
+                ):
+                    self._strategic_collapse_streak = 0
+                    self.last_action_update = update
+                    self.interventions += 1
+                    return WatchdogAction(
+                        diagnosis="STRATEGIC_COLLAPSE",
+                        reason=(
+                            f"strategic_ent={strategic_entropy:.3f} reward_ent={reward_entropy:.3f} "
+                            f"rest_ent={rest_entropy:.3f} collapsed for {cfg.streak_threshold} updates"
+                        ),
+                        new_strategic_ent_mult=new_mult,
+                        new_strategic_temperature=new_temp,
+                        new_strategic_epsilon=new_eps,
+                    )
+            else:
+                rest_eps_cap = min(0.02, cfg.strategic_epsilon_bounds[1])
+                rest_mult_cap = min(4.5, cfg.strategic_ent_mult_bounds[1])
+                new_eps = _clamp(cur_strategic_epsilon + 0.005, cfg.strategic_epsilon_bounds[0], rest_eps_cap)
+                new_mult = _clamp(cur_strategic_ent_mult * 1.10, cfg.strategic_ent_mult_bounds[0], rest_mult_cap)
+                if (
+                    new_eps > cur_strategic_epsilon + 1e-6
+                    or new_mult > cur_strategic_ent_mult + 1e-6
+                ):
+                    self._strategic_collapse_streak = 0
+                    self.last_action_update = update
+                    self.interventions += 1
+                    return WatchdogAction(
+                        diagnosis="REST_COLLAPSE",
+                        reason=(
+                            f"low-HP rest_ent={rest_entropy:.3f} collapsed for {cfg.streak_threshold} updates "
+                            f"(strategic_ent={strategic_entropy:.3f}, reward_ent={reward_entropy:.3f} healthy)"
+                        ),
+                        new_strategic_ent_mult=new_mult if new_mult > cur_strategic_ent_mult + 1e-6 else None,
+                        new_strategic_epsilon=new_eps if new_eps > cur_strategic_epsilon + 1e-6 else None,
+                    )
 
         # Priority 2: Single-archetype deck fixation (e.g. forcing Anger / Setup Strike).
         if self._deck_fixation_streak >= cfg.streak_threshold:
-            new_ban = _clamp(cur_card_ban_prob + 0.08, *cfg.card_ban_bounds)
-            new_temp = _clamp(cur_strategic_temp + 0.08, *cfg.strategic_temp_bounds)
+            new_ban = _clamp(cur_card_ban_prob + 0.05, *cfg.card_ban_bounds)
+            new_temp = _clamp(cur_strategic_temp + 0.04, *cfg.strategic_temp_bounds)
             top_desc = ", ".join(f"{name}({cnt})" for name, cnt in diversity.top5_cards)
             self._deck_fixation_streak = 0
             self.last_action_update = update
