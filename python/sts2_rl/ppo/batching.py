@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import random
 import threading
 from typing import Any, Iterator, Sequence
 
 import numpy as np
 import torch
+
+logger = logging.getLogger(__name__)
 
 from ..action_mask import ACTION_COUNT, HAND_SLOTS, POTION_SLOTS, SELECT_OPTION_SLOTS
 from ..features import FEATURE_DIM, MAX_TOKENS, FastFeatureBatch, FeatureBatch, FeatureLimitError
@@ -334,7 +337,7 @@ def iter_prefetched_microbatches(
         )
 
 
-_GPU_SAMPLE_BLOCK_MAX_TOKENS = 2_600_000
+_GPU_SAMPLE_BLOCK_MAX_TOKENS = 5_000_000
 
 
 class GpuSampleBlock:
@@ -424,11 +427,19 @@ class GpuSampleBlock:
         if device.type != "cuda" or len(flat_features) == 0:
             return None
         total_tokens = int(token_counts.sum())
-        if total_tokens <= 0 or total_tokens > _GPU_SAMPLE_BLOCK_MAX_TOKENS:
+        if total_tokens <= 0:
+            return None
+        if total_tokens > _GPU_SAMPLE_BLOCK_MAX_TOKENS:
+            logger.warning(
+                "GpuSampleBlock bypassed: total_tokens=%d exceeds limit=%d; falling back to CPU collation",
+                total_tokens,
+                _GPU_SAMPLE_BLOCK_MAX_TOKENS,
+            )
             return None
         try:
             return cls(flat_features, flat_masks, device=device, token_counts=token_counts)
-        except RuntimeError:
+        except RuntimeError as exc:
+            logger.warning("GpuSampleBlock allocation failed (%s); falling back to CPU collation", exc)
             return None
 
     def gather(self, idx_t: torch.Tensor, max_len: int) -> dict[str, torch.Tensor]:

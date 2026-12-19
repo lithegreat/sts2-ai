@@ -557,6 +557,14 @@ def test_spirenet_recipe_cli_and_combat_sequence_trimming() -> None:
     from sts2_rl.train.cli import build_model_config, build_ppo_config, parse_train_args
 
     # 1. --recipe spirenet populates verified SpireNet defaults while allowing explicit CLI overrides.
+    args_default = parse_train_args(["--recipe", "spirenet"])
+    assert args_default.lr == pytest.approx(9e-5)
+    assert args_default.shaping_min_scale == pytest.approx(1.0)
+    assert args_default.hard_seed_prob == pytest.approx(0.0)
+    assert args_default.acting_weights == "ema"
+    ppo_default = build_ppo_config(args_default)
+    assert any(sid == int(ScreenKind.CARD_SELECT) and val == pytest.approx(0.0005) for sid, val in ppo_default.uniform_kl_by_screen)
+
     args = parse_train_args(["--recipe", "spirenet", "--lr", "5e-5", "--num-workers", "64"])
     ppo_cfg = build_ppo_config(args)
     model_cfg = build_model_config(args, None)
@@ -570,7 +578,7 @@ def test_spirenet_recipe_cli_and_combat_sequence_trimming() -> None:
     assert ppo_cfg.minibatch_size == 4096
     assert ppo_cfg.micro_batch_size == 512
     assert ppo_cfg.episode_gated_rollout is True
-    assert len(ppo_cfg.uniform_kl_by_screen) >= 5
+    assert len(ppo_cfg.uniform_kl_by_screen) >= 6
     assert model_cfg.dropout == 0.0
     assert model_cfg.value_symlog is False
     assert model_cfg.value_min == pytest.approx(-0.5)

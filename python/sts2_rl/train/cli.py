@@ -55,7 +55,7 @@ SPIRENET_RECIPE_DEFAULTS: dict[str, Any] = {
     "minibatch_size": 4096,
     "micro_batch_size": 512,
     "max_mb_tokens": 65536,
-    "lr": 7.5e-5,
+    "lr": 9.0e-5,
     "min_lr": 1.0e-5,
     "lr_schedule": "constant",
     "weight_decay": 0.0,
@@ -63,6 +63,7 @@ SPIRENET_RECIPE_DEFAULTS: dict[str, Any] = {
     "kl_lr_target": 0.01,
     "target_kl": 0.03,
     "ema_decay": 0.998,
+    "acting_weights": "ema",
     "dropout": 0.0,
     "combat_temperature": 1.0,
     "strategic_temperature": 1.0,
@@ -72,9 +73,11 @@ SPIRENET_RECIPE_DEFAULTS: dict[str, Any] = {
     "strategic_ent_mult": 5.0,
     "ent_by_screen": "MAP=2.0,EVENT=2.0,SHOP=5.0,REWARD=5.0,REST_SITE=5.0",
     "explore_by_screen": "MAP=0.01,EVENT=0.02,SHOP=0.02,REWARD=0.02,REST_SITE=0.03",
-    "uniform_kl_by_screen": "MAP=0.001,EVENT=0.001,SHOP=0.003,REWARD=0.003,REST_SITE=0.003",
+    "uniform_kl_by_screen": "MAP=0.001,EVENT=0.001,SHOP=0.003,REWARD=0.003,REST_SITE=0.003,CARD_SELECT=0.0005",
     "confident_threshold": 0.90,
     "confident_keep_prob": 0.20,
+    "shaping_min_scale": 1.0,
+    "hard_seed_prob": 0.0,
     "ppg_every": 0,
     "no_popart": True,
     "no_watchdog": True,
@@ -168,6 +171,7 @@ def build_arg_parser(*, recipe: str = "default") -> argparse.ArgumentParser:
     p.add_argument("--shaping-min-scale", type=float, default=0.20)
     p.add_argument("--kl-lr-target", type=float, default=0.0)
     p.add_argument("--ema-decay", type=float, default=0.995)
+    p.add_argument("--acting-weights", choices=("ema", "online"), default="online")
     p.add_argument("--seed-start", type=int, default=0)
     p.add_argument("--torch-seed", type=int, default=42)
     p.add_argument("--save-every", type=int, default=20)

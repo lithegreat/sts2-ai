@@ -194,8 +194,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     actor_model = None
     actor_popart: PopArtNormalizer | None = None
     actor_stream = None
+    use_ema_acting = getattr(args, "acting_weights", "online") == "ema" and st.ema is not None
+
+    def _raw_model(net: Any) -> Any:
+        return getattr(net, "_orig_mod", net)
+
+    def _acting_source() -> Any:
+        return _raw_model(st.ema.shadow if (use_ema_acting and st.ema is not None) else st.model)
+
     if use_double_buffer:
-        actor_model = copy.deepcopy(st.model).to(device)
+        actor_model = copy.deepcopy(_acting_source()).to(device)
         actor_model.eval()
         for p in actor_model.parameters():
             p.requires_grad_(False)
@@ -223,7 +231,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     buf_slots = [VariableRolloutBuffer(args.num_workers), VariableRolloutBuffer(args.num_workers)]
     sync_buffer = RolloutBuffer(st.ppo_cfg.rollout_steps, args.num_workers)
     pipe_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sts2-pipe") if use_double_buffer else None
-    actor_graph = BucketedInferenceGraph(actor_model or st.model, device=device, use_bf16=st.ppo_cfg.use_bf16) if (args.cuda_graphs and device.type == "cuda") else None
+    actor_graph = BucketedInferenceGraph(actor_model or _acting_source(), device=device, use_bf16=st.ppo_cfg.use_bf16) if (args.cuda_graphs and device.type == "cuda") else None
 
     def _sync_actor() -> None:
         nonlocal actor_popart
@@ -231,7 +239,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return
         if device.type == "cuda":
             torch.cuda.synchronize(device)
-        actor_model.load_state_dict(st.model.state_dict())
+        actor_model.load_state_dict(_acting_source().state_dict())
         actor_model.eval()
         actor_popart = PopArtNormalizer.from_state_dict(st.popart.state_dict()) if st.popart is not None else None
 
@@ -239,7 +247,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if st.kickstart_teacher is not None and st.kickstart_teacher.config.phase == 0:
             net, pa, gr = st.kickstart_teacher.model, None, None
         else:
-            net, pa, gr = (actor_model or st.model), (actor_popart if actor_model is not None else st.popart), actor_graph
+            net, pa, gr = (actor_model or _acting_source()), (actor_popart if actor_model is not None else st.popart), actor_graph
         kwargs = dict(
             device=device, use_bf16=st.ppo_cfg.use_bf16, greedy=False,
             combat_temperature=st.ppo_cfg.combat_temperature, strategic_temperature=st.ppo_cfg.strategic_temperature,
@@ -553,8 +561,14 @@ def _run_multiprocess_actor_learner(
         max_staleness=getattr(args, "max_staleness", 8),
     )
     evaluator = PeriodicEvaluator(args, st, pool, reward_cfg, writer, ckpt_dir, metrics_path)  # type: ignore[arg-type]
+    use_ema_acting = getattr(args, "acting_weights", "online") == "ema" and st.ema is not None
+
+    def _mp_acting_model() -> Any:
+        net = st.ema.shadow if (use_ema_acting and st.ema is not None) else st.model
+        return getattr(net, "_orig_mod", net)
+
     with pool:
-        pool.start(st.model, popart=st.popart)
+        pool.start(_mp_acting_model(), popart=st.popart, initial_version=st.start_update)
         update = st.start_update
         adaptive_lr = st.ppo_cfg.learning_rate
         watchdog_lr_scale = 1.0
@@ -600,7 +614,7 @@ def _run_multiprocess_actor_learner(
                     removal_priority_table=st.removal_priority_table,
                     removal_coef=st.removal_cfg.current_coef(max(0, update - st.start_update)),
                 )
-                pool.publish_weights(st.model, version=update, popart=st.popart)
+                pool.publish_weights(_mp_acting_model(), version=update, popart=st.popart)
 
                 train_sec = time.perf_counter() - t_train
                 update_sec = time.perf_counter() - t_update_start

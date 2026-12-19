@@ -352,7 +352,7 @@ def _actor_process_main(
                         gae_lambda=ppo_cfg.gae_lambda,
                         macro_micro=ppo_cfg.macro_micro_gae,
                         macro_gae_lambda=ppo_cfg.macro_gae_lambda,
-                        max_batch_steps=chunk_steps,
+                        max_batch_steps=None,
                     )
                 else:
                     buf.compute_gae(
@@ -466,10 +466,16 @@ class AsyncActorPool:
     def set_shaping_scale(self, scale: float) -> None:
         self._shared_shaping.value = float(scale)
 
-    def start(self, initial_model: EntityTokenTransformer, *, popart: PopArtNormalizer | None = None) -> None:
+    def start(
+        self,
+        initial_model: EntityTokenTransformer,
+        *,
+        popart: PopArtNormalizer | None = None,
+        initial_version: int = 0,
+    ) -> None:
         if self._started:
             return
-        self.publish_weights(initial_model, version=0, popart=popart)
+        self.publish_weights(initial_model, version=int(initial_version), popart=popart)
 
         base_w = self._base_vec_cfg.num_workers // self.num_actors
         rem_w = self._base_vec_cfg.num_workers % self.num_actors
