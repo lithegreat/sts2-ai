@@ -411,9 +411,10 @@ internal sealed partial class HeadlessProjector
 
         // Fair-play dominated action pruning (mirrors SpireNet cycle.py):
         // 1) On Reward screens, claim deck-addition / gold-gain relics before Card/Gold rewards.
-        // 2) Mask strictly dominated DiscardPotion when other legal actions exist and no potion
+        // 2) On Reward / Treasure screens, mask Proceed/Skip while free claimable Gold or Relic rewards remain.
+        // 3) Mask strictly dominated DiscardPotion when other legal actions exist and no potion
         //    replacement opportunity (full belt + PotionReward/ShopPotion) is present.
-        ApplyFairPlayDominatedActionFilter(screenKind, options, potionTokens, player, mask);
+        ApplyFairPlayDominatedActionFilter(decision.Kind, screenKind, options, potionTokens, player, mask);
 
         return FinalizeProjection(
             runState,
@@ -439,6 +440,7 @@ internal sealed partial class HeadlessProjector
     }
 
     private void ApplyFairPlayDominatedActionFilter(
+        DecisionKind decisionKind,
         ScreenKind screenKind,
         List<OptionToken> options,
         List<PotionToken> potionTokens,
@@ -449,12 +451,14 @@ internal sealed partial class HeadlessProjector
         {
             bool hasCardRelic = false;
             bool hasGoldRelic = false;
+            bool hasClaimableRelic = false;
             for (int i = 0; i < options.Count; i++)
             {
                 OptionToken o = options[i];
                 if (o.Enabled != 1 || o.OptionKind != OptionKind.RelicReward) continue;
                 int aid = ActionSpace.SelectOption(i);
                 if (!mask[aid]) continue;
+                hasClaimableRelic = true;
                 if (_relicBeforeCardIds.Contains(o.EntityId)) hasCardRelic = true;
                 if (_relicBeforeGoldIds.Contains(o.EntityId)) hasGoldRelic = true;
             }
@@ -486,9 +490,9 @@ internal sealed partial class HeadlessProjector
                     }
                 }
             }
+            bool hasClaimableGold = false;
             if (!hasEctoplasm)
             {
-                bool hasClaimableGold = false;
                 for (int i = 0; i < options.Count; i++)
                 {
                     if (options[i].Enabled == 1 && options[i].OptionKind == OptionKind.GoldReward && mask[ActionSpace.SelectOption(i)])
@@ -497,14 +501,14 @@ internal sealed partial class HeadlessProjector
                         break;
                     }
                 }
-                if (hasClaimableGold)
+            }
+            if (decisionKind is DecisionKind.Reward or DecisionKind.Treasure && (hasClaimableGold || hasClaimableRelic))
+            {
+                for (int i = 0; i < options.Count; i++)
                 {
-                    for (int i = 0; i < options.Count; i++)
+                    if (options[i].OptionKind is OptionKind.Proceed or OptionKind.Skip)
                     {
-                        if (options[i].OptionKind is OptionKind.Proceed or OptionKind.Skip)
-                        {
-                            mask[ActionSpace.SelectOption(i)] = false;
-                        }
+                        mask[ActionSpace.SelectOption(i)] = false;
                     }
                 }
             }
