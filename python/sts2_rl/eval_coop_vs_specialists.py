@@ -136,9 +136,10 @@ class PerSeatSpecialistPolicy:
 
         n = len(handle)
         return PolicyOut(
-            action=handle,
+            actions=handle,
             logp=np.zeros(n, dtype=np.float32),
             value=np.zeros(n, dtype=np.float32),
+            entropy=None,
         )
 
     def refresh(self) -> bool:
