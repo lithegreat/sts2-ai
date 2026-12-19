@@ -330,6 +330,9 @@ def apply_entity_priors(
     updated[0] = 0.0  # preserve padding_idx=0
 
     emb.weight.copy_(torch.from_numpy(updated).to(device=emb.weight.device, dtype=emb.weight.dtype))
+    invalidate = getattr(model, "invalidate_eval_cache", None)
+    if callable(invalidate):
+        invalidate()
     return int(len(idx))
 
 

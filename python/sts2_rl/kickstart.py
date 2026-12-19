@@ -102,8 +102,8 @@ class KickstartTeacher:
         if inputs["token_features"].shape[-1] != t_feat_dim:
             trimmed = dict(inputs)
             trimmed["token_features"] = inputs["token_features"][..., :t_feat_dim]
-            return self.model(**trimmed, action_mask=action_mask)
-        return self.model(**inputs, action_mask=action_mask)
+            return self.model(**trimmed, action_mask=action_mask, trim_padding=False)
+        return self.model(**inputs, action_mask=action_mask, trim_padding=False)
 
     def distillation_loss(
         self,
@@ -114,11 +114,12 @@ class KickstartTeacher:
         is_strategic: torch.Tensor | None = None,
         scale: float = 1.0,
         student_cfg: ModelConfig | None = None,
-    ) -> tuple[torch.Tensor, float, float]:
-        """Compute scaled (total_loss, pi_kl_scalar, v_loss_scalar)."""
+        return_tensors: bool = False,
+    ) -> tuple[torch.Tensor, float | torch.Tensor, float | torch.Tensor]:
+        """Compute scaled (total_loss, pi_kl, v_loss)."""
         if scale <= 0.0:
             zero = student_pv.value.new_zeros(())
-            return zero, 0.0, 0.0
+            return (zero, zero, zero) if return_tensors else (zero, 0.0, 0.0)
 
         mask = action_mask.to(torch.bool)
         with torch.no_grad():
@@ -159,6 +160,8 @@ class KickstartTeacher:
             v_loss = 0.5 * ((student_pv.value.float() - t_val) ** 2).mean()
 
         total = scale * (self.config.pi_coef * pi_kl + self.config.v_coef * v_loss)
+        if return_tensors:
+            return total, pi_kl.detach(), v_loss.detach()
         return total, float(pi_kl.detach().item()), float(v_loss.detach().item())
 
 

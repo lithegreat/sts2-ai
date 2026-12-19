@@ -44,7 +44,7 @@ class PPOConfig:
     combat_temperature: float = 1.0
     strategic_temperature: float = 1.08
     strategic_epsilon: float = 0.01
-    max_mb_tokens: int = 98304
+    max_mb_tokens: int = 57344
     ppo_epochs: int = 2
     minibatch_size: int = 512
     learning_rate: float = 1.2e-4
@@ -147,27 +147,39 @@ def check_vram_budget(
 
 
 _INFER_STAGE_MAX_B = 256
+_PTR_SLOTS_TUPLE = (HAND_SLOTS, POTION_SLOTS, MAX_ENEMIES, MAX_ALLIES, SELECT_OPTION_SLOTS)
+_PTR_TOTAL = sum(_PTR_SLOTS_TUPLE)
+_PTR_OFF_POT = HAND_SLOTS
+_PTR_OFF_ENEMY = _PTR_OFF_POT + POTION_SLOTS
+_PTR_OFF_ALLY = _PTR_OFF_ENEMY + MAX_ENEMIES
+_PTR_OFF_OPT = _PTR_OFF_ALLY + MAX_ALLIES
 _INFER_STAGE_LOCAL = threading.local()
 
 
-def _get_infer_stage() -> dict[str, np.ndarray]:
-    stage: dict[str, np.ndarray] | None = getattr(_INFER_STAGE_LOCAL, "stage", None)
+def _alloc_stage_tensor(shape: tuple[int, ...], dtype: torch.dtype, *, pin: bool) -> torch.Tensor:
+    if pin:
+        try:
+            return torch.empty(shape, dtype=dtype, pin_memory=True)
+        except RuntimeError:
+            pass
+    return torch.empty(shape, dtype=dtype)
+
+
+def _get_infer_stage(pin: bool = True) -> dict[str, Any]:
+    stage: dict[str, Any] | None = getattr(_INFER_STAGE_LOCAL, "stage", None)
     if stage is None:
+        feat_buf = _alloc_stage_tensor((_INFER_STAGE_MAX_B * MAX_TOKENS * FEATURE_DIM,), torch.float32, pin=pin)
+        meta_buf = _alloc_stage_tensor((7 * _INFER_STAGE_MAX_B * MAX_TOKENS,), torch.int32, pin=pin)
+        tmask_buf = _alloc_stage_tensor((_INFER_STAGE_MAX_B * MAX_TOKENS,), torch.bool, pin=pin)
+        ptr_buf = _alloc_stage_tensor((_INFER_STAGE_MAX_B, _PTR_TOTAL), torch.int64, pin=pin)
+        amask_buf = _alloc_stage_tensor((_INFER_STAGE_MAX_B, ACTION_COUNT), torch.bool, pin=pin)
         stage = {
-            "feat": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS, FEATURE_DIM), dtype=np.float32),
-            "type": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
-            "prim": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
-            "sec": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
-            "tert": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
-            "owner": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
-            "slot": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
-            "sub": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.int32),
-            "tmask": np.zeros((_INFER_STAGE_MAX_B, MAX_TOKENS), dtype=np.bool_),
-            "hand": np.full((_INFER_STAGE_MAX_B, HAND_SLOTS), -1, dtype=np.int64),
-            "pot": np.full((_INFER_STAGE_MAX_B, POTION_SLOTS), -1, dtype=np.int64),
-            "enemy": np.full((_INFER_STAGE_MAX_B, MAX_ENEMIES), -1, dtype=np.int64),
-            "ally": np.full((_INFER_STAGE_MAX_B, MAX_ALLIES), -1, dtype=np.int64),
-            "opt": np.full((_INFER_STAGE_MAX_B, SELECT_OPTION_SLOTS), -1, dtype=np.int64),
+            "feat_buf": feat_buf,
+            "meta_buf": meta_buf,
+            "tmask_buf": tmask_buf,
+            "ptr_buf": ptr_buf,
+            "amask_buf": amask_buf,
+            "pinned": bool(feat_buf.is_pinned()),
         }
         _INFER_STAGE_LOCAL.stage = stage
     return stage
@@ -191,22 +203,29 @@ def collate_feature_batches(
     dev = torch.device(device)
     reuse_stage = dev.type == "cuda" and bsz <= _INFER_STAGE_MAX_B
     if reuse_stage:
-        st = _get_infer_stage()
-        feat_np = st["feat"][:bsz, :max_len, :]
-        type_np = st["type"][:bsz, :max_len]
-        prim_np = st["prim"][:bsz, :max_len]
-        sec_np = st["sec"][:bsz, :max_len]
-        tert_np = st["tert"][:bsz, :max_len]
-        owner_np = st["owner"][:bsz, :max_len]
-        slot_np = st["slot"][:bsz, :max_len]
-        sub_np = st["sub"][:bsz, :max_len]
-        tmask_np = st["tmask"][:bsz, :max_len]
-        hand_np = st["hand"][:bsz]
-        pot_np = st["pot"][:bsz]
-        enemy_np = st["enemy"][:bsz]
-        ally_np = st["ally"][:bsz]
-        opt_np = st["opt"][:bsz]
-        # Zero padding tails only; valid prefix [0..n) is overwritten below.
+        st = _get_infer_stage(pin=True)
+        feat_t = st["feat_buf"][: bsz * max_len * FEATURE_DIM].view(bsz, max_len, FEATURE_DIM)
+        meta_t = st["meta_buf"][: 7 * bsz * max_len].view(7, bsz, max_len)
+        tmask_t = st["tmask_buf"][: bsz * max_len].view(bsz, max_len)
+        ptr_t = st["ptr_buf"][:bsz]
+        feat_np = feat_t.numpy()
+        meta_np = meta_t.numpy()
+        type_np, prim_np, sec_np, tert_np, owner_np, slot_np, sub_np = (
+            meta_np[0],
+            meta_np[1],
+            meta_np[2],
+            meta_np[3],
+            meta_np[4],
+            meta_np[5],
+            meta_np[6],
+        )
+        tmask_np = tmask_t.numpy()
+        ptr_np = ptr_t.numpy()
+        hand_np = ptr_np[:, :_PTR_OFF_POT]
+        pot_np = ptr_np[:, _PTR_OFF_POT:_PTR_OFF_ENEMY]
+        enemy_np = ptr_np[:, _PTR_OFF_ENEMY:_PTR_OFF_ALLY]
+        ally_np = ptr_np[:, _PTR_OFF_ALLY:_PTR_OFF_OPT]
+        opt_np = ptr_np[:, _PTR_OFF_OPT:]
         tmask_np.fill(False)
     else:
         feat_np = np.zeros((bsz, max_len, FEATURE_DIM), dtype=np.float32)
@@ -242,24 +261,52 @@ def collate_feature_batches(
         tmask_np[i, :n] = True
         if reuse_stage and n < max_len:
             feat_np[i, n:, :] = 0.0
-            type_np[i, n:] = 0
-            prim_np[i, n:] = 0
-            sec_np[i, n:] = 0
-            tert_np[i, n:] = 0
-            owner_np[i, n:] = 0
-            slot_np[i, n:] = 0
-            sub_np[i, n:] = 0
+            meta_np[:, i, n:] = 0
         hand_np[i] = b.hand_token_indices
         pot_np[i] = b.potion_token_indices
         enemy_np[i] = b.enemy_token_indices
         ally_np[i] = b.ally_token_indices
         opt_np[i] = b.option_token_indices
 
+    if reuse_stage:
+        nb = bool(st["pinned"])
+        meta_dev = meta_t.to(device=dev, non_blocking=nb)
+        t_type, t_prim, t_sec, t_tert, t_owner, t_slot, t_sub = meta_dev.unbind(0)
+        ptr_dev = ptr_t.to(device=dev, non_blocking=nb)
+        t_hand, t_pot, t_enemy, t_ally, t_opt = torch.split(ptr_dev, _PTR_SLOTS_TUPLE, dim=1)
+        out: dict[str, torch.Tensor] = {
+            "token_features": feat_t.to(device=dev, non_blocking=nb),
+            "token_type": t_type,
+            "primary_id": t_prim,
+            "secondary_id": t_sec,
+            "tertiary_id": t_tert,
+            "owner_id": t_owner,
+            "slot_id": t_slot,
+            "subtype_id": t_sub,
+            "token_mask": tmask_t.to(device=dev, non_blocking=nb),
+            "hand_token_idx": t_hand,
+            "potion_token_idx": t_pot,
+            "enemy_token_idx": t_enemy,
+            "ally_token_idx": t_ally,
+            "option_token_idx": t_opt,
+        }
+        if action_masks is not None:
+            if len(action_masks) != bsz:
+                raise ValueError("action_masks length must match batches length")
+            amask_t = st["amask_buf"][:bsz]
+            amask_np = amask_t.numpy()
+            if isinstance(action_masks[0], np.ndarray):
+                np.stack(action_masks, axis=0, out=amask_np)
+            else:
+                amask_np[:] = np.asarray(action_masks, dtype=np.bool_)
+            out["action_mask"] = amask_t.to(device=dev, non_blocking=nb)
+        return out
+
     # Avoid OS page-locking giant rollout tensors (>32 MiB): pin_memory() allocates a
     # second non-pageable host copy via cudaHostAlloc, which can OOM on Windows under
     # high worker concurrency while only saving a few milliseconds once per update.
     _PIN_MAX_BYTES = 32 * 1024 * 1024
-    allow_pin = dev.type == "cuda" and (not reuse_stage) and bsz >= 128
+    allow_pin = dev.type == "cuda" and bsz >= 128
 
     def _to_dev(arr: np.ndarray) -> torch.Tensor:
         if not arr.flags.c_contiguous:
@@ -273,7 +320,7 @@ def collate_feature_batches(
                 pass
         return t.to(device=dev)
 
-    out: dict[str, torch.Tensor] = {
+    out = {
         "token_features": _to_dev(feat_np),
         "token_type": _to_dev(type_np),
         "primary_id": _to_dev(prim_np),
@@ -309,6 +356,7 @@ def masked_categorical_stats(
     *,
     temperature: float | torch.Tensor = 1.0,
     epsilon: float | torch.Tensor = 0.0,
+    validate: bool = True,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Numerically stable float32 masked Categorical sampling / log_prob / entropy.
 
@@ -317,7 +365,7 @@ def masked_categorical_stats(
     Returns (actions, log_probs, entropy).
     """
     mask = action_mask.to(torch.bool)
-    if not bool(mask.any(dim=-1).all()):
+    if validate and not bool(mask.any(dim=-1).all()):
         raise ValueError("every state must have at least one legal action")
 
     logits_f32 = logits.float()
@@ -325,11 +373,11 @@ def masked_categorical_stats(
         temp_t = temperature.to(device=logits_f32.device, dtype=torch.float32)
         if temp_t.ndim == 1:
             temp_t = temp_t.unsqueeze(-1)
-        if not bool((temp_t > 0.0).all()):
+        if validate and not bool((temp_t > 0.0).all()):
             raise ValueError("temperature must be positive")
         logits_f32 = logits_f32 / temp_t
     elif temperature != 1.0:
-        if temperature <= 0.0:
+        if validate and temperature <= 0.0:
             raise ValueError("temperature must be positive")
         logits_f32 = logits_f32 / temperature
 
@@ -374,6 +422,49 @@ def masked_categorical_stats(
 
     chosen_log_prob = log_probs_all.gather(-1, actions.unsqueeze(-1)).squeeze(-1)
     return actions, chosen_log_prob, entropy
+
+
+def _masked_behavior_and_entropy(
+    logits: torch.Tensor,
+    action_mask: torch.Tensor,
+    actions: torch.Tensor,
+    *,
+    temperature: torch.Tensor | None = None,
+    epsilon: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Zero-sync combined behavior log_prob (with optional temp/eps) and unscaled (T=1) entropy."""
+    mask = action_mask.to(torch.bool)
+    raw_f32 = logits.float()
+    neg_inf = torch.full_like(raw_f32, float("-inf"))
+    safe_unscaled = torch.where(mask, raw_f32, neg_inf)
+    log_p_unscaled = F.log_softmax(safe_unscaled, dim=-1)
+    p_unscaled = torch.where(mask, torch.exp(log_p_unscaled), torch.zeros_like(log_p_unscaled))
+    entropy = torch.where(
+        mask & (p_unscaled > 0.0),
+        -p_unscaled * log_p_unscaled,
+        torch.zeros_like(p_unscaled),
+    ).sum(dim=-1)
+
+    if temperature is None:
+        log_p_beh = log_p_unscaled
+        p_beh = p_unscaled
+    else:
+        temp_t = temperature.unsqueeze(-1) if temperature.ndim == 1 else temperature
+        safe_scaled = torch.where(mask, raw_f32 / temp_t, neg_inf)
+        log_p_beh = F.log_softmax(safe_scaled, dim=-1)
+        p_beh = torch.where(mask, torch.exp(log_p_beh), torch.zeros_like(log_p_beh))
+
+    if epsilon is not None:
+        eps_t = (epsilon.unsqueeze(-1) if epsilon.ndim == 1 else epsilon).clamp(0.0, 0.5)
+        n_legal = mask.sum(dim=-1, keepdim=True).float().clamp_min(1.0)
+        eps_eff = torch.where(n_legal > 1.5, eps_t, torch.zeros_like(eps_t))
+        unif = torch.where(mask, 1.0 / n_legal, torch.zeros_like(p_beh))
+        sample_p = (1.0 - eps_eff) * p_beh + eps_eff * unif
+        chosen_p = sample_p.gather(-1, actions.unsqueeze(-1)).squeeze(-1)
+        return torch.log(chosen_p.clamp_min(1e-12)), entropy
+
+    chosen_log_prob = log_p_beh.gather(-1, actions.unsqueeze(-1)).squeeze(-1)
+    return chosen_log_prob, entropy
 
 
 _SEQ_TENSOR_KEYS = frozenset(
@@ -627,21 +718,24 @@ class BucketedInferenceGraph:
             static_amask = torch.zeros((b_pad, ACTION_COUNT), dtype=torch.bool, device=self.device)
             static_amask[:, 0] = True
 
-            # Warmup before capture on current stream.
+            # Warmup before capture on current stream (pre-populates StaticPrior cache in-place).
             self.model.eval()
+            self.model.ensure_eval_cache()
             with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=self.use_bf16):
-                _ = self.model(**static_in, action_mask=static_amask)
+                _ = self.model(**static_in, action_mask=static_amask, trim_padding=False)
             torch.cuda.synchronize(self.device)
 
             graph = torch.cuda.CUDAGraph()
             with torch.cuda.graph(graph):
                 with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=self.use_bf16):
-                    pv_cap = self.model(**static_in, action_mask=static_amask)
+                    pv_cap = self.model(**static_in, action_mask=static_amask, trim_padding=False)
                 out_logits = pv_cap.logits
                 out_value = pv_cap.value
             entry = (graph, static_in, static_amask, out_logits, out_value)
             self._graphs[key] = entry
 
+        # Refresh folded StaticPrior table in-place if weights were updated since last replay.
+        self.model.ensure_eval_cache()
         graph, static_in, static_amask, out_logits, out_value = entry
         for k, t in inputs.items():
             dst = static_in[k]
@@ -714,6 +808,7 @@ def select_actions(
                     action_mask=amask,
                     banned_card_ids=ban_t,
                     plan_id=plan_t,
+                    trim_padding=False,
                 )
             logits_out, val_out = pv.logits, pv.value
 
@@ -748,19 +843,17 @@ def select_actions(
         if greedy:
             actions = safe_logits.argmax(dim=-1)
             _, log_probs, _ = masked_categorical_stats(
-                logits_out, amask, actions=actions, temperature=1.0
+                logits_out, amask, actions=actions, temperature=1.0, validate=False
             )
         else:
             actions, log_probs, _ = masked_categorical_stats(
-                logits_out, amask, actions=None, temperature=eff_temp, epsilon=eff_eps
+                logits_out, amask, actions=None, temperature=eff_temp, epsilon=eff_eps, validate=False
             )
 
         vals = val_out.float()
         if popart is not None and not _uses_symlog_distributional_value(model):
             vals = popart.denormalize(vals)
-        actions_np = actions.cpu().numpy().astype(np.int64)
-        log_probs_np = log_probs.cpu().numpy().astype(np.float32)
-        vals_np = vals.cpu().numpy().astype(np.float32)
+        # Merge outputs into a single D2H transfer (action indices 0..538 are exact in float32).
         if return_max_probs:
             if greedy:
                 probs_all = F.softmax(safe_logits, dim=-1)
@@ -768,9 +861,22 @@ def select_actions(
                 probs_all = F.softmax(safe_logits / eff_temp.unsqueeze(-1), dim=-1)
             else:
                 probs_all = F.softmax(safe_logits / eff_temp, dim=-1)
-            max_probs_np = probs_all.max(dim=-1).values.cpu().numpy().astype(np.float32)
-            return actions_np, log_probs_np, vals_np, max_probs_np
-        return actions_np, log_probs_np, vals_np
+            max_probs_t = probs_all.max(dim=-1).values
+            packed = torch.stack(
+                [actions.to(torch.float32), log_probs, vals, max_probs_t], dim=0
+            ).cpu().numpy()
+            return (
+                packed[0].astype(np.int64),
+                packed[1].astype(np.float32, copy=False),
+                packed[2].astype(np.float32, copy=False),
+                packed[3].astype(np.float32, copy=False),
+            )
+        packed = torch.stack([actions.to(torch.float32), log_probs, vals], dim=0).cpu().numpy()
+        return (
+            packed[0].astype(np.int64),
+            packed[1].astype(np.float32, copy=False),
+            packed[2].astype(np.float32, copy=False),
+        )
     finally:
         if was_training:
             model.train()
@@ -897,6 +1003,9 @@ class RolloutBuffer:
         self.victory = np.zeros((rollout_steps, num_workers), dtype=np.bool_)
         self.final_floors = np.zeros((rollout_steps, num_workers), dtype=np.int32)
         self.max_probs = np.zeros((rollout_steps, num_workers), dtype=np.float32)
+        self.banned_cards: list[list[tuple[int, ...]]] = []
+        self.plan_ids = np.zeros((rollout_steps, num_workers), dtype=np.int64)
+        self._has_conditioning: bool = False
 
         self.advantages = np.zeros((rollout_steps, num_workers), dtype=np.float32)
         self.returns = np.zeros((rollout_steps, num_workers), dtype=np.float32)
@@ -911,6 +1020,9 @@ class RolloutBuffer:
         self.ptr = 0
         self.features.clear()
         self.action_masks.clear()
+        self.banned_cards.clear()
+        self.plan_ids.fill(0)
+        self._has_conditioning = False
 
     def add(
         self,
@@ -930,11 +1042,27 @@ class RolloutBuffer:
         victory: Sequence[bool] | None = None,
         final_floors: Sequence[int] | None = None,
         max_probs: Sequence[float] | None = None,
+        banned_cards: Sequence[Sequence[int]] | None = None,
+        plan_ids: Sequence[int] | None = None,
     ) -> None:
         if self.ptr >= self.rollout_steps:
             raise RuntimeError("RolloutBuffer is full")
         self.features.append(list(features))
         self.action_masks.append(list(action_masks))
+        if banned_cards is not None:
+            row_bans = [tuple(int(x) for x in b) for b in banned_cards]
+            if any(row_bans):
+                self._has_conditioning = True
+            self.banned_cards.append(row_bans)
+        else:
+            self.banned_cards.append([() for _ in range(self.num_workers)])
+        if plan_ids is not None:
+            p_arr = np.asarray(plan_ids, dtype=np.int64)
+            self.plan_ids[self.ptr] = p_arr
+            if bool((p_arr != 0).any()):
+                self._has_conditioning = True
+        else:
+            self.plan_ids[self.ptr] = 0
         self.actions[self.ptr] = actions
         self.log_probs[self.ptr] = log_probs
         self.values[self.ptr] = values
@@ -1059,6 +1187,25 @@ class RolloutBuffer:
     def flatten_max_probs(self) -> np.ndarray:
         return self.max_probs.reshape(-1)
 
+    def flatten_conditioning(
+        self, *, max_ban_cards: int = 48
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
+        if not self._has_conditioning:
+            return None, None
+        flat_bans = [b for step in self.banned_cards for b in step]
+        n = len(flat_bans)
+        has_bans = any(flat_bans)
+        ban_arr: np.ndarray | None = None
+        if has_bans:
+            ban_arr = np.zeros((n, max_ban_cards), dtype=np.int64)
+            for i, b in enumerate(flat_bans):
+                if b:
+                    k = min(len(b), max_ban_cards)
+                    ban_arr[i, :k] = b[:k]
+        plan_flat = self.plan_ids.reshape(-1)
+        plan_arr: np.ndarray | None = plan_flat if bool((plan_flat != 0).any()) else None
+        return ban_arr, plan_arr
+
     def flatten(
         self,
     ) -> tuple[
@@ -1109,6 +1256,9 @@ class VariableRolloutBuffer:
         self.worker_victory: list[list[bool]] = [[] for _ in range(num_workers)]
         self.worker_final_floors: list[list[int]] = [[] for _ in range(num_workers)]
         self.worker_max_probs: list[list[float]] = [[] for _ in range(num_workers)]
+        self.worker_banned_cards: list[list[tuple[int, ...]]] = [[] for _ in range(num_workers)]
+        self.worker_plan_ids: list[list[int]] = [[] for _ in range(num_workers)]
+        self._has_conditioning: bool = False
         self._flat_advantages: np.ndarray = np.empty((0,), dtype=np.float32)
         self._flat_returns: np.ndarray = np.empty((0,), dtype=np.float32)
         self._flat_aux_win_t: np.ndarray = np.empty((0,), dtype=np.float32)
@@ -1135,6 +1285,9 @@ class VariableRolloutBuffer:
             self.worker_victory[w].clear()
             self.worker_final_floors[w].clear()
             self.worker_max_probs[w].clear()
+            self.worker_banned_cards[w].clear()
+            self.worker_plan_ids[w].clear()
+        self._has_conditioning = False
         self._flat_advantages = np.empty((0,), dtype=np.float32)
         self._flat_returns = np.empty((0,), dtype=np.float32)
         self._flat_aux_win_t = np.empty((0,), dtype=np.float32)
@@ -1163,6 +1316,8 @@ class VariableRolloutBuffer:
         victory: bool = False,
         final_floor: int = 0,
         max_prob: float = 0.0,
+        banned_cards: tuple[int, ...] = (),
+        plan_id: int = 0,
     ) -> None:
         self.worker_features[worker_slot].append(feature)
         self.worker_masks[worker_slot].append(action_mask)
@@ -1179,6 +1334,11 @@ class VariableRolloutBuffer:
         self.worker_victory[worker_slot].append(bool(victory))
         self.worker_final_floors[worker_slot].append(int(final_floor))
         self.worker_max_probs[worker_slot].append(float(max_prob))
+        self.worker_banned_cards[worker_slot].append(banned_cards)
+        pid = int(plan_id)
+        self.worker_plan_ids[worker_slot].append(pid)
+        if banned_cards or pid != 0:
+            self._has_conditioning = True
 
     def compute_gae(
         self,
@@ -1303,6 +1463,28 @@ class VariableRolloutBuffer:
             flat_mp.extend(self.worker_max_probs[w])
         return np.asarray(flat_mp, dtype=np.float32)
 
+    def flatten_conditioning(
+        self, *, max_ban_cards: int = 48
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
+        if not self._has_conditioning:
+            return None, None
+        flat_bans: list[tuple[int, ...]] = []
+        flat_plans: list[int] = []
+        for w in range(self.num_workers):
+            flat_bans.extend(self.worker_banned_cards[w])
+            flat_plans.extend(self.worker_plan_ids[w])
+        n = len(flat_bans)
+        ban_arr: np.ndarray | None = None
+        if any(flat_bans):
+            ban_arr = np.zeros((n, max_ban_cards), dtype=np.int64)
+            for i, b in enumerate(flat_bans):
+                if b:
+                    k = min(len(b), max_ban_cards)
+                    ban_arr[i, :k] = b[:k]
+        plan_np = np.asarray(flat_plans, dtype=np.int64)
+        plan_arr: np.ndarray | None = plan_np if bool((plan_np != 0).any()) else None
+        return ban_arr, plan_arr
+
     def flatten(
         self,
     ) -> tuple[
@@ -1347,20 +1529,29 @@ class ExponentialMovingAverage:
         self.shadow.eval()
         for p in self.shadow.parameters():
             p.requires_grad_(False)
+        self._shadow_params: list[torch.Tensor] = [p.data for p in self.shadow.parameters()]
 
     @torch.no_grad()
     def update(self, model: nn.Module) -> None:
         d = self.decay
-        for sp, mp in zip(self.shadow.parameters(), model.parameters()):
-            sp.data.mul_(d).add_(mp.data, alpha=1.0 - d)
+        model_params = [p.data for p in model.parameters()]
+        if self._shadow_params and hasattr(torch, "_foreach_lerp_"):
+            torch._foreach_lerp_(self._shadow_params, model_params, 1.0 - d)
+        else:
+            for sp, mp in zip(self._shadow_params, model_params):
+                sp.mul_(d).add_(mp, alpha=1.0 - d)
         for sb, mb in zip(self.shadow.buffers(), model.buffers()):
             sb.data.copy_(mb.data)
+        invalidate = getattr(self.shadow, "invalidate_eval_cache", None)
+        if callable(invalidate):
+            invalidate()
 
     def state_dict(self) -> dict[str, Any]:
         return self.shadow.state_dict()
 
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
         self.shadow.load_state_dict(state_dict)
+        self._shadow_params = [p.data for p in self.shadow.parameters()]
 
 
 @dataclass(frozen=True)
@@ -1437,6 +1628,7 @@ def ppo_update(
     is_strategic_np = screen_ids_np != int(ScreenKind.COMBAT)
     max_probs_np = buffer.flatten_max_probs()
     win_t_np, win_m_np, hp_t_np, hp_m_np, fl_t_np, fl_m_np = buffer.flatten_aux()
+    ban_ids_np, plan_ids_np = buffer.flatten_conditioning()
 
     # Unbiased state-only confidence filter (spirenet S48 style):
     # Strategic decisions are 100% exempt; confident non-strategic combat states (max_a pi(a|s) >= threshold)
@@ -1468,13 +1660,19 @@ def ppo_update(
                 hp_m_np = hp_m_np[keep_idx]
                 fl_t_np = fl_t_np[keep_idx]
                 fl_m_np = fl_m_np[keep_idx]
+                if ban_ids_np is not None:
+                    ban_ids_np = ban_ids_np[keep_idx]
+                if plan_ids_np is not None:
+                    plan_ids_np = plan_ids_np[keep_idx]
 
     token_counts = np.asarray([int(f.token_count) for f in flat_features], dtype=np.int32)
 
-    # Pre-collate ONCE on device, then slice length-bucketed minibatches trimmed to each
-    # minibatch's tight local max sequence length to slash O(L^2) padding FLOPs & VRAM.
-    all_inputs = collate_feature_batches(flat_features, flat_masks, device=device)
-    amask_all = all_inputs.pop("action_mask")
+    ban_ids_all = (
+        torch.from_numpy(ban_ids_np).to(device=device) if ban_ids_np is not None else None
+    )
+    plan_ids_all = (
+        torch.from_numpy(plan_ids_np).to(device=device) if plan_ids_np is not None else None
+    )
 
     actions_all = torch.from_numpy(actions_np).to(device=device)
     old_log_probs_all = torch.from_numpy(old_log_probs_np).to(device=device)
@@ -1546,16 +1744,19 @@ def ppo_update(
         )
 
         for mb_idx in minibatches:
-            local_max_len = int(token_counts[mb_idx].max())
-            idx_t = torch.from_numpy(mb_idx).to(device=device)
-
-            batch_inputs = _slice_trimmed_batch(all_inputs, idx_t, local_max_len)
-            mb_amask = amask_all[idx_t]
+            idx_list = mb_idx.tolist()
+            mb_feats = [flat_features[i] for i in idx_list]
+            mb_masks = [flat_masks[i] for i in idx_list]
+            batch_inputs = collate_feature_batches(mb_feats, mb_masks, device=device)
+            mb_amask = batch_inputs.pop("action_mask")
+            idx_t = torch.from_numpy(mb_idx).to(device=device, non_blocking=True)
             mb_actions = actions_all[idx_t]
             mb_old_log_probs = old_log_probs_all[idx_t]
             mb_old_values = target_old_values_all[idx_t]
             mb_adv = advantages_all[idx_t]
             mb_returns = target_returns_all[idx_t]
+            mb_ban = ban_ids_all[idx_t] if ban_ids_all is not None else None
+            mb_plan = plan_ids_all[idx_t] if plan_ids_all is not None else None
 
             optimizer.zero_grad(set_to_none=True)
             with torch.amp.autocast(
@@ -1563,22 +1764,25 @@ def ppo_update(
                 dtype=torch.bfloat16,
                 enabled=autocast_enabled,
             ):
-                pv = model(**batch_inputs, action_mask=mb_amask)
+                pv = model(
+                    **batch_inputs,
+                    action_mask=mb_amask,
+                    banned_card_ids=mb_ban,
+                    plan_id=mb_plan,
+                    trim_padding=False,
+                )
 
             if behavior_temps_all is not None or behavior_eps_all is not None:
-                _, new_log_probs, _ = masked_categorical_stats(
+                new_log_probs, entropy = _masked_behavior_and_entropy(
                     pv.logits,
                     mb_amask,
-                    actions=mb_actions,
-                    temperature=behavior_temps_all[idx_t] if behavior_temps_all is not None else 1.0,
-                    epsilon=behavior_eps_all[idx_t] if behavior_eps_all is not None else 0.0,
-                )
-                _, _, entropy = masked_categorical_stats(
-                    pv.logits, mb_amask, actions=mb_actions, temperature=1.0
+                    mb_actions,
+                    temperature=behavior_temps_all[idx_t] if behavior_temps_all is not None else None,
+                    epsilon=behavior_eps_all[idx_t] if behavior_eps_all is not None else None,
                 )
             else:
                 _, new_log_probs, entropy = masked_categorical_stats(
-                    pv.logits, mb_amask, actions=mb_actions
+                    pv.logits, mb_amask, actions=mb_actions, validate=False
                 )
             log_ratio = new_log_probs - mb_old_log_probs
             ratio = torch.exp(log_ratio.clamp(-20.0, 20.0))
@@ -1639,8 +1843,8 @@ def ppo_update(
             entropy_mean = entropy.mean()
             weighted_entropy = (entropy * ent_weights_all[idx_t]).mean()
 
-            kick_pi_val = 0.0
-            kick_v_val = 0.0
+            kick_pi_val: float | torch.Tensor = 0.0
+            kick_v_val: float | torch.Tensor = 0.0
             if kickstart_teacher is not None and kickstart_scale > 0.0:
                 kick_loss, kick_pi_val, kick_v_val = kickstart_teacher.distillation_loss(
                     pv,
@@ -1649,6 +1853,7 @@ def ppo_update(
                     is_strategic=is_strategic_all[idx_t],
                     scale=kickstart_scale,
                     student_cfg=model.config,
+                    return_tensors=True,
                 )
                 if kickstart_phase == 0:
                     # Phase 0 (teacher acts): distill teacher policy + value + aux without PPO surrogate.
@@ -1679,11 +1884,11 @@ def ppo_update(
                 approx_kl_t = ((ratio - 1.0) - log_ratio).mean()
                 clip_frac_t = ((ratio - 1.0).abs() > config.clip_eps).float().mean()
                 has_choice = mb_amask.sum(dim=-1) > 1
-                mb_screens = all_inputs["subtype_id"][idx_t, 0]
+                mb_screens = batch_inputs["subtype_id"][:, 0]
                 is_c = ((mb_screens == int(ScreenKind.COMBAT)) & has_choice).to(torch.float64)
                 is_s = ((mb_screens != int(ScreenKind.COMBAT)) & has_choice).to(torch.float64)
                 is_rew = ((mb_screens == int(ScreenKind.REWARD)) & has_choice).to(torch.float64)
-                mb_hp_ratio = all_inputs["token_features"][idx_t, 0, FEAT_IDX["hp_ratio"]]
+                mb_hp_ratio = batch_inputs["token_features"][:, 0, FEAT_IDX["hp_ratio"]]
                 is_rest = (
                     (mb_screens == int(ScreenKind.REST_SITE))
                     & has_choice
@@ -1814,11 +2019,9 @@ def ppg_auxiliary_update(
     mb_size = max(1, config.ppg_minibatch_size)
     token_counts = np.asarray([int(f.token_count) for f in feats], dtype=np.int32)
 
-    # Pre-collate once on CPU; every GPU minibatch is length-bucketed and trimmed to local max_len.
-    cpu_inputs = collate_feature_batches(feats, masks, device="cpu")
-    cpu_amask = cpu_inputs.pop("action_mask")
-
-    # 1. Snapshot frozen target policy distributions pi_old(a|s) before aux updates (token-budgeted).
+    # 1. Snapshot frozen target policy distributions pi_old(a|s) before aux updates.
+    # Collate each length-bucketed minibatch directly to its tight local max_len so we never
+    # allocate a multi-GB CPU dense array padded to global max_len across all replay rollouts.
     model.eval()
     p_old_all = torch.empty((total_samples, ACTION_COUNT), dtype=torch.float32)
     log_p_old_all = torch.empty((total_samples, ACTION_COUNT), dtype=torch.float32)
@@ -1827,16 +2030,17 @@ def ppg_auxiliary_update(
     )
     with torch.inference_mode():
         for mb_idx in snap_batches:
-            local_max_len = int(token_counts[mb_idx].max())
-            idx_t = torch.from_numpy(mb_idx)
-            batch_inputs = _slice_trimmed_batch(cpu_inputs, idx_t, local_max_len, device=device)
-            mb_amask = cpu_amask[idx_t].to(device=device, non_blocking=True)
+            idx_list = mb_idx.tolist()
+            mb_feats = [feats[i] for i in idx_list]
+            mb_masks = [masks[i] for i in idx_list]
+            batch_inputs = collate_feature_batches(mb_feats, mb_masks, device=device)
+            mb_amask = batch_inputs.pop("action_mask")
             with torch.amp.autocast(
                 device_type=device.type,
                 dtype=torch.bfloat16,
                 enabled=autocast_enabled,
             ):
-                pv = model(**batch_inputs, action_mask=mb_amask)
+                pv = model(**batch_inputs, action_mask=mb_amask, trim_padding=False)
             safe_logits = torch.where(
                 mb_amask,
                 pv.logits.float(),
@@ -1844,6 +2048,7 @@ def ppg_auxiliary_update(
             )
             log_p = F.log_softmax(safe_logits, dim=-1)
             p = torch.where(mb_amask, torch.exp(log_p), torch.zeros_like(log_p))
+            idx_t = torch.from_numpy(mb_idx)
             p_old_all[idx_t] = p.cpu()
             log_p_old_all[idx_t] = log_p.cpu()
 
@@ -1851,25 +2056,28 @@ def ppg_auxiliary_update(
     use_symlog_bins = _uses_symlog_distributional_value(model)
     if popart is not None and not use_symlog_bins:
         returns_all = popart.normalize(returns_all)
+    returns_dev = returns_all.to(device=device)
 
-    # 2. Auxiliary value regression + behavioral-cloning KL anchor with token-budgeted minibatches.
+    # 2. Auxiliary value regression + behavioral-cloning KL anchor with device-side accumulators
+    # (zero per-minibatch .item() GPU-CPU sync stalls).
     model.train()
-    val_losses: list[float] = []
-    kl_losses: list[float] = []
-    tot_losses: list[float] = []
+    ppg_stats = torch.zeros(4, dtype=torch.float64, device=device)
+    mb_count = 0
 
     for _epoch in range(config.ppg_epochs):
         minibatches = _length_bucketed_minibatches(
             token_counts, mb_size, max_mb_tokens=config.max_mb_tokens
         )
         for mb_idx in minibatches:
-            local_max_len = int(token_counts[mb_idx].max())
-            idx_t = torch.from_numpy(mb_idx)
-            batch_inputs = _slice_trimmed_batch(cpu_inputs, idx_t, local_max_len, device=device)
-            mb_amask = cpu_amask[idx_t].to(device=device, non_blocking=True)
-            mb_p_old = p_old_all[idx_t].to(device=device, non_blocking=True)
-            mb_log_p_old = log_p_old_all[idx_t].to(device=device, non_blocking=True)
-            mb_returns = returns_all[idx_t].to(device=device, non_blocking=True)
+            idx_list = mb_idx.tolist()
+            mb_feats = [feats[i] for i in idx_list]
+            mb_masks = [masks[i] for i in idx_list]
+            batch_inputs = collate_feature_batches(mb_feats, mb_masks, device=device)
+            mb_amask = batch_inputs.pop("action_mask")
+            idx_cpu = torch.from_numpy(mb_idx)
+            mb_p_old = p_old_all[idx_cpu].to(device=device, non_blocking=True)
+            mb_log_p_old = log_p_old_all[idx_cpu].to(device=device, non_blocking=True)
+            mb_returns = returns_dev[idx_cpu.to(device=device)]
 
             optimizer.zero_grad(set_to_none=True)
             with torch.amp.autocast(
@@ -1877,7 +2085,7 @@ def ppg_auxiliary_update(
                 dtype=torch.bfloat16,
                 enabled=autocast_enabled,
             ):
-                pv = model(**batch_inputs, action_mask=mb_amask)
+                pv = model(**batch_inputs, action_mask=mb_amask, trim_padding=False)
 
             safe_logits = torch.where(
                 mb_amask,
@@ -1904,25 +2112,29 @@ def ppg_auxiliary_update(
                 aux_v_loss = 0.5 * (pv.value.float() - mb_returns).pow(2).mean()
             loss = aux_v_loss + config.ppg_beta_clone * kl_loss
 
-            if not torch.isfinite(loss):
-                raise RuntimeError(
-                    f"Non-finite PPG aux loss: v={aux_v_loss.item()}, kl={kl_loss.item()}"
-                )
-
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), config.max_grad_norm)
             optimizer.step()
             if ema is not None:
                 ema.update(model)
 
-            val_losses.append(float(aux_v_loss.item()))
-            kl_losses.append(float(kl_loss.item()))
-            tot_losses.append(float(loss.item()))
+            with torch.no_grad():
+                ppg_stats[0] += aux_v_loss.detach().to(torch.float64)
+                ppg_stats[1] += kl_loss.detach().to(torch.float64)
+                ppg_stats[2] += loss.detach().to(torch.float64)
+                ppg_stats[3] += (~torch.isfinite(loss.detach())).to(torch.float64)
+                mb_count += 1
 
+    ps = ppg_stats.cpu().tolist()
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+    if ps[3] > 0.0:
+        raise RuntimeError(f"Non-finite PPG aux loss detected in {int(ps[3])} minibatch(es)")
+    inv_mb = 1.0 / float(max(mb_count, 1))
     return PPGUpdateMetrics(
-        aux_value_loss=float(np.mean(val_losses)),
-        clone_kl=float(np.mean(kl_losses)),
-        total_loss=float(np.mean(tot_losses)),
+        aux_value_loss=float(ps[0] * inv_mb),
+        clone_kl=float(ps[1] * inv_mb),
+        total_loss=float(ps[2] * inv_mb),
         samples_used=total_samples,
         epochs_run=config.ppg_epochs,
     )

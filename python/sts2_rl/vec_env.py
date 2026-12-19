@@ -139,6 +139,7 @@ class Sts2VecEnv:
         self._restarts = [0] * config.num_workers
         self._card_ban_prob: float = float(config.card_ban_prob)
         self._slot_banned_cards: list[frozenset[int]] = [frozenset()] * config.num_workers
+        self._slot_banned_cards_tuple: list[tuple[int, ...]] = [()] * config.num_workers
         self._slot_plan_ids: list[int] = [0] * config.num_workers
         self._plan_ban_sets: list[frozenset[int]] = []
         self._bannable_card_ids: tuple[int, ...] = ()
@@ -273,10 +274,11 @@ class Sts2VecEnv:
 
         def _spawn_and_reset(slot: int, seed: int, char: str) -> tuple[int, Sts2WorkerEnv, Transition]:
             worker = self._worker_factory(self.config.worker_id_offset + slot)
-            trans = worker.reset(seed=str(seed), character=char, ascension=self.config.ascension)
+            asc = self._sample_ascension_for_episode(char, seed)
+            trans = worker.reset(seed=str(seed), character=char, ascension=asc)
             self._sample_slot_card_bans(slot, seed)
             self._trackers[slot].reset(
-                trans, seed=seed, character=char, ascension=self.config.ascension
+                trans, seed=seed, character=char, ascension=asc
             )
             return slot, worker, trans
 
@@ -432,6 +434,10 @@ class Sts2VecEnv:
         with self._curriculum_lock:
             return self._curriculum.sample_ascension(character, rng=rng)
 
+    @property
+    def has_active_conditioning(self) -> bool:
+        return bool(self._card_ban_prob > 0.0 or self._plan_ban_sets)
+
     def _sample_slot_card_bans(self, slot: int, seed: int) -> None:
         rng = random.Random((int(seed) * 2654435761 + slot * 1013904223) & 0xFFFFFFFF)
         banned: set[int] = set()
@@ -446,6 +452,7 @@ class Sts2VecEnv:
                 banned.update(rng.sample(self._bannable_card_ids, k))
         self._slot_plan_ids[slot] = plan_id
         self._slot_banned_cards[slot] = frozenset(banned)
+        self._slot_banned_cards_tuple[slot] = tuple(sorted(banned)[:48]) if banned else ()
 
     def get_slot_conditioning(
         self, slots: Sequence[int] | None = None, *, max_ban_cards: int = 48
@@ -458,9 +465,11 @@ class Sts2VecEnv:
         for i, s in enumerate(idx_list):
             if 0 <= s < len(self._slot_plan_ids):
                 plan_arr[i] = self._slot_plan_ids[s]
-            if 0 <= s < len(self._slot_banned_cards) and self._slot_banned_cards[s]:
-                sorted_ids = sorted(self._slot_banned_cards[s])[:max_ban_cards]
-                ban_arr[i, : len(sorted_ids)] = sorted_ids
+            if 0 <= s < len(self._slot_banned_cards_tuple):
+                tup = self._slot_banned_cards_tuple[s]
+                if tup:
+                    k = min(len(tup), max_ban_cards)
+                    ban_arr[i, :k] = tup[:k]
         return ban_arr, plan_arr
 
     def _prepare_obs(
@@ -953,12 +962,10 @@ class Sts2VecEnv:
         self,
         target_steps: int,
         buffer: Any,
-        infer_fn: Callable[
-            [list[FeatureBatch], list[tuple[bool, ...]]],
-            tuple[Any, Any, Any],
-        ],
+        infer_fn: Callable[..., tuple[Any, ...]],
         *,
-        batch_wait_ms: float = 2.5,
+        batch_wait_ms: float = 1.0,
+        pass_conditioning: bool = False,
     ) -> tuple[Any, list[EpisodeSummary], int]:
         """Collect exactly ``target_steps`` on-policy transitions without lockstep straggler waits.
 
@@ -972,6 +979,7 @@ class Sts2VecEnv:
         if any(self._current_obs[s] is None for s in range(active_n)):
             raise RuntimeError("Sts2VecEnv.reset() must be called before collect_async_rollout()")
 
+        is_coop = self.config.coop_players > 1
         spec_lock = threading.Lock()
         reserve_lock = threading.Lock()
         reserved = 0
@@ -979,48 +987,63 @@ class Sts2VecEnv:
         completed_episodes: list[EpisodeSummary] = []
         ep_lock = threading.Lock()
 
+        # Pre-allocate per-slot reusable Events and reply slots (zero per-step Event allocations).
+        slot_events = [threading.Event() for _ in range(active_n)]
+        slot_replies: list[tuple[int, float, float, float] | None] = [None] * active_n
+
         def next_spec() -> tuple[int, str]:
             with spec_lock:
                 return self._next_episode_spec()
 
-        # Request item: (slot, feat, mask, reply_event, reply_holder)
-        req_queue: queue.Queue[tuple[int, FeatureBatch, tuple[bool, ...], threading.Event, list[Any]]] = queue.Queue()
+        # Request item: (slot, feat, mask, step_bans, step_plan)
+        req_queue: queue.Queue[
+            tuple[int, FeatureBatch, tuple[bool, ...], tuple[int, ...], int]
+        ] = queue.Queue()
 
         def worker_loop(slot: int) -> None:
             nonlocal reserved
             group_id = slot // self.config.coop_players
+            ev = slot_events[slot]
             while True:
-                if self.config.coop_players > 1 and self._group_needs_reset[group_id]:
+                if is_coop and self._group_needs_reset[group_id]:
                     trans = self._coordinate_coop_reset(slot, next_spec)
                     self._current_obs[slot] = self._prepare_obs(trans, slot=slot)
                 with reserve_lock:
                     if reserved >= target_steps:
                         # In co-op mode, if a teammate is mid-step waiting on our EndTurn or
                         # MapVote synchronization, finish our side of the sync before exiting!
-                        if self.config.coop_players == 1 or group_in_step[group_id] == 0:
+                        if not is_coop or group_in_step[group_id] == 0:
                             break
                     reserved += 1
 
                 cur = self._current_obs[slot]
                 assert cur is not None
                 feat, mask = cur
-                ev = threading.Event()
-                holder: list[Any] = []
-                req_queue.put((slot, feat, mask, ev, holder))
+                step_bans = self._slot_banned_cards_tuple[slot]
+                step_plan = self._slot_plan_ids[slot]
+                ev.clear()
+                slot_replies[slot] = None
+                req_queue.put((slot, feat, mask, step_bans, step_plan))
                 ev.wait()
-                if not holder:
+                reply = slot_replies[slot]
+                if reply is None:
                     break
-                action, log_prob, value, max_prob = holder[0]
+                action, log_prob, value, max_prob = reply
 
-                with reserve_lock:
-                    group_in_step[group_id] += 1
-                try:
+                if is_coop:
+                    with reserve_lock:
+                        group_in_step[group_id] += 1
+                    try:
+                        next_feat, next_mask, rew, term, trunc, ep, _trans, aux = self._step_slot(
+                            slot, int(action), next_spec
+                        )
+                    finally:
+                        with reserve_lock:
+                            group_in_step[group_id] -= 1
+                else:
                     next_feat, next_mask, rew, term, trunc, ep, _trans, aux = self._step_slot(
                         slot, int(action), next_spec
                     )
-                finally:
-                    with reserve_lock:
-                        group_in_step[group_id] -= 1
 
                 self._current_obs[slot] = (next_feat, next_mask)
                 buffer.add_step(
@@ -1040,21 +1063,43 @@ class Sts2VecEnv:
                     victory=aux.victory,
                     final_floor=aux.final_floor,
                     max_prob=float(max_prob),
+                    banned_cards=step_bans,
+                    plan_id=step_plan,
                 )
                 if ep is not None:
                     with ep_lock:
                         completed_episodes.append(ep)
 
             # Drain any pending co-op room reset initiated by a peer on the final step.
-            if self.config.coop_players > 1 and self._group_needs_reset[group_id]:
+            if is_coop and self._group_needs_reset[group_id]:
                 trans = self._coordinate_coop_reset(slot, next_spec)
                 self._current_obs[slot] = self._prepare_obs(trans, slot=slot)
+
+        def _invoke_infer(
+            feats: list[FeatureBatch],
+            masks: list[tuple[bool, ...]],
+            bans_list: list[tuple[int, ...]] | None,
+            plans_list: list[int] | None,
+        ) -> tuple[Any, ...]:
+            if not pass_conditioning:
+                return infer_fn(feats, masks)
+            ban_arr: np.ndarray | None = None
+            plan_arr: np.ndarray | None = None
+            if bans_list is not None and any(bans_list):
+                ban_arr = np.zeros((len(bans_list), 48), dtype=np.int64)
+                for i, tup in enumerate(bans_list):
+                    if tup:
+                        k = min(len(tup), 48)
+                        ban_arr[i, :k] = tup[:k]
+            if plans_list is not None and any(plans_list):
+                plan_arr = np.asarray(plans_list, dtype=np.int64)
+            return infer_fn(feats, masks, ban_arr, plan_arr)
 
         futures = [self._pool.submit(worker_loop, slot) for slot in range(active_n)]
         served = 0
         coalesce_sec = max(0.0, batch_wait_ms / 1000.0)
-        target_batch = max(4, (active_n * 3) // 4)
-        allow_coop_tail = self.config.coop_players > 1
+        target_batch = max(1, min(active_n, max(4, (active_n * 3) // 4)))
+        allow_coop_tail = is_coop
 
         try:
             while (served < target_steps) or (allow_coop_tail and not all(f.done() for f in futures)):
@@ -1066,9 +1111,11 @@ class Sts2VecEnv:
                     continue
 
                 batch_items = [first]
-                if coalesce_sec > 0.0 and len(batch_items) < target_batch:
+                remaining_target = max(1, target_steps - served)
+                eff_target = min(target_batch, remaining_target)
+                if coalesce_sec > 0.0 and len(batch_items) < eff_target:
                     deadline = time.perf_counter() + coalesce_sec
-                    while len(batch_items) < active_n:
+                    while len(batch_items) < eff_target:
                         remaining = deadline - time.perf_counter()
                         if remaining <= 0.0:
                             break
@@ -1076,6 +1123,7 @@ class Sts2VecEnv:
                             batch_items.append(req_queue.get(timeout=remaining))
                         except queue.Empty:
                             break
+                # Sweep any extra already-queued requests without blocking.
                 while len(batch_items) < active_n:
                     try:
                         batch_items.append(req_queue.get_nowait())
@@ -1084,32 +1132,46 @@ class Sts2VecEnv:
 
                 feats = [item[1] for item in batch_items]
                 masks = [item[2] for item in batch_items]
-                infer_out = infer_fn(feats, masks)
+                if pass_conditioning and self.has_active_conditioning:
+                    bans_list = [item[3] for item in batch_items]
+                    plans_list = [item[4] for item in batch_items]
+                else:
+                    bans_list = None
+                    plans_list = None
+                infer_out = _invoke_infer(feats, masks, bans_list, plans_list)
                 actions, log_probs, values = infer_out[0], infer_out[1], infer_out[2]
                 max_probs = infer_out[3] if len(infer_out) >= 4 else None
                 for idx, item in enumerate(batch_items):
+                    slot = item[0]
                     mp = float(max_probs[idx]) if max_probs is not None else 0.0
-                    item[4].append((int(actions[idx]), float(log_probs[idx]), float(values[idx]), mp))
-                    item[3].set()
+                    slot_replies[slot] = (
+                        int(actions[idx]),
+                        float(log_probs[idx]),
+                        float(values[idx]),
+                        mp,
+                    )
+                    slot_events[slot].set()
                 served += len(batch_items)
         except Exception:
             # Unblock any waiting worker threads cleanly before re-raising.
-            while not req_queue.empty():
-                try:
-                    req_queue.get_nowait()[3].set()
-                except queue.Empty:
-                    break
+            for slot in range(active_n):
+                slot_replies[slot] = None
+                slot_events[slot].set()
             raise
         finally:
             for fut in futures:
                 fut.result()
 
         # Bootstrap value for every active worker's current post-rollout state in one GPU batch.
-        import numpy as np
-
         last_feats = [self._current_obs[s][0] for s in range(active_n)]  # type: ignore[index]
         last_masks = [self._current_obs[s][1] for s in range(active_n)]  # type: ignore[index]
-        last_out = infer_fn(last_feats, last_masks)
+        if pass_conditioning and self.has_active_conditioning:
+            last_bans = [self._slot_banned_cards_tuple[s] for s in range(active_n)]
+            last_plans = [self._slot_plan_ids[s] for s in range(active_n)]
+        else:
+            last_bans = None
+            last_plans = None
+        last_out = _invoke_infer(last_feats, last_masks, last_bans, last_plans)
         active_last_vals = last_out[2]
         if active_n == self.num_workers:
             last_values = active_last_vals

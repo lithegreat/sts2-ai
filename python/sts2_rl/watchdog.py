@@ -9,11 +9,12 @@ from typing import Any, Sequence
 import numpy as np
 
 from .action_mask import END_TURN_OR_CONFIRM, SELECT_OPTION_START, SELECT_OPTION_SPAN
-from .features import FastFeatureBatch, FeatureBatch
+from .features import IDX as FEAT_IDX, FastFeatureBatch, FeatureBatch
 from .observation import OptionKind, ScreenKind
 from .vocab import VocabTable
 
 _SELECT_OPTION_END = SELECT_OPTION_START + SELECT_OPTION_SPAN
+_HP_RATIO_COL = FEAT_IDX["hp_ratio"]
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,9 @@ class RolloutDiversityStats:
     unique_cards_picked: int = 0
     top5_card_share: float = 0.0
     top5_cards: tuple[tuple[str, int], ...] = ()
+    low_hp_rest_heals: int = 0
+    low_hp_rest_smiths: int = 0
+    low_hp_rest_other: int = 0
 
 
 def compute_rollout_diversity(
@@ -30,41 +34,74 @@ def compute_rollout_diversity(
     actions: np.ndarray | Sequence[int],
     vocab: VocabTable | None = None,
 ) -> RolloutDiversityStats:
-    """Measure card-pick diversity and skip rate on REWARD screens in a single fast pass."""
+    """Measure card-pick diversity on REWARD screens and low-HP Heal vs Smith rates on REST_SITE."""
     picked_ids: Counter[int] = Counter()
     skips = 0
+    low_hp_heals = 0
+    low_hp_smiths = 0
+    low_hp_other = 0
     reward_kind = int(ScreenKind.REWARD)
+    rest_kind = int(ScreenKind.REST_SITE)
     card_opt_kind = int(OptionKind.CARD_REWARD)
+
+    heal_id = -1
+    smith_id = -1
+    if vocab is not None:
+        try:
+            heal_id = vocab.get_id("REST_SITE_OPTION.HEAL_REST_SITE_OPTION")
+            smith_id = vocab.get_id("REST_SITE_OPTION.SMITH_REST_SITE_OPTION")
+        except Exception:
+            heal_id = smith_id = -1
 
     for feat, act_raw in zip(features, actions):
         if feat.token_count <= 0:
             continue
-        if int(feat.subtype_ids[0]) != reward_kind:
-            continue
+        screen = int(feat.subtype_ids[0])
         act = int(act_raw)
         opt_indices = feat.option_token_indices
         subtypes = feat.subtype_ids
         primaries = feat.primary_ids
         tcount = feat.token_count
 
-        if SELECT_OPTION_START <= act < _SELECT_OPTION_END:
-            slot = act - SELECT_OPTION_START
-            if slot < len(opt_indices):
-                ti = int(opt_indices[slot])
-                if 0 <= ti < tcount and int(subtypes[ti]) == card_opt_kind:
-                    eid = int(primaries[ti])
-                    if eid > 0:
-                        picked_ids[eid] += 1
-        elif act == END_TURN_OR_CONFIRM:
-            for ti_raw in opt_indices:
-                ti = int(ti_raw)
-                if 0 <= ti < tcount and int(subtypes[ti]) == card_opt_kind:
-                    skips += 1
-                    break
+        if screen == reward_kind:
+            if SELECT_OPTION_START <= act < _SELECT_OPTION_END:
+                slot = act - SELECT_OPTION_START
+                if slot < len(opt_indices):
+                    ti = int(opt_indices[slot])
+                    if 0 <= ti < tcount and int(subtypes[ti]) == card_opt_kind:
+                        eid = int(primaries[ti])
+                        if eid > 0:
+                            picked_ids[eid] += 1
+            elif act == END_TURN_OR_CONFIRM:
+                for ti_raw in opt_indices:
+                    ti = int(ti_raw)
+                    if 0 <= ti < tcount and int(subtypes[ti]) == card_opt_kind:
+                        skips += 1
+                        break
+        elif screen == rest_kind and SELECT_OPTION_START <= act < _SELECT_OPTION_END:
+            hp_ratio = float(feat.token_features[0][_HP_RATIO_COL])
+            if hp_ratio < 0.85:
+                slot = act - SELECT_OPTION_START
+                if slot < len(opt_indices):
+                    ti = int(opt_indices[slot])
+                    if 0 <= ti < tcount:
+                        eid = int(primaries[ti])
+                        if eid == heal_id and heal_id > 0:
+                            low_hp_heals += 1
+                        elif eid == smith_id and smith_id > 0:
+                            low_hp_smiths += 1
+                        elif eid > 0:
+                            low_hp_other += 1
 
     total_picks = sum(picked_ids.values())
     if total_picks == 0:
-        return RolloutDiversityStats(card_picks=0, card_skips=skips)
+        return RolloutDiversityStats(
+            card_picks=0,
+            card_skips=skips,
+            low_hp_rest_heals=low_hp_heals,
+            low_hp_rest_smiths=low_hp_smiths,
+            low_hp_rest_other=low_hp_other,
+        )
 
     top5 = picked_ids.most_common(5)
     top5_share = sum(c for _, c in top5) / float(total_picks) if total_picks >= 10 else 0.0
@@ -84,6 +121,9 @@ def compute_rollout_diversity(
         unique_cards_picked=len(picked_ids),
         top5_card_share=top5_share,
         top5_cards=tuple((_name(eid), int(cnt)) for eid, cnt in top5),
+        low_hp_rest_heals=low_hp_heals,
+        low_hp_rest_smiths=low_hp_smiths,
+        low_hp_rest_other=low_hp_other,
     )
 
 

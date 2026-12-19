@@ -22,6 +22,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from .curriculum import AscensionCurriculum, AscensionCurriculumConfig
 from .entity_priors import DEFAULT_PRIORS_PATH, DEFAULT_VOCAB_PATH, apply_entity_priors
+from .env_client import Sts2WorkerEnv
 from .eval import evaluate_policy
 from .kickstart import KickstartConfig, KickstartTeacher
 from .model import MODEL_PRESETS, EntityTokenTransformer, ModelConfig
@@ -44,6 +45,7 @@ from .ppo import (
     select_actions,
 )
 from .reward import EpisodeSummary, RewardConfig
+from .runtime_isolation import JobObject
 from .seeds import SeedDomain, evaluation_seeds
 from .steam_presence import SteamPresenceThread
 from .vec_env import Sts2VecEnv, VecEnvConfig
@@ -187,7 +189,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--strategic-epsilon", type=float, default=0.01, help="Uniform exploration mixture strictly on multi-action REWARD/REST_SITE screens.")
     p.add_argument("--value-bins", type=int, default=51, help="Number of HL-Gauss value bins (51 = distributional critic, 1 = scalar MSE critic).")
     p.add_argument("--no-value-symlog", action="store_true", help="Disable symlog spacing on HL-Gauss value bins (reverts to linear [-4, 4] + PopArt).")
-    p.add_argument("--max-mb-tokens", type=int, default=98304, help="Max padded tokens per GPU minibatch to prevent VRAM spills on late-game decks.")
+    p.add_argument("--max-mb-tokens", type=int, default=57344, help="Max padded tokens per GPU minibatch to prevent VRAM spills on late-game decks.")
     p.add_argument("--ent-coef", type=float, default=0.005)
     p.add_argument("--ent-coef-final", type=float, default=0.002)
     p.add_argument("--strategic-ent-mult", type=float, default=3.0, help="Entropy multiplier on strategic non-combat screens.")
@@ -202,6 +204,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--eval-every", type=int, default=50, help="0 disables periodic evaluation.")
     p.add_argument("--eval-episodes", type=int, default=8)
     p.add_argument("--eval-workers", type=int, default=4)
+    p.add_argument("--async-eval", action="store_true", help="Run periodic evaluation on a background thread (zero training stall).")
     p.add_argument("--max-steps-per-episode", type=int, default=2000)
     p.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--no-bf16", action="store_true")
@@ -353,12 +356,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.kickstart_v_coef,
             args.kickstart_fade_updates,
         )
-    optimizer = torch.optim.AdamW(
-        model.parameters(),
-        lr=ppo_cfg.learning_rate,
-        weight_decay=ppo_cfg.weight_decay,
-        eps=1e-5,
-    )
+    adamw_kwargs: dict[str, object] = {
+        "lr": ppo_cfg.learning_rate,
+        "weight_decay": ppo_cfg.weight_decay,
+        "eps": 1e-5,
+    }
+    if device.type == "cuda":
+        adamw_kwargs["fused"] = True
+    try:
+        optimizer = torch.optim.AdamW(model.parameters(), **adamw_kwargs)  # type: ignore[arg-type]
+    except (RuntimeError, TypeError):
+        adamw_kwargs.pop("fused", None)
+        optimizer = torch.optim.AdamW(model.parameters(), **adamw_kwargs)  # type: ignore[arg-type]
 
     start_update = 0
     total_env_steps = 0
@@ -394,6 +403,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         saved_wd = ckpt.get("extra", {}).get("watchdog_state")
         if saved_wd is not None:
             watchdog.load_state_dict(saved_wd)
+        saved_curr = ckpt.get("extra", {}).get("curriculum_state")
+        if saved_curr is not None and args.auto_curriculum:
+            curriculum.load_state_dict(saved_curr)
+            logger.info(
+                "Restored curriculum state: a*=%s",
+                {c: curriculum.current_a_star(c) for c in characters},
+            )
         if args.prior_blend > 0.0 and DEFAULT_PRIORS_PATH.exists():
             n_priors = apply_entity_priors(
                 model,
@@ -590,7 +606,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             use_bf16=ppo_cfg.use_bf16,
         )
 
-    def _infer_actor(f: list, m: list) -> tuple[np.ndarray, ...]:
+    def _infer_actor(
+        f: list,
+        m: list,
+        ban_arr: np.ndarray | None = None,
+        plan_arr: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, ...]:
         if kickstart_teacher is not None and kickstart_teacher.config.phase == 0:
             infer_net = kickstart_teacher.model
             infer_popart = None
@@ -613,6 +634,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     strategic_epsilon=ppo_cfg.strategic_epsilon,
                     popart=infer_popart,
                     return_max_probs=True,
+                    banned_card_ids=ban_arr,
+                    plan_id=plan_arr,
                     cuda_graph_runner=graph_runner,
                 )
         return select_actions(
@@ -627,6 +650,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             strategic_epsilon=ppo_cfg.strategic_epsilon,
             popart=infer_popart,
             return_max_probs=True,
+            banned_card_ids=ban_arr,
+            plan_id=plan_arr,
             cuda_graph_runner=graph_runner,
         )
 
@@ -638,7 +663,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             buf.reset()
             t0 = time.perf_counter()
             last_vals, eps, steps = vec_env.collect_async_rollout(
-                target_rollout_steps, buf, _infer_actor
+                target_rollout_steps, buf, _infer_actor, pass_conditioning=True
             )
             return last_vals, eps, steps, time.perf_counter() - t0
 
@@ -648,14 +673,170 @@ def main(argv: Sequence[str] | None = None) -> int:
             _sync_actor_weights()
             pending_rollout = pipe_executor.submit(_collect_async_into, buf_slots[cur_slot])
 
+        eval_job: JobObject | None = None
+        eval_workers_pool: list[Sts2WorkerEnv] = []
+        eval_executor: ThreadPoolExecutor | None = (
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="sts2-eval-bg")
+            if args.async_eval and args.eval_every > 0
+            else None
+        )
+        pending_eval: tuple[int, int, int, Future] | None = None
+
+        def _ensure_eval_workers() -> list[Sts2WorkerEnv]:
+            nonlocal eval_job
+            if eval_workers_pool:
+                return eval_workers_pool
+            eval_worker_offset = max(1000, args.num_workers + 100)
+            n_eval = min(max(1, args.eval_workers), args.eval_episodes)
+            eval_job = JobObject()
+            with ThreadPoolExecutor(max_workers=n_eval, thread_name_prefix="sts2-eval-init") as init_pool:
+                futs = [
+                    init_pool.submit(
+                        Sts2WorkerEnv,
+                        eval_worker_offset + i,
+                        backend=args.backend,
+                        job=eval_job,
+                        decode_obs=False,
+                        use_stdio=args.headless_stdio,
+                    )
+                    for i in range(n_eval)
+                ]
+                eval_workers_pool.extend(f.result() for f in futs)
+            return eval_workers_pool
+
+        def _handle_eval_result(
+            ev_update: int,
+            ev_steps: int,
+            ev_asc: int,
+            eval_report: object,
+        ) -> None:
+            nonlocal best_eval_score
+            from .eval import EvalReport
+
+            assert isinstance(eval_report, EvalReport)
+            eval_score = (
+                (100.0 * ev_asc if args.auto_curriculum else 0.0)
+                + 100.0 * eval_report.win_rate
+                + eval_report.mean_floor
+            )
+            target_hard_floor = max(
+                vec_env.hard_floor_threshold,
+                min(46, int(round(eval_report.mean_floor - 2.0))),
+            )
+            if target_hard_floor > vec_env.hard_floor_threshold:
+                vec_env.set_hard_floor_threshold(target_hard_floor)
+                logger.info(
+                    "Advanced hard_floor_threshold -> %d (eval mean_floor=%.2f)",
+                    target_hard_floor,
+                    eval_report.mean_floor,
+                )
+            watchdog.observe_eval(
+                ev_update,
+                eval_win_rate=eval_report.win_rate,
+                eval_mean_floor=eval_report.mean_floor,
+            )
+            writer.add_scalar("eval/win_rate", eval_report.win_rate, ev_steps)
+            writer.add_scalar("eval/mean_floor", eval_report.mean_floor, ev_steps)
+            writer.add_scalar("eval/max_floor", eval_report.max_floor, ev_steps)
+            writer.add_scalar("eval/mean_reward", eval_report.mean_reward, ev_steps)
+            top_fatal = [
+                {
+                    "encounter": r.encounter_key,
+                    "seen": r.encounters_seen,
+                    "deaths": r.deaths,
+                    "death_rate": round(r.death_rate, 3),
+                    "mean_hp_loss_ratio": round(r.mean_hp_loss_ratio, 3),
+                }
+                for r in eval_report.encounter_breakdown[:5]
+            ]
+            _append_jsonl(
+                metrics_path,
+                {
+                    "event": "eval",
+                    "update": ev_update,
+                    "env_steps": ev_steps,
+                    "ascension": ev_asc,
+                    "win_rate": eval_report.win_rate,
+                    "mean_floor": eval_report.mean_floor,
+                    "median_floor": eval_report.median_floor,
+                    "max_floor": eval_report.max_floor,
+                    "mean_reward": eval_report.mean_reward,
+                    "stalled": eval_report.stalled_episodes,
+                    "free_rewards_skipped": eval_report.free_rewards_skipped,
+                    "death_by_screen": eval_report.death_by_screen,
+                    "top_encounters": top_fatal,
+                    "elapsed_sec": round(eval_report.elapsed_sec, 2),
+                },
+            )
+            fatal_tag = (
+                " | top_deaths="
+                + ", ".join(
+                    f"{r['encounter']}({r['deaths']}/{r['seen']})"
+                    for r in top_fatal
+                    if r["deaths"] > 0
+                )
+                if any(r["deaths"] > 0 for r in top_fatal)
+                else ""
+            )
+            logger.info(
+                "EVAL @ upd %d (A%d): win_rate=%.1f%% mean_floor=%.2f med=%.1f max=%d mean_reward=%.2f free_skip=%d (%.1fs)%s",
+                ev_update,
+                ev_asc,
+                100.0 * eval_report.win_rate,
+                eval_report.mean_floor,
+                eval_report.median_floor,
+                eval_report.max_floor,
+                eval_report.mean_reward,
+                eval_report.free_rewards_skipped,
+                eval_report.elapsed_sec,
+                fatal_tag,
+            )
+            if eval_score > best_eval_score:
+                best_eval_score = eval_score
+                save_checkpoint(
+                    ckpt_dir / "best.pt",
+                    model=model,
+                    ema=ema,
+                    optimizer=optimizer,
+                    ppo_config=ppo_cfg,
+                    update_count=ev_update,
+                    total_env_steps=ev_steps,
+                    episodes_completed=episodes_completed,
+                    seed_cursor=vec_env.seed_cursor,
+                    best_eval_score=best_eval_score,
+                    extra={
+                        "characters": list(characters),
+                        "ascension": ev_asc,
+                        "eval_win_rate": eval_report.win_rate,
+                        "eval_mean_floor": eval_report.mean_floor,
+                        "popart_state": popart.state_dict() if popart is not None else None,
+                        "curriculum_state": curriculum.state_dict() if args.auto_curriculum else None,
+                    },
+                )
+                logger.info("New best checkpoint saved (score=%.3f)", best_eval_score)
+
         try:
             adaptive_lr = ppo_cfg.learning_rate
+            watchdog_lr_scale = 1.0
             while update < args.total_updates and not stop_requested:
                 update += 1
                 t_update_start = time.perf_counter()
+                if pending_eval is not None and pending_eval[3].done():
+                    ev_u, ev_s, ev_a, ev_f = pending_eval
+                    pending_eval = None
+                    try:
+                        _handle_eval_result(ev_u, ev_s, ev_a, ev_f.result())
+                    except Exception as exc:
+                        logger.warning("Background eval @ upd %d failed: %s", ev_u, exc)
+
                 progress = (update - 1) / max(args.total_updates - 1, 1)
-                sched_lr = cosine_schedule(
-                    ppo_cfg.learning_rate, ppo_cfg.min_learning_rate, progress
+                sched_lr = max(
+                    ppo_cfg.min_learning_rate,
+                    min(
+                        ppo_cfg.learning_rate,
+                        cosine_schedule(ppo_cfg.learning_rate, ppo_cfg.min_learning_rate, progress)
+                        * watchdog_lr_scale,
+                    ),
                 )
                 current_lr = min(adaptive_lr, sched_lr) if ppo_cfg.kl_lr_target is not None else sched_lr
                 current_ent = cosine_schedule(
@@ -729,6 +910,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     active_buffer = sync_buffer
                     t_rollout_start = time.perf_counter()
                     for _step in range(ppo_cfg.rollout_steps):
+                        if vec_env.has_active_conditioning:
+                            sync_bans, sync_plans = vec_env.get_slot_conditioning()
+                        else:
+                            sync_bans, sync_plans = None, None
                         actions, log_probs, values, max_probs = select_actions(
                             model,
                             obs_feats,
@@ -741,6 +926,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                             strategic_epsilon=ppo_cfg.strategic_epsilon,
                             popart=popart,
                             return_max_probs=True,
+                            banned_card_ids=sync_bans,
+                            plan_id=sync_plans,
                         )
                         step_res = vec_env.step(actions.tolist())
                         sync_buffer.add(
@@ -759,6 +946,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                             victory=[m.victory for m in step_res.aux_meta] if step_res.aux_meta else None,
                             final_floors=[m.final_floor for m in step_res.aux_meta] if step_res.aux_meta else None,
                             max_probs=max_probs,
+                            banned_cards=(
+                                [tuple(int(x) for x in row if x > 0) for row in sync_bans]
+                                if sync_bans is not None
+                                else None
+                            ),
+                            plan_ids=sync_plans.tolist() if sync_plans is not None else None,
                         )
                         obs_feats = step_res.features
                         obs_masks = step_res.action_masks
@@ -767,6 +960,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                             update_episodes.extend(step_res.completed_episodes)
                             recent_episodes.extend(step_res.completed_episodes)
                             episodes_completed += len(step_res.completed_episodes)
+                    last_bans, last_plans = (
+                        vec_env.get_slot_conditioning()
+                        if vec_env.has_active_conditioning
+                        else (None, None)
+                    )
                     _, _, last_values = select_actions(
                         model,
                         obs_feats,
@@ -775,6 +973,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         use_bf16=ppo_cfg.use_bf16,
                         greedy=False,
                         popart=popart,
+                        banned_card_ids=last_bans,
+                        plan_id=last_plans,
                     )
                     rollout_sec = time.perf_counter() - t_rollout_start
 
@@ -794,6 +994,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 vram_pre = check_vram_budget(
                     device, max_fraction=ppo_cfg.max_vram_fraction, enforce=True
                 )
+                if device.type == "cuda":
+                    torch.cuda.reset_peak_memory_stats(device)
 
                 t_train_start = time.perf_counter()
                 kick_scale = (
@@ -863,10 +1065,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                     else 0.0
                 )
                 stalled_recent = sum(1 for e in update_episodes if e.stalled)
-                vram_mb = (
-                    vram_pre.allocated_bytes / (1024**2) if vram_pre is not None else 0.0
+                if device.type == "cuda":
+                    vram_mb = torch.cuda.max_memory_allocated(device) / (1024**2)
+                else:
+                    vram_mb = (
+                        vram_pre.allocated_bytes / (1024**2) if vram_pre is not None else 0.0
+                    )
+                low_hp_rest_total = (
+                    diversity.low_hp_rest_heals
+                    + diversity.low_hp_rest_smiths
+                    + diversity.low_hp_rest_other
+                )
+                low_hp_heal_rate = (
+                    diversity.low_hp_rest_heals / float(low_hp_rest_total)
+                    if low_hp_rest_total > 0
+                    else None
                 )
 
+                curr_summary = curriculum.summary(characters[0]) if args.auto_curriculum else None
                 record: dict[str, object] = {
                     "update": update,
                     "env_steps": total_env_steps,
@@ -890,6 +1106,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "rest_entropy": round(metrics.rest_entropy, 5),
                     "card_pick_unique": diversity.unique_cards_picked,
                     "card_pick_top5_share": round(diversity.top5_card_share, 4),
+                    "low_hp_rest_heals": diversity.low_hp_rest_heals,
+                    "low_hp_rest_smiths": diversity.low_hp_rest_smiths,
+                    "low_hp_heal_rate": round(low_hp_heal_rate, 4) if low_hp_heal_rate is not None else None,
                     "card_ban_prob": round(vec_env.card_ban_prob, 3),
                     "strategic_temperature": round(ppo_cfg.strategic_temperature, 3),
                     "strategic_ent_mult": round(ppo_cfg.strategic_ent_mult, 2),
@@ -909,6 +1128,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "ppg_aux_value_loss": round(ppg_metrics.aux_value_loss, 5) if ppg_metrics is not None else None,
                     "ppg_clone_kl": round(ppg_metrics.clone_kl, 6) if ppg_metrics is not None else None,
                 }
+                if curr_summary is not None:
+                    record["curriculum_a_star"] = curr_summary["a_star"]
+                    record["curriculum_frontier_asc"] = curr_summary["frontier_ascension"]
+                    record["curriculum_frontier_wr"] = round(float(curr_summary["frontier_win_rate"]), 4)
+                    record["curriculum_frontier_eps"] = curr_summary["frontier_episodes"]
+                    writer.add_scalar("curriculum/a_star", float(curr_summary["a_star"]), total_env_steps)
+                    writer.add_scalar("curriculum/frontier_win_rate", float(curr_summary["frontier_win_rate"]), total_env_steps)
+                    writer.add_scalar("curriculum/frontier_episodes", float(curr_summary["frontier_episodes"]), total_env_steps)
                 _append_jsonl(metrics_path, record)
 
                 writer.add_scalar("train/policy_loss", metrics.policy_loss, total_env_steps)
@@ -935,6 +1162,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 writer.add_scalar("diag/rest_entropy", metrics.rest_entropy, total_env_steps)
                 writer.add_scalar("diag/card_pick_unique", diversity.unique_cards_picked, total_env_steps)
                 writer.add_scalar("diag/card_pick_top5_share", diversity.top5_card_share, total_env_steps)
+                if low_hp_heal_rate is not None:
+                    writer.add_scalar("diag/low_hp_heal_rate", low_hp_heal_rate, total_env_steps)
                 writer.add_scalar("watchdog/card_ban_prob", vec_env.card_ban_prob, total_env_steps)
                 writer.add_scalar("watchdog/strategic_temp", ppo_cfg.strategic_temperature, total_env_steps)
                 writer.add_scalar("watchdog/strategic_ent_mult", ppo_cfg.strategic_ent_mult, total_env_steps)
@@ -994,12 +1223,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                             changes.append(f"strat_ent_mult={ppo_cfg.strategic_ent_mult:.1f}")
                         if wd_action.new_strategic_epsilon is not None:
                             changes.append(f"strat_eps={ppo_cfg.strategic_epsilon:.2f}")
-                    if wd_action.lr_multiplier is not None and ppo_cfg.kl_lr_target is not None:
-                        adaptive_lr = max(
-                            ppo_cfg.min_learning_rate,
-                            min(ppo_cfg.learning_rate, current_lr * wd_action.lr_multiplier),
-                        )
-                        changes.append(f"lr={adaptive_lr:.2e}")
+                    if wd_action.lr_multiplier is not None:
+                        if ppo_cfg.kl_lr_target is not None:
+                            adaptive_lr = max(
+                                ppo_cfg.min_learning_rate,
+                                min(ppo_cfg.learning_rate, current_lr * wd_action.lr_multiplier),
+                            )
+                            changes.append(f"lr={adaptive_lr:.2e}")
+                        else:
+                            watchdog_lr_scale = max(
+                                0.25, min(1.5, watchdog_lr_scale * wd_action.lr_multiplier)
+                            )
+                            changes.append(f"lr_scale={watchdog_lr_scale:.2f}")
                     if wd_action.trigger_extra_ppg and ppg_replay is not None and len(ppg_replay) > 0:
                         _set_optimizer_lr(optimizer, current_lr * 0.5)
                         extra_ppg = ppg_auxiliary_update(
@@ -1066,6 +1301,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         "ascension": args.ascension,
                         "popart_state": popart.state_dict() if popart is not None else None,
                         "watchdog_state": watchdog.state_dict(),
+                        "curriculum_state": curriculum.state_dict() if args.auto_curriculum else None,
                     }
                     latest_path = ckpt_dir / "latest.pt"
                     save_checkpoint(
@@ -1096,102 +1332,89 @@ def main(argv: Sequence[str] | None = None) -> int:
                             extra=ckpt_extra,
                         )
 
-                # Periodic isolated evaluation on SeedDomain.EVALUATION.
+                # Periodic isolated evaluation on SeedDomain.EVALUATION (reusing persistent eval workers).
                 if (
                     args.eval_every > 0
                     and (update % args.eval_every == 0)
                     and not stop_requested
                 ):
                     eval_seeds = evaluation_seeds(count=args.eval_episodes, start=0)
+                    eval_asc = (
+                        int(curriculum.summary(characters[0])["frontier_ascension"])
+                        if args.auto_curriculum
+                        else args.ascension
+                    )
                     eval_worker_offset = max(1000, args.num_workers + 100)
-                    eval_report = evaluate_policy(
-                        ema.shadow,  # type: ignore[arg-type]
-                        seeds=eval_seeds,
-                        character=characters[0],
-                        ascension=args.ascension,
-                        num_workers=args.eval_workers,
-                        worker_id_offset=eval_worker_offset,
-                        device=device,
-                        use_bf16=ppo_cfg.use_bf16,
-                        backend=args.backend,
-                        greedy=True,
-                        reward_config=reward_cfg,
-                    )
-                    eval_score = 100.0 * eval_report.win_rate + eval_report.mean_floor
-                    # Advance prioritized hard-seed frontier alongside true greedy eval performance
-                    # so replay budget stays concentrated on Act 2 Boss / Act 3 near-miss seeds.
-                    target_hard_floor = max(
-                        vec_env.hard_floor_threshold,
-                        min(46, int(round(eval_report.mean_floor - 2.0))),
-                    )
-                    if target_hard_floor > vec_env.hard_floor_threshold:
-                        vec_env.set_hard_floor_threshold(target_hard_floor)
-                        logger.info(
-                            "Advanced hard_floor_threshold -> %d (eval mean_floor=%.2f)",
-                            target_hard_floor,
-                            eval_report.mean_floor,
+                    reused = _ensure_eval_workers()
+                    if eval_executor is not None:
+                        if pending_eval is not None:
+                            ev_u, ev_s, ev_a, ev_f = pending_eval
+                            pending_eval = None
+                            try:
+                                _handle_eval_result(ev_u, ev_s, ev_a, ev_f.result())
+                            except Exception as exc:
+                                logger.warning("Background eval @ upd %d failed: %s", ev_u, exc)
+                        eval_snapshot = copy.deepcopy(ema.shadow).to(torch.device("cpu"))
+                        eval_snapshot.eval()
+                        fut = eval_executor.submit(
+                            evaluate_policy,
+                            eval_snapshot,  # type: ignore[arg-type]
+                            seeds=eval_seeds,
+                            character=characters[0],
+                            ascension=eval_asc,
+                            num_workers=args.eval_workers,
+                            worker_id_offset=eval_worker_offset,
+                            device=torch.device("cpu"),
+                            use_bf16=False,
+                            backend=args.backend,
+                            use_stdio=args.headless_stdio,
+                            greedy=True,
+                            reward_config=reward_cfg,
+                            reuse_workers=reused,
                         )
-                    watchdog.observe_eval(
-                        update,
-                        eval_win_rate=eval_report.win_rate,
-                        eval_mean_floor=eval_report.mean_floor,
-                    )
-                    writer.add_scalar("eval/win_rate", eval_report.win_rate, total_env_steps)
-                    writer.add_scalar("eval/mean_floor", eval_report.mean_floor, total_env_steps)
-                    writer.add_scalar("eval/max_floor", eval_report.max_floor, total_env_steps)
-                    writer.add_scalar("eval/mean_reward", eval_report.mean_reward, total_env_steps)
-                    _append_jsonl(
-                        metrics_path,
-                        {
-                            "event": "eval",
-                            "update": update,
-                            "env_steps": total_env_steps,
-                            "win_rate": eval_report.win_rate,
-                            "mean_floor": eval_report.mean_floor,
-                            "median_floor": eval_report.median_floor,
-                            "max_floor": eval_report.max_floor,
-                            "mean_reward": eval_report.mean_reward,
-                            "stalled": eval_report.stalled_episodes,
-                            "elapsed_sec": round(eval_report.elapsed_sec, 2),
-                        },
-                    )
-                    logger.info(
-                        "EVAL @ upd %d: win_rate=%.1f%% mean_floor=%.2f max=%d mean_reward=%.2f (%.1fs)",
-                        update,
-                        100.0 * eval_report.win_rate,
-                        eval_report.mean_floor,
-                        eval_report.max_floor,
-                        eval_report.mean_reward,
-                        eval_report.elapsed_sec,
-                    )
-                    if eval_score > best_eval_score:
-                        best_eval_score = eval_score
-                        save_checkpoint(
-                            ckpt_dir / "best.pt",
-                            model=model,
-                            ema=ema,
-                            optimizer=optimizer,
-                            ppo_config=ppo_cfg,
-                            update_count=update,
-                            total_env_steps=total_env_steps,
-                            episodes_completed=episodes_completed,
-                            seed_cursor=vec_env.seed_cursor,
-                            best_eval_score=best_eval_score,
-                            extra={
-                                "characters": list(characters),
-                                "ascension": args.ascension,
-                                "eval_win_rate": eval_report.win_rate,
-                                "eval_mean_floor": eval_report.mean_floor,
-                                "popart_state": popart.state_dict() if popart is not None else None,
-                            },
+                        pending_eval = (update, total_env_steps, eval_asc, fut)
+                    else:
+                        eval_report = evaluate_policy(
+                            ema.shadow,  # type: ignore[arg-type]
+                            seeds=eval_seeds,
+                            character=characters[0],
+                            ascension=eval_asc,
+                            num_workers=args.eval_workers,
+                            worker_id_offset=eval_worker_offset,
+                            device=device,
+                            use_bf16=ppo_cfg.use_bf16,
+                            backend=args.backend,
+                            use_stdio=args.headless_stdio,
+                            greedy=True,
+                            reward_config=reward_cfg,
+                            reuse_workers=reused,
                         )
-                        logger.info("New best checkpoint saved (score=%.3f)", best_eval_score)
+                        _handle_eval_result(update, total_env_steps, eval_asc, eval_report)
         finally:
             if pending_rollout is not None:
                 try:
                     pending_rollout.result(timeout=60.0)
                 except Exception:
                     pass
+            if pending_eval is not None:
+                ev_u, ev_s, ev_a, ev_f = pending_eval
+                pending_eval = None
+                try:
+                    _handle_eval_result(ev_u, ev_s, ev_a, ev_f.result(timeout=120.0))
+                except Exception as exc:
+                    logger.warning("Final background eval @ upd %d failed: %s", ev_u, exc)
+            if eval_executor is not None:
+                eval_executor.shutdown(wait=True, cancel_futures=True)
+            if eval_workers_pool:
+                for w in eval_workers_pool:
+                    try:
+                        w.close()
+                    except Exception:
+                        pass
+                eval_workers_pool.clear()
+            if eval_job is not None:
+                eval_job.close()
+                eval_job = None
             if pipe_executor is not None:
                 pipe_executor.shutdown(wait=True, cancel_futures=True)
             if steam_rp is not None:

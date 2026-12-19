@@ -1405,3 +1405,135 @@ def test_p0_p1_symlog_hl_gauss_scoped_epsilon_low_hp_rest_and_onpolicy_defaults(
     assert cli.no_value_symlog is False
 
 
+def test_training_efficiency_optimizations_curriculum_conditioning_cache_and_cuda_graph() -> None:
+    import random as _random
+    from sts2_rl.curriculum import AscensionCurriculum, AscensionCurriculumConfig
+    from sts2_rl.ppo import BucketedInferenceGraph
+
+    # 1. Curriculum focuses on unmastered start_ascension without wasting early episodes on max_ascension,
+    #    round-trips state_dict, and scale-up workers sample from curriculum instead of hardcoding max.
+    curr = AscensionCurriculum(
+        AscensionCurriculumConfig(
+            enabled=True,
+            start_ascension=0,
+            max_ascension=10,
+            win_rate_threshold=0.20,
+            min_episodes=5,
+            window_size=10,
+        )
+    )
+    rng = _random.Random(123)
+    early = [curr.sample_ascension("IRONCLAD", rng=rng) for _ in range(200)]
+    assert 10 not in early
+    assert early.count(0) > 120  # ~75% focused on mastering A0 first
+    for i in range(5):
+        curr.record("IRONCLAD", 0, won=(i < 2))  # 40% >= 20% -> A0 mastered
+    assert curr.is_mastered("IRONCLAD", 0)
+    post = [curr.sample_ascension("IRONCLAD", rng=rng) for _ in range(200)]
+    assert 10 in post  # Full mixture unlocks once A0 is mastered
+
+    restored_curr = AscensionCurriculum(curr.config)
+    restored_curr.load_state_dict(curr.state_dict())
+    assert restored_curr.is_mastered("IRONCLAD", 0)
+    assert restored_curr.summary("IRONCLAD")["frontier_ascension"] == 1
+
+    seen_asc: list[int] = []
+
+    class _AscMockWorker(_MockWorker):
+        def reset(self, *, seed: str, character: str = "IRONCLAD", ascension: int = 10) -> Transition:
+            seen_asc.append(ascension)
+            return super().reset(seed=seed, character=character, ascension=ascension)
+
+    curr_fresh = AscensionCurriculum(
+        AscensionCurriculumConfig(enabled=True, start_ascension=0, max_ascension=10, min_episodes=10, window_size=20)
+    )
+    vec_cfg = VecEnvConfig(num_workers=2, min_workers=1, ascension=10, card_ban_prob=0.25, seed_domain=SeedDomain.TRAINING)
+    with Sts2VecEnv(vec_cfg, worker_factory=lambda wid: _AscMockWorker(wid), curriculum=curr_fresh) as env:  # type: ignore[arg-type]
+        env.reset()
+        env.adjust_active_workers(1)
+        seen_asc.clear()
+        env.adjust_active_workers(2)
+        assert len(seen_asc) == 1 and seen_asc[0] < 10
+
+        # 2. Card-ban conditioning flows end-to-end through collect_async_rollout -> ppo_update -> ban_proj grads.
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        tiny = EntityTokenTransformer(
+            ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16, dropout=0.0)
+        ).to(device)
+        opt = torch.optim.AdamW(tiny.parameters(), lr=1e-2)
+        buf = VariableRolloutBuffer(num_workers=2)
+        last_v, _, steps = env.collect_async_rollout(
+            8,
+            buf,
+            lambda f, m, b, p: select_actions(
+                tiny, f, m, device=device, use_bf16=False, banned_card_ids=b, plan_id=p, return_max_probs=True
+            ),
+            batch_wait_ms=0.5,
+            pass_conditioning=True,
+        )
+        assert steps == 8
+        ban_arr, _ = buf.flatten_conditioning()
+        assert ban_arr is not None and bool((ban_arr > 0).any())
+        buf.compute_gae(last_v, gamma=0.99, gae_lambda=0.95)
+        ban_w_before = tiny.ban_proj.weight.detach().clone()
+        ppo_update(
+            tiny,
+            opt,
+            buf,
+            PPOConfig(rollout_steps=4, ppo_epochs=1, minibatch_size=8, use_bf16=False),
+            device=device,
+        )
+        assert not torch.equal(ban_w_before, tiny.ban_proj.weight.detach())
+
+    # 3. trim_padding=False matches trim_padding=True, StaticPrior eval cache refreshes on weight update,
+    #    and BucketedInferenceGraph captures & replays cleanly on CUDA.
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    net = EntityTokenTransformer(
+        ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16, dropout=0.0)
+    ).to(device)
+    net.eval()
+    obs = create_visible_base()
+    feat = extract_features(obs)
+    mask = build_action_mask(obs)
+    inputs = collate_feature_batches([feat, feat], [mask, mask], device=device)
+    amask = inputs.pop("action_mask")
+    with torch.inference_mode():
+        pv_trim = net(**inputs, action_mask=amask, trim_padding=True)
+        pv_fast = net(**inputs, action_mask=amask, trim_padding=False)
+        assert torch.allclose(pv_trim.value, pv_fast.value, atol=1e-5)
+        assert torch.allclose(pv_trim.logits[amask], pv_fast.logits[amask], atol=1e-5)
+
+        if device.type == "cuda":
+            runner = BucketedInferenceGraph(net, device=device, use_bf16=False)
+            g_logits, g_val = runner.forward(inputs, amask)
+            g_val_before = g_val.clone()
+            assert torch.allclose(g_val_before, pv_fast.value, atol=1e-4)
+            assert torch.allclose(g_logits[amask], pv_fast.logits[amask], atol=1e-4)
+
+            # Mutate weights via load_state_dict and confirm CUDA Graph sees refreshed StaticPrior cache.
+            sd = {k: v.clone() for k, v in net.state_dict().items()}
+            sd["entity_embedding.weight"].mul_(2.5)
+            if "static_prior_net.2.weight" in sd:
+                sd["static_prior_net.2.weight"].fill_(0.15)
+            net.load_state_dict(sd)
+            g_logits2, g_val2 = runner.forward(inputs, amask)
+            pv_after = net(**inputs, action_mask=amask, trim_padding=False)
+            assert torch.allclose(g_val2, pv_after.value, atol=1e-4)
+            assert not torch.allclose(g_val2, g_val_before, atol=1e-4)
+
+    # 4. evaluate_policy with reuse_workers preserves worker lifecycle.
+    reused = [_MockWorker(50), _MockWorker(51)]
+    rep = evaluate_policy(
+        net.to("cpu"),
+        seeds=evaluation_seeds(count=4, start=20),
+        device=torch.device("cpu"),
+        use_bf16=False,
+        reuse_workers=reused,  # type: ignore[arg-type]
+    )
+    assert rep.num_episodes == 4
+    assert all(not w.closed for w in reused)
+    for w in reused:
+        w.close()
+
+
+

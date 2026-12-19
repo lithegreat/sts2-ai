@@ -385,8 +385,22 @@ class EntityTokenTransformer(nn.Module):
             self.option_add_q = None
             self.pointer_add_score = None
 
-    def effective_entity_embedding_weight(self) -> torch.Tensor:
-        """Return effective entity embedding table [V, D] (with StaticPrior folded & optional id_dropout)."""
+        self._eval_eff_emb: torch.Tensor | None = None
+        self._eval_eff_emb_dirty: bool = True
+
+    def invalidate_eval_cache(self) -> None:
+        self._eval_eff_emb_dirty = True
+
+    def train(self, mode: bool = True) -> "EntityTokenTransformer":
+        if mode:
+            self._eval_eff_emb_dirty = True
+        return super().train(mode)
+
+    def _load_from_state_dict(self, *args, **kwargs) -> None:  # type: ignore[override]
+        super()._load_from_state_dict(*args, **kwargs)
+        self._eval_eff_emb_dirty = True
+
+    def _compute_effective_entity_embedding_weight(self) -> torch.Tensor:
         learned = self.entity_embedding.weight
         if self.static_prior_net is None or self.static_prior_feats is None or self.static_prior_mask is None:
             return learned
@@ -402,6 +416,55 @@ class EntityTokenTransformer(nn.Module):
         # Keep padding row 0 strictly zero.
         row0 = torch.zeros_like(eff[:1])
         return torch.cat([row0, eff[1:]], dim=0)
+
+    @torch.no_grad()
+    def ensure_eval_cache(self) -> torch.Tensor:
+        """Refresh the cached folded entity embedding table in-place (preserves CUDA Graph addresses)."""
+        learned = self.entity_embedding.weight
+        if self.static_prior_net is None or self.static_prior_feats is None or self.static_prior_mask is None:
+            return learned
+        if (
+            not self._eval_eff_emb_dirty
+            and self._eval_eff_emb is not None
+            and self._eval_eff_emb.device == learned.device
+            and self._eval_eff_emb.dtype == learned.dtype
+            and self._eval_eff_emb.shape == learned.shape
+        ):
+            return self._eval_eff_emb
+        eff = self._compute_effective_entity_embedding_weight().to(dtype=learned.dtype)
+        if (
+            self._eval_eff_emb is not None
+            and self._eval_eff_emb.device == eff.device
+            and self._eval_eff_emb.dtype == eff.dtype
+            and self._eval_eff_emb.shape == eff.shape
+        ):
+            self._eval_eff_emb.copy_(eff)
+        else:
+            self._eval_eff_emb = eff.detach().clone()
+        self._eval_eff_emb_dirty = False
+        return self._eval_eff_emb
+
+    def effective_entity_embedding_weight(self) -> torch.Tensor:
+        """Return effective entity embedding table [V, D] (with StaticPrior folded & optional id_dropout)."""
+        learned = self.entity_embedding.weight
+        if self.static_prior_net is None or self.static_prior_feats is None or self.static_prior_mask is None:
+            return learned
+        if not self.training and not torch.is_grad_enabled():
+            capturing = (
+                learned.is_cuda
+                and hasattr(torch.cuda, "is_current_stream_capturing")
+                and torch.cuda.is_current_stream_capturing()
+            )
+            if capturing:
+                if (
+                    self._eval_eff_emb is not None
+                    and self._eval_eff_emb.device == learned.device
+                    and self._eval_eff_emb.dtype == learned.dtype
+                ):
+                    return self._eval_eff_emb
+                return self._compute_effective_entity_embedding_weight()
+            return self.ensure_eval_cache()
+        return self._compute_effective_entity_embedding_weight()
 
     def forward(
         self,
@@ -422,6 +485,7 @@ class EntityTokenTransformer(nn.Module):
         action_mask: torch.Tensor | None = None,
         banned_card_ids: torch.Tensor | None = None,
         plan_id: torch.Tensor | None = None,
+        trim_padding: bool = True,
     ) -> PolicyValue:
         if token_features.ndim != 3:
             raise ValueError("token_features must have shape [B, L, F]")
@@ -455,25 +519,36 @@ class EntityTokenTransformer(nn.Module):
 
         if token_mask.dtype != torch.bool:
             token_mask = token_mask.to(torch.bool)
-        if not bool(token_mask.any()):
-            raise ValueError("every batch item needs at least one valid token")
 
-        lengths = token_mask.sum(dim=1)
-        active_len = int(lengths.max().item())
-        if active_len == 0:
-            raise ValueError("empty token sequence")
-
-        x = token_features[:, :active_len]
-        types = token_type[:, :active_len]
-        p_ids = primary_id[:, :active_len]
-        s_ids = secondary_id[:, :active_len]
-        t_ids = tertiary_id[:, :active_len]
-        owners = owner_id[:, :active_len]
-        slots = slot_id[:, :active_len]
-        subtypes = subtype_id[:, :active_len]
-        valid = token_mask[:, :active_len]
-        if not bool(valid.any(dim=1).all()):
-            raise ValueError("every batch item needs at least one valid token")
+        if trim_padding:
+            if not bool(token_mask.any()):
+                raise ValueError("every batch item needs at least one valid token")
+            lengths = token_mask.sum(dim=1)
+            active_len = int(lengths.max().item())
+            if active_len == 0:
+                raise ValueError("empty token sequence")
+            x = token_features[:, :active_len]
+            types = token_type[:, :active_len]
+            p_ids = primary_id[:, :active_len]
+            s_ids = secondary_id[:, :active_len]
+            t_ids = tertiary_id[:, :active_len]
+            owners = owner_id[:, :active_len]
+            slots = slot_id[:, :active_len]
+            subtypes = subtype_id[:, :active_len]
+            valid = token_mask[:, :active_len]
+            if not bool(valid.any(dim=1).all()):
+                raise ValueError("every batch item needs at least one valid token")
+        else:
+            active_len = seq_len
+            x = token_features
+            types = token_type
+            p_ids = primary_id
+            s_ids = secondary_id
+            t_ids = tertiary_id
+            owners = owner_id
+            slots = slot_id
+            subtypes = subtype_id
+            valid = token_mask
 
         eff_emb = self.effective_entity_embedding_weight()
         p_emb = F.embedding(p_ids, eff_emb, padding_idx=0)

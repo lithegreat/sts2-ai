@@ -572,7 +572,7 @@ internal static class FullRunHarness
     private static byte[] BuildTransitionReply(ProjectedDecisionState state)
     {
         byte[] maskBytes = ActionSpace.PackMask(state.AuthoritativeActionMask);
-        FeatureSequence seq = FeatureExtractor.Extract(state.Snapshot);
+        FeatureSequence seq = FeatureExtractor.ExtractReusable(state.Snapshot);
         byte[] featBytes = PackFastFeatures(seq, state.Snapshot.Summary.ActIndex);
         byte[] obsFrame = _compactObsHash
             ? ComputeCompactObsHash(state, maskBytes, featBytes)

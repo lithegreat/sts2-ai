@@ -6,7 +6,9 @@ import argparse
 import json
 import logging
 import math
+import queue
 import statistics
+import threading
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -301,12 +303,15 @@ def evaluate_policy(
     temperature: float = 1.0,
     fps_limit: int = 0,
     backend: str = "godot",
+    use_stdio: bool = False,
     reward_config: RewardConfig | None = None,
     game_root: Path = DEFAULT_GAME_ROOT,
     workers_root: Path = DEFAULT_WORKERS_ROOT,
     worker_factory: Callable[[int], Sts2WorkerEnv] | None = None,
+    reuse_workers: Sequence[Sts2WorkerEnv] | None = None,
+    batch_wait_ms: float = 1.0,
 ) -> EvalReport:
-    """Evaluate a policy over an exact manifest of EVALUATION-domain seeds."""
+    """Evaluate a policy over an exact manifest of EVALUATION-domain seeds (async micro-batched)."""
     if not seeds:
         raise ValueError("seeds must be non-empty")
     for s in seeds:
@@ -317,112 +322,159 @@ def evaluate_policy(
 
     t0 = time.perf_counter()
     rcfg = reward_config or RewardConfig()
-    active_workers = min(max(1, num_workers), len(seeds))
+    owns_workers = reuse_workers is None
+    if reuse_workers is not None:
+        active_workers = min(max(1, len(reuse_workers)), len(seeds))
+    else:
+        active_workers = min(max(1, num_workers), len(seeds))
     pending_seeds = list(seeds)
+    seed_lock = threading.Lock()
     results_by_seed: dict[int, EpisodeSummary] = {}
+    results_lock = threading.Lock()
 
     job: JobObject | None = None
     workers: list[Sts2WorkerEnv] = []
     pool = ThreadPoolExecutor(max_workers=active_workers, thread_name_prefix="sts2-eval")
 
     try:
-        if worker_factory is None:
-            job = JobObject()
-
-            def _make(wid: int) -> Sts2WorkerEnv:
-                return Sts2WorkerEnv(
-                    worker_id=wid,
-                    backend=backend,
-                    game_root=game_root,
-                    workers_root=workers_root,
-                    fps_limit=fps_limit,
-                    job=job,
-                    decode_obs=False,
-                )
-
-            factory = _make
+        if reuse_workers is not None:
+            workers = list(reuse_workers[:active_workers])
         else:
-            factory = worker_factory
+            if worker_factory is None:
+                job = JobObject()
 
-        workers = [
-            fut.result()
-            for fut in [
-                pool.submit(factory, worker_id_offset + i) for i in range(active_workers)
+                def _make(wid: int) -> Sts2WorkerEnv:
+                    return Sts2WorkerEnv(
+                        worker_id=wid,
+                        backend=backend,
+                        game_root=game_root,
+                        workers_root=workers_root,
+                        fps_limit=fps_limit,
+                        job=job,
+                        decode_obs=False,
+                        use_stdio=use_stdio,
+                    )
+
+                factory = _make
+            else:
+                factory = worker_factory
+
+            workers = [
+                fut.result()
+                for fut in [
+                    pool.submit(factory, worker_id_offset + i) for i in range(active_workers)
+                ]
             ]
-        ]
 
         trackers = [EpisodeTracker(worker_id_offset + i, rcfg) for i in range(active_workers)]
-        slot_seed: list[int | None] = [None] * active_workers
-        slot_obs: list[tuple[FeatureBatch, tuple[bool, ...]] | None] = [None] * active_workers
+        slot_events = [threading.Event() for _ in range(active_workers)]
+        slot_actions: list[int | None] = [None] * active_workers
+        req_queue: queue.Queue[tuple[int, object, object]] = queue.Queue()
+        alive_lock = threading.Lock()
+        alive_workers = active_workers
 
-        def _start_seed(slot: int, seed: int) -> tuple[FeatureBatch, tuple[bool, ...]]:
-            trans = workers[slot].reset(
-                seed=str(seed), character=character, ascension=ascension
-            )
-            trackers[slot].reset(trans, seed=seed, character=character, ascension=ascension)
-            return _prepare_eval_obs(trans)
-
-        # Initial seed assignment.
-        init_futs: list[tuple[int, int, object]] = []
-        for slot in range(active_workers):
-            if pending_seeds:
-                seed = pending_seeds.pop(0)
-                slot_seed[slot] = seed
-                init_futs.append((slot, seed, pool.submit(_start_seed, slot, seed)))
-        for slot, _seed, fut in init_futs:
-            slot_obs[slot] = fut.result()  # type: ignore[attr-defined]
-
-        # Step until every evaluation seed finishes.
-        while any(s is not None for s in slot_seed):
-            active_slots = [i for i, s in enumerate(slot_seed) if s is not None]
-            batch_feats = [slot_obs[i][0] for i in active_slots]  # type: ignore[index]
-            batch_masks = [slot_obs[i][1] for i in active_slots]  # type: ignore[index]
-
-            actions, _, _ = select_actions(
-                model,
-                batch_feats,
-                batch_masks,
-                device=device,
-                use_bf16=use_bf16,
-                greedy=greedy,
-                temperature=temperature,
-            )
-
-            step_futs = [
-                (slot, pool.submit(workers[slot].step, int(act)))
-                for slot, act in zip(active_slots, actions)
-            ]
-
-            next_reset_futs: list[tuple[int, int, object]] = []
-            for slot, fut in step_futs:
-                trans = fut.result()
-                res = trackers[slot].step(trans)
-                if res.terminated or res.truncated:
-                    summary = trackers[slot].build_summary(
-                        truncated=res.truncated, stalled=res.stalled
+        def _eval_worker_loop(slot: int) -> None:
+            nonlocal alive_workers
+            ev = slot_events[slot]
+            tracker = trackers[slot]
+            worker = workers[slot]
+            try:
+                while True:
+                    with seed_lock:
+                        if not pending_seeds:
+                            return
+                        seed = pending_seeds.pop(0)
+                    trans = worker.reset(
+                        seed=str(seed), character=character, ascension=ascension
                     )
-                    results_by_seed[summary.seed] = summary
-                    if pending_seeds:
-                        next_seed = pending_seeds.pop(0)
-                        slot_seed[slot] = next_seed
-                        next_reset_futs.append(
-                            (slot, next_seed, pool.submit(_start_seed, slot, next_seed))
-                        )
-                    else:
-                        slot_seed[slot] = None
-                        slot_obs[slot] = None
-                else:
-                    slot_obs[slot] = _prepare_eval_obs(trans)
+                    tracker.reset(trans, seed=seed, character=character, ascension=ascension)
+                    feat, mask = _prepare_eval_obs(trans)
 
-            for slot, _seed, fut in next_reset_futs:
-                slot_obs[slot] = fut.result()  # type: ignore[attr-defined]
+                    while True:
+                        ev.clear()
+                        slot_actions[slot] = None
+                        req_queue.put((slot, feat, mask))
+                        ev.wait()
+                        act = slot_actions[slot]
+                        if act is None:
+                            return
+                        trans = worker.step(int(act))
+                        res = tracker.step(trans)
+                        if res.terminated or res.truncated:
+                            summary = tracker.build_summary(
+                                truncated=res.truncated, stalled=res.stalled
+                            )
+                            with results_lock:
+                                results_by_seed[summary.seed] = summary
+                            break
+                        feat, mask = _prepare_eval_obs(trans)
+            finally:
+                with alive_lock:
+                    alive_workers -= 1
+
+        futures = [pool.submit(_eval_worker_loop, slot) for slot in range(active_workers)]
+        coalesce_sec = max(0.0, batch_wait_ms / 1000.0)
+
+        try:
+            while True:
+                try:
+                    first = req_queue.get(timeout=0.05)
+                except queue.Empty:
+                    if all(f.done() for f in futures):
+                        break
+                    continue
+
+                batch_items = [first]
+                with alive_lock:
+                    cur_alive = max(1, alive_workers)
+                eff_target = max(1, min(cur_alive, (cur_alive * 3 + 3) // 4))
+                if coalesce_sec > 0.0 and len(batch_items) < eff_target:
+                    deadline = time.perf_counter() + coalesce_sec
+                    while len(batch_items) < eff_target:
+                        remaining = deadline - time.perf_counter()
+                        if remaining <= 0.0:
+                            break
+                        try:
+                            batch_items.append(req_queue.get(timeout=remaining))
+                        except queue.Empty:
+                            break
+                while len(batch_items) < active_workers:
+                    try:
+                        batch_items.append(req_queue.get_nowait())
+                    except queue.Empty:
+                        break
+
+                batch_feats = [item[1] for item in batch_items]
+                batch_masks = [item[2] for item in batch_items]
+                actions, _, _ = select_actions(
+                    model,
+                    batch_feats,  # type: ignore[arg-type]
+                    batch_masks,  # type: ignore[arg-type]
+                    device=device,
+                    use_bf16=use_bf16,
+                    greedy=greedy,
+                    temperature=temperature,
+                )
+                for idx, item in enumerate(batch_items):
+                    slot = item[0]
+                    slot_actions[slot] = int(actions[idx])
+                    slot_events[slot].set()
+        except Exception:
+            for slot in range(active_workers):
+                slot_actions[slot] = None
+                slot_events[slot].set()
+            raise
+        finally:
+            for fut in futures:
+                fut.result()
     finally:
         try:
-            for fut in [pool.submit(w.close) for w in workers]:
-                try:
-                    fut.result(timeout=15.0)
-                except Exception:
-                    pass
+            if owns_workers:
+                for fut in [pool.submit(w.close) for w in workers]:
+                    try:
+                        fut.result(timeout=15.0)
+                    except Exception:
+                        pass
         finally:
             pool.shutdown(wait=True, cancel_futures=True)
             if job is not None:

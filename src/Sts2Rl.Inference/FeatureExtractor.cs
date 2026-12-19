@@ -280,7 +280,32 @@ public static class FeatureExtractor
         public readonly int[] Owners = new int[FeatureSequence.MaxTokens];
         public readonly int[] Slots = new int[FeatureSequence.MaxTokens];
         public readonly int[] Subtypes = new int[FeatureSequence.MaxTokens];
+        public readonly int[] HandIdx = new int[ActionSpace.HandSlots];
+        public readonly int[] PotionIdx = new int[ActionSpace.PotionSlots];
+        public readonly int[] EnemyIdx = new int[ObservationLimits.MaxEnemies];
+        public readonly int[] AllyIdx = new int[ObservationLimits.MaxAllies];
+        public readonly int[] OptionIdx = new int[ActionSpace.SelectOptionSlots];
         public int Count;
+        private int _lastCount;
+
+        public void Reset()
+        {
+            if (_lastCount > 0)
+            {
+                Array.Clear(FlatRows, 0, _lastCount * FeatureSequence.FeatureDim);
+            }
+            Count = 0;
+            Array.Fill(HandIdx, -1);
+            Array.Fill(PotionIdx, -1);
+            Array.Fill(EnemyIdx, -1);
+            Array.Fill(AllyIdx, -1);
+            Array.Fill(OptionIdx, -1);
+        }
+
+        public void CommitCount()
+        {
+            _lastCount = Count;
+        }
 
         public Span<float> Reserve(
             out int idx,
@@ -308,6 +333,9 @@ public static class FeatureExtractor
             return FlatRows.AsSpan(idx * FeatureSequence.FeatureDim, FeatureSequence.FeatureDim);
         }
     }
+
+    [ThreadStatic]
+    private static Builder? _cachedBuilder;
 
     private sealed class MapTopology
     {
@@ -557,23 +585,19 @@ public static class FeatureExtractor
         return topo;
     }
 
-    public static FeatureSequence Extract(ObservationSnapshot obs)
+    private static Builder PopulateBuilder(ObservationSnapshot obs)
     {
         ObservationSnapshot c = ObservationCanonicalizer.Normalize(obs);
-        var b = new Builder();
+        Builder b = _cachedBuilder ??= new Builder();
+        b.Reset();
         MapTopology topo = ComputeMapTopology(c.Map);
         CombatCalc calc = ComputeCombatCalc(c.Player, c.Combat);
 
-        int[] handIdx = new int[ActionSpace.HandSlots];
-        int[] potionIdx = new int[ActionSpace.PotionSlots];
-        int[] enemyIdx = new int[ObservationLimits.MaxEnemies];
-        int[] allyIdx = new int[ObservationLimits.MaxAllies];
-        int[] optionIdx = new int[ActionSpace.SelectOptionSlots];
-        Array.Fill(handIdx, -1);
-        Array.Fill(potionIdx, -1);
-        Array.Fill(enemyIdx, -1);
-        Array.Fill(allyIdx, -1);
-        Array.Fill(optionIdx, -1);
+        int[] handIdx = b.HandIdx;
+        int[] potionIdx = b.PotionIdx;
+        int[] enemyIdx = b.EnemyIdx;
+        int[] allyIdx = b.AllyIdx;
+        int[] optionIdx = b.OptionIdx;
 
         AddPlayer(b, c.Summary, c.Player, c.Combat.TurnNumber, c.Combat.RoundNumber, calc);
         foreach (PowerToken power in c.Player.Powers)
@@ -637,6 +661,39 @@ public static class FeatureExtractor
             AddMapNode(b, c.Map.Nodes[i], i, topo, c.Summary);
         }
 
+        b.CommitCount();
+        return b;
+    }
+
+    /// <summary>
+    /// Zero-allocation (zero-LOH) feature extraction backed by thread-local scratch buffers.
+    /// Returned arrays are valid until the next Extract/ExtractReusable call on the same thread.
+    /// </summary>
+    public static FeatureSequence ExtractReusable(ObservationSnapshot obs)
+    {
+        Builder b = PopulateBuilder(obs);
+        return new FeatureSequence
+        {
+            TokenCount = b.Count,
+            TokenFeatures = b.FlatRows,
+            TokenTypes = b.Types,
+            PrimaryIds = b.Primaries,
+            SecondaryIds = b.Secondaries,
+            TertiaryIds = b.Tertiaries,
+            OwnerIds = b.Owners,
+            SlotIds = b.Slots,
+            SubtypeIds = b.Subtypes,
+            HandTokenIndices = b.HandIdx,
+            PotionTokenIndices = b.PotionIdx,
+            EnemyTokenIndices = b.EnemyIdx,
+            AllyTokenIndices = b.AllyIdx,
+            OptionTokenIndices = b.OptionIdx,
+        };
+    }
+
+    public static FeatureSequence Extract(ObservationSnapshot obs)
+    {
+        Builder b = PopulateBuilder(obs);
         int count = b.Count;
         float[] flat = new float[count * FeatureSequence.FeatureDim];
         Buffer.BlockCopy(b.FlatRows, 0, flat, 0, flat.Length * sizeof(float));
@@ -645,6 +702,13 @@ public static class FeatureExtractor
         {
             int[] dst = new int[n];
             Buffer.BlockCopy(src, 0, dst, 0, n * sizeof(int));
+            return dst;
+        }
+
+        static int[] CloneInt(int[] src)
+        {
+            int[] dst = new int[src.Length];
+            Buffer.BlockCopy(src, 0, dst, 0, src.Length * sizeof(int));
             return dst;
         }
 
@@ -659,11 +723,11 @@ public static class FeatureExtractor
             OwnerIds = SliceInt(b.Owners, count),
             SlotIds = SliceInt(b.Slots, count),
             SubtypeIds = SliceInt(b.Subtypes, count),
-            HandTokenIndices = handIdx,
-            PotionTokenIndices = potionIdx,
-            EnemyTokenIndices = enemyIdx,
-            AllyTokenIndices = allyIdx,
-            OptionTokenIndices = optionIdx,
+            HandTokenIndices = CloneInt(b.HandIdx),
+            PotionTokenIndices = CloneInt(b.PotionIdx),
+            EnemyTokenIndices = CloneInt(b.EnemyIdx),
+            AllyTokenIndices = CloneInt(b.AllyIdx),
+            OptionTokenIndices = CloneInt(b.OptionIdx),
         };
     }
 

@@ -58,6 +58,10 @@ class AscensionCurriculum:
             return 0.0, 0
         return sum(hist) / len(hist), len(hist)
 
+    def is_mastered(self, character: str, ascension: int) -> bool:
+        rate, n = self.win_rate(character, ascension)
+        return n >= self.config.min_episodes and rate >= self.config.win_rate_threshold
+
     def recompute_a_star(self, character: str) -> int:
         char = character.strip().upper()
         best = self._a_star.get(char, self.config.start_ascension)
@@ -72,10 +76,26 @@ class AscensionCurriculum:
     def current_a_star(self, character: str) -> int:
         return self._a_star.get(character.strip().upper(), self.config.start_ascension)
 
+    def summary(self, character: str) -> dict[str, Any]:
+        char = character.strip().upper()
+        a_star = self.current_a_star(char)
+        frontier = a_star if (a_star == self.config.start_ascension and not self.is_mastered(char, a_star)) else min(self.config.max_ascension, a_star + 1)
+        f_wr, f_n = self.win_rate(char, frontier)
+        return {
+            "a_star": a_star,
+            "frontier_ascension": frontier,
+            "frontier_win_rate": f_wr,
+            "frontier_episodes": f_n,
+            "start_mastered": self.is_mastered(char, self.config.start_ascension),
+        }
+
     def sample_ascension(self, character: str, rng: random.Random | None = None) -> int:
         """Sample next episode ascension using SpireNet's curriculum mixture around a*.
 
-        30% a*+1, 20% a*+2, 20% a*, 10% a*-1, 10% max_ascension, 10% lower ascensions.
+        Before start_ascension itself reaches the mastery threshold, concentrates 75% on
+        start_ascension (20% a*+1, 5% a*+2) to avoid wasting early rollouts on guaranteed
+        Act-1 defeats at max_ascension. Once mastered (or a* > start_ascension), uses
+        SpireNet's mixture: 30% a*+1, 20% a*+2, 20% a*, 10% a*-1, 10% max_ascension, 10% lower.
         """
         if not self.config.enabled:
             return self.config.max_ascension
@@ -84,6 +104,12 @@ class AscensionCurriculum:
         hi = self.config.max_ascension
         if a >= hi:
             return hi
+        if a == self.config.start_ascension and not self.is_mastered(character, a):
+            if r < 0.75:
+                return a
+            if r < 0.95:
+                return min(hi, a + 1)
+            return min(hi, a + 2)
         if r < 0.30:
             return min(hi, a + 1)
         if r < 0.50:
