@@ -403,13 +403,17 @@ internal static partial class Program
         Assert(guard.IsInSettleGrace(3500) && !guard.IsInSettleGrace(4300),
             "RunReloaded must activate post-SL settle grace window (~1200ms).");
 
-        // 3. Atomic RunState swap without passing through menu/loading frame.
+        // 3. Atomic RunState swap without passing through menu/loading frame, followed by caller bumping Episode + SyncSnapshot.
         object run3 = new();
         Assert(guard.Observe(sReloaded with { RunToken = run3, Episode = 3 }, nowMs: 5000) == SaveLoadEvent.RunReloaded,
             "Atomic RunState replacement must trigger RunReloaded.");
+        var sAfterReset = sReloaded with { RunToken = run3, Episode = 4 };
+        guard.SyncSnapshot(sAfterReset);
+        Assert(guard.Observe(sAfterReset, nowMs: 5016) == SaveLoadEvent.None,
+            "SyncSnapshot after caller Episode bump must prevent self-triggering RunReloaded loop.");
 
         // 4. In-place combat restart (same RunState & floor, new CombatState or rewound RoundNumber).
-        var sInCombat = sReloaded with { RunToken = run3, Episode = 3, CombatToken = combat2, CombatRound = 4 };
+        var sInCombat = sAfterReset with { CombatToken = combat2, CombatRound = 4 };
         Assert(guard.Observe(sInCombat, nowMs: 7000) == SaveLoadEvent.None, "Advancing round in same combat is normal.");
         Assert(guard.Observe(sInCombat with { CombatRound = 1 }, nowMs: 8000) == SaveLoadEvent.CombatReloaded,
             "Rewinding CombatRound must trigger CombatReloaded.");

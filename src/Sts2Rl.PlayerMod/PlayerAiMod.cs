@@ -319,6 +319,9 @@ public static partial class PlayerAiMod
         CircuitBreaker.Reset();
         ResetSpireNetRunState();
         _spireScanner?.ResetForSaveLoad(run);
+        // Sync baseline snapshot after ResetForSaveLoad (which bumps Scanner.Episode) so the next tick
+        // does not re-detect our own Episode bump as another RunReloaded event.
+        SaveLoadTracker.SyncSnapshot(CaptureSaveLoadSnapshot());
 
         if (ev is SaveLoadEvent.RunReloaded or SaveLoadEvent.MultiplayerResync or SaveLoadEvent.FloorRewound)
         {
@@ -391,6 +394,8 @@ public static partial class PlayerAiMod
         {
             await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
 
+            try
+            {
             // Keep HUD completely hidden on main menu / character select / SL cleanup; only show inside an active run.
             if (!RunManager.Instance.IsInProgress || RunManager.Instance.IsCleaningUp)
             {
@@ -678,6 +683,12 @@ public static partial class PlayerAiMod
                 {
                     _isExecuting = false;
                 }
+            }
+            }
+            catch (Exception loopEx)
+            {
+                _isExecuting = false;
+                GD.PrintErr($"[Sts2AiAutoPlay] MainLoop tick recovered from exception: {loopEx.GetType().Name}: {loopEx.Message}");
             }
         }
     }

@@ -38,7 +38,15 @@ public static class SpireUiAnchors
             float p = probabilities[i];
             if (p < 0.01f) continue;
 
-            Control? ctrl = FindControlForAction(d, d.Actions[i]);
+            Control? ctrl;
+            try
+            {
+                ctrl = FindControlForAction(d, d.Actions[i]);
+            }
+            catch
+            {
+                continue;
+            }
             if (ctrl == null || !GodotObject.IsInstanceValid(ctrl) || !ctrl.IsVisibleInTree())
             {
                 continue;
@@ -69,7 +77,7 @@ public static class SpireUiAnchors
         {
             case DecisionKind.Combat:
             {
-                if (a.Verb == Verb.PlayCard && a.Source.Card is CardModel card)
+                if (a.Verb == Verb.PlayCard && a.Source.Object is CardModel card)
                 {
                     NPlayerHand? hand = NPlayerHand.Instance;
                     if (hand != null && GodotObject.IsInstanceValid(hand))
@@ -91,7 +99,7 @@ public static class SpireUiAnchors
             }
             case DecisionKind.Map:
             {
-                if (a.Source.MapPoint is MapPoint mp && NMapScreen.Instance is NMapScreen ms && GodotObject.IsInstanceValid(ms))
+                if (a.Source.Object is MapPoint mp && NMapScreen.Instance is NMapScreen ms && GodotObject.IsInstanceValid(ms))
                 {
                     return Assist.FindAll<NMapPoint>(ms)
                         .FirstOrDefault(p => GodotObject.IsInstanceValid(p) && p.Point?.coord == mp.coord);
@@ -117,7 +125,7 @@ public static class SpireUiAnchors
                 IOverlayScreen? top = NOverlayStack.Instance?.Peek();
                 if (top is NCardRewardSelectionScreen crs && GodotObject.IsInstanceValid(crs))
                 {
-                    if (a.Source.Card is CardModel card)
+                    if (a.Source.Object is CardModel card)
                     {
                         return Assist.FindAll<NCardHolder>(crs)
                             .FirstOrDefault(h => GodotObject.IsInstanceValid(h) && h.CardModel == card)
@@ -135,7 +143,7 @@ public static class SpireUiAnchors
                 {
                     return ev.Layout.OptionButtons
                         .FirstOrDefault(b => GodotObject.IsInstanceValid(b)
-                            && (a.Verb == Verb.Proceed ? b.IsVisibleInTree() : ReferenceEquals(b.Option, a.Source.EventOption)));
+                            && (a.Verb == Verb.Proceed ? b.IsVisibleInTree() : a.Source.Object != null && ReferenceEquals(b.Option, a.Source.Object)));
                 }
                 break;
             }

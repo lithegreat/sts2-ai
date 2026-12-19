@@ -58,6 +58,17 @@ public sealed class SaveLoadGuard
         _settleUntilMs = Math.Max(_settleUntilMs, nowMs + DefaultRunReloadGraceMs);
     }
 
+    /// <summary>
+    /// Updates the baseline snapshot after the caller finishes resetting internal scanner state
+    /// (for example when ResetForSaveLoad increments Scanner.Episode), preventing a self-triggering
+    /// RunReloaded loop on the very next frame.
+    /// </summary>
+    public void SyncSnapshot(in SaveLoadSnapshot cur)
+    {
+        _last = cur;
+        _hasSnapshot = cur.RunToken != null && !cur.IsCleaningUp;
+    }
+
     public void RecordAutoPause(int previousAutoMode)
     {
         if (previousAutoMode >= 0)
