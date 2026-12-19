@@ -1,0 +1,41 @@
+[h1]AI 自动战斗与决策辅助 | AI Auto-Play & AI Copilot[/h1]
+
+给《杀戮尖塔 2》装一个随身 AI 军师 / 代打小助手！订阅即用，不用折腾任何额外软件，不挑电脑，不卡顿。
+A plug-and-play AI copilot and auto-play buddy for Slay the Spire 2! Subscribe and play — no extra software, no setup, lightweight and smooth.
+
+[hr][/hr]
+[h2]它能帮你做什么？[/h2]
+[list]
+[*] [b]像真人一样公平打牌，绝不作弊[/b]：AI 只看你屏幕上能看到的牌面、血量、怪物意图和地图，绝不偷看牌堆顺序或隐藏事件。
+[*] [b]订阅即用，单人联机都支持[/b]：不用装任何外部工具，进游戏就能直接用；多人联机时也只帮你自己操作，绝不干扰队友。
+[*] [b]四种模式，一键随时切换[/b]：
+  — [b]暂停（OFF）[/b]：完全交给你自己玩
+  — [b]军师提示（ADV）[/b]：帮你算牌并给出建议，动手还是你自己来
+  — [b]自动战斗（CMBT）[/b]：打怪交给 AI，选牌和走路线自己决定
+  — [b]全程托管（FULL）[/b]：战斗、选路、领奖励、买东西、选事件全自动帮你打
+[*] [b]怎么打最稳，一眼看清[/b]：面板实时显示当前胜率、打完大概剩多少血，手牌和按钮上直接浮现推荐比例；觉得 AI 推荐的某一步不错，[b]直接点一下就能立刻帮你打出去[/b]。
+[*] [b]界面想放哪就放哪[/b]：按住顶部标题栏随便拖动，双击立刻回到右上角；支持调半透明（鼠标指上去自动变清楚），也能一键收成小细条，完全不挡视野。
+[*] [b]贴心防呆不坑人[/b]：不会乱扔有用药水，领奖励会先把免费金币和遗物拿齐；万一遇到卡壳或异常会自动停下，随时把控制权还给你。
+[/list]
+
+[h2]游戏内快捷键 / Hotkeys[/h2]
+[list]
+[*] [b]F7[/b]：让 AI 帮你立刻走一步 / Let the AI take 1 action right now
+[*] [b]F8[/b]：切换模式（暂停 / 军师 / 自动战斗 / 全程托管） / Switch mode (Off / Advisor / Auto Combat / Full Auto)
+[*] [b]F9[/b]：调节出牌快慢（0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s，按钮支持左/右键切换并自动记住） / Change play speed (6 presets from 0.10s to 2.50s, left/right click supported)
+[*] [b]F10[/b]：折叠或展开面板 / Collapse or expand the overlay
+[/list]
+
+[hr][/hr]
+[h2]What It Does (English)[/h2]
+[list]
+[*] [b]Fair Play, No Cheating[/b]: The AI only sees what you see on screen — your cards, HP, enemy intents, and map. It never peeks at draw order or hidden events.
+[*] [b]Plug-and-Play, Solo & Co-op Friendly[/b]: Works right out of the box with no extra downloads. Safe in multiplayer co-op (only controls your own character).
+[*] [b]4 Instant Modes[/b]: Switch anytime between [b]OFF[/b], [b]ADV[/b] (live move suggestions), [b]CMBT[/b] (auto-play fights only), and [b]FULL[/b] (full auto-play through fights, map, rewards, shops & events).
+[*] [b]Clear Suggestions & One-Click Play[/b]: See live win chance, estimated HP after combat, and floating percentage tags right over your cards and choices. [b]Click any of the top 5 suggestions[/b] to play it instantly.
+[*] [b]Draggable, Unobtrusive Panel[/b]: Drag the top bar anywhere on screen (remembers where you put it), double-click to reset to the top-right corner, adjust transparency (auto-brightens on hover), or fold it into a tiny bar.
+[*] [b]Built-in Safety Nets[/b]: Avoids wasting potions, grabs free gold and relics first, avoids getting stuck in loops, and automatically pauses if anything goes wrong.
+[/list]
+
+[i]当前版本（v0.1.0）先带来铁甲战士的 AI，后续会继续打磨变强并陆续加入更多角色，欢迎在评论区提建议或反馈！
+Current v0.1.0 starts with our Ironclad AI. Stronger updates and more characters are on the way — feedback is always welcome![/i]

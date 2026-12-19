@@ -1,19 +1,27 @@
 param(
     [string]$CheckpointPath = "",
     [string]$Dtype = "fp16",
-    [string]$OutDir = "D:\ss_ai\dist\Sts2AiAutoPlay"
+    [string]$OutDir = "D:\ss_ai\dist\Sts2AiAutoPlay",
+    [string]$WorkshopDir = "D:\ss_ai\dist\Sts2AiAutoPlay_Workshop"
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $PythonExe = Join-Path $RepoRoot ".venv\Scripts\python.exe"
 $ModProj = Join-Path $RepoRoot "src\Sts2Rl.PlayerMod\Sts2AiAutoPlay.csproj"
+$WorkshopTemplateDir = Join-Path $RepoRoot "src\Sts2Rl.PlayerMod\workshop"
 
-Write-Host "[1/3] Building Sts2AiAutoPlay (Release)..." -ForegroundColor Cyan
+Write-Host "[1/5] Building Sts2AiAutoPlay (Release)..." -ForegroundColor Cyan
+$env:DOTNET_NOLOGO = "1"
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
 dotnet build $ModProj -c Release
 if ($LASTEXITCODE -ne 0) { throw "dotnet build failed" }
 
-Write-Host "[2/3] Exporting model.s2m ($Dtype)..." -ForegroundColor Cyan
+# Clean non-runtime compiler byproducts from local distribution folder.
+Get-ChildItem $OutDir -Filter "*.pdb" -ErrorAction SilentlyContinue | Remove-Item -Force
+Get-ChildItem $OutDir -Filter "*.deps.json" -ErrorAction SilentlyContinue | Remove-Item -Force
+
+Write-Host "[2/5] Exporting model.s2m ($Dtype)..." -ForegroundColor Cyan
 $env:PYTHONPATH = Join-Path $RepoRoot "python"
 $ModelOut = Join-Path $OutDir "model.s2m"
 if ([string]::IsNullOrWhiteSpace($CheckpointPath)) {
@@ -23,7 +31,7 @@ if ([string]::IsNullOrWhiteSpace($CheckpointPath)) {
 }
 if ($LASTEXITCODE -ne 0) { throw "model export failed" }
 
-Write-Host "[3/3] Generating one-click installer & README..." -ForegroundColor Cyan
+Write-Host "[3/5] Generating local one-click installer & README..." -ForegroundColor Cyan
 $InstallBat = @'
 @echo off
 setlocal
@@ -77,7 +85,7 @@ echo [SUCCESS] Installed! Launch Slay the Spire 2 and enable Mods in Settings.
 echo Hotkeys in-game:
 echo   F7  = Step Once (execute 1 best AI action immediately)
 echo   F8  = Cycle Mode (OFF / ADVISOR / AUTO COMBAT / AUTO FULL RUN)
-echo   F9  = Cycle Auto-Play Speed (0.15s / 0.45s / 0.90s)
+echo   F9  = Cycle Auto-Play Speed (0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s)
 echo   F10 = Collapse / Expand AI HUD Panel
 echo Optional per-character weights: place models\IRONCLAD.s2m, models\SILENT.s2m, etc.
 echo.
@@ -92,16 +100,22 @@ STS2 Deep RL Auto-Play & AI Advisor Mod (Sts2AiAutoPlay)
 Features:
 - Zero external dependencies (no Python, PyTorch, CUDA, or native C++ DLLs required).
 - Pure .NET 9 SIMD neural inference (~10 MB FP16 model, ~13 ms on CPU).
+- Full Steam Workshop compliance: pure managed C#, zero native/PInvoke/process calls,
+  and all asset/settings I/O routed through MegaCrit's official ModStorage API.
 - Supports Singleplayer & Multiplayer Co-op (uses official ActionQueueSynchronizer,
   VoteForMapCoordAction, and MerchantSynchronizer; only controls local player).
 - Automatic per-character model loading (models\<CHARACTER>.s2m -> fallback model.s2m).
 - Built-in player-side UXGuard (prevents pointless potion discards, prioritizes free
   gold/relic rewards, bans detected non-combat loops), duplicate-action suppression,
   and auto-pause after 5 consecutive execution failures.
+- Modern draggable HUD overlay: drag header to reposition (persisted via official
+  ModStorage), double-click header to reset, segmented mode switcher, clickable Top-5
+  recommendations with probability bars, KPI cards (Win% / Value / Est.HP / +Floors),
+  opacity cycle, and floating badge toggle.
 - Hotkeys:
   - F7  : Step Once (execute 1 best AI action immediately).
   - F8  : Cycle Mode (OFF / ADVISOR / AUTO COMBAT / AUTO FULL RUN).
-  - F9  : Cycle Auto-Play Speed (0.15s / 0.45s / 0.90s).
+  - F9  : Cycle Auto-Play Speed (0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s).
   - F10 : Collapse / Expand AI HUD Panel.
 
 One-Click Installation:
@@ -109,5 +123,142 @@ One-Click Installation:
 '@
 Set-Content -Path (Join-Path $OutDir "README.txt") -Value $Readme -Encoding UTF8
 
+Write-Host "[4/5] Building clean Steam Workshop workspace ($WorkshopDir)..." -ForegroundColor Cyan
+New-Item -ItemType Directory -Path $WorkshopDir -Force | Out-Null
+# Preserve existing mod_id.txt / uploaded_content.txt at workspace root, rebuild content/ cleanly.
+$ContentDir = Join-Path $WorkshopDir "content"
+if (Test-Path $ContentDir) {
+    Remove-Item $ContentDir -Recurse -Force
+}
+New-Item -ItemType Directory -Path (Join-Path $ContentDir "data") -Force | Out-Null
+
+$CoreFiles = @(
+    "Sts2AiAutoPlay.json",
+    "Sts2AiAutoPlay.dll",
+    "Sts2Rl.Contracts.dll",
+    "Sts2Rl.GameCore.dll",
+    "Sts2Rl.Inference.dll",
+    "model.s2m"
+)
+foreach ($file in $CoreFiles) {
+    $src = Join-Path $OutDir $file
+    if (-not (Test-Path $src)) { throw "Missing required mod artifact: $src" }
+    Copy-Item $src (Join-Path $ContentDir $file) -Force
+}
+Copy-Item (Join-Path $OutDir "data\vocab_v1.json") (Join-Path $ContentDir "data\vocab_v1.json") -Force
+
+$ModelsSrc = Join-Path $OutDir "models"
+if (Test-Path $ModelsSrc) {
+    $s2mFiles = Get-ChildItem $ModelsSrc -Filter "*.s2m" -ErrorAction SilentlyContinue
+    if ($s2mFiles.Count -gt 0) {
+        $modelsDst = Join-Path $ContentDir "models"
+        New-Item -ItemType Directory -Path $modelsDst -Force | Out-Null
+        foreach ($mf in $s2mFiles) {
+            Copy-Item $mf.FullName (Join-Path $modelsDst $mf.Name) -Force
+        }
+    }
+}
+
+foreach ($tpl in @("workshop.json", "description.txt", "image.png")) {
+    $src = Join-Path $WorkshopTemplateDir $tpl
+    if (-not (Test-Path $src)) { throw "Missing Workshop template asset: $src" }
+    $dst = Join-Path $WorkshopDir $tpl
+    # Keep user-customized workshop.json if already present, otherwise copy template.
+    if ($tpl -eq "workshop.json" -and (Test-Path $dst)) { continue }
+    Copy-Item $src $dst -Force
+}
+
+Write-Host "[5/5] Running Steam Workshop rules self-audit..." -ForegroundColor Cyan
+# Rule check A: image.png exists and < 1 MB
+$imgInfo = Get-Item (Join-Path $WorkshopDir "image.png")
+if ($imgInfo.Length -ge 1MB) {
+    throw "Workshop image.png must be < 1 MB (actual: $($imgInfo.Length) bytes)"
+}
+
+# Rule check B: no forbidden scripts / native binaries / debug files inside content/
+$forbiddenExts = @(".bat", ".cmd", ".exe", ".ps1", ".py", ".sh", ".so", ".dylib", ".pdb")
+$contentFiles = Get-ChildItem $ContentDir -Recurse -File
+foreach ($cf in $contentFiles) {
+    if ($forbiddenExts -contains $cf.Extension.ToLowerInvariant() -or $cf.Name.EndsWith(".deps.json", [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Forbidden file inside Workshop content/: $($cf.FullName)"
+    }
+}
+
+# Rule check C: manifest JSON & extra_dlls completeness
+$manifestJson = Get-Content (Join-Path $ContentDir "Sts2AiAutoPlay.json") -Raw | ConvertFrom-Json
+foreach ($extraDll in $manifestJson.extra_dlls) {
+    if (-not (Test-Path (Join-Path $ContentDir $extraDll))) {
+        throw "Manifest extra_dll missing in content/: $extraDll"
+    }
+}
+
+# Rule check D: PE metadata audit on every shipped DLL (Rules 1-5)
+$bannedTypePrefixes = @(
+    "System.IO.File",
+    "System.IO.Directory",
+    "System.IO.Path",
+    "System.Diagnostics.Process",
+    "System.Runtime.InteropServices.DllImport",
+    "System.Runtime.InteropServices.NativeLibrary",
+    "System.Reflection.Emit",
+    "System.Security.Cryptography",
+    "System.Net.",
+    "System.Runtime.Loader"
+)
+foreach ($dllFile in (Get-ChildItem $ContentDir -Filter "*.dll")) {
+    $fs = [System.IO.File]::OpenRead($dllFile.FullName)
+    $pe = New-Object System.Reflection.PortableExecutable.PEReader($fs)
+    try {
+        if (-not $pe.HasMetadata) {
+            throw "Native (non-.NET) DLL rejected by Workshop Rule 1: $($dllFile.Name)"
+        }
+        $mr = [System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
+        foreach ($mh in $mr.MethodDefinitions) {
+            $md = $mr.GetMethodDefinition($mh)
+            if (($md.Attributes -band [System.Reflection.MethodAttributes]::PinvokeImpl) -ne 0) {
+                throw "P/Invoke method rejected by Workshop Rule 1 in $($dllFile.Name): $($mr.GetString($md.Name))"
+            }
+        }
+        foreach ($th in $mr.TypeReferences) {
+            $tr = $mr.GetTypeReference($th)
+            $ns = $mr.GetString($tr.Namespace)
+            $nm = $mr.GetString($tr.Name)
+            $full = if ($ns) { "$ns.$nm" } else { $nm }
+            foreach ($bp in $bannedTypePrefixes) {
+                if ($full.StartsWith($bp, [System.StringComparison]::Ordinal)) {
+                    throw "Disallowed API TypeRef '$full' found in $($dllFile.Name)"
+                }
+            }
+        }
+        foreach ($mrh in $mr.MemberReferences) {
+            $mref = $mr.GetMemberReference($mrh)
+            if ($mref.Parent.Kind -eq [System.Reflection.Metadata.HandleKind]::TypeReference) {
+                $ptr = $mr.GetTypeReference([System.Reflection.Metadata.TypeReferenceHandle]$mref.Parent)
+                $pfull = "$($mr.GetString($ptr.Namespace)).$($mr.GetString($ptr.Name))"
+                $mname = $mr.GetString($mref.Name)
+                if ($pfull -eq "System.Reflection.Assembly" -and $mname.StartsWith("Load", [System.StringComparison]::Ordinal)) {
+                    throw "Runtime Assembly.Load* rejected by Workshop Rule 3 in $($dllFile.Name)"
+                }
+                if ($pfull -eq "System.Environment" -and $mname -ne "get_CurrentManagedThreadId") {
+                    throw "Disallowed System.Environment.$mname call in $($dllFile.Name)"
+                }
+            }
+        }
+    } finally {
+        $pe.Dispose()
+        $fs.Dispose()
+    }
+}
+
+Write-Host "Workshop compliance self-audit PASSED (0 native DLLs, 0 P/Invokes, 0 banned TypeRefs)." -ForegroundColor Green
+Write-Host "`nLocal installer folder: $OutDir" -ForegroundColor Cyan
 Get-ChildItem $OutDir | Format-Table Name, Length -AutoSize
-Write-Host "Packaged cleanly to: $OutDir" -ForegroundColor Green
+Write-Host "Steam Workshop workspace: $WorkshopDir" -ForegroundColor Cyan
+Get-ChildItem $WorkshopDir -Recurse -File | ForEach-Object {
+    [PSCustomObject]@{
+        RelativePath = $_.FullName.Substring($WorkshopDir.Length + 1)
+        Length = $_.Length
+    }
+} | Format-Table -AutoSize
+Write-Host "Upload command: ModUploader.exe upload -w `"$WorkshopDir`"" -ForegroundColor Green
+Write-Host "Status command: ModUploader.exe status -w `"$WorkshopDir`"" -ForegroundColor Green
