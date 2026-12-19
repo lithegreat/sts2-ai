@@ -701,11 +701,19 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                     state["best_eval_floor"] = fl
                     best_pt = run_dir / "ckpt" / "best_coop_4p_a10.pt"
                     shutil.copy2(latest_ckpt, best_pt)
+                    baseline_file = run_dir / "specialist_4p_a10_baseline.json"
+                    deploy_threshold = MIN_MOD_DEPLOY_WR
+                    if baseline_file.exists():
+                        try:
+                            base_wr = float(json.loads(baseline_file.read_text(encoding="utf-8")).get("win_rate", 0.0))
+                            deploy_threshold = max(0.30, base_wr + 0.05)
+                        except Exception:
+                            pass
                     export_targets = [run_dir / "best_COOP.snm"]
-                    if wr >= MIN_MOD_DEPLOY_WR:
+                    if wr >= deploy_threshold:
                         export_targets.append(MOD_COOP_SNM)
                     _export_best_snm(best_pt, export_targets)
-                    deployed = f" and updated {MOD_COOP_SNM}" if wr >= MIN_MOD_DEPLOY_WR else f" (kept in run dir until WR >= {MIN_MOD_DEPLOY_WR*100:.0f}%)"
+                    deployed = f" and BEAT specialists (>={deploy_threshold*100:.1f}%) -> updated {MOD_COOP_SNM}" if wr >= deploy_threshold else f" (kept in run dir until WR >= {deploy_threshold*100:.1f}%)"
                     log(f"NEW BEST 4P A10 MODEL! Saved {best_pt.name}{deployed} (WR={wr*100:.1f}%, floor={fl:.1f})")
 
                 _log_eval_tb(run_dir / "tb", summary, float(state["best_eval_wr"]))

@@ -175,17 +175,17 @@ def build_coop_config(
             "micro_tokens": prof["micro_tokens"],
             "clip": 0.2,
             "adv_norm": True,
-            "ent_coef": 0.0008,
-            "ent_coef_by_kind": [[8, 0.02], [5, 0.02], [7, 0.02]],
+            "ent_coef": 0.0004,
+            "ent_coef_by_kind": [[8, 0.015], [5, 0.015], [7, 0.015]],
             "ent_coef_seat_scaled": False,
-            "exploration_by_kind": [[8, 0.015], [5, 0.015], [7, 0.015], [1, 0.01], [6, 0.015]],
+            "exploration_by_kind": [[8, 0.012], [5, 0.012], [7, 0.012], [1, 0.008], [6, 0.012]],
             "exploration_choice_uniform": True,
-            "uniform_kl_by_kind": [[8, 0.002], [5, 0.002], [7, 0.002], [1, 0.001], [2, 0.0004], [3, 0.0004], [6, 0.001]],
+            "uniform_kl_by_kind": [[8, 0.0015], [5, 0.0015], [7, 0.0015], [1, 0.0008], [2, 0.0003], [3, 0.0003], [6, 0.0008]],
             "ent_normalize": False,
             "vf_coef": 0.5,
             "value_clip": None,
             "normalize_returns": False,
-            "aux_win": 0.25,
+            "aux_win": 0.30,
             "aux_floors": 0.1,
             "aux_hp": 0.1,
             "floors_scale": 50.0,
@@ -199,14 +199,14 @@ def build_coop_config(
             "adam_eps": 1e-05,
             "grad_clip": 1.0,
             "target_kl": 0.02,
-            "kl_lr_target": 0.004,
-            "ema_decay": 0.992,
+            "kl_lr_target": 0.005,
+            "ema_decay": 0.990,
             "bf16": True,
             "recompute_values": False,
             "decoupled_clip_anchor": False,
             "advice": [],
             "rules": {"coef_removal": 0.0, "fade_updates": 1000, "floor_removal": 0.0},
-            "combat_temperature": 0.85,
+            "combat_temperature": 0.80,
             "gae": {
                 "gamma": 1.0,
                 "lam": 0.99,
@@ -216,15 +216,15 @@ def build_coop_config(
                 "stitch_segments": True,
             },
             "seed": 0,
-            "shaping_end_scale": 0.25,
-            "shaping_fade_updates": 1500,
+            "shaping_end_scale": 0.10,
+            "shaping_fade_updates": 300,
         },
         "rewards": {
             "floor": 0.01,
             "elite": 0.02,
             "boss": 0.1,
             "win": 1.0,
-            "death": -0.1,
+            "death": -0.25,
             "hp_coef": 0.1,
             "gamma": 0.9998,
             "kills": "counters",
@@ -489,7 +489,7 @@ def main() -> int:
     ap.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
     ap.add_argument("--ascension", type=int, default=10)
     ap.add_argument("--profile", choices=tuple(PROFILES.keys()), default="lite")
-    ap.add_argument("--lr", type=float, default=2e-5)
+    ap.add_argument("--lr", type=float, default=2.5e-5)
     ap.add_argument("--max-updates", type=int, default=None)
     ap.add_argument("--duration", type=float, default=None)
     ap.add_argument("--seed", type=int, default=20269001)
