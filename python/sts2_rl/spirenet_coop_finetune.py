@@ -83,12 +83,12 @@ PROFILES: dict[str, dict[str, Any]] = {
     "full": {
         "topology": "threads",
         "actors": 1,
-        "envs_per_actor": 32,
-        "max_batch": 48,
-        "min_group": 16,
+        "envs_per_actor": 40,
+        "max_batch": 64,
+        "min_group": 20,
         "max_wait_ms": 1.5,
         "iteration_samples": 24576,
-        "minibatch": 2048,
+        "minibatch": 4096,
         "micro_batch": 512,
         "micro_tokens": 12288,
         "ring_capacity_samples": 131072,
@@ -130,7 +130,7 @@ def build_coop_config(
         "catalog": "host",
         "tokenizer": {
             "pool_children": True,
-            "token_buckets": [20, 28, 40, 64, 80, 96, 128, 160, 192, 224, 256, 320, 384, 512],
+            "token_buckets": [64, 128, 192, 256, 384, 512],
             "action_align": 8,
             "child_align": 64,
             "public_history": False,
@@ -199,7 +199,7 @@ def build_coop_config(
             "adam_eps": 1e-05,
             "grad_clip": 1.0,
             "target_kl": 0.025,
-            "kl_lr_target": 0.008,
+            "kl_lr_target": 0.010,
             "ema_decay": 0.99,
             "bf16": True,
             "recompute_values": False,
@@ -250,7 +250,7 @@ def build_coop_config(
             "max_batch": prof["max_batch"],
             "max_wait_ms": prof["max_wait_ms"],
             "min_group": prof["min_group"],
-            "max_inflight": 2,
+            "max_inflight": 3,
             "report_interval": 15.0,
             "weight_poll_interval": 0.5,
             "reset_flags": reset_flags,
@@ -295,8 +295,8 @@ def build_coop_config(
             "compile": prof["compile"],
             "bag_atomic": True,
             "backpressure": "throttle",
-            "backlog_high_iterations": 1.25,
-            "backlog_low_iterations": 1.0,
+            "backlog_high_iterations": 1.75,
+            "backlog_low_iterations": 1.25,
             "heartbeat_s": 1800.0,
             "pipeline_prepare": prof["pipeline_prepare"],
             "replica_device": "",
@@ -489,7 +489,7 @@ def main() -> int:
     ap.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
     ap.add_argument("--ascension", type=int, default=10)
     ap.add_argument("--profile", choices=tuple(PROFILES.keys()), default="lite")
-    ap.add_argument("--lr", type=float, default=3.5e-5)
+    ap.add_argument("--lr", type=float, default=5e-5)
     ap.add_argument("--max-updates", type=int, default=None)
     ap.add_argument("--duration", type=float, default=None)
     ap.add_argument("--seed", type=int, default=20269001)
