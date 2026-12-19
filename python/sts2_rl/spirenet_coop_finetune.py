@@ -169,13 +169,13 @@ def build_coop_config(
             "fool_mech": use_fool_mech,
         },
         "ppo": {
-            "epochs": 2,
+            "epochs": 1,
             "minibatch": prof["minibatch"],
             "micro_batch": prof["micro_batch"],
             "micro_tokens": prof["micro_tokens"],
             "clip": 0.2,
             "adv_norm": True,
-            "ent_coef": 0.0005,
+            "ent_coef": 0.0008,
             "ent_coef_by_kind": [[8, 0.02], [5, 0.02], [7, 0.02]],
             "ent_coef_seat_scaled": False,
             "exploration_by_kind": [[8, 0.015], [5, 0.015], [7, 0.015], [1, 0.01], [6, 0.015]],
@@ -198,15 +198,15 @@ def build_coop_config(
             "betas": [0.9, 0.999],
             "adam_eps": 1e-05,
             "grad_clip": 1.0,
-            "target_kl": 0.025,
-            "kl_lr_target": 0.010,
-            "ema_decay": 0.99,
+            "target_kl": 0.02,
+            "kl_lr_target": 0.004,
+            "ema_decay": 0.992,
             "bf16": True,
             "recompute_values": False,
             "decoupled_clip_anchor": False,
             "advice": [],
             "rules": {"coef_removal": 0.0, "fade_updates": 1000, "floor_removal": 0.0},
-            "combat_temperature": 0.90,
+            "combat_temperature": 0.85,
             "gae": {
                 "gamma": 1.0,
                 "lam": 0.99,
@@ -216,8 +216,8 @@ def build_coop_config(
                 "stitch_segments": True,
             },
             "seed": 0,
-            "shaping_end_scale": 0.15,
-            "shaping_fade_updates": 600,
+            "shaping_end_scale": 0.25,
+            "shaping_fade_updates": 1500,
         },
         "rewards": {
             "floor": 0.01,
@@ -300,9 +300,9 @@ def build_coop_config(
             "heartbeat_s": 1800.0,
             "pipeline_prepare": prof["pipeline_prepare"],
             "replica_device": "",
-            "acting_weights": "online",
-            "confident_keep": 0.20,
-            "confident_tau": 0.92,
+            "acting_weights": "ema",
+            "confident_keep": 0.25,
+            "confident_tau": 0.90,
             "confident_exempt_kinds": [1, 5, 6, 7, 8],
         },
         "shm_mb": prof["shm_mb"],
@@ -489,7 +489,7 @@ def main() -> int:
     ap.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
     ap.add_argument("--ascension", type=int, default=10)
     ap.add_argument("--profile", choices=tuple(PROFILES.keys()), default="lite")
-    ap.add_argument("--lr", type=float, default=5e-5)
+    ap.add_argument("--lr", type=float, default=2e-5)
     ap.add_argument("--max-updates", type=int, default=None)
     ap.add_argument("--duration", type=float, default=None)
     ap.add_argument("--seed", type=int, default=20269001)
