@@ -12,6 +12,7 @@ using SpireAdvisor.Advisor;
 using SpireAdvisor.Decisions;
 using SpireAdvisor.Game;
 using SpireHost.Driver;
+using Sts2Rl.GameCore;
 using Sts2Rl.Inference;
 using Sts2Rl.Inference.SpireNet;
 
@@ -63,12 +64,18 @@ public static partial class PlayerAiMod
                 IntentTracker.Install(harmony);
                 PreviewCloneGuard.Install(harmony);
                 AsyncActivityTracker.Install(harmony);
+                DrawKnowledgeTracker.RunContextProvider = () => _spireScanner?.Context;
+                DrawKnowledgeTracker.Install(harmony);
                 _spireHooksInstalled = true;
             }
 
             _spireFrameSource = new FrameSource(spireVocabJson, catalogHash, engLocJson, FrameSource.ResetFlags);
             _spireScanner = new Scanner(_spireFrameSource);
-            GD.Print($"[Sts2AiAutoPlay] SpireNet pure-.NET engine ready (vocab=0x{unchecked((uint)_spireFrameSource.Vocab.Hash):X8}, rf={_spireFrameSource.EffectiveResetFlags})");
+            if (_activeSnm != null)
+            {
+                _spireFrameSource.SetResetFlags(_activeSnm.ResetFlags);
+            }
+            GD.Print($"[Sts2AiAutoPlay] SpireNet pure-.NET engine ready (vocab=0x{unchecked((uint)_spireFrameSource.Vocab.Hash):X8}, rf={_spireFrameSource.EffectiveResetFlags}, drawHooks={DrawKnowledgeTracker.IsFullyInstalled})");
         }
         catch (Exception ex)
         {
@@ -326,9 +333,9 @@ public static partial class PlayerAiMod
     }
 
     /// <summary>
-    /// Attempts to handle the current tick using the native pure-.NET SpireNet (.snm) engine.
-    /// Returns true if SpireNet owns this run (singleplayer with matching .snm model),
-    /// or false to seamlessly fall back to the .s2m engine (e.g. multiplayer co-op or non-.snm character).
+    /// Attempts to handle the current tick using the native pure-.NET SpireNet (.snm) engine
+    /// (supports both singleplayer and multiplayer co-op by controlling only the local seat).
+    /// Returns false to fall back to the .s2m engine if no matching .snm model exists.
     /// </summary>
     private static async Task<bool> TryStepSpireNetAsync(
         Stopwatch actionTimer,
@@ -344,12 +351,17 @@ public static partial class PlayerAiMod
         }
 
         RunState? run = RunManager.Instance?.DebugOnlyGetState();
-        if (run == null || run.Players.Count != 1)
+        if (run == null || run.Players.Count == 0)
         {
             return false;
         }
 
-        Player localPlayer = run.Players[0];
+        Player? localPlayer = FairPlayProjector.ResolveLocalPlayer(run);
+        if (localPlayer == null)
+        {
+            return false;
+        }
+
         string charKey = localPlayer.Character.Id.Entry;
         if (!string.Equals(_activeCharacterKey, charKey, StringComparison.OrdinalIgnoreCase) || _activeSnm == null)
         {
@@ -382,9 +394,9 @@ public static partial class PlayerAiMod
             return true;
         }
 
-        if (scan.State == ScanState.NoRun || scan.State == ScanState.Multiplayer)
+        if (scan.State == ScanState.NoRun)
         {
-            return scan.State != ScanState.Multiplayer;
+            return true;
         }
 
         if (scan.State == ScanState.Busy)
@@ -485,6 +497,7 @@ public static partial class PlayerAiMod
             pred,
             totalFloor,
             maxHp,
+            scan.PlayerCount,
             inferMs,
             _activeSnmTag,
             _pauseBanner,

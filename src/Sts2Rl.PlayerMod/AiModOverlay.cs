@@ -774,6 +774,7 @@ public sealed class AiModOverlay
         SpireNetPrediction pred,
         int totalFloor,
         int playerMaxHp,
+        int playerCount,
         double inferMs,
         string modelTag,
         string alertBanner,
@@ -829,8 +830,9 @@ public sealed class AiModOverlay
         _lastCompactMetric = s.CompactWin(winPct);
         RefreshCompactBadgeText();
 
+        string mpPart = playerCount > 1 ? $" · {s.FormatCoop(playerCount)}" : string.Empty;
         string modelPart = string.IsNullOrEmpty(modelTag) ? string.Empty : $" · {modelTag}";
-        _metaLabel.Text = $"{Labels.Kind(decision.Kind)} · {s.FormatFloorShort(totalFloor)}{modelPart} · {inferMs:0.0}ms";
+        _metaLabel.Text = $"{Labels.Kind(decision.Kind)} · {s.FormatFloorShort(totalFloor)}{mpPart}{modelPart} · {inferMs:0.0}ms";
         _metaLabel.TooltipText = _metaLabel.Text;
 
         List<(int ActionId, float Probability)> top = TopActions(pred.Probabilities, MaxRecommendations);

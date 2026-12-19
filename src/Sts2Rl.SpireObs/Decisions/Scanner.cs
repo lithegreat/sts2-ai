@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Godot;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -63,6 +64,10 @@ public sealed class ScanResult
 
     /// <summary>Map peek: player pressed M to view the map while an uncompleted room/reward UI sits underneath.</summary>
     public bool MapPeek;
+
+    /// <summary>Local player seat index (0..3) and total players in run (1 for solo, 2..4 for co-op).</summary>
+    public int LocalSeat;
+    public int PlayerCount = 1;
 }
 
 /// <summary>
@@ -205,11 +210,6 @@ public sealed class Scanner
             return r;
         }
         EnsureRunContext();
-        if (run.Players.Count != 1)
-        {
-            r.State = ScanState.Multiplayer;
-            return r;
-        }
         if (rm.HasRunEnded || NOverlayStack.Instance?.Peek() is NGameOverScreen)
         {
             r.State = ScanState.NoRun;
@@ -223,7 +223,14 @@ public sealed class Scanner
             r.Note = "reviving";
             return r;
         }
-        Player me = run.Players[0];
+        if (!TryResolveLocalSeat(run, out Player me, out int localSeat))
+        {
+            r.State = ScanState.Busy;
+            r.Note = "no local player";
+            return r;
+        }
+        r.LocalSeat = localSeat;
+        r.PlayerCount = run.Players.Count;
         r.State = ScanState.Busy;
         if (rm.IsChangingRooms || (NMapScreen.Instance?.IsTraveling ?? false))
         {
@@ -246,9 +253,9 @@ public sealed class Scanner
                 EventModel? activeEvent = run.CurrentRoom is EventRoom ? rm.EventSynchronizer.GetEventForPlayer(me) : null;
                 _confirm.Key = ConfirmKeys.AbandonRun;
                 _confirm.SourceModel = activeEvent;
-                _d.Reset(DecisionKind.Confirm, null, actingSeat: 0, context: _confirm);
-                _d.Add(Verb.ChooseOption, 0, GameRef.OfConfirm(false));
-                _d.Add(Verb.ChooseOption, 0, GameRef.OfConfirm(true), flags: ActionFlags.Abandon);
+                _d.Reset(DecisionKind.Confirm, null, actingSeat: localSeat, context: _confirm);
+                _d.Add(Verb.ChooseOption, localSeat, GameRef.OfConfirm(false));
+                _d.Add(Verb.ChooseOption, localSeat, GameRef.OfConfirm(true), flags: ActionFlags.Abandon);
                 built = true;
             }
             else
@@ -265,7 +272,7 @@ public sealed class Scanner
                 return r;
             }
             WinHistory.Fill(run, Counters);
-            built = BuildDecision(rm, run, me, r);
+            built = BuildDecision(rm, run, me, localSeat, r);
         }
         if (!built)
         {
@@ -275,7 +282,7 @@ public sealed class Scanner
         d.Episode = Context!;
         if (d.Kind is DecisionKind.Map or DecisionKind.Shop or DecisionKind.Rest or DecisionKind.Event or DecisionKind.Reward or DecisionKind.Treasure)
         {
-            RoomDecisions.ExtendPotions(run, me, d);
+            RoomDecisions.ExtendPotions(run, me, d, localSeat);
         }
         d.Seal(allowAbandon: false);
         if (d.Actions.Count == 0)
@@ -313,7 +320,34 @@ public sealed class Scanner
         return !rm.ActionExecutor.IsRunning && rm.ActionExecutor.CurrentlyRunningAction == null && rm.ActionQueueSet.IsEmpty;
     }
 
-    private bool BuildDecision(RunManager rm, RunState run, Player me, ScanResult r)
+    private static bool TryResolveLocalSeat(RunState run, out Player me, out int localSeat)
+    {
+        IReadOnlyList<Player> players = run.Players;
+        if (players.Count == 0)
+        {
+            me = null!;
+            localSeat = 0;
+            return false;
+        }
+        if (LocalContext.NetId.HasValue)
+        {
+            ulong netId = LocalContext.NetId.Value;
+            for (int i = 0; i < players.Count; i++)
+            {
+                if (players[i].NetId == netId)
+                {
+                    me = players[i];
+                    localSeat = i;
+                    return true;
+                }
+            }
+        }
+        me = players[0];
+        localSeat = 0;
+        return true;
+    }
+
+    private bool BuildDecision(RunManager rm, RunState run, Player me, int localSeat, ScanResult r)
     {
         IOverlayScreen? top = NOverlayStack.Instance?.Peek();
 
@@ -343,23 +377,23 @@ public sealed class Scanner
             }
             if (_selection == null || !ReferenceEquals(_selection.Prompt, prompt))
             {
-                _selection = new CardSelectBuilder(prompt, Context!, _frames.ClassProvider, 0);
+                _selection = new CardSelectBuilder(prompt, Context!, _frames.ClassProvider, localSeat);
             }
-            _selection.Build(_d, selected, 0);
+            _selection.Build(_d, selected, localSeat);
             return true;
         }
         _selection = null;
         switch (top)
         {
             case NCardRewardSelectionScreen crs:
-                return CardRewardDecision(crs, top, r);
+                return CardRewardDecision(crs, top, localSeat, r);
             case NChooseABundleSelectionScreen bs:
                 if (bs._completionSource == null || bs._completionSource.Task.IsCompleted || !Quiet(rm))
                 {
                     r.Note = "bundle";
                     return false;
                 }
-                RoomDecisions.Bundle(me, bs._bundles, bs._canSkip, _bundle, _d);
+                RoomDecisions.Bundle(me, bs._bundles, bs._canSkip, _bundle, _d, localSeat);
                 return true;
             case NCrystalSphereScreen cs when cs._entity.DivinationCount > 0:
                 if (!Quiet(rm))
@@ -367,7 +401,7 @@ public sealed class Scanner
                     r.Note = "crystal sphere";
                     return false;
                 }
-                RoomDecisions.Crystal(cs._entity, _crystal, _d);
+                RoomDecisions.Crystal(cs._entity, _crystal, _d, localSeat);
                 return true;
         }
 
@@ -381,7 +415,7 @@ public sealed class Scanner
                 return false;
             }
             r.MapPeek = top is NRewardsScreen mapRw && !rm.RewardsSetSynchronizer.IsRewardsSetCompleted(mapRw._rewardsSet);
-            return RoomDecisions.Map(run, _map, _d);
+            return RoomDecisions.Map(run, _map, _d, localSeat);
         }
 
         if (top is NRewardsScreen rw)
@@ -395,7 +429,7 @@ public sealed class Scanner
             }
             _reward.Set = set;
             _reward.Terminal = rw._isTerminal;
-            RoomDecisions.Reward(run, set, _reward, _d);
+            RoomDecisions.Reward(run, set, _reward, _d, localSeat);
             return true;
         }
 
@@ -419,7 +453,7 @@ public sealed class Scanner
         CombatManager cm = CombatManager.Instance;
         if (cm.IsInProgress)
         {
-            NotReady why = CombatDecision.Enumerate(cm, rm, me, _combat, _d.Reset(DecisionKind.Combat, null, actingSeat: 0, context: _combat));
+            NotReady why = CombatDecision.Enumerate(cm, rm, run, me, localSeat, _combat, _d.Reset(DecisionKind.Combat, null, actingSeat: localSeat, context: _combat));
             if (why != NotReady.Ready)
             {
                 r.Note = why.ToString();
@@ -457,7 +491,7 @@ public sealed class Scanner
                     r.Note = "fake merchant";
                     return false;
                 }
-                RoomDecisions.FakeMerchantShop(fm, _shop, _d);
+                RoomDecisions.FakeMerchantShop(fm, _shop, _d, localSeat);
                 return true;
             }
             if (ev.CustomEventNode == null && ev.Layout != null && !ev.Layout.OptionButtons.Any())
@@ -465,7 +499,7 @@ public sealed class Scanner
                 r.Note = "event loading";
                 return false;
             }
-            return RoomDecisions.Event(model, me, _event, _d);
+            return RoomDecisions.Event(model, me, _event, _d, localSeat);
         }
         NRestSiteRoom? rest = nrun.RestSiteRoom;
         if (rest != null && run.CurrentRoom is RestSiteRoom)
@@ -481,7 +515,7 @@ public sealed class Scanner
                 r.Note = "rest";
                 return false;
             }
-            if (!RoomDecisions.Rest(run, me, _rest, _d))
+            if (!RoomDecisions.Rest(run, me, _rest, _d, localSeat))
             {
                 r.Note = "rest";
                 return false;
@@ -517,7 +551,7 @@ public sealed class Scanner
         NMerchantRoom? merchant = nrun.MerchantRoom;
         if (merchant != null && run.CurrentRoom is MerchantRoom)
         {
-            string? wait = RoomDecisions.Shop(me, run, rm.MerchantSynchronizer.GetInventoryFor(me), _shop, _d);
+            string? wait = RoomDecisions.Shop(me, run, rm.MerchantSynchronizer.GetInventoryFor(me), _shop, _d, localSeat);
             if (wait != null)
             {
                 r.Note = wait;
@@ -528,13 +562,13 @@ public sealed class Scanner
         NTreasureRoom? treasure = nrun.TreasureRoom;
         if (treasure != null && run.CurrentRoom is TreasureRoom troom)
         {
-            return TreasureDecision(rm, treasure, troom, r);
+            return TreasureDecision(rm, treasure, troom, localSeat, r);
         }
         r.Note = "no decision";
         return false;
     }
 
-    private bool CardRewardDecision(NCardRewardSelectionScreen screen, IOverlayScreen top, ScanResult r)
+    private bool CardRewardDecision(NCardRewardSelectionScreen screen, IOverlayScreen top, int localSeat, ScanResult r)
     {
         if (screen._completionSource == null || screen._completionSource.Task.IsCompleted)
         {
@@ -563,11 +597,11 @@ public sealed class Scanner
             r.Note = "card reward without its reward";
             return false;
         }
-        RoomDecisions.CardReward(reward, screen._options, screen._extraOptions, _cardReward, _exposed, _d);
+        RoomDecisions.CardReward(reward, screen._options, screen._extraOptions, _cardReward, _exposed, _d, localSeat);
         return true;
     }
 
-    private bool TreasureDecision(RunManager rm, NTreasureRoom node, TreasureRoom room, ScanResult r)
+    private bool TreasureDecision(RunManager rm, NTreasureRoom node, TreasureRoom room, int localSeat, ScanResult r)
     {
         IReadOnlyList<RelicModel>? relics = rm.TreasureRoomRelicSynchronizer.CurrentRelics;
         if (node._isRelicCollectionOpen)
@@ -577,7 +611,7 @@ public sealed class Scanner
                 r.Note = "relic picking";
                 return false;
             }
-            RoomDecisions.Treasure(room, TreasurePhase.Relic, relics, false, _treasure, _d);
+            RoomDecisions.Treasure(room, TreasurePhase.Relic, relics, false, _treasure, _d, localSeat);
             return true;
         }
         if (node._proceedButtonState == NTreasureRoom.ProceedButtonState.Proceed)
@@ -587,12 +621,12 @@ public sealed class Scanner
                 r.Note = "relic obtain";
                 return false;
             }
-            RoomDecisions.Treasure(room, TreasurePhase.Relic, Array.Empty<RelicModel>(), true, _treasure, _d);
+            RoomDecisions.Treasure(room, TreasurePhase.Relic, Array.Empty<RelicModel>(), true, _treasure, _d, localSeat);
             return true;
         }
         if (node._chestButton.IsEnabled)
         {
-            RoomDecisions.Treasure(room, TreasurePhase.Chest, Array.Empty<RelicModel>(), false, _treasure, _d);
+            RoomDecisions.Treasure(room, TreasurePhase.Chest, Array.Empty<RelicModel>(), false, _treasure, _d, localSeat);
             return true;
         }
         r.Note = "chest opening";

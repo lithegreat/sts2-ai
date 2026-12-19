@@ -95,6 +95,10 @@ public sealed class FrameSource
             Encoder.Options.KnownDrawPositions = false;
             d.Episode?.DrawKnowledge.Clear();
         }
+        // Teammates' hands, unordered draw piles, and discard piles are UI-visible in STS2 co-op,
+        // so TEAM view (ViewMode = 0, ViewSeat = -1) is strictly fair-play in both solo and multiplayer.
+        Encoder.Options.ViewMode = 0;
+        Encoder.Options.ViewSeat = -1;
         using (PreviewCloneGuard.Enter(d))
         {
             Encoder.EncodeDecision(d, episodeId, stepId, autoSteps);

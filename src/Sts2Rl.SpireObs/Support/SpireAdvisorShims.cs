@@ -23,18 +23,6 @@ namespace SpireAdvisor
     }
 }
 
-namespace SpireAdvisor.Game
-{
-    /// <summary>
-    /// Minimal stub for rf=795 mode (KnownDrawPositions bit 11 is not used by rf=795 models).
-    /// </summary>
-    public static class DrawKnowledgeTracker
-    {
-        public static bool IsFullyInstalled => false;
-        public static void ResetTransientState() { }
-    }
-}
-
 namespace SpireHost.Engine
 {
     /// <summary>
