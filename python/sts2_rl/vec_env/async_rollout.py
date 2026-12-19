@@ -203,9 +203,10 @@ def collect_async_rollout(
         [env._cond.slot_plan_ids[s] for s in range(active_n)] if use_cond else None,
     )
     active_last_vals = last_out[2]
-    if active_n == env.num_workers:
+    total_slots = max(env.num_workers, active_n)
+    if active_n == total_slots:
         last_values = active_last_vals
     else:
-        last_values = np.zeros((env.num_workers,), dtype=np.float32)
+        last_values = np.zeros((total_slots,), dtype=np.float32)
         last_values[:active_n] = active_last_vals
     return last_values, completed_episodes, served

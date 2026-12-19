@@ -146,7 +146,7 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 - `--backend headless-host`（默认 `godot`，可选 `--headless-stdio` 与 `--auto-workers`）：切换到基于 `SpireHost.Core` + `SpireHost.Driver.*` 的纯 .NET 9 无 Godot 高速无头后端（单 Worker 仅 ~145 MiB 内存，支持零 TCP 二进制管道与 200-Worker 动态内存预算）。
 - `--auto-curriculum` / `--kickstart-teacher <ckpt.pt>`：开启基于滚动胜率的 A0→A20 自动进阶课程（`curriculum.py`），或使用小模型→大模型 Kickstart 蒸馏（`kickstart.py`）。
 - `--no-watchdog`：关闭内置的防局部最优持续监控与自动纠偏看门狗（`watchdog.py`）。
-- `--num-workers`：并行无头游戏数量（`godot` 后端建议 6–16，`headless-host` 后端可按内存开到 24–200）。
+- `--num-workers`：并行无头游戏数量（支持正整数或 `auto`；设为 `auto` 时自动开启无硬上限动态扩缩容，仅按物理内存预算 `--min-free-ram-gb` / `--max-training-ram-gb` 自动增减 Worker，不再受固定上限截断）。
 - `--hard-seed-prob 0.25` / `--hard-floor-threshold 24`：按概率回放高楼层惜败的**训练种子**（不影响评估种子隔离），加速攻克难点。
 - `--no-popart` / `--no-entity-priors` / `--prior-blend`：控制 PopArt 自适应价值归一化与结构化实体先验初始化（`schemas/entity_priors_v1.json`）。
 - `--max-vram-fraction 0.75`：强制限制 PyTorch 显存预算比例，超出前自动保护。

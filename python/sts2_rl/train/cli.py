@@ -11,6 +11,35 @@ import torch
 
 from ..model import MODEL_PRESETS, ModelConfig
 from ..ppo import PPOConfig, parse_screen_coeff_spec
+from ..runtime_isolation import get_system_memory_gb
+
+
+def _parse_num_workers(raw: str) -> int | str:
+    s = str(raw).strip().lower()
+    if s == "auto":
+        return "auto"
+    val = int(s)
+    if val <= 0:
+        raise argparse.ArgumentTypeError(f"--num-workers must be a positive integer or 'auto', got {raw!r}")
+    return val
+
+
+def resolve_auto_num_workers(
+    *,
+    backend: str,
+    min_workers: int,
+    min_free_ram_gb: float,
+    max_training_ram_gb: float,
+    coop_players: int = 1,
+) -> int:
+    """Estimate initial unbounded worker count from physical RAM budget (no fixed upper cap)."""
+    _, total_gb = get_system_memory_gb()
+    budget_gb = float(max_training_ram_gb) if max_training_ram_gb > 0.0 else max(4.0, total_gb - float(min_free_ram_gb))
+    est_per_worker = 0.13 if backend == "headless-host" else 0.55
+    est = int(max(0.0, budget_gb - 4.5) / est_per_worker)
+    n = max(max(1, int(min_workers)), est)
+    cp = max(1, int(coop_players))
+    return max(cp, (n // cp) * cp)
 
 SPIRENET_RECIPE_DEFAULTS: dict[str, Any] = {
     "reward_preset": "unbiased",
@@ -85,7 +114,7 @@ def build_arg_parser(*, recipe: str = "default") -> argparse.ArgumentParser:
     p.add_argument("--headless-stdio", action="store_true")
     p.add_argument("--cuda-graphs", action="store_true")
     p.add_argument("--torch-compile", action="store_true")
-    p.add_argument("--num-workers", type=int, default=6)
+    p.add_argument("--num-workers", type=_parse_num_workers, default=6)
     p.add_argument("--actor-procs", type=int, default=0)
     p.add_argument("--actor-device", type=str, default="")
     p.add_argument("--max-staleness", type=int, default=8)
@@ -175,6 +204,18 @@ def parse_train_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     args = build_arg_parser(recipe=known.recipe).parse_args(argv)
     if getattr(args, "no_episode_gated_rollout", False):
         args.episode_gated_rollout = False
+    if args.num_workers == "auto":
+        args.auto_workers = True
+        args.unbounded_workers = True
+        args.num_workers = resolve_auto_num_workers(
+            backend=args.backend,
+            min_workers=args.min_workers,
+            min_free_ram_gb=args.min_free_ram_gb,
+            max_training_ram_gb=args.max_training_ram_gb,
+            coop_players=args.coop_players,
+        )
+    else:
+        args.unbounded_workers = False
     return args
 
 

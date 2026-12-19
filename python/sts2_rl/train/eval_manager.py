@@ -56,7 +56,7 @@ class PeriodicEvaluator:
     def _ensure_workers(self) -> list[Sts2WorkerEnv]:
         if self._workers:
             return self._workers
-        offset = max(1000, self.args.num_workers + 100)
+        offset = max(100_000, int(self.args.num_workers) + 1000)
         n_eval = min(max(1, self.args.eval_workers), self.args.eval_episodes)
         self._job = JobObject()
         with ThreadPoolExecutor(max_workers=n_eval, thread_name_prefix="sts2-eval-init") as init_pool:
@@ -137,7 +137,7 @@ class PeriodicEvaluator:
         st = self.state
         eval_seeds = evaluation_seeds(count=self.args.eval_episodes, start=0)
         eval_asc = int(st.curriculum.summary(st.characters[0])["frontier_ascension"]) if self.args.auto_curriculum else self.args.ascension
-        offset = max(1000, self.args.num_workers + 100)
+        offset = max(100_000, int(self.args.num_workers) + 1000)
         reused = self._ensure_workers()
 
         if self._executor is not None:

@@ -45,6 +45,16 @@ class SlotConditioningManager:
     def has_active_conditioning(self) -> bool:
         return bool(self.card_ban_prob > 0.0 or self._plan_ban_sets)
 
+    def ensure_capacity(self, size: int) -> None:
+        cur = len(self.slot_plan_ids)
+        if size <= cur:
+            return
+        add = size - cur
+        self.slot_banned_cards.extend([frozenset()] * add)
+        self.slot_banned_tuples.extend([()] * add)
+        self.slot_plan_ids.extend([0] * add)
+        self.cycle_guards.extend(RoomCycleGuard() for _ in range(add))
+
     def set_card_ban_prob(self, prob: float) -> None:
         if self.config.seed_domain != SeedDomain.TRAINING:
             return

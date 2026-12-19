@@ -324,6 +324,14 @@ class VariableRolloutBuffer:
         self._flat_advantages = self._flat_returns = np.empty((0,), dtype=np.float32)
         self._flat_aux = tuple(np.empty((0,), dtype=np.float32) for _ in range(6))
 
+    def _ensure_slot(self, slot: int) -> None:
+        if slot < self.num_workers:
+            return
+        add = slot + 1 - self.num_workers
+        for name in self._LIST_FIELDS:
+            getattr(self, name).extend([] for _ in range(add))
+        self.num_workers = slot + 1
+
     def add_step(
         self,
         worker_slot: int,
@@ -346,6 +354,7 @@ class VariableRolloutBuffer:
         banned_cards: tuple[int, ...] = (),
         plan_id: int = 0,
     ) -> None:
+        self._ensure_slot(worker_slot)
         self.worker_features[worker_slot].append(feature)
         self.worker_masks[worker_slot].append(action_mask)
         self.worker_actions[worker_slot].append(int(action))
@@ -535,6 +544,13 @@ class EpisodeGatedRolloutBuffer:
             self._ready.append(_SealedTrajectory(ep=ep, bootstrap_value=float(bootstrap_value)))
             self._ready_step_count += len(ep)
 
+    def _ensure_slot(self, slot: int) -> None:
+        if slot < self.num_workers:
+            return
+        add = slot + 1 - self.num_workers
+        self._pending.extend(_PendingEpisode.empty() for _ in range(add))
+        self.num_workers = slot + 1
+
     def add_step(
         self,
         worker_slot: int,
@@ -557,6 +573,7 @@ class EpisodeGatedRolloutBuffer:
         banned_cards: tuple[int, ...] = (),
         plan_id: int = 0,
     ) -> None:
+        self._ensure_slot(worker_slot)
         p = self._pending[worker_slot]
         p.features.append(feature)
         p.masks.append(action_mask)

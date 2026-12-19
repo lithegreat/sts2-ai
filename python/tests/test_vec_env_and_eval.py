@@ -306,3 +306,67 @@ def test_dynamic_auto_workers_scale_down_and_up(monkeypatch: pytest.MonkeyPatch)
     assert all(w.closed for w in created)
 
 
+def test_num_workers_auto_unbounded_scaling(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sts2_rl.vec_env as vec_env_mod
+    from sts2_rl.ppo import EpisodeGatedRolloutBuffer
+    from sts2_rl.train.cli import parse_train_args
+
+    # 1. --num-workers auto enables auto_workers + unbounded_workers without fixed upper cap.
+    args = parse_train_args(["--num-workers", "auto", "--backend", "headless-host", "--min-free-ram-gb", "4.0"])
+    assert args.auto_workers is True
+    assert args.unbounded_workers is True
+    assert isinstance(args.num_workers, int) and args.num_workers >= args.min_workers
+
+    # 2. Unbounded auto_tune_workers scales BEYOND initial num_workers and buffers expand seamlessly.
+    created: list[_MockWorker] = []
+
+    def factory(wid: int) -> _MockWorker:
+        w = _MockWorker(wid)
+        created.append(w)
+        return w
+
+    cfg = VecEnvConfig(
+        num_workers=2,
+        min_workers=2,
+        auto_workers=True,
+        unbounded_workers=True,
+        backend="headless-host",
+        max_training_ram_gb=20.0,
+        seed_domain=SeedDomain.TRAINING,
+    )
+    device = torch.device("cpu")
+    model = EntityTokenTransformer(
+        ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16)
+    ).to(device)
+    vbuf = VariableRolloutBuffer(num_workers=2)
+    ebuf = EpisodeGatedRolloutBuffer(num_workers=2, segment_len=4, max_pending_steps=16)
+
+    with Sts2VecEnv(cfg, worker_factory=factory) as env:  # type: ignore[arg-type]
+        env.reset()
+        assert env.active_workers == 2
+
+        monkeypatch.setattr(vec_env_mod, "get_training_ram_gb", lambda _pids: 6.0)
+        grown, _ = env.auto_tune_workers()
+        assert grown > 2  # Scaled past initial num_workers=2 with no upper cap
+
+        last_vals, _, steps = env.collect_async_rollout(
+            grown * 3,
+            vbuf,
+            lambda f, m: select_actions(model, f, m, device=device, use_bf16=False, return_max_probs=True),
+        )
+        assert steps == grown * 3
+        assert vbuf.num_workers >= grown
+        vbuf.compute_gae(last_vals, gamma=0.99, gae_lambda=0.95)
+
+        last_vals2, _, steps2 = env.collect_async_rollout(
+            grown * 3,
+            ebuf,
+            lambda f, m: select_actions(model, f, m, device=device, use_bf16=False, return_max_probs=True),
+        )
+        assert steps2 == grown * 3
+        assert ebuf.num_workers >= grown
+        ebuf.compute_gae(last_vals2, gamma=0.99, gae_lambda=0.95)
+
+    assert all(w.closed for w in created)
+
+

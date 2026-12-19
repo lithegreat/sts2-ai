@@ -70,12 +70,16 @@ class Sts2VecEnv:
         )
         if config.auto_workers and config.coop_players == 1 and worker_factory is None:
             safe_start = int(max(0.0, self._training_ram_budget_gb - 4.5) / self._est_worker_ram_gb)
-            initial_cap = min(config.num_workers, 144) if config.num_workers > 144 else config.num_workers
-            self._active_workers = max(self._min_workers, min(initial_cap, safe_start))
-            if self._active_workers < config.num_workers:
+            if config.unbounded_workers:
+                self._active_workers = max(self._min_workers, min(config.num_workers, safe_start))
+            else:
+                initial_cap = min(config.num_workers, 144) if config.num_workers > 144 else config.num_workers
+                self._active_workers = max(self._min_workers, min(initial_cap, safe_start))
+            if self._active_workers < config.num_workers or config.unbounded_workers:
+                cap_label = "unbounded" if config.unbounded_workers else str(config.num_workers)
                 logger.info(
-                    "Auto-workers initial start: %d/%d workers (train_budget=%.1f GiB / total=%.1f GiB)",
-                    self._active_workers, config.num_workers, self._training_ram_budget_gb, total_gb,
+                    "Auto-workers initial start: %d/%s workers (train_budget=%.1f GiB / total=%.1f GiB)",
+                    self._active_workers, cap_label, self._training_ram_budget_gb, total_gb,
                 )
 
         self._num_groups = config.num_workers // config.coop_players
@@ -115,7 +119,7 @@ class Sts2VecEnv:
         )
 
     @property
-    def num_workers(self) -> int: return self.config.num_workers
+    def num_workers(self) -> int: return max(self.config.num_workers, len(self._workers))
     @property
     def active_workers(self) -> int: return self._active_workers
     @property
@@ -147,11 +151,31 @@ class Sts2VecEnv:
     def _prepare_obs(self, transition: Transition, *, slot: int = -1) -> tuple[FastFeatureBatch | FeatureBatch, Any]:
         return self._cond.prepare_obs(transition, slot=slot)
 
+    def _ensure_slot_capacity(self, size: int) -> None:
+        cur = len(self._workers)
+        if size <= cur:
+            return
+        add = size - cur
+        self._workers.extend([None] * add)
+        self._current_obs.extend([None] * add)
+        self._restarts.extend([0] * add)
+        self._trackers.extend(
+            EpisodeTracker(self.config.worker_id_offset + cur + i, self.config.reward) for i in range(add)
+        )
+        self._cond.ensure_capacity(size)
+        if size > getattr(self._pool, "_max_workers", cur):
+            old_pool = self._pool
+            self._pool = ThreadPoolExecutor(max_workers=size, thread_name_prefix="sts2-vec")
+            old_pool.shutdown(wait=False)
+
     def adjust_active_workers(self, target: int) -> int:
         """Dynamically scale active worker count between rollouts (singleplayer only)."""
         if self.config.coop_players > 1:
             return self._active_workers
-        clamped = max(self._min_workers, min(self.config.num_workers, int(target)))
+        if self.config.unbounded_workers:
+            clamped = max(self._min_workers, int(target))
+        else:
+            clamped = max(self._min_workers, min(self.config.num_workers, int(target)))
         if clamped == self._active_workers:
             return self._active_workers
 
@@ -170,6 +194,7 @@ class Sts2VecEnv:
                     pass
             return self._active_workers
 
+        self._ensure_slot_capacity(clamped)
         new_slots = list(range(self._active_workers, clamped))
 
         def _spawn_and_reset(slot: int, seed: int, char: str) -> tuple[int, Sts2WorkerEnv, Transition]:
@@ -208,16 +233,18 @@ class Sts2VecEnv:
         if not self.config.auto_workers or self.config.coop_players > 1:
             return self._active_workers, train_ram_gb
 
+        cap_label = "unbounded" if self.config.unbounded_workers else str(self.config.num_workers)
         headroom_gb = self._training_ram_budget_gb - train_ram_gb
         if headroom_gb < 0.0 and self._active_workers > self._min_workers:
             shed = max(4, min(16, int(((-headroom_gb) + 0.8) / self._est_worker_ram_gb) + 1))
             new_n = self.adjust_active_workers(self._active_workers - shed)
-            logger.info("Auto-workers scaled DOWN to %d/%d (train_ram=%.2f GiB > budget=%.1f GiB)", new_n, self.config.num_workers, train_ram_gb, self._training_ram_budget_gb)
+            logger.info("Auto-workers scaled DOWN to %d/%s (train_ram=%.2f GiB > budget=%.1f GiB)", new_n, cap_label, train_ram_gb, self._training_ram_budget_gb)
             return new_n, train_ram_gb
-        if headroom_gb > 1.2 and self._active_workers < self.config.num_workers:
+        can_grow = self.config.unbounded_workers or (self._active_workers < self.config.num_workers)
+        if headroom_gb > 1.2 and can_grow:
             add = max(2, min(16, int((headroom_gb - 0.6) / self._est_worker_ram_gb)))
             new_n = self.adjust_active_workers(self._active_workers + add)
-            logger.info("Auto-workers scaled UP to %d/%d (train_ram=%.2f / %.1f GiB)", new_n, self.config.num_workers, train_ram_gb, self._training_ram_budget_gb)
+            logger.info("Auto-workers scaled UP to %d/%s (train_ram=%.2f / %.1f GiB)", new_n, cap_label, train_ram_gb, self._training_ram_budget_gb)
             return new_n, train_ram_gb
         return self._active_workers, train_ram_gb
 

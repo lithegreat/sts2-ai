@@ -175,6 +175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         hard_floor_threshold=args.hard_floor_threshold, rare_seed_prob=args.rare_seed_prob,
         card_ban_prob=args.card_ban_prob, plans_file=args.plans_file, plan_free_prob=args.plan_free_prob,
         backend=args.backend, headless_stdio=args.headless_stdio, auto_workers=args.auto_workers,
+        unbounded_workers=bool(getattr(args, "unbounded_workers", False)),
         min_workers=args.min_workers, min_free_ram_gb=args.min_free_ram_gb,
         max_training_ram_gb=args.max_training_ram_gb, reward=reward_cfg,
     )
@@ -259,8 +260,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         def _collect_async_into(buf: VariableRolloutBuffer | EpisodeGatedRolloutBuffer) -> tuple[np.ndarray, list[EpisodeSummary], int, float]:
             if not isinstance(buf, EpisodeGatedRolloutBuffer):
                 buf.reset()
+            cur_target = (
+                max(target_rollout_steps, vec_env.active_workers * st.ppo_cfg.rollout_steps)
+                if vec_cfg.unbounded_workers
+                else target_rollout_steps
+            )
             t0 = time.perf_counter()
-            last_vals, eps, steps = vec_env.collect_async_rollout(target_rollout_steps, buf, _infer_actor, pass_conditioning=True)
+            last_vals, eps, steps = vec_env.collect_async_rollout(cur_target, buf, _infer_actor, pass_conditioning=True)
             return last_vals, eps, steps, time.perf_counter() - t0
 
         pending_rollout: Future | None = None

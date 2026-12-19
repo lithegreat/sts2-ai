@@ -37,6 +37,7 @@ class VecEnvConfig:
     backend: str = "godot"
     headless_stdio: bool = False
     auto_workers: bool = False
+    unbounded_workers: bool = False
     min_workers: int = 8
     min_free_ram_gb: float = 4.0
     max_training_ram_gb: float = 0.0

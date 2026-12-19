@@ -481,9 +481,10 @@ class AsyncActorPool:
             shard_cfg = replace(
                 self._base_vec_cfg,
                 num_workers=nw,
-                worker_id_offset=self._base_vec_cfg.worker_id_offset + offset,
+                worker_id_offset=self._base_vec_cfg.worker_id_offset + aid * max(10_000, nw),
                 seed_start=self._base_vec_cfg.seed_start + aid * self._seed_stride,
                 auto_workers=False,
+                unbounded_workers=False,
             )
             chunk_steps = max(1024, nw * min(int(self._ppo_cfg_dict["rollout_steps"]), 64))
             proc = self._ctx.Process(
