@@ -21,6 +21,7 @@ third_party/
 artifacts/
 dist/
 *.s2m
+*.snm
 *.log
 *.port
 *.tmp

@@ -224,6 +224,18 @@ internal static partial class Program
         var (fbPath, fbTag) = CharacterModelResolver.Resolve(files.Contains, "DEFECT");
         Assert(string.Equals(fbPath, "model.s2m", StringComparison.OrdinalIgnoreCase) && fbTag == "model.s2m",
             "Missing character-specific model must fall back to model.s2m.");
+
+        var snmFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "models/IRONCLAD.snm",
+            "spirenet.snm"
+        };
+        var (snmIcPath, snmIcTag) = CharacterModelResolver.ResolveSnm(snmFiles.Contains, "CHARACTER.IRONCLAD");
+        Assert(string.Equals(snmIcPath, "models/IRONCLAD.snm", StringComparison.OrdinalIgnoreCase) && snmIcTag == "IRONCLAD.snm",
+            "Per-character .snm model must be selected first.");
+        var (snmFbPath, snmFbTag) = CharacterModelResolver.ResolveSnm(snmFiles.Contains, "SILENT");
+        Assert(string.Equals(snmFbPath, "spirenet.snm", StringComparison.OrdinalIgnoreCase) && snmFbTag == "spirenet.snm",
+            "Missing per-character .snm must fall back to spirenet.snm.");
     }
 
     private static void HudGeometryAndPreferencesTest()

@@ -12,6 +12,18 @@ public static class CharacterModelResolver
     public static (string? RelativePath, string DisplayName) Resolve(
         Func<string, bool> fileExists,
         string? characterKey)
+        => ResolveByExtension(fileExists, characterKey, ".s2m", "model");
+
+    public static (string? RelativePath, string DisplayName) ResolveSnm(
+        Func<string, bool> fileExists,
+        string? characterKey)
+        => ResolveByExtension(fileExists, characterKey, ".snm", "spirenet");
+
+    private static (string? RelativePath, string DisplayName) ResolveByExtension(
+        Func<string, bool> fileExists,
+        string? characterKey,
+        string ext,
+        string defaultBaseName)
     {
         ArgumentNullException.ThrowIfNull(fileExists);
 
@@ -21,9 +33,9 @@ public static class CharacterModelResolver
             {
                 string[] candidates =
                 {
-                    $"models/{variant}.s2m",
-                    $"models/model_{variant}.s2m",
-                    $"model_{variant}.s2m",
+                    $"models/{variant}{ext}",
+                    $"models/{defaultBaseName}_{variant}{ext}",
+                    $"{defaultBaseName}_{variant}{ext}",
                 };
                 foreach (string candidate in candidates)
                 {
@@ -37,9 +49,9 @@ public static class CharacterModelResolver
 
         string[] fallbacks =
         {
-            "model.s2m",
-            "models/default.s2m",
-            "models/model.s2m",
+            $"{defaultBaseName}{ext}",
+            $"models/default{ext}",
+            $"models/{defaultBaseName}{ext}",
         };
         foreach (string fb in fallbacks)
         {
