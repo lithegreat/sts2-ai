@@ -309,7 +309,7 @@ class VariableRolloutBuffer:
         "worker_rewards", "worker_terminated", "worker_truncated", "worker_floors", "worker_in_combat",
         "worker_combat_cleared", "worker_post_hp_ratios", "worker_victory", "worker_final_floors",
         "worker_max_probs", "worker_banned_cards", "worker_plan_ids",
-        "worker_teacher_probs", "worker_teacher_values", "worker_teacher_valid",
+        "worker_teacher_probs", "worker_teacher_values", "worker_teacher_valid", "worker_spire_raw",
     )
 
     def __init__(self, num_workers: int) -> None:
@@ -318,6 +318,8 @@ class VariableRolloutBuffer:
             setattr(self, name, [[] for _ in range(num_workers)])
         self._has_conditioning = False
         self._has_teacher_targets = False
+        self._has_spire_raw = False
+        self._populated_teacher_targets: tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None] | None = None
         self._flat_advantages = self._flat_returns = np.empty((0,), dtype=np.float32)
         self._flat_aux = tuple(np.empty((0,), dtype=np.float32) for _ in range(6))
 
@@ -327,6 +329,8 @@ class VariableRolloutBuffer:
                 lst.clear()
         self._has_conditioning = False
         self._has_teacher_targets = False
+        self._has_spire_raw = False
+        self._populated_teacher_targets = None
         self._flat_advantages = self._flat_returns = np.empty((0,), dtype=np.float32)
         self._flat_aux = tuple(np.empty((0,), dtype=np.float32) for _ in range(6))
 
@@ -362,6 +366,7 @@ class VariableRolloutBuffer:
         teacher_probs: np.ndarray | None = None,
         teacher_value: float = 0.0,
         teacher_valid: bool = False,
+        spire_raw: tuple[bytes, tuple[tuple[int, int], ...], str] | None = None,
     ) -> None:
         self._ensure_slot(worker_slot)
         self.worker_features[worker_slot].append(feature)
@@ -393,6 +398,9 @@ class VariableRolloutBuffer:
             self.worker_teacher_probs[worker_slot].append(None)
             self.worker_teacher_values[worker_slot].append(0.0)
             self.worker_teacher_valid[worker_slot].append(False)
+        self.worker_spire_raw[worker_slot].append(spire_raw)
+        if spire_raw is not None:
+            self._has_spire_raw = True
 
     def compute_gae(
         self, last_values: np.ndarray, *, gamma: float, gae_lambda: float, macro_micro: bool = False, macro_gae_lambda: float = 0.99
@@ -437,7 +445,24 @@ class VariableRolloutBuffer:
         plan_flat = np.asarray([p for w in self.worker_plan_ids for p in w], dtype=np.int64)
         return _pack_conditioning(flat_bans, plan_flat, has_conditioning=self._has_conditioning, max_ban_cards=max_ban_cards)
 
+    def populate_teacher_targets(self, teacher: object, *, batch_size: int = 256) -> None:
+        """Post-rollout batched SpireNet teacher labeling (Phase 1 DAgger acceleration)."""
+        if not self._has_spire_raw or self._has_teacher_targets:
+            return
+        raws = [r for w in self.worker_spire_raw for r in w]
+        masks = [m for w in self.worker_masks for m in w]
+        frames = [r[0] if r is not None else b"" for r in raws]
+        amaps = [r[1] if r is not None else () for r in raws]
+        chars = [r[2] if r is not None else "" for r in raws]
+        p539, vals, valid = teacher.predict_539(frames, amaps, masks, characters=chars, batch_size=batch_size)  # type: ignore[attr-defined]
+        self._populated_teacher_targets = (p539.astype(np.float16), vals, valid)
+        for lst in self.worker_spire_raw:
+            lst.clear()
+        self._has_spire_raw = False
+
     def flatten_teacher_targets(self) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+        if self._populated_teacher_targets is not None:
+            return self._populated_teacher_targets
         if not self._has_teacher_targets:
             return None, None, None
         probs_list = [p for w in self.worker_teacher_probs for p in w]
@@ -490,10 +515,11 @@ class _PendingEpisode:
     teacher_probs: list[np.ndarray | None]
     teacher_values: list[float]
     teacher_valid: list[bool]
+    spire_raw: list[tuple[bytes, tuple[tuple[int, int], ...], str] | None]
 
     @classmethod
     def empty(cls) -> "_PendingEpisode":
-        return cls([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [])
+        return cls([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [])
 
     def __len__(self) -> int:
         return len(self.actions)
@@ -504,13 +530,13 @@ class _PendingEpisode:
             self.values[:n], self.rewards[:n], self.terminated[:n], self.truncated[:n],
             self.floors[:n], self.in_combat[:n], self.combat_cleared[:n], self.post_hp_ratios[:n],
             self.victory[:n], self.final_floors[:n], self.max_probs[:n], self.banned_cards[:n], self.plan_ids[:n],
-            self.teacher_probs[:n], self.teacher_values[:n], self.teacher_valid[:n],
+            self.teacher_probs[:n], self.teacher_values[:n], self.teacher_valid[:n], self.spire_raw[:n],
         )
         del self.features[:n], self.masks[:n], self.actions[:n], self.log_probs[:n]
         del self.values[:n], self.rewards[:n], self.terminated[:n], self.truncated[:n]
         del self.floors[:n], self.in_combat[:n], self.combat_cleared[:n], self.post_hp_ratios[:n]
         del self.victory[:n], self.final_floors[:n], self.max_probs[:n], self.banned_cards[:n], self.plan_ids[:n]
-        del self.teacher_probs[:n], self.teacher_values[:n], self.teacher_valid[:n]
+        del self.teacher_probs[:n], self.teacher_values[:n], self.teacher_valid[:n], self.spire_raw[:n]
         return prefix
 
 
@@ -562,6 +588,7 @@ class EpisodeGatedRolloutBuffer:
         self._active_teacher_probs: np.ndarray | None = None
         self._active_teacher_values: np.ndarray | None = None
         self._active_teacher_valid: np.ndarray | None = None
+        self._active_spire_raw: list[tuple[bytes, tuple[tuple[int, int], ...], str] | None] = []
 
     @property
     def ready_steps(self) -> int:
@@ -576,6 +603,7 @@ class EpisodeGatedRolloutBuffer:
         self._active_teacher_probs = None
         self._active_teacher_values = None
         self._active_teacher_valid = None
+        self._active_spire_raw.clear()
 
     def clear_all(self) -> None:
         """Full reset (e.g. environment reset or episode restart)."""
@@ -633,6 +661,7 @@ class EpisodeGatedRolloutBuffer:
         teacher_probs: np.ndarray | None = None,
         teacher_value: float = 0.0,
         teacher_valid: bool = False,
+        spire_raw: tuple[bytes, tuple[tuple[int, int], ...], str] | None = None,
     ) -> None:
         self._ensure_slot(worker_slot)
         p = self._pending[worker_slot]
@@ -661,6 +690,7 @@ class EpisodeGatedRolloutBuffer:
             p.teacher_probs.append(None)
             p.teacher_values.append(0.0)
             p.teacher_valid.append(False)
+        p.spire_raw.append(spire_raw)
 
         if terminated or truncated:
             self._pending[worker_slot] = _PendingEpisode.empty()
@@ -718,8 +748,10 @@ class EpisodeGatedRolloutBuffer:
         t_probs_list: list[np.ndarray | None] = []
         t_vals_chunks: list[np.ndarray] = []
         t_valid_chunks: list[np.ndarray] = []
+        spire_raw_list: list[tuple[bytes, tuple[tuple[int, int], ...], str] | None] = []
         has_cond = False
         has_teacher = False
+        has_spire_raw = False
 
         for seg in trajs:
             ep = seg.ep
@@ -755,8 +787,11 @@ class EpisodeGatedRolloutBuffer:
             t_probs_list.extend(ep.teacher_probs)
             t_vals_chunks.append(np.asarray(ep.teacher_values, dtype=np.float32))
             t_valid_chunks.append(np.asarray(ep.teacher_valid, dtype=np.bool_))
+            spire_raw_list.extend(ep.spire_raw)
             if not has_teacher and any(ep.teacher_valid):
                 has_teacher = True
+            if not has_spire_raw and any(r is not None for r in ep.spire_raw):
+                has_spire_raw = True
             act_chunks.append(np.asarray(ep.actions, dtype=np.int64))
             lp_chunks.append(np.asarray(ep.log_probs, dtype=np.float32))
             val_chunks.append(vals)
@@ -798,6 +833,22 @@ class EpisodeGatedRolloutBuffer:
                 self._active_teacher_probs = self._active_teacher_values = self._active_teacher_valid = None
         else:
             self._active_teacher_probs = self._active_teacher_values = self._active_teacher_valid = None
+        self._active_spire_raw = spire_raw_list if (has_spire_raw and not has_teacher) else []
+
+    def populate_teacher_targets(self, teacher: object, *, batch_size: int = 256) -> None:
+        """Post-rollout batched SpireNet teacher labeling (Phase 1 DAgger acceleration)."""
+        if not self._active_spire_raw or self._active_teacher_probs is not None:
+            return
+        frames = [r[0] if r is not None else b"" for r in self._active_spire_raw]
+        amaps = [r[1] if r is not None else () for r in self._active_spire_raw]
+        chars = [r[2] if r is not None else "" for r in self._active_spire_raw]
+        p539, vals, valid = teacher.predict_539(  # type: ignore[attr-defined]
+            frames, amaps, self._active_masks, characters=chars, batch_size=batch_size
+        )
+        self._active_teacher_probs = p539.astype(np.float16)
+        self._active_teacher_values = vals
+        self._active_teacher_valid = valid
+        self._active_spire_raw.clear()
 
     def flatten_aux(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         return self._active_aux  # type: ignore[return-value]

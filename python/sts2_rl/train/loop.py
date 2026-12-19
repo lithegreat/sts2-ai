@@ -269,18 +269,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return st.spirenet_teacher.select_actions_phase0(
                     spire_frames, spire_maps, m, characters=slot_chars
                 )
+            # Phase 1 DAgger fast path: student runs at full CUDA-graph speed during rollout;
+            # raw spire frames are queued in the buffer and labeled in huge batch=256 chunks once per update!
             net, pa, gr = (actor_model or _acting_source()), (actor_popart if actor_model is not None else st.popart), actor_graph
-            s_out = select_actions(
+            return select_actions(
                 net, f, m, device=device, use_bf16=st.ppo_cfg.use_bf16, greedy=False,
                 combat_temperature=st.ppo_cfg.combat_temperature, strategic_temperature=st.ppo_cfg.strategic_temperature,
                 strategic_epsilon=st.ppo_cfg.strategic_epsilon, exploration_by_screen=st.ppo_cfg.exploration_by_screen,
                 potion_exploration_eps=st.ppo_cfg.potion_exploration_eps, choice_uniform=st.ppo_cfg.use_choice_uniform,
                 popart=pa, return_max_probs=True, banned_card_ids=ban_arr, plan_id=plan_arr, cuda_graph_runner=gr,
             )
-            t_probs, t_vals, t_valid = st.spirenet_teacher.predict_539(
-                spire_frames, spire_maps, m, characters=slot_chars
-            )
-            return (*s_out, t_probs, t_vals, t_valid)
 
         if st.kickstart_teacher is not None and st.kickstart_teacher.config.phase == 0:
             net, pa, gr = st.kickstart_teacher.model, None, None
@@ -436,6 +434,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if st.spirenet_teacher is not None:
                     kick_scale = st.spirenet_teacher.current_scale(update, run_dir=run_dir)
                     kick_phase = st.spirenet_teacher.config.phase
+                    if kick_scale > 0.0 and kick_phase == 1 and hasattr(active_buffer, "populate_teacher_targets"):
+                        active_buffer.populate_teacher_targets(st.spirenet_teacher, batch_size=256)
                 elif st.kickstart_teacher is not None:
                     kick_scale = st.kickstart_teacher.current_scale(update, run_dir=run_dir)
                     kick_phase = st.kickstart_teacher.config.phase

@@ -129,6 +129,8 @@ def collect_async_rollout(
                 step_kwargs["teacher_probs"] = t_probs
                 step_kwargs["teacher_value"] = float(t_val)
                 step_kwargs["teacher_valid"] = bool(t_valid)
+            elif pass_teacher_obs and spire_frame:
+                step_kwargs["spire_raw"] = (spire_frame, spire_map, env._slot_character(slot))
             buffer.add_step(slot, **step_kwargs)
             if ep is not None:
                 with ep_lock:

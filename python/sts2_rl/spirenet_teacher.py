@@ -206,8 +206,10 @@ class SpireNetTeacher:
         spire_frames: Sequence[bytes],
         spire_action_maps: Sequence[Sequence[tuple[int, int]]],
         action_masks: Sequence[np.ndarray | Sequence[bool]],
+        *,
+        batch_size: int = 256,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Run batched SpireNet inference and project onto sts2_rl's 539-action space.
+        """Run batched SpireNet inference (chunked by batch_size) and project onto sts2_rl's 539-action space.
 
         Returns (teacher_probs_539 [B, 539] float32, teacher_values [B] float32, valid [B] bool).
         """
@@ -231,23 +233,28 @@ class SpireNetTeacher:
         if not frames:
             return probs_539, values, valid
 
-        enc = self.tok.encode_batch(frames)
-        batch_cpu = self.tok.collate_encoded(enc)
-        batch_dev = {k: v.to(device=self.device, non_blocking=True) for k, v in batch_cpu.items()}
-        with torch.amp.autocast(device_type=self.device.type, dtype=torch.bfloat16, enabled=self.use_bf16):
-            out = self.net(batch_dev)
+        chunk_cap = max(1, int(batch_size))
+        for start in range(0, len(frames), chunk_cap):
+            end = min(len(frames), start + chunk_cap)
+            sub_frames = frames[start:end]
+            enc = self.tok.encode_batch(sub_frames)
+            batch_cpu = self.tok.collate_encoded(enc)
+            batch_dev = {k: v.to(device=self.device, non_blocking=True) for k, v in batch_cpu.items()}
+            with torch.amp.autocast(device_type=self.device.type, dtype=torch.bfloat16, enabled=self.use_bf16):
+                out = self.net(batch_dev)
 
-        logits_np = out["logits"].float().cpu().numpy()
-        vals_np = out["value"].float().cpu().numpy()
-        for local_i, global_i in enumerate(active_indices):
-            probs_539[global_i] = project_spire_probs_to_539(
-                logits_np[local_i],
-                n_actions_list[local_i],
-                spire_action_maps[global_i],
-                action_masks[global_i],
-            )
-            values[global_i] = float(vals_np[local_i])
-            valid[global_i] = True
+            logits_np = out["logits"].float().cpu().numpy()
+            vals_np = out["value"].float().cpu().numpy()
+            for local_i in range(end - start):
+                global_i = active_indices[start + local_i]
+                probs_539[global_i] = project_spire_probs_to_539(
+                    logits_np[local_i],
+                    n_actions_list[start + local_i],
+                    spire_action_maps[global_i],
+                    action_masks[global_i],
+                )
+                values[global_i] = float(vals_np[local_i])
+                valid[global_i] = True
         return probs_539, values, valid
 
     @torch.inference_mode()
@@ -446,10 +453,13 @@ class SpireNetMultiTeacher:
         action_masks: Sequence[np.ndarray | Sequence[bool]],
         *,
         characters: Sequence[str] | None = None,
+        batch_size: int = 256,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         bsz = len(spire_frames)
         if len(self.teachers) == 1 or characters is None:
-            return self._default_teacher.predict_539(spire_frames, spire_action_maps, action_masks)
+            return self._default_teacher.predict_539(
+                spire_frames, spire_action_maps, action_masks, batch_size=batch_size
+            )
 
         probs_539 = np.zeros((bsz, ACTION_COUNT), dtype=np.float32)
         values = np.zeros((bsz,), dtype=np.float32)
@@ -465,6 +475,7 @@ class SpireNetMultiTeacher:
                 [spire_frames[i] for i in idxs],
                 [spire_action_maps[i] for i in idxs],
                 [action_masks[i] for i in idxs],
+                batch_size=batch_size,
             )
             for li, gi in enumerate(idxs):
                 probs_539[gi] = sub_p[li]
