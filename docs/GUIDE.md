@@ -84,7 +84,7 @@
 > - **可拖动现代化 HUD**：按住面板顶部标题栏可自由拖动到屏幕任意位置（自动钳制在窗口内并通过游戏官方 `ModStorage` API 持久化保存位置、折叠态、透明度与悬浮角标偏好，零全局文件系统访问），双击标题栏可一键复位回右上角；悬停在半透明面板上时会自动恢复清晰显示。
 > - 新手推荐先用 **ADVISOR** 模式配合 `F7` 单步执行，或直接点击 HUD 推荐列表中的任意一条建议（带概率进度条）立即执行对应操作；同时支持通过顶部 `OFF / ADV / CMBT / FULL` 分段按钮一键直达任意模式，并用 `Tags` 按钮按需显隐卡牌与地图节点上的悬浮角标。
 > - 玩家端默认启用可开关的轻量 **UXGuard** 护栏（防止无收益丢弃药水、优先领取免费金币/遗物、屏蔽非战斗死循环），并内置动作防连点去重与连续 5 次执行失败自动切回 `ADVISOR` 暂停保护。
-> - 如需按角色使用不同专精权重，支持在 Mod 目录或官方 `ModStorage` 数据目录放入 `models\<CHARACTER>.snm`（由 `export_spirenet.py` 导出的 MIT SpireNet `rf=795` 纯 .NET 权重，单人模式优先加载）或 `models\<CHARACTER>.s2m`（如 `IRONCLAD.s2m`、`SILENT.s2m`），未命中或多人联机时自动回退至默认 `model.s2m`。
+> - 如需按角色使用不同专精权重，支持在 Mod 目录或官方 `ModStorage` 数据目录放入 `models\<CHARACTER>.snm`（由 `export_spirenet.py` 导出的 MIT SpireNet `v2.1` 全 6 角色纯 .NET 权重，单人与多人联机均优先按本地玩家角色自动切换，联机仅控制本地席位）或 `models\<CHARACTER>.s2m`，未命中时自动回退至默认 `model.s2m`。
 
 ---
 

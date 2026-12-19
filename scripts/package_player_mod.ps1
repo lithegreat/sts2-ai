@@ -1,5 +1,6 @@
 param(
     [string]$CheckpointPath = "",
+    [string]$SpireNetDir = "",
     [string]$SpireNetCheckpoint = "",
     [string]$SpireNetCharacter = "IRONCLAD",
     [string]$Dtype = "fp16",
@@ -35,18 +36,44 @@ if ([string]::IsNullOrWhiteSpace($CheckpointPath)) {
 }
 if ($LASTEXITCODE -ne 0) { throw "model.s2m export failed" }
 
-# Auto-detect bundled SpireNet rf=795 checkpoint if not explicitly specified.
-if ([string]::IsNullOrWhiteSpace($SpireNetCheckpoint)) {
-    $defaultSnmCkpt = Join-Path $RepoRoot ".tools\spirenet-weights\ironclad-4m-ema.pt"
-    if (Test-Path $defaultSnmCkpt) {
-        $SpireNetCheckpoint = $defaultSnmCkpt
-    }
-}
+# Export SpireNet .snm models:
+# 1) Explicit single checkpoint (-SpireNetCheckpoint)
+# 2) Directory of per-character v2.1 checkpoints (-SpireNetDir, defaulting to .tools\spirenet-weights\v2.1)
+# 3) Fallback to single v2.0 ironclad-4m-ema.pt if v2.1 dir is absent.
+$modelsOutDir = Join-Path $OutDir "models"
 if (-not [string]::IsNullOrWhiteSpace($SpireNetCheckpoint) -and (Test-Path $SpireNetCheckpoint)) {
-    $snmOut = Join-Path $OutDir "models\$($SpireNetCharacter.ToUpperInvariant()).snm"
-    New-Item -ItemType Directory -Path (Split-Path $snmOut -Parent) -Force | Out-Null
+    New-Item -ItemType Directory -Path $modelsOutDir -Force | Out-Null
+    $snmOut = Join-Path $modelsOutDir "$($SpireNetCharacter.ToUpperInvariant()).snm"
     & $PythonExe -m sts2_rl.export_spirenet --checkpoint $SpireNetCheckpoint --output $snmOut --dtype $Dtype --character $SpireNetCharacter
     if ($LASTEXITCODE -ne 0) { throw "SpireNet .snm export failed" }
+} else {
+    if ([string]::IsNullOrWhiteSpace($SpireNetDir)) {
+        $v21Dir = Join-Path $RepoRoot ".tools\spirenet-weights\v2.1"
+        if (Test-Path $v21Dir) { $SpireNetDir = $v21Dir }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($SpireNetDir) -and (Test-Path $SpireNetDir)) {
+        New-Item -ItemType Directory -Path $modelsOutDir -Force | Out-Null
+        $roleList = @("IRONCLAD", "SILENT", "DEFECT", "REGENT", "NECROBINDER", "FOOL")
+        foreach ($role in $roleList) {
+            $ckpt = Get-ChildItem $SpireNetDir -Filter "*.pt" -ErrorAction SilentlyContinue |
+                Where-Object { $_.BaseName.ToUpperInvariant().Contains($role) } |
+                Sort-Object LastWriteTime -Descending |
+                Select-Object -First 1
+            if ($null -ne $ckpt) {
+                $snmOut = Join-Path $modelsOutDir "$role.snm"
+                & $PythonExe -m sts2_rl.export_spirenet --checkpoint $ckpt.FullName --output $snmOut --dtype $Dtype --character $role
+                if ($LASTEXITCODE -ne 0) { throw "SpireNet .snm export failed for $role ($($ckpt.Name))" }
+            }
+        }
+    } else {
+        $defaultSnmCkpt = Join-Path $RepoRoot ".tools\spirenet-weights\ironclad-4m-ema.pt"
+        if (Test-Path $defaultSnmCkpt) {
+            New-Item -ItemType Directory -Path $modelsOutDir -Force | Out-Null
+            $snmOut = Join-Path $modelsOutDir "IRONCLAD.snm"
+            & $PythonExe -m sts2_rl.export_spirenet --checkpoint $defaultSnmCkpt --output $snmOut --dtype $Dtype --character IRONCLAD
+            if ($LASTEXITCODE -ne 0) { throw "SpireNet .snm export failed" }
+        }
+    }
 }
 
 Write-Host "[3/5] Generating local one-click installer & README..." -ForegroundColor Cyan

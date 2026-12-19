@@ -86,7 +86,7 @@ dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Re
 - `F8`：切换模式（`OFF` / `ADVISOR` / `AUTO COMBAT` / `AUTO FULL RUN`，HUD 顶部提供一键直达分段切换条）
 - `F9`：切换自动操作速度（`0.10s` / `0.25s` / `0.45s` / `0.80s` / `1.50s` / `2.50s`，HUD 速度按钮支持左键下一档、右键上一档并自动记忆）
 - `F10`：折叠 / 展开 AI HUD 面板（拖动标题栏可自由移动并经由官方 `ModStorage` 自动保存位置与偏好，双击标题栏复位至右上角；支持透明度切换与 `Guard` / `Tags` 悬浮角标开关）
-- 按角色自动切换模型：单人模式下优先加载 `models\<CHARACTER>.snm`（原生纯 .NET 9 SIMD 推理的 MIT SpireNet `rf=795` 权重，如 A10 79.5% 胜率的 `IRONCLAD.snm`），未命中或多人联机时自动回退至 `models\<CHARACTER>.s2m` / `model.s2m`
+- 按角色自动切换模型：单人与多人联机模式均优先加载 `models\<CHARACTER>.snm`（原生纯 .NET 9 SIMD 推理的 MIT SpireNet `v2.1` 全 6 角色 19M 权重：铁甲 87.6% / 静默 89.9% / 机器人 90.4% / 储君 86.8% / 亡灵 81.7% / 愚者 72.6% A10 胜率；联机时以 `TEAM` 视角编码队友可见手牌/牌堆并仅控制本地玩家席位），未命中时自动回退至 `models\<CHARACTER>.s2m` / `model.s2m`
 
 ## 延伸文档
 
