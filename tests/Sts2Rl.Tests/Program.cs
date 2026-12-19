@@ -45,7 +45,8 @@ internal static partial class Program
             ("player_action_deduplicator", PlayerActionDeduplicatorTest),
             ("player_failure_circuit_breaker", PlayerFailureCircuitBreakerTest),
             ("character_model_resolver", CharacterModelResolverTest),
-            ("hud_geometry_and_preferences", HudGeometryAndPreferencesTest)
+            ("hud_geometry_and_preferences", HudGeometryAndPreferencesTest),
+            ("save_load_and_multiplayer_resync", SaveLoadAndMultiplayerResyncTest)
         };
 
         var failed = 0;

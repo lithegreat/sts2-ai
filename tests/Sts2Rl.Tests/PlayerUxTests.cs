@@ -300,6 +300,24 @@ internal static partial class Program
         var (snmFbPath, snmFbTag) = CharacterModelResolver.ResolveSnm(snmFiles.Contains, "SILENT");
         Assert(string.Equals(snmFbPath, "spirenet.snm", StringComparison.OrdinalIgnoreCase) && snmFbTag == "spirenet.snm",
             "Missing per-character .snm must fall back to spirenet.snm.");
+
+        // Co-op .snm priority: COOP_<CHAR>.snm -> COOP.snm -> standard solo <CHAR>.snm.
+        var coopFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "models/COOP.snm",
+            "models/COOP_SILENT.snm",
+            "models/IRONCLAD.snm"
+        };
+        var (coopSiPath, _) = CharacterModelResolver.ResolveCoopSnm(coopFiles.Contains, "SILENT");
+        Assert(string.Equals(coopSiPath, "models/COOP_SILENT.snm", StringComparison.OrdinalIgnoreCase),
+            "Per-character COOP_<CHAR>.snm must take top priority in multiplayer.");
+        var (coopIcPath, _) = CharacterModelResolver.ResolveCoopSnm(coopFiles.Contains, "IRONCLAD");
+        Assert(string.Equals(coopIcPath, "models/COOP.snm", StringComparison.OrdinalIgnoreCase),
+            "Universal COOP.snm must take priority over solo IRONCLAD.snm in multiplayer.");
+        var soloOnlyFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "models/IRONCLAD.snm" };
+        var (coopFallbackPath, _) = CharacterModelResolver.ResolveCoopSnm(soloOnlyFiles.Contains, "IRONCLAD");
+        Assert(string.Equals(coopFallbackPath, "models/IRONCLAD.snm", StringComparison.OrdinalIgnoreCase),
+            "Multiplayer must fall back to solo character .snm when COOP.snm is absent.");
     }
 
     private static void HudGeometryAndPreferencesTest()
@@ -357,6 +375,70 @@ internal static partial class Program
             && fallback.OpacityLevel == 0
             && fallback.DelayPresetIndex == HudPreferences.DefaultDelayPresetIndex,
             "Corrupted HUD preferences JSON must fall back safely to defaults.");
+    }
+
+    private static void SaveLoadAndMultiplayerResyncTest()
+    {
+        var guard = new SaveLoadGuard();
+        object run1 = new();
+        object run2 = new();
+        object combat1 = new();
+        object combat2 = new();
+        object room1 = new();
+        object room2 = new();
+
+        // 1. Initial steady co-op frame produces no SL event.
+        var s0 = new SaveLoadSnapshot(run1, 1, combat1, 3, room1, TotalFloor: 12, PlayerCount: 4, LocalNetId: 1001,
+            IsRealMultiplayer: true, IsNetConnected: true, IsNetGameLoading: false, IsCleaningUp: false);
+        Assert(guard.Observe(s0, nowMs: 1000) == SaveLoadEvent.None, "Initial frame must not trigger SL event.");
+        Assert(!guard.IsInSettleGrace(1000), "Initial steady frame must not be in settle grace.");
+
+        // 2. Teammate initiates SL: net enters IsGameLoading -> TransitionWait, then reloads new RunState.
+        var sLoading = s0 with { IsNetGameLoading = true };
+        Assert(guard.Observe(sLoading, nowMs: 2000) == SaveLoadEvent.TransitionWait,
+            "Co-op IsGameLoading=true must trigger TransitionWait.");
+        var sReloaded = s0 with { RunToken = run2, Episode = 2, CombatToken = combat2, CombatRound = 1, RoomToken = room2 };
+        Assert(guard.Observe(sReloaded, nowMs: 3000) == SaveLoadEvent.RunReloaded,
+            "Returning from co-op loading with new RunState must trigger RunReloaded.");
+        Assert(guard.IsInSettleGrace(3500) && !guard.IsInSettleGrace(4300),
+            "RunReloaded must activate post-SL settle grace window (~1200ms).");
+
+        // 3. Atomic RunState swap without passing through menu/loading frame.
+        object run3 = new();
+        Assert(guard.Observe(sReloaded with { RunToken = run3, Episode = 3 }, nowMs: 5000) == SaveLoadEvent.RunReloaded,
+            "Atomic RunState replacement must trigger RunReloaded.");
+
+        // 4. In-place combat restart (same RunState & floor, new CombatState or rewound RoundNumber).
+        var sInCombat = sReloaded with { RunToken = run3, Episode = 3, CombatToken = combat2, CombatRound = 4 };
+        Assert(guard.Observe(sInCombat, nowMs: 7000) == SaveLoadEvent.None, "Advancing round in same combat is normal.");
+        Assert(guard.Observe(sInCombat with { CombatRound = 1 }, nowMs: 8000) == SaveLoadEvent.CombatReloaded,
+            "Rewinding CombatRound must trigger CombatReloaded.");
+        object combat3 = new();
+        Assert(guard.Observe(sInCombat with { CombatToken = combat3, CombatRound = 1 }, nowMs: 9500) == SaveLoadEvent.CombatReloaded,
+            "Replacing CombatState instance in-place must trigger CombatReloaded.");
+
+        // 5. Floor rewind on same RunState.
+        Assert(guard.Observe(sInCombat with { CombatToken = combat3, CombatRound = 1, TotalFloor = 10 }, nowMs: 11000) == SaveLoadEvent.FloorRewound,
+            "Decreasing TotalFloor must trigger FloorRewound.");
+
+        // 6. Auto-mode restore on SL after transient failure circuit-breaker pause (and cleared on manual mode switch).
+        guard.RecordAutoPause(previousAutoMode: 3); // AutoFullRun
+        Assert(guard.TryConsumeAutoRestore(currentMode: 1, advisorMode: 1, out int restored) && restored == 3,
+            "SL reload must auto-restore auto mode that was transiently paused by circuit breaker.");
+        Assert(!guard.TryConsumeAutoRestore(currentMode: 1, advisorMode: 1, out _),
+            "Auto-restore must only fire once per circuit-breaker pause.");
+        guard.RecordAutoPause(previousAutoMode: 2); // AutoCombat
+        guard.ClearSavedAutoPause(); // User manually switched mode
+        Assert(!guard.TryConsumeAutoRestore(currentMode: 1, advisorMode: 1, out _),
+            "Manual mode change must clear saved auto-restore so user choice is never overridden.");
+
+        // 7. Strict async-inference generation check.
+        Assert(SaveLoadGuard.IsStateGenerationUnchanged(run3, run3, 3, 3, combat3, combat3, room2, room2, 10, 10),
+            "Identical generation must pass check.");
+        Assert(!SaveLoadGuard.IsStateGenerationUnchanged(run3, run2, 3, 3, combat3, combat3, room2, room2, 10, 10),
+            "Changed RunState during async inference must fail generation check.");
+        Assert(!SaveLoadGuard.IsStateGenerationUnchanged(run3, run3, 3, 3, combat3, combat1, room2, room2, 10, 10),
+            "Changed CombatState during async inference must fail generation check.");
     }
 
     private static MapNodeToken Node(byte col, byte row, MapNodeKind kind, byte visited) => new()

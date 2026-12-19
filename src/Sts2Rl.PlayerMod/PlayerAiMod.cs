@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using Godot;
+using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Runs;
 using Sts2Rl.Contracts.Observation;
@@ -27,6 +28,7 @@ public static partial class PlayerAiMod
     private static readonly Dictionary<string, S2AiModel> ModelCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ActionDeduplicator Deduplicator = new(cooldownMs: 1500, cycleWindow: 8);
     private static readonly FailureCircuitBreaker CircuitBreaker = new(MaxConsecutiveFailures);
+    private static readonly SaveLoadGuard SaveLoadTracker = new();
     private static readonly UxGuardOptions GuardOptions = new();
 
     private static ModStorage? _storage;
@@ -227,11 +229,113 @@ public static partial class PlayerAiMod
         _pendingManualActionId = -1;
         _pauseBanner = string.Empty;
         CircuitBreaker.Reset();
+        SaveLoadTracker.ClearSavedAutoPause();
         if (_mode == AiModMode.Off)
         {
             _overlay?.ClearBadges();
         }
         GD.Print($"[Sts2AiAutoPlay] Mode -> {_mode}");
+    }
+
+    private static SaveLoadSnapshot CaptureSaveLoadSnapshot()
+    {
+        RunManager? rm = RunManager.Instance;
+        RunState? run = rm?.DebugOnlyGetState();
+        CombatState? combat = CombatManager.Instance?.IsInProgress == true
+            ? CombatManager.Instance.DebugOnlyGetState()
+            : null;
+        bool isRealMp = rm != null && !rm.IsSingleplayerOrFakeMultiplayer;
+        bool netConnected = rm?.NetService?.IsConnected ?? true;
+        bool netLoading = rm?.NetService?.IsGameLoading ?? false;
+        ulong localNetId = rm?.NetService?.NetId ?? 0UL;
+        return new SaveLoadSnapshot(
+            RunToken: run,
+            Episode: _spireScanner?.Episode ?? 0,
+            CombatToken: combat,
+            CombatRound: combat?.RoundNumber ?? 0,
+            RoomToken: run?.CurrentRoom,
+            TotalFloor: run?.TotalFloor ?? 0,
+            PlayerCount: run?.Players.Count ?? 0,
+            LocalNetId: localNetId,
+            IsRealMultiplayer: isRealMp,
+            IsNetConnected: netConnected,
+            IsNetGameLoading: netLoading,
+            IsCleaningUp: rm == null || rm.IsCleaningUp || !rm.IsInProgress);
+    }
+
+    private static bool IsSaveLoadOrTransitionNow(
+        object? runBefore,
+        int episodeBefore,
+        object? combatBefore,
+        object? roomBefore,
+        int floorBefore)
+    {
+        SaveLoadSnapshot cur = CaptureSaveLoadSnapshot();
+        if (cur.IsCleaningUp
+            || (cur.IsRealMultiplayer && (!cur.IsNetConnected || cur.IsNetGameLoading)))
+        {
+            return true;
+        }
+        return !SaveLoadGuard.IsStateGenerationUnchanged(
+            runBefore,
+            cur.RunToken,
+            episodeBefore,
+            cur.Episode,
+            combatBefore,
+            cur.CombatToken,
+            roomBefore,
+            cur.RoomToken,
+            floorBefore,
+            cur.TotalFloor);
+    }
+
+    private static bool HandleSaveLoadLifecycle(long nowMs, float delaySec, HudStrings strings)
+    {
+        SaveLoadSnapshot snap = CaptureSaveLoadSnapshot();
+        SaveLoadEvent ev = SaveLoadTracker.Observe(snap, nowMs);
+        if (ev == SaveLoadEvent.None)
+        {
+            return false;
+        }
+
+        if (ev == SaveLoadEvent.TransitionWait)
+        {
+            _stepOnceRequested = false;
+            _pendingManualActionId = -1;
+            Deduplicator.Reset();
+            CircuitBreaker.Reset();
+            _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
+            _overlay?.SetDecisionTransition(strings.StatusTransition);
+            return true;
+        }
+
+        // Real Save & Load / room reload / combat reload / co-op resync detected:
+        // flush every stateful cache so pre-SL bans, draw knowledge, or stale clicks never leak into the loaded state.
+        RunState? run = snap.RunToken as RunState;
+        _stepOnceRequested = false;
+        _pendingManualActionId = -1;
+        _pauseBanner = string.Empty;
+        Deduplicator.Reset();
+        CircuitBreaker.Reset();
+        ResetSpireNetRunState();
+        _spireScanner?.ResetForSaveLoad(run);
+
+        if (ev is SaveLoadEvent.RunReloaded or SaveLoadEvent.MultiplayerResync or SaveLoadEvent.FloorRewound)
+        {
+            _activeCharacterKey = string.Empty;
+        }
+
+        if (SaveLoadTracker.TryConsumeAutoRestore((int)_mode, (int)AiModMode.Advisor, out int restored))
+        {
+            _mode = (AiModMode)restored;
+            GD.Print($"[Sts2AiAutoPlay] SL/reload detected ({ev}); auto-restored mode -> {_mode}");
+        }
+        else
+        {
+            GD.Print($"[Sts2AiAutoPlay] SL/reload detected ({ev}); cleared caches (floor={snap.TotalFloor}, players={snap.PlayerCount}, grace={SaveLoadTracker.RemainingSettleMs(nowMs)}ms)");
+        }
+
+        return false;
     }
 
     private static void CycleMode()
@@ -287,8 +391,8 @@ public static partial class PlayerAiMod
         {
             await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
 
-            // Keep HUD completely hidden on main menu / character select; only show inside an active run.
-            if (!RunManager.Instance.IsInProgress)
+            // Keep HUD completely hidden on main menu / character select / SL cleanup; only show inside an active run.
+            if (!RunManager.Instance.IsInProgress || RunManager.Instance.IsCleaningUp)
             {
                 if (_wasInRun)
                 {
@@ -301,6 +405,8 @@ public static partial class PlayerAiMod
                     Deduplicator.Reset();
                     CircuitBreaker.Reset();
                     ResetSpireNetRunState();
+                    _spireScanner?.ResetForSaveLoad(null);
+                    SaveLoadTracker.OnExitedRun(clock.ElapsedMilliseconds);
                 }
                 _overlay?.SetVisible(false);
                 continue;
@@ -342,6 +448,11 @@ public static partial class PlayerAiMod
             }
 
             _wasInRun = true;
+
+            if (HandleSaveLoadLifecycle(clock.ElapsedMilliseconds, delaySec, strings))
+            {
+                continue;
+            }
 
             if (_isExecuting)
             {
@@ -442,6 +553,7 @@ public static partial class PlayerAiMod
             }
 
             Deduplicator.ObserveState(state.Snapshot, out ulong stateHash);
+            SaveLoadSnapshot genBeforeS2m = CaptureSaveLoadSnapshot();
 
             InferenceResult rawResult;
             double inferMs;
@@ -462,8 +574,14 @@ public static partial class PlayerAiMod
                 continue;
             }
 
-            // Re-check mode/run state after async inference completes on main thread.
-            if (_mode == AiModMode.Off || !RunManager.Instance.IsInProgress)
+            // Re-check mode/run/SL generation after async inference completes on main thread.
+            if (_mode == AiModMode.Off
+                || IsSaveLoadOrTransitionNow(
+                    genBeforeS2m.RunToken,
+                    genBeforeS2m.Episode,
+                    genBeforeS2m.CombatToken,
+                    genBeforeS2m.RoomToken,
+                    genBeforeS2m.TotalFloor))
             {
                 continue;
             }
@@ -513,6 +631,7 @@ public static partial class PlayerAiMod
             }
 
             bool allowAutoDispatch = shouldAutoAct
+                && !SaveLoadTracker.IsInSettleGrace(nowMs)
                 && actionTimer.Elapsed.TotalSeconds >= delaySec
                 && !Deduplicator.ShouldSuppressDuplicate(stateHash, chosenAction, nowMs);
 
@@ -531,15 +650,28 @@ public static partial class PlayerAiMod
                 }
                 catch (Exception ex)
                 {
-                    GD.PrintErr($"[Sts2AiAutoPlay] Action {chosenAction} failed: {ex.Message}");
-                    if (CircuitBreaker.RecordFailure(ex.Message))
+                    if (IsSaveLoadOrTransitionNow(
+                        genBeforeS2m.RunToken,
+                        genBeforeS2m.Episode,
+                        genBeforeS2m.CombatToken,
+                        genBeforeS2m.RoomToken,
+                        genBeforeS2m.TotalFloor))
                     {
-                        if (_mode is AiModMode.AutoCombat or AiModMode.AutoFullRun)
+                        GD.Print($"[Sts2AiAutoPlay] Ignored transient action error during SL/reload: {ex.Message}");
+                    }
+                    else
+                    {
+                        GD.PrintErr($"[Sts2AiAutoPlay] Action {chosenAction} failed: {ex.Message}");
+                        if (CircuitBreaker.RecordFailure(ex.Message))
                         {
-                            _mode = AiModMode.Advisor;
+                            if (_mode is AiModMode.AutoCombat or AiModMode.AutoFullRun)
+                            {
+                                SaveLoadTracker.RecordAutoPause((int)_mode);
+                                _mode = AiModMode.Advisor;
+                            }
+                            _pauseBanner = HudStrings.Current.StatusAutoPaused(MaxConsecutiveFailures, ex.Message);
+                            GD.PrintErr($"[Sts2AiAutoPlay] {_pauseBanner}");
                         }
-                        _pauseBanner = HudStrings.Current.StatusAutoPaused(MaxConsecutiveFailures, ex.Message);
-                        GD.PrintErr($"[Sts2AiAutoPlay] {_pauseBanner}");
                     }
                 }
                 finally

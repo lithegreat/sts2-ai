@@ -427,12 +427,17 @@ public static partial class PlayerAiMod
         // Auto-advance unambiguous host-auto steps (e.g., single choice or free gold reward)
         if (scan.State == ScanState.Auto && scan.AutoIndex >= 0 && scan.AutoIndex < scan.Decision.Actions.Count)
         {
-            if (shouldAutoAct && actionTimer.Elapsed.TotalSeconds >= delaySec || _stepOnceRequested)
+            long autoNowMs = clock.ElapsedMilliseconds;
+            bool allowAutoStep = shouldAutoAct
+                && !SaveLoadTracker.IsInSettleGrace(autoNowMs)
+                && actionTimer.Elapsed.TotalSeconds >= delaySec;
+            if (allowAutoStep || _stepOnceRequested)
             {
+                SaveLoadSnapshot autoGen = CaptureSaveLoadSnapshot();
                 _stepOnceRequested = false;
                 _pendingManualActionId = -1;
                 actionTimer.Restart();
-                await ExecuteSpireNetActionAsync(scan.Decision, scan.AutoIndex);
+                await ExecuteSpireNetActionAsync(scan.Decision, scan.AutoIndex, autoGen);
             }
             return true;
         }
@@ -469,6 +474,7 @@ public static partial class PlayerAiMod
             extraBans);
 
         SpireNetModel activeSnm = _activeSnm;
+        SaveLoadSnapshot genBefore = CaptureSaveLoadSnapshot();
         SpireNetPrediction pred;
         double inferMs;
         try
@@ -484,7 +490,15 @@ public static partial class PlayerAiMod
             return true;
         }
 
-        if (_mode == AiModMode.Off || !RunManager.Instance!.IsInProgress)
+        // Strict SL/reload generation check after async inference: never dispatch a pre-SL prediction
+        // onto a newly loaded run, combat, or room (including co-op teammate-triggered SL).
+        if (_mode == AiModMode.Off
+            || IsSaveLoadOrTransitionNow(
+                genBefore.RunToken,
+                genBefore.Episode,
+                genBefore.CombatToken,
+                genBefore.RoomToken,
+                genBefore.TotalFloor))
         {
             return true;
         }
@@ -527,6 +541,7 @@ public static partial class PlayerAiMod
             && chosen == _lastSpireDispatchedAction
             && (nowMs - _lastSpireDispatchedAtMs) < 1500;
         bool allowAutoDispatch = shouldAutoAct
+            && !SaveLoadTracker.IsInSettleGrace(nowMs)
             && actionTimer.Elapsed.TotalSeconds >= delaySec
             && !isDup;
 
@@ -546,13 +561,13 @@ public static partial class PlayerAiMod
             {
                 SkippedCardRewards.Add(skipCtx.Reward);
             }
-            await ExecuteSpireNetActionAsync(scan.Decision, chosen);
+            await ExecuteSpireNetActionAsync(scan.Decision, chosen, genBefore);
         }
 
         return true;
     }
 
-    private static async Task ExecuteSpireNetActionAsync(Decision decision, int actionIndex)
+    private static async Task ExecuteSpireNetActionAsync(Decision decision, int actionIndex, SaveLoadSnapshot genBefore)
     {
         _isExecuting = true;
         try
@@ -565,6 +580,15 @@ public static partial class PlayerAiMod
                 CircuitBreaker.RecordSuccess();
                 _pauseBanner = string.Empty;
             }
+            else if (IsSaveLoadOrTransitionNow(
+                genBefore.RunToken,
+                genBefore.Episode,
+                genBefore.CombatToken,
+                genBefore.RoomToken,
+                genBefore.TotalFloor))
+            {
+                GD.Print($"[Sts2AiAutoPlay] Ignored transient action failure during SL/reload ({decision.Kind} {action.Verb})");
+            }
             else
             {
                 HandleSpireNetFailure($"Action failed ({decision.Kind} {action.Verb})");
@@ -572,8 +596,20 @@ public static partial class PlayerAiMod
         }
         catch (Exception ex)
         {
-            GD.PrintErr($"[Sts2AiAutoPlay] SpireNet action {actionIndex} threw: {ex.Message}");
-            HandleSpireNetFailure(ex.Message);
+            if (IsSaveLoadOrTransitionNow(
+                genBefore.RunToken,
+                genBefore.Episode,
+                genBefore.CombatToken,
+                genBefore.RoomToken,
+                genBefore.TotalFloor))
+            {
+                GD.Print($"[Sts2AiAutoPlay] Ignored transient action exception during SL/reload: {ex.Message}");
+            }
+            else
+            {
+                GD.PrintErr($"[Sts2AiAutoPlay] SpireNet action {actionIndex} threw: {ex.Message}");
+                HandleSpireNetFailure(ex.Message);
+            }
         }
         finally
         {
@@ -587,6 +623,7 @@ public static partial class PlayerAiMod
         {
             if (_mode is AiModMode.AutoCombat or AiModMode.AutoFullRun)
             {
+                SaveLoadTracker.RecordAutoPause((int)_mode);
                 _mode = AiModMode.Advisor;
             }
             _pauseBanner = HudStrings.Current.StatusAutoPaused(MaxConsecutiveFailures, message);

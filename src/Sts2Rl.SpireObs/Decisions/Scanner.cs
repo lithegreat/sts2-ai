@@ -96,6 +96,8 @@ public sealed class Scanner
 
     private CardSelectBuilder? _selection;
     private RunState? _run;
+    private CombatState? _lastCombat;
+    private int _lastCombatRound = -1;
 
     public RunContext? Context { get; private set; }
 
@@ -158,6 +160,33 @@ public sealed class Scanner
         return false;
     }
 
+    /// <summary>
+    /// Clears all per-run and per-combat cached instrumentation state on Save &amp; Load (singleplayer or co-op teammate SL).
+    /// Safe to call even when the game reloads the exact same floor or restarts the current combat in-place.
+    /// </summary>
+    public void ResetForSaveLoad(RunState? run = null)
+    {
+        _selection = null;
+        _lastCombat = null;
+        _lastCombatRound = -1;
+        Context?.DrawKnowledge.Clear();
+        DrawKnowledgeTracker.ResetTransientState();
+        IntentTracker.Clear();
+        AsyncActivityTracker.Clear();
+        SelectionCapture.PruneForRun(run);
+        if (run != null && ReferenceEquals(run, _run))
+        {
+            // Bump Episode so room/cycle guards treat the reloaded floor as a fresh epoch.
+            Episode++;
+            Context = new RunContext(run, Counters);
+        }
+        else if (run == null)
+        {
+            _run = null;
+            Context = null;
+        }
+    }
+
     public RunContext? EnsureRunContext(bool fromHook = false)
     {
         RunState? run = RunManager.Instance?.DebugOnlyGetState();
@@ -171,8 +200,11 @@ public sealed class Scanner
             Context = new RunContext(run, Counters);
             Episode++;
             _selection = null;
+            _lastCombat = null;
+            _lastCombatRound = -1;
             SelectionCapture.PruneForRun(run);
             AsyncActivityTracker.Clear();
+            IntentTracker.Clear();
             if (!fromHook)
             {
                 DrawKnowledgeTracker.ResetTransientState();
@@ -190,17 +222,19 @@ public sealed class Scanner
         r.MapPeek = false;
         r.Note = "";
         RunManager rm = RunManager.Instance;
+        if (rm == null || rm.IsCleaningUp)
+        {
+            ResetForSaveLoad(null);
+            r.State = ScanState.NoRun;
+            r.Note = "cleanup";
+            return r;
+        }
         RunState? run = rm.DebugOnlyGetState();
         if (run == null || NRun.Instance == null)
         {
             if (run == null)
             {
-                _run = null;
-                Context = null;
-                _selection = null;
-                SelectionCapture.PruneForRun(null);
-                AsyncActivityTracker.Clear();
-                DrawKnowledgeTracker.ResetTransientState();
+                ResetForSaveLoad(null);
             }
             else
             {
@@ -210,11 +244,42 @@ public sealed class Scanner
             return r;
         }
         EnsureRunContext();
+        // In real multiplayer co-op, pause cleanly while a teammate/host is triggering SL or syncing the save.
+        if (!rm.IsSingleplayerOrFakeMultiplayer
+            && rm.NetService != null
+            && (!rm.NetService.IsConnected || rm.NetService.IsGameLoading))
+        {
+            r.State = ScanState.Busy;
+            r.Note = "save/load sync";
+            return r;
+        }
         if (rm.HasRunEnded || NOverlayStack.Instance?.Peek() is NGameOverScreen)
         {
             r.State = ScanState.NoRun;
             r.Note = "game over";
             return r;
+        }
+        // Detect in-place combat restart / combat SL (new CombatState instance or rewound RoundNumber).
+        CombatState? activeCombat = CombatManager.Instance?.IsInProgress == true
+            ? CombatManager.Instance.DebugOnlyGetState()
+            : null;
+        if (activeCombat != null)
+        {
+            if (_lastCombat != null && (!ReferenceEquals(activeCombat, _lastCombat) || activeCombat.RoundNumber < _lastCombatRound))
+            {
+                Context?.DrawKnowledge.Clear();
+                DrawKnowledgeTracker.ResetTransientState();
+                IntentTracker.Clear();
+                AsyncActivityTracker.Clear();
+                SelectionCapture.PruneForRun(run);
+            }
+            _lastCombat = activeCombat;
+            _lastCombatRound = activeCombat.RoundNumber;
+        }
+        else
+        {
+            _lastCombat = null;
+            _lastCombatRound = -1;
         }
         if (run.IsGameOver)
         {
