@@ -5,7 +5,8 @@ param(
     [string]$SpireNetCharacter = "IRONCLAD",
     [string]$Dtype = "fp16",
     [string]$OutDir = "",
-    [string]$WorkshopDir = ""
+    [string]$WorkshopDir = "",
+    [switch]$IncludeLegacyS2m
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,18 +30,25 @@ Get-ChildItem $OutDir -Filter "*.deps.json" -ErrorAction SilentlyContinue | Remo
 Write-Host "[2/5] Exporting models ($Dtype)..." -ForegroundColor Cyan
 $env:PYTHONPATH = Join-Path $RepoRoot "python"
 $ModelOut = Join-Path $OutDir "model.s2m"
-if ([string]::IsNullOrWhiteSpace($CheckpointPath)) {
-    & $PythonExe -m sts2_rl.export_model --dtype $Dtype --output $ModelOut
-} else {
-    & $PythonExe -m sts2_rl.export_model --checkpoint $CheckpointPath --dtype $Dtype --output $ModelOut
+if ($IncludeLegacyS2m) {
+    if ([string]::IsNullOrWhiteSpace($CheckpointPath)) {
+        & $PythonExe -m sts2_rl.export_model --dtype $Dtype --output $ModelOut
+    } else {
+        & $PythonExe -m sts2_rl.export_model --checkpoint $CheckpointPath --dtype $Dtype --output $ModelOut
+    }
+    if ($LASTEXITCODE -ne 0) { throw "model.s2m export failed" }
+} elseif (Test-Path $ModelOut) {
+    Remove-Item $ModelOut -Force
 }
-if ($LASTEXITCODE -ne 0) { throw "model.s2m export failed" }
 
-# Export SpireNet .snm models:
+# Export SpireNet .snm models (clean models/ first so no stale COOP.snm / .s2m leftovers ship):
 # 1) Explicit single checkpoint (-SpireNetCheckpoint)
 # 2) Directory of per-character v2.1 checkpoints (-SpireNetDir, defaulting to .tools\spirenet-weights\v2.1)
 # 3) Fallback to single v2.0 ironclad-4m-ema.pt if v2.1 dir is absent.
 $modelsOutDir = Join-Path $OutDir "models"
+if (Test-Path $modelsOutDir) {
+    Get-ChildItem $modelsOutDir -File -ErrorAction SilentlyContinue | Remove-Item -Force
+}
 if (-not [string]::IsNullOrWhiteSpace($SpireNetCheckpoint) -and (Test-Path $SpireNetCheckpoint)) {
     New-Item -ItemType Directory -Path $modelsOutDir -Force | Out-Null
     $snmOut = Join-Path $modelsOutDir "$($SpireNetCharacter.ToUpperInvariant()).snm"
@@ -193,9 +201,11 @@ $CoreFiles = @(
     "Sts2Rl.GameCore.dll",
     "Sts2Rl.Inference.dll",
     "Sts2Rl.SpireObs.dll",
-    "THIRD_PARTY_NOTICES.md",
-    "model.s2m"
+    "THIRD_PARTY_NOTICES.md"
 )
+if ($IncludeLegacyS2m) {
+    $CoreFiles += "model.s2m"
+}
 foreach ($file in $CoreFiles) {
     $src = Join-Path $OutDir $file
     if (-not (Test-Path $src)) { throw "Missing required mod artifact: $src" }

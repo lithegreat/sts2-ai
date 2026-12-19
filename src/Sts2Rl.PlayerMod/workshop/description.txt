@@ -7,7 +7,7 @@ A plug-and-play AI copilot and auto-play buddy for Slay the Spire 2! Subscribe a
 [h2]它能帮你做什么？[/h2]
 [list]
 [*] [b]像真人一样公平打牌，绝不作弊[/b]：AI 只看你屏幕上能看到的牌面、血量、怪物意图和地图，绝不偷看牌堆顺序或隐藏事件。
-[*] [b]订阅即用，单人联机都支持[/b]：不用装任何外部工具，进游戏就能直接用；多人联机时也只帮你自己操作，绝不干扰队友。
+[*] [b]订阅即用，单人联机都支持[/b]：不用装任何外部工具，进游戏就能直接用；多人联机时只帮你自己操作，支持[b]自动等队友先上 buff / 易伤再爆发[/b]（6.5 秒防挂机超时，随时按 F7 跳过），且完美支持单人及联机队友 [b]SL（读档重来）[/b]不卡死不串台。
 [*] [b]四种模式，一键随时切换[/b]：
   — [b]暂停（OFF）[/b]：完全交给你自己玩
   — [b]军师提示（ADV）[/b]：帮你算牌并给出建议，动手还是你自己来
@@ -30,7 +30,7 @@ A plug-and-play AI copilot and auto-play buddy for Slay the Spire 2! Subscribe a
 [h2]What It Does (English)[/h2]
 [list]
 [*] [b]Fair Play, No Cheating[/b]: The AI only sees what you see on screen — your cards, HP, enemy intents, and map. It never peeks at draw order or hidden events.
-[*] [b]Plug-and-Play, Solo & Co-op Friendly[/b]: Works right out of the box with no extra downloads. Safe in multiplayer co-op (only controls your own character).
+[*] [b]Plug-and-Play, Solo & Co-op Friendly[/b]: Works right out of the box with no extra downloads. Safe in multiplayer co-op (only controls your own seat), automatically [b]yields for teammates to apply buffs/debuffs first[/b] (with 6.5s anti-AFK timeout and F7 skip), and handles solo or teammate [b]Save & Load (SL)[/b] cleanly.
 [*] [b]4 Instant Modes[/b]: Switch anytime between [b]OFF[/b], [b]ADV[/b] (live move suggestions), [b]CMBT[/b] (auto-play fights only), and [b]FULL[/b] (full auto-play through fights, map, rewards, shops & events).
 [*] [b]Clear Suggestions & One-Click Play[/b]: See live win chance, estimated HP after combat, and floating percentage tags right over your cards and choices. [b]Click any of the top 5 suggestions[/b] to play it instantly.
 [*] [b]Draggable, Unobtrusive Panel[/b]: Drag the top bar anywhere on screen (remembers where you put it), double-click to reset to the top-right corner, adjust transparency (auto-brightens on hover), or fold it into a tiny bar.

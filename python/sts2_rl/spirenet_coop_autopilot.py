@@ -62,6 +62,8 @@ PAIRS_2P = [
 ]
 
 EVAL_SEED_BASE = 0x8000_0000
+# Only auto-deploy COOP.snm into the player mod folder once 4P A10 blind eval beats solo specialists.
+MIN_MOD_DEPLOY_WR = 0.45
 
 
 def _free_ram_gb() -> float:
@@ -653,8 +655,12 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                     state["best_eval_floor"] = fl
                     best_pt = run_dir / "ckpt" / "best_coop_4p_a10.pt"
                     shutil.copy2(latest_ckpt, best_pt)
-                    _export_best_snm(best_pt, [run_dir / "best_COOP.snm", MOD_COOP_SNM])
-                    log(f"NEW BEST 4P A10 MODEL! Saved {best_pt.name} and updated {MOD_COOP_SNM} (WR={wr*100:.1f}%, floor={fl:.1f})")
+                    export_targets = [run_dir / "best_COOP.snm"]
+                    if wr >= MIN_MOD_DEPLOY_WR:
+                        export_targets.append(MOD_COOP_SNM)
+                    _export_best_snm(best_pt, export_targets)
+                    deployed = f" and updated {MOD_COOP_SNM}" if wr >= MIN_MOD_DEPLOY_WR else f" (kept in run dir until WR >= {MIN_MOD_DEPLOY_WR*100:.0f}%)"
+                    log(f"NEW BEST 4P A10 MODEL! Saved {best_pt.name}{deployed} (WR={wr*100:.1f}%, floor={fl:.1f})")
 
                 _log_eval_tb(run_dir / "tb", summary, float(state["best_eval_wr"]))
                 state["last_eval_updates"] = latest_updates
