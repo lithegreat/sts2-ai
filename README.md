@@ -18,8 +18,9 @@
 │   ├── Sts2Rl.GameCore/       # 游戏状态提取（FairPlayProjection）、动作执行与核心适配
 │   ├── Sts2Rl.Bridge/         # Godot 无头游戏 Worker 桥接 Mod（TCP 通信、零拷贝原生特征流、防孤儿、VFX/顿帧/录像/存档跳过）
 │   ├── Sts2Rl.HeadlessHost/   # 纯 .NET 9 无 Godot 高速无头宿主（基于 MIT 许可 SpireHost.Core+Driver，~145 MiB/worker）
-│   ├── Sts2Rl.Inference/      # 纯 .NET 9 SIMD 神经网络推理引擎（读取 .s2m 权重）与玩家端 UXGuard
-│   ├── Sts2Rl.PlayerMod/      # 玩家端 Mod（Sts2AiAutoPlay：HUD、热键、Advisor/AutoPlay）
+│   ├── Sts2Rl.Inference/      # 纯 .NET 9 SIMD 神经网络推理引擎（支持 .s2m 与原生 SpireNet .snm 权重）与玩家端 UXGuard
+│   ├── Sts2Rl.SpireObs/       # MIT 许可 SpireHost.Obs 观测编码与单人实时界面扫描/执行适配层（零 System.IO/Win32）
+│   ├── Sts2Rl.PlayerMod/      # 玩家端 Mod（Sts2AiAutoPlay：可拖动中英自适应 HUD、热键、Advisor/AutoPlay 双引擎调度）
 │   └── Sts2Rl.VocabExporter/  # 游戏静态词表导出工具（生成 vocab_v1.json）
 ├── python/
 │   ├── sts2_rl/               # 协议解码、特征工程、Transformer 模型、PPO 训练与评估、模型导出
@@ -72,8 +73,8 @@ dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Re
 
 ```powershell
 .\scripts\package_player_mod.ps1 -Dtype fp16
-# 如需指定训练好的 checkpoint：
-.\scripts\package_player_mod.ps1 -CheckpointPath <path\to\checkpoint.pt> -Dtype fp16
+# 如需指定训练好的 .pt checkpoint 或 SpireNet rf=795 权重（导出为 models/<CHARACTER>.snm）：
+.\scripts\package_player_mod.ps1 -CheckpointPath <path\to\checkpoint.pt> -SpireNetCheckpoint <path\to\ironclad-4m-ema.pt> -Dtype fp16
 ```
 
 打包产物同时输出至两处：
@@ -85,7 +86,7 @@ dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Re
 - `F8`：切换模式（`OFF` / `ADVISOR` / `AUTO COMBAT` / `AUTO FULL RUN`，HUD 顶部提供一键直达分段切换条）
 - `F9`：切换自动操作速度（`0.10s` / `0.25s` / `0.45s` / `0.80s` / `1.50s` / `2.50s`，HUD 速度按钮支持左键下一档、右键上一档并自动记忆）
 - `F10`：折叠 / 展开 AI HUD 面板（拖动标题栏可自由移动并经由官方 `ModStorage` 自动保存位置与偏好，双击标题栏复位至右上角；支持透明度切换与 `Guard` / `Tags` 悬浮角标开关）
-- 按角色自动切换模型：可选将 `models\<CHARACTER>.s2m` 放入 Mod 目录或官方 `ModStorage` 数据目录，未命中时自动回退至 `model.s2m`
+- 按角色自动切换模型：单人模式下优先加载 `models\<CHARACTER>.snm`（原生纯 .NET 9 SIMD 推理的 MIT SpireNet `rf=795` 权重，如 A10 79.5% 胜率的 `IRONCLAD.snm`），未命中或多人联机时自动回退至 `models\<CHARACTER>.s2m` / `model.s2m`
 
 ## 延伸文档
 

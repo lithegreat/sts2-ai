@@ -1,12 +1,16 @@
 param(
     [string]$CheckpointPath = "",
+    [string]$SpireNetCheckpoint = "",
+    [string]$SpireNetCharacter = "IRONCLAD",
     [string]$Dtype = "fp16",
-    [string]$OutDir = "D:\ss_ai\dist\Sts2AiAutoPlay",
-    [string]$WorkshopDir = "D:\ss_ai\dist\Sts2AiAutoPlay_Workshop"
+    [string]$OutDir = "",
+    [string]$WorkshopDir = ""
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
+if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = Join-Path $RepoRoot "dist\Sts2AiAutoPlay" }
+if ([string]::IsNullOrWhiteSpace($WorkshopDir)) { $WorkshopDir = Join-Path $RepoRoot "dist\Sts2AiAutoPlay_Workshop" }
 $PythonExe = Join-Path $RepoRoot ".venv\Scripts\python.exe"
 $ModProj = Join-Path $RepoRoot "src\Sts2Rl.PlayerMod\Sts2AiAutoPlay.csproj"
 $WorkshopTemplateDir = Join-Path $RepoRoot "src\Sts2Rl.PlayerMod\workshop"
@@ -21,7 +25,7 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet build failed" }
 Get-ChildItem $OutDir -Filter "*.pdb" -ErrorAction SilentlyContinue | Remove-Item -Force
 Get-ChildItem $OutDir -Filter "*.deps.json" -ErrorAction SilentlyContinue | Remove-Item -Force
 
-Write-Host "[2/5] Exporting model.s2m ($Dtype)..." -ForegroundColor Cyan
+Write-Host "[2/5] Exporting models ($Dtype)..." -ForegroundColor Cyan
 $env:PYTHONPATH = Join-Path $RepoRoot "python"
 $ModelOut = Join-Path $OutDir "model.s2m"
 if ([string]::IsNullOrWhiteSpace($CheckpointPath)) {
@@ -29,7 +33,21 @@ if ([string]::IsNullOrWhiteSpace($CheckpointPath)) {
 } else {
     & $PythonExe -m sts2_rl.export_model --checkpoint $CheckpointPath --dtype $Dtype --output $ModelOut
 }
-if ($LASTEXITCODE -ne 0) { throw "model export failed" }
+if ($LASTEXITCODE -ne 0) { throw "model.s2m export failed" }
+
+# Auto-detect bundled SpireNet rf=795 checkpoint if not explicitly specified.
+if ([string]::IsNullOrWhiteSpace($SpireNetCheckpoint)) {
+    $defaultSnmCkpt = Join-Path $RepoRoot ".tools\spirenet-weights\ironclad-4m-ema.pt"
+    if (Test-Path $defaultSnmCkpt) {
+        $SpireNetCheckpoint = $defaultSnmCkpt
+    }
+}
+if (-not [string]::IsNullOrWhiteSpace($SpireNetCheckpoint) -and (Test-Path $SpireNetCheckpoint)) {
+    $snmOut = Join-Path $OutDir "models\$($SpireNetCharacter.ToUpperInvariant()).snm"
+    New-Item -ItemType Directory -Path (Split-Path $snmOut -Parent) -Force | Out-Null
+    & $PythonExe -m sts2_rl.export_spirenet --checkpoint $SpireNetCheckpoint --output $snmOut --dtype $Dtype --character $SpireNetCharacter
+    if ($LASTEXITCODE -ne 0) { throw "SpireNet .snm export failed" }
+}
 
 Write-Host "[3/5] Generating local one-click installer & README..." -ForegroundColor Cyan
 $InstallBat = @'
@@ -68,16 +86,25 @@ if not exist "%DEST%" mkdir "%DEST%"
 
 echo Installing Sts2AiAutoPlay into "%DEST%" ...
 if not exist "%DEST%\data" mkdir "%DEST%\data"
+if not exist "%DEST%\data\spirenet" mkdir "%DEST%\data\spirenet"
 copy /Y "%MOD_SRC%Sts2AiAutoPlay.dll" "%DEST%\" >nul
 copy /Y "%MOD_SRC%Sts2AiAutoPlay.json" "%DEST%\" >nul
 copy /Y "%MOD_SRC%Sts2Rl.Contracts.dll" "%DEST%\" >nul
 copy /Y "%MOD_SRC%Sts2Rl.GameCore.dll" "%DEST%\" >nul
 copy /Y "%MOD_SRC%Sts2Rl.Inference.dll" "%DEST%\" >nul
+copy /Y "%MOD_SRC%Sts2Rl.SpireObs.dll" "%DEST%\" >nul
+if exist "%MOD_SRC%THIRD_PARTY_NOTICES.md" copy /Y "%MOD_SRC%THIRD_PARTY_NOTICES.md" "%DEST%\" >nul
 copy /Y "%MOD_SRC%data\vocab_v1.json" "%DEST%\data\" >nul
+if exist "%MOD_SRC%data\spirenet\vocab.json" copy /Y "%MOD_SRC%data\spirenet\vocab.json" "%DEST%\data\spirenet\" >nul
+if exist "%MOD_SRC%data\spirenet\fair-localization-eng.json" copy /Y "%MOD_SRC%data\spirenet\fair-localization-eng.json" "%DEST%\data\spirenet\" >nul
 if exist "%MOD_SRC%model.s2m" copy /Y "%MOD_SRC%model.s2m" "%DEST%\" >nul
 if exist "%MOD_SRC%models\*.s2m" (
     if not exist "%DEST%\models" mkdir "%DEST%\models"
     copy /Y "%MOD_SRC%models\*.s2m" "%DEST%\models\" >nul
+)
+if exist "%MOD_SRC%models\*.snm" (
+    if not exist "%DEST%\models" mkdir "%DEST%\models"
+    copy /Y "%MOD_SRC%models\*.snm" "%DEST%\models\" >nul
 )
 
 echo.
@@ -130,7 +157,7 @@ $ContentDir = Join-Path $WorkshopDir "content"
 if (Test-Path $ContentDir) {
     Remove-Item $ContentDir -Recurse -Force
 }
-New-Item -ItemType Directory -Path (Join-Path $ContentDir "data") -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $ContentDir "data\spirenet") -Force | Out-Null
 
 $CoreFiles = @(
     "Sts2AiAutoPlay.json",
@@ -138,6 +165,8 @@ $CoreFiles = @(
     "Sts2Rl.Contracts.dll",
     "Sts2Rl.GameCore.dll",
     "Sts2Rl.Inference.dll",
+    "Sts2Rl.SpireObs.dll",
+    "THIRD_PARTY_NOTICES.md",
     "model.s2m"
 )
 foreach ($file in $CoreFiles) {
@@ -146,14 +175,16 @@ foreach ($file in $CoreFiles) {
     Copy-Item $src (Join-Path $ContentDir $file) -Force
 }
 Copy-Item (Join-Path $OutDir "data\vocab_v1.json") (Join-Path $ContentDir "data\vocab_v1.json") -Force
+Copy-Item (Join-Path $OutDir "data\spirenet\vocab.json") (Join-Path $ContentDir "data\spirenet\vocab.json") -Force
+Copy-Item (Join-Path $OutDir "data\spirenet\fair-localization-eng.json") (Join-Path $ContentDir "data\spirenet\fair-localization-eng.json") -Force
 
 $ModelsSrc = Join-Path $OutDir "models"
 if (Test-Path $ModelsSrc) {
-    $s2mFiles = Get-ChildItem $ModelsSrc -Filter "*.s2m" -ErrorAction SilentlyContinue
-    if ($s2mFiles.Count -gt 0) {
+    $modelFiles = Get-ChildItem $ModelsSrc -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @(".s2m", ".snm") }
+    if ($modelFiles.Count -gt 0) {
         $modelsDst = Join-Path $ContentDir "models"
         New-Item -ItemType Directory -Path $modelsDst -Force | Out-Null
-        foreach ($mf in $s2mFiles) {
+        foreach ($mf in $modelFiles) {
             Copy-Item $mf.FullName (Join-Path $modelsDst $mf.Name) -Force
         }
     }
