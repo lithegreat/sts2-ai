@@ -9,7 +9,7 @@ namespace Sts2Rl.Inference;
 /// </summary>
 public sealed class FeatureSequence
 {
-    public const int FeatureDim = 58;
+    public const int FeatureDim = 80;
     public const int MaxTokens = 640;
     public const int VocabCapacity = 2048;
     public const int UnknownId = 1;
@@ -115,6 +115,160 @@ public static class FeatureExtractor
     private const int IdxOptionRiskFlag = 55;
     private const int IdxOptionRewardFlag = 56;
     private const int IdxOptionKeyScaled = 57;
+    private const int IdxHpSymlog = 58;
+    private const int IdxBlockSymlog = 59;
+    private const int IdxAmountSymlog = 60;
+    private const int IdxGoldSymlog = 61;
+    private const int IdxDamageSymlog = 62;
+    private const int IdxSmallIntIsZero = 63;
+    private const int IdxSmallIntIsOne = 64;
+    private const int IdxSmallIntIsTwo = 65;
+    private const int IdxSmallIntIsNeg = 66;
+    private const int IdxCalcIncomingDamageSymlog = 67;
+    private const int IdxCalcNetHpLossSymlog = 68;
+    private const int IdxCalcIsLethalIncoming = 69;
+    private const int IdxCalcPlayableDamageSymlog = 70;
+    private const int IdxCalcPlayableBlockSymlog = 71;
+    private const int IdxCalcKillableFlag = 72;
+    private const int IdxCalcClearableFlag = 73;
+    private const int IdxShopGoldSurplusSymlog = 74;
+    private const int IdxShopPriceToGoldRatio = 75;
+    private const int IdxMapMaxPathElitesScaled = 76;
+    private const int IdxMapMinPathElitesScaled = 77;
+    private const int IdxMapDistRestScaled = 78;
+    private const int IdxMapRestBeforeElite = 79;
+
+    private const float SymlogClip = 8f;
+
+    private static float SymlogNorm(float x)
+    {
+        if (x == 0f) return 0f;
+        double v = Math.CopySign(Math.Log(1.0 + Math.Abs((double)x)), x);
+        if (v > SymlogClip) v = SymlogClip;
+        else if (v < -SymlogClip) v = -SymlogClip;
+        return (float)(v / SymlogClip);
+    }
+
+    private readonly struct CombatCalc
+    {
+        public readonly int IncomingTotal;
+        public readonly int NetHpLoss;
+        public readonly float IsLethalIncoming;
+        public readonly int PlayableDamage;
+        public readonly int PlayableBlock;
+        public readonly float AnyKillable;
+        public readonly float Clearable;
+
+        public CombatCalc(
+            int incomingTotal, int netHpLoss, float isLethalIncoming,
+            int playableDamage, int playableBlock, float anyKillable, float clearable)
+        {
+            IncomingTotal = incomingTotal;
+            NetHpLoss = netHpLoss;
+            IsLethalIncoming = isLethalIncoming;
+            PlayableDamage = playableDamage;
+            PlayableBlock = playableBlock;
+            AnyKillable = anyKillable;
+            Clearable = clearable;
+        }
+    }
+
+    private static int GreedyPlayableSum(List<(int Val, int Cost, int Slot)> items, int energy)
+    {
+        int total = 0;
+        var paid = new List<(int Val, int Cost, int Slot)>(items.Count);
+        for (int i = 0; i < items.Count; i++)
+        {
+            var it = items[i];
+            if (it.Val <= 0) continue;
+            if (it.Cost <= 0) total += it.Val;
+            else if (it.Cost <= energy) paid.Add(it);
+        }
+        paid.Sort((a, b) =>
+        {
+            int c = b.Val.CompareTo(a.Val);
+            if (c != 0) return c;
+            c = a.Cost.CompareTo(b.Cost);
+            return c != 0 ? c : a.Slot.CompareTo(b.Slot);
+        });
+        int rem = energy;
+        for (int i = 0; i < paid.Count; i++)
+        {
+            if (paid[i].Cost <= rem)
+            {
+                total += paid[i].Val;
+                rem -= paid[i].Cost;
+            }
+        }
+        return total;
+    }
+
+    private static CombatCalc ComputeCombatCalc(PlayerState player, CombatView combat)
+    {
+        int incoming = 0;
+        int enemyLim = Math.Min(combat.Enemies.Count, ObservationLimits.MaxEnemies);
+        for (int i = 0; i < enemyLim; i++)
+        {
+            EnemyToken e = combat.Enemies[i];
+            if (e.Hp <= 0) continue;
+            if (e.VisibleIntent.Damage > 0)
+            {
+                int hits = e.VisibleIntent.Hits > 0 ? e.VisibleIntent.Hits : 1;
+                incoming += e.VisibleIntent.Damage * hits;
+            }
+        }
+
+        int pBlock = player.Block > 0 ? player.Block : 0;
+        int netLoss = incoming > pBlock ? incoming - pBlock : 0;
+        float isLethal = (player.Hp > 0 && netLoss >= player.Hp) ? 1f : 0f;
+
+        int energy = player.Energy > 0 ? player.Energy : 0;
+        var dmgItems = new List<(int Val, int Cost, int Slot)>(ActionSpace.HandSlots);
+        var blkItems = new List<(int Val, int Cost, int Slot)>(ActionSpace.HandSlots);
+        int handLim = Math.Min(combat.Hand.Count, ActionSpace.HandSlots);
+        for (int slot = 0; slot < handLim; slot++)
+        {
+            CardToken card = combat.Hand[slot];
+            if (card.Playable != 1) continue;
+            int effCost;
+            if (card.CostKind == CardCostKind.Normal) effCost = card.Cost > 0 ? card.Cost : 0;
+            else if (card.CostKind == CardCostKind.X) effCost = energy;
+            else continue;
+            if (card.PreviewDamage > 0)
+            {
+                int hits = card.PreviewHits > 0 ? card.PreviewHits : 1;
+                dmgItems.Add((card.PreviewDamage * hits, effCost, slot));
+            }
+            if (card.PreviewBlock > 0)
+            {
+                blkItems.Add((card.PreviewBlock, effCost, slot));
+            }
+        }
+
+        int playableDmg = GreedyPlayableSum(dmgItems, energy);
+        int playableBlk = GreedyPlayableSum(blkItems, energy);
+
+        float anyKillable = 0f;
+        int totalEffHp = 0;
+        for (int i = 0; i < enemyLim; i++)
+        {
+            EnemyToken e = combat.Enemies[i];
+            if (e.Hp <= 0) continue;
+            int effHp = e.Hp + (e.Block > 0 ? e.Block : 0);
+            totalEffHp += effHp;
+            if (effHp <= playableDmg) anyKillable = 1f;
+        }
+        float clearable = (totalEffHp > 0 && totalEffHp <= playableDmg) ? 1f : 0f;
+        return new CombatCalc(incoming, netLoss, isLethal, playableDmg, playableBlk, anyKillable, clearable);
+    }
+
+    private static void FillSmallIntBuckets(Span<float> f, int val)
+    {
+        if (val == 0) f[IdxSmallIntIsZero] = 1f;
+        else if (val == 1) f[IdxSmallIntIsOne] = 1f;
+        else if (val == 2) f[IdxSmallIntIsTwo] = 1f;
+        else if (val < 0) f[IdxSmallIntIsNeg] = 1f;
+    }
 
     private sealed class Builder
     {
@@ -165,6 +319,10 @@ public static class FeatureExtractor
         public int[] DownstreamElites = Array.Empty<int>();
         public int[] DownstreamRests = Array.Empty<int>();
         public int[] DownstreamShops = Array.Empty<int>();
+        public int[] MaxPathElites = Array.Empty<int>();
+        public int[] MinPathElites = Array.Empty<int>();
+        public int[] DistRest = Array.Empty<int>();
+        public float[] RestBeforeElite = Array.Empty<float>();
     }
 
     [ThreadStatic]
@@ -227,6 +385,10 @@ public static class FeatureExtractor
             DownstreamElites = new int[n],
             DownstreamRests = new int[n],
             DownstreamShops = new int[n],
+            MaxPathElites = new int[n],
+            MinPathElites = new int[n],
+            DistRest = new int[n],
+            RestBeforeElite = new float[n],
         };
         if (n == 0)
         {
@@ -327,6 +489,66 @@ public static class FeatureExtractor
             topo.DownstreamShops[start] = shops;
         }
 
+        // 16-step synchronous DAG DP for single-path elite bounds and nearest Rest/Elite hop distances.
+        var isElite = new int[n];
+        var isRest = new int[n];
+        var maxE = new int[n];
+        var minE = new int[n];
+        var distR = new int[n];
+        var distE = new int[n];
+        for (int u = 0; u < n; u++)
+        {
+            isElite[u] = map.Nodes[u].Kind == MapNodeKind.Elite ? 1 : 0;
+            isRest[u] = map.Nodes[u].Kind == MapNodeKind.RestSite ? 1 : 0;
+            maxE[u] = isElite[u];
+            minE[u] = isElite[u];
+            distR[u] = isRest[u] != 0 ? 0 : 16;
+            distE[u] = isElite[u] != 0 ? 0 : 16;
+        }
+        var nMaxE = new int[n];
+        var nMinE = new int[n];
+        var nDistR = new int[n];
+        var nDistE = new int[n];
+        for (int step = 0; step < 16; step++)
+        {
+            Array.Copy(maxE, nMaxE, n);
+            Array.Copy(minE, nMinE, n);
+            Array.Copy(distR, nDistR, n);
+            Array.Copy(distE, nDistE, n);
+            for (int u = 0; u < n; u++)
+            {
+                List<int> nbrs = adj[u];
+                if (nbrs.Count == 0) continue;
+                int bestMax = int.MinValue;
+                int bestMin = int.MaxValue;
+                int bestDr = 16;
+                int bestDe = 16;
+                for (int k = 0; k < nbrs.Count; k++)
+                {
+                    int v = nbrs[k];
+                    if (maxE[v] > bestMax) bestMax = maxE[v];
+                    if (minE[v] < bestMin) bestMin = minE[v];
+                    if (distR[v] < bestDr) bestDr = distR[v];
+                    if (distE[v] < bestDe) bestDe = distE[v];
+                }
+                nMaxE[u] = isElite[u] + bestMax;
+                nMinE[u] = isElite[u] + bestMin;
+                nDistR[u] = isRest[u] != 0 ? 0 : Math.Min(16, 1 + bestDr);
+                nDistE[u] = isElite[u] != 0 ? 0 : Math.Min(16, 1 + bestDe);
+            }
+            (maxE, nMaxE) = (nMaxE, maxE);
+            (minE, nMinE) = (nMinE, minE);
+            (distR, nDistR) = (nDistR, distR);
+            (distE, nDistE) = (nDistE, distE);
+        }
+        for (int u = 0; u < n; u++)
+        {
+            topo.MaxPathElites[u] = maxE[u];
+            topo.MinPathElites[u] = minE[u];
+            topo.DistRest[u] = distR[u];
+            topo.RestBeforeElite[u] = (distR[u] < 16 && distR[u] < distE[u]) ? 1f : 0f;
+        }
+
         _cachedMapKey = fp;
         _cachedMapNodes = n;
         _cachedMapEdges = eCount;
@@ -340,6 +562,7 @@ public static class FeatureExtractor
         ObservationSnapshot c = ObservationCanonicalizer.Normalize(obs);
         var b = new Builder();
         MapTopology topo = ComputeMapTopology(c.Map);
+        CombatCalc calc = ComputeCombatCalc(c.Player, c.Combat);
 
         int[] handIdx = new int[ActionSpace.HandSlots];
         int[] potionIdx = new int[ActionSpace.PotionSlots];
@@ -352,7 +575,7 @@ public static class FeatureExtractor
         Array.Fill(allyIdx, -1);
         Array.Fill(optionIdx, -1);
 
-        AddPlayer(b, c.Summary, c.Player, c.Combat.TurnNumber, c.Combat.RoundNumber);
+        AddPlayer(b, c.Summary, c.Player, c.Combat.TurnNumber, c.Combat.RoundNumber, calc);
         foreach (PowerToken power in c.Player.Powers)
         {
             AddPower(b, power, FeatureSequence.OwnerPlayer);
@@ -379,7 +602,7 @@ public static class FeatureExtractor
         int enemyCount = Math.Min(c.Combat.Enemies.Count, ObservationLimits.MaxEnemies);
         for (int i = 0; i < enemyCount; i++)
         {
-            enemyIdx[i] = AddEnemy(b, c.Combat.Enemies[i], i);
+            enemyIdx[i] = AddEnemy(b, c.Combat.Enemies[i], i, calc.PlayableDamage);
         }
 
         int handCount = Math.Min(c.Combat.Hand.Count, ActionSpace.HandSlots);
@@ -407,7 +630,7 @@ public static class FeatureExtractor
         int optCount = Math.Min(c.Choices.Options.Count, ActionSpace.SelectOptionSlots);
         for (int i = 0; i < optCount; i++)
         {
-            optionIdx[i] = AddOption(b, c.Choices.Options[i], i, c.Map, topo);
+            optionIdx[i] = AddOption(b, c.Choices.Options[i], i, c.Map, topo, c.Player.Gold);
         }
         for (int i = 0; i < c.Map.Nodes.Count; i++)
         {
@@ -445,7 +668,7 @@ public static class FeatureExtractor
     }
 
     private static void AddPlayer(
-        Builder b, SummaryState summary, PlayerState player, int turnNumber, int roundNumber)
+        Builder b, SummaryState summary, PlayerState player, int turnNumber, int roundNumber, CombatCalc calc)
     {
         Span<float> f = b.Reserve(
             out _,
@@ -478,6 +701,16 @@ public static class FeatureExtractor
         f[IdxSelectedCountScaled] = summary.SelectedCount / 10f;
         f[IdxPlayerCountScaled] = summary.PlayerCount / 4f;
         f[IdxIsPlayerFlag] = 1f;
+        f[IdxHpSymlog] = SymlogNorm(player.Hp);
+        f[IdxBlockSymlog] = SymlogNorm(player.Block);
+        f[IdxGoldSymlog] = SymlogNorm(player.Gold);
+        f[IdxCalcIncomingDamageSymlog] = SymlogNorm(calc.IncomingTotal);
+        f[IdxCalcNetHpLossSymlog] = SymlogNorm(calc.NetHpLoss);
+        f[IdxCalcIsLethalIncoming] = calc.IsLethalIncoming;
+        f[IdxCalcPlayableDamageSymlog] = SymlogNorm(calc.PlayableDamage);
+        f[IdxCalcPlayableBlockSymlog] = SymlogNorm(calc.PlayableBlock);
+        f[IdxCalcKillableFlag] = calc.AnyKillable;
+        f[IdxCalcClearableFlag] = calc.Clearable;
     }
 
     private static void AddPower(Builder b, PowerToken power, int ownerId)
@@ -485,6 +718,8 @@ public static class FeatureExtractor
         Span<float> f = b.Reserve(out _, FeatureSequence.TokenPower, primaryId: power.PowerId, ownerId: ownerId);
         f[IdxAmountScaled] = power.Amount / 100f;
         f[IdxDisplayAmountScaled] = power.DisplayAmount / 100f;
+        f[IdxAmountSymlog] = SymlogNorm(power.Amount);
+        FillSmallIntBuckets(f, power.Amount);
     }
 
     private static void AddRelic(Builder b, RelicToken relic)
@@ -493,6 +728,8 @@ public static class FeatureExtractor
         f[IdxStackOrCountScaled] = relic.StackCount / 100f;
         f[IdxCounterScaled] = relic.Counter / 100f;
         f[IdxUsedUpOrVisited] = relic.UsedUp;
+        f[IdxAmountSymlog] = SymlogNorm(relic.Counter);
+        FillSmallIntBuckets(f, relic.Counter);
     }
 
     private static int AddPotion(Builder b, PotionToken potion, int slotIndex)
@@ -519,6 +756,7 @@ public static class FeatureExtractor
             slotId: 1 + slotIndex);
         f[IdxAmountScaled] = orb.PassiveValue / 100f;
         f[IdxDisplayAmountScaled] = orb.EvokeValue / 100f;
+        f[IdxAmountSymlog] = SymlogNorm(orb.PassiveValue);
     }
 
     private static int AddAlly(Builder b, AllyToken ally, int allyIndex)
@@ -535,6 +773,8 @@ public static class FeatureExtractor
         f[IdxMaxHpScaled] = ally.MaxHp / 100f;
         f[IdxBlockScaled] = ally.Block / 100f;
         f[IdxIsPlayerFlag] = ally.IsPlayer;
+        f[IdxHpSymlog] = SymlogNorm(ally.Hp);
+        f[IdxBlockSymlog] = SymlogNorm(ally.Block);
         foreach (PowerToken power in ally.Powers)
         {
             AddPower(b, power, owner);
@@ -542,7 +782,7 @@ public static class FeatureExtractor
         return idx;
     }
 
-    private static int AddEnemy(Builder b, EnemyToken enemy, int enemyIndex)
+    private static int AddEnemy(Builder b, EnemyToken enemy, int enemyIndex, int playableDamage)
     {
         int owner = FeatureSequence.OwnerEnemyBase + enemyIndex;
         VisibleIntent intent = enemy.VisibleIntent;
@@ -557,9 +797,21 @@ public static class FeatureExtractor
         f[IdxHpScaled] = enemy.Hp / 100f;
         f[IdxMaxHpScaled] = enemy.MaxHp / 100f;
         f[IdxBlockScaled] = enemy.Block / 100f;
+        f[IdxHpSymlog] = SymlogNorm(enemy.Hp);
+        f[IdxBlockSymlog] = SymlogNorm(enemy.Block);
         f[IdxIntentDamageScaled] = intent.Damage / 100f;
         f[IdxIntentHitsScaled] = intent.Hits / 10f;
         f[IdxIntentBlockScaled] = intent.Block / 100f;
+        if (intent.Damage > 0)
+        {
+            int hits = intent.Hits > 0 ? intent.Hits : 1;
+            f[IdxDamageSymlog] = SymlogNorm(intent.Damage * hits);
+        }
+        if (enemy.Hp > 0)
+        {
+            int effHp = enemy.Hp + (enemy.Block > 0 ? enemy.Block : 0);
+            if (effHp <= playableDamage) f[IdxCalcKillableFlag] = 1f;
+        }
         ushort iflags = intent.IntentFlags;
         f[IdxIntentHasAttack] = (iflags & ((1 << (int)VisibleIntentKind.Attack) | (1 << (int)VisibleIntentKind.DeathBlow))) != 0 ? 1f : 0f;
         f[IdxIntentHasDefend] = (iflags & (1 << (int)VisibleIntentKind.Defend)) != 0 ? 1f : 0f;
@@ -591,6 +843,16 @@ public static class FeatureExtractor
         f[IdxPreviewBlockScaled] = card.PreviewBlock / 100f;
         f[IdxPreviewHitsScaled] = card.PreviewHits / 10f;
         f[IdxFlagsScaled] = card.Flags / 1000f;
+        if (card.PreviewDamage > 0)
+        {
+            int hits = card.PreviewHits > 0 ? card.PreviewHits : 1;
+            f[IdxDamageSymlog] = SymlogNorm(card.PreviewDamage * hits);
+        }
+        if (card.PreviewBlock > 0)
+        {
+            f[IdxBlockSymlog] = SymlogNorm(card.PreviewBlock);
+        }
+        FillSmallIntBuckets(f, card.Cost);
         return idx;
     }
 
@@ -618,10 +880,14 @@ public static class FeatureExtractor
         f[IdxMapDownstreamElitesScaled] = topo.DownstreamElites[nodeIdx] / 10f;
         f[IdxMapDownstreamRestsScaled] = topo.DownstreamRests[nodeIdx] / 10f;
         f[IdxMapDownstreamShopsScaled] = topo.DownstreamShops[nodeIdx] / 10f;
+        f[IdxMapMaxPathElitesScaled] = Math.Min(topo.MaxPathElites[nodeIdx], 6) / 6f;
+        f[IdxMapMinPathElitesScaled] = Math.Min(topo.MinPathElites[nodeIdx], 6) / 6f;
+        f[IdxMapDistRestScaled] = topo.DistRest[nodeIdx] / 16f;
+        f[IdxMapRestBeforeElite] = topo.RestBeforeElite[nodeIdx];
     }
 
     private static int AddOption(
-        Builder b, OptionToken option, int optionIndex, MapState map, MapTopology topo)
+        Builder b, OptionToken option, int optionIndex, MapState map, MapTopology topo, int playerGold)
     {
         Span<float> f = b.Reserve(
             out int idx,
@@ -636,6 +902,16 @@ public static class FeatureExtractor
         f[IdxPriceScaled] = option.Price / 1000f;
         f[IdxAmountScaled] = option.Amount / 100f;
         f[IdxSelectedOrDiscardable] = option.Selected;
+        f[IdxAmountSymlog] = SymlogNorm(option.Amount);
+        if (option.Price > 0)
+        {
+            f[IdxGoldSymlog] = SymlogNorm(option.Price);
+            int surplus = playerGold > option.Price ? playerGold - option.Price : 0;
+            f[IdxShopGoldSurplusSymlog] = SymlogNorm(surplus);
+            int denom = playerGold > 1 ? playerGold : 1;
+            float ratio = (float)option.Price / denom;
+            f[IdxShopPriceToGoldRatio] = (ratio > 2f ? 2f : ratio) / 2f;
+        }
         uint oflags = option.OptionFlags;
         f[IdxOptionRiskFlag] = (oflags & ((1u << 0) | (1u << 2) | (1u << 4) | (1u << 6))) != 0 ? 1f : 0f;
         f[IdxOptionRewardFlag] = (oflags & ((1u << 1) | (1u << 3) | (1u << 5) | (1u << 7))) != 0 ? 1f : 0f;

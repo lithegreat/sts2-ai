@@ -51,10 +51,41 @@ internal sealed class HeadlessProjector
 {
     private readonly VocabTable _vocab;
     private readonly HashSet<CardReward> _skippedCardRewards = new();
+    private readonly HashSet<ushort> _relicBeforeCardIds = new();
+    private readonly HashSet<ushort> _relicBeforeGoldIds = new();
+    private readonly ushort _ectoplasmRelicId;
+
+    private static readonly string[] RelicBeforeCardNames =
+    {
+        "BOOK_OF_FIVE_RINGS",
+        "LUCKY_FYSH",
+        "MOLTEN_EGG",
+        "TOXIC_EGG",
+        "FROZEN_EGG",
+        "FRESNEL_LENS",
+    };
+
+    private static readonly string[] RelicBeforeGoldNames =
+    {
+        "BOWLER_HAT",
+        "DRAGON_FRUIT",
+    };
 
     public HeadlessProjector(VocabTable vocab)
     {
         _vocab = vocab ?? throw new ArgumentNullException(nameof(vocab));
+        foreach (string entry in RelicBeforeCardNames)
+        {
+            ushort id = _vocab.GetModelId("RELIC", entry);
+            if (id > VocabTable.UnknownId) _relicBeforeCardIds.Add(id);
+        }
+        foreach (string entry in RelicBeforeGoldNames)
+        {
+            ushort id = _vocab.GetModelId("RELIC", entry);
+            if (id > VocabTable.UnknownId) _relicBeforeGoldIds.Add(id);
+        }
+        ushort ecto = _vocab.GetModelId("RELIC", "ECTOPLASM");
+        _ectoplasmRelicId = ecto > VocabTable.UnknownId ? ecto : (ushort)0;
     }
 
     public void ResetEpisodeTracking()
@@ -355,6 +386,12 @@ internal sealed class HeadlessProjector
             }
         }
 
+        // Fair-play dominated action pruning (mirrors SpireNet cycle.py):
+        // 1) On Reward screens, claim deck-addition / gold-gain relics before Card/Gold rewards.
+        // 2) Mask strictly dominated DiscardPotion when other legal actions exist and no potion
+        //    replacement opportunity (full belt + PotionReward/ShopPotion) is present.
+        ApplyFairPlayDominatedActionFilter(screenKind, options, potionTokens, player, mask);
+
         return FinalizeProjection(
             runState,
             player,
@@ -376,6 +413,102 @@ internal sealed class HeadlessProjector
             isDecisionReady: anyLegal,
             isRunOver: false,
             outcome: RunOutcome.None);
+    }
+
+    private void ApplyFairPlayDominatedActionFilter(
+        ScreenKind screenKind,
+        List<OptionToken> options,
+        List<PotionToken> potionTokens,
+        Player player,
+        bool[] mask)
+    {
+        if (screenKind == ScreenKind.Reward && options.Count > 0)
+        {
+            bool hasCardRelic = false;
+            bool hasGoldRelic = false;
+            for (int i = 0; i < options.Count; i++)
+            {
+                OptionToken o = options[i];
+                if (o.Enabled != 1 || o.OptionKind != OptionKind.RelicReward) continue;
+                int aid = ActionSpace.SelectOption(i);
+                if (!mask[aid]) continue;
+                if (_relicBeforeCardIds.Contains(o.EntityId)) hasCardRelic = true;
+                if (_relicBeforeGoldIds.Contains(o.EntityId)) hasGoldRelic = true;
+            }
+            if (hasCardRelic)
+            {
+                for (int i = 0; i < options.Count; i++)
+                {
+                    if (options[i].OptionKind == OptionKind.CardReward)
+                    {
+                        mask[ActionSpace.SelectOption(i)] = false;
+                    }
+                }
+            }
+            if (hasGoldRelic)
+            {
+                bool hasEctoplasm = false;
+                if (_ectoplasmRelicId != 0)
+                {
+                    foreach (RelicModel r in player.Relics)
+                    {
+                        if (VocabId(r.Id) == _ectoplasmRelicId) { hasEctoplasm = true; break; }
+                    }
+                }
+                if (!hasEctoplasm)
+                {
+                    for (int i = 0; i < options.Count; i++)
+                    {
+                        if (options[i].OptionKind == OptionKind.GoldReward)
+                        {
+                            mask[ActionSpace.SelectOption(i)] = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Mask pointless potion discard unless belt is full AND a potion acquisition option is available.
+        bool hasNonDiscard = false;
+        for (int i = 0; i < ActionSpace.DiscardPotionStart; i++)
+        {
+            if (mask[i]) { hasNonDiscard = true; break; }
+        }
+        if (!hasNonDiscard)
+        {
+            for (int i = ActionSpace.SelectOptionStart; i < ActionSpace.ActionCount; i++)
+            {
+                if (mask[i]) { hasNonDiscard = true; break; }
+            }
+        }
+        if (hasNonDiscard)
+        {
+            bool beltFull = potionTokens.Count > 0;
+            for (int i = 0; i < potionTokens.Count; i++)
+            {
+                if (potionTokens[i].PotionId == 0) { beltFull = false; break; }
+            }
+            bool potionOfferPresent = false;
+            if (beltFull)
+            {
+                for (int i = 0; i < options.Count; i++)
+                {
+                    OptionToken o = options[i];
+                    if (o.Enabled == 1 && o.OptionKind is OptionKind.PotionReward or OptionKind.ShopPotion)
+                    {
+                        potionOfferPresent = true;
+                        break;
+                    }
+                }
+            }
+            if (!potionOfferPresent)
+            {
+                for (int p = 0; p < ActionSpace.PotionSlots; p++)
+                {
+                    mask[ActionSpace.DiscardPotion(p)] = false;
+                }
+            }
+        }
     }
 
     public HeadlessProjection ProjectTerminal(RunContext ctx, EpisodeResult provisional)

@@ -345,12 +345,13 @@ def launch_headless_host(
     job: JobObject | None = None,
     parent_pid: int | None = None,
     watch_stdin: bool = True,
+    use_stdio: bool = False,
 ) -> tuple[subprocess.Popen[bytes], object]:
     if not exe_path.exists():
         raise FileNotFoundError(exe_path)
     if not (game_dir / "sts2.dll").exists():
         raise FileNotFoundError(game_dir / "sts2.dll")
-    env = isolated_env(paths, parent_pid=parent_pid, watch_stdin=watch_stdin)
+    env = isolated_env(paths, parent_pid=parent_pid, watch_stdin=False if use_stdio else watch_stdin)
     env["SPIREHOST_GAME_DIR"] = str(game_dir)
     # Low-memory .NET 9 GC profile (~140 MiB/worker) matching SpireHost linux_lowmem/windows settings.
     env["DOTNET_gcServer"] = "0"
@@ -363,6 +364,8 @@ def launch_headless_host(
     env["DOTNET_EnableWriteXorExecute"] = "0"
 
     args = [str(exe_path), "--game-dir", str(game_dir)]
+    if use_stdio:
+        args.append("--stdio")
     paths.stdout_log.parent.mkdir(parents=True, exist_ok=True)
     stdout_file = open(paths.stdout_log, "wb")
     proc = subprocess.Popen(
@@ -370,8 +373,8 @@ def launch_headless_host(
         cwd=str(paths.root),
         env=env,
         stdin=subprocess.PIPE,
-        stdout=stdout_file,
-        stderr=subprocess.STDOUT,
+        stdout=subprocess.PIPE if use_stdio else stdout_file,
+        stderr=stdout_file if use_stdio else subprocess.STDOUT,
         creationflags=CREATE_NO_WINDOW,
     )
     if job is not None:
@@ -488,6 +491,63 @@ class BridgeClient:
             chunk = self.sock.recv(count - len(chunks))
             if not chunk:
                 raise ConnectionError("bridge closed connection")
+            chunks.extend(chunk)
+        return bytes(chunks)
+
+    def ping(self) -> str:
+        reply = self.command(b"\x01")
+        if reply[0] != 0:
+            raise RuntimeError(f"ping error: {reply[1:].decode('utf-8', 'replace')}")
+        return reply[1:].decode("utf-8")
+
+    def read_text(self, opcode: int, arg: bytes = b"") -> str:
+        reply = self.command(bytes([opcode]) + arg)
+        text = reply[1:].decode("utf-8", "replace")
+        if reply[0] != 0:
+            raise RuntimeError(f"opcode {opcode} error: {text}")
+        return text
+
+
+class StdioBridgeClient:
+    """Zero-TCP binary pipe IPC client speaking S2RL v3 over child stdin/stdout."""
+
+    def __init__(self, proc: subprocess.Popen[bytes]) -> None:
+        if proc.stdin is None or proc.stdout is None:
+            raise ValueError("process must be started with stdin=PIPE and stdout=PIPE")
+        self._stdin = proc.stdin
+        self._stdout = proc.stdout
+        self.port = 0
+
+    def close(self) -> None:
+        for stream in (self._stdin, self._stdout):
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+    def __enter__(self) -> "StdioBridgeClient":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def command(self, payload: bytes) -> bytes:
+        if not payload:
+            raise ValueError("empty payload")
+        self._stdin.write(FRAME_HEADER.pack(MAGIC, PROTOCOL_VERSION, 0, len(payload)) + payload)
+        self._stdin.flush()
+        header = self._recv_exact(FRAME_HEADER.size)
+        magic, version, flags, length = FRAME_HEADER.unpack(header)
+        if magic != MAGIC or version != PROTOCOL_VERSION or flags != 0 or length > MAX_PAYLOAD_BYTES:
+            raise RuntimeError(f"bad stdio reply header: {header!r}")
+        return self._recv_exact(length)
+
+    def _recv_exact(self, count: int) -> bytes:
+        chunks = bytearray()
+        while len(chunks) < count:
+            chunk = self._stdout.read(count - len(chunks))
+            if not chunk:
+                raise ConnectionError("stdio bridge closed pipe")
             chunks.extend(chunk)
         return bytes(chunks)
 

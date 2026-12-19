@@ -153,7 +153,7 @@ def test_schema_action_space_matches_python_constants() -> None:
 
 
 def test_feature_dimension_matches_columns() -> None:
-    assert FEATURE_DIM == len(FEATURE_COLUMNS) == 58
+    assert FEATURE_DIM == len(FEATURE_COLUMNS) == 80
     assert len(set(FEATURE_COLUMNS)) == len(FEATURE_COLUMNS)
 
 

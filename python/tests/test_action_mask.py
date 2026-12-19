@@ -205,3 +205,63 @@ def test_mask_packing_is_little_endian_bits() -> None:
 
     with pytest.raises(ValueError):
         action_mask_bytes([True] * 538)
+
+
+def test_dominated_action_filter_and_room_cycle_guard() -> None:
+    from sts2_rl.action_mask import RoomCycleGuard, apply_dominated_action_filter
+
+    base = fs.create_visible_base()
+    # Combat: discarding a potion when other legal actions exist is strictly dominated.
+    raw_combat = build_action_mask(base)
+    assert raw_combat[discard_potion_action(0)] is True
+    filtered_combat = apply_dominated_action_filter(base, raw_combat)
+    assert filtered_combat[discard_potion_action(0)] is False
+    assert filtered_combat[play_card_action(0, 1)] is True
+
+    # Reward screen with MOLTEN_EGG (id=501) and BOWLER_HAT (id=502) must block CardReward & GoldReward.
+    reward_obs = dataclasses.replace(
+        base,
+        summary=dataclasses.replace(base.summary, screen_kind=ScreenKind.REWARD),
+        player=dataclasses.replace(
+            base.player,
+            potion_slots=(PotionToken(potion_id=2, target_kind=CardTargetKind.SELF, usable=0, discardable=1),),
+        ),
+        combat=dataclasses.replace(base.combat, hand=(), enemies=()),
+        choices=ChoiceState(
+            options=(
+                OptionToken(OptionKind.RELIC_REWARD, 501, 0, 0, 1, 0),
+                OptionToken(OptionKind.RELIC_REWARD, 502, 0, 0, 1, 0),
+                OptionToken(OptionKind.CARD_REWARD, 31, 0, 0, 1, 0),
+                OptionToken(OptionKind.GOLD_REWARD, 0, 0, 0, 1, 25),
+                OptionToken(OptionKind.POTION_REWARD, 9, 0, 0, 1, 0),
+            )
+        ),
+    )
+    raw_rew = build_action_mask(reward_obs)
+    filtered_rew = apply_dominated_action_filter(
+        reward_obs,
+        raw_rew,
+        relic_before_card_ids=frozenset({501}),
+        relic_before_gold_ids=frozenset({502}),
+    )
+    assert filtered_rew[select_option_action(0)] is True
+    assert filtered_rew[select_option_action(1)] is True
+    assert filtered_rew[select_option_action(2)] is False  # CardReward blocked until egg claimed
+    assert filtered_rew[select_option_action(3)] is False  # GoldReward blocked until bowler hat claimed
+    # Full 1-slot belt + PotionReward present -> DiscardPotion stays legal.
+    assert filtered_rew[discard_potion_action(0)] is True
+
+    # RoomCycleGuard detects A -> B -> A non-combat menu cycle and bans closing edge.
+    guard = RoomCycleGuard()
+    m = [False] * ACTION_COUNT
+    m[select_option_action(0)] = True
+    m[select_option_action(1)] = True
+    guard.observe(screen_kind=int(ScreenKind.REWARD), total_floor=5, state_key=b"A")
+    guard.record_action(select_option_action(0))
+    guard.observe(screen_kind=int(ScreenKind.REWARD), total_floor=5, state_key=b"B")
+    guard.record_action(select_option_action(1))
+    guard.observe(screen_kind=int(ScreenKind.REWARD), total_floor=5, state_key=b"A")
+    # Returning from B -> A via action 1 must ban action 1 from state B.
+    fb = guard.filter_mask(b"B", m)
+    assert fb[select_option_action(1)] is False
+    assert fb[select_option_action(0)] is True

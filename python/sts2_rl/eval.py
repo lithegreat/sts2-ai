@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import statistics
 import time
 from collections import Counter, defaultdict
@@ -23,10 +24,121 @@ from .observation import RunOutcome
 from .ppo import check_vram_budget, load_checkpoint, select_actions
 from .reward import EncounterRecord, EpisodeSummary, EpisodeTracker, RewardConfig
 from .runtime_isolation import DEFAULT_GAME_ROOT, DEFAULT_WORKERS_ROOT, JobObject
-from .seeds import SeedDomain, domain_of, evaluation_seeds
+from .seeds import (
+    SeedDomain,
+    blind_panel_seeds,
+    dev_panel_seeds,
+    domain_of,
+    evaluation_seeds,
+)
 from .vocab import VocabTable
 
 logger = logging.getLogger(__name__)
+
+
+def wilson_interval(wins: int, total: int, *, z: float = 1.959963984540054) -> tuple[float, float]:
+    """Two-sided Wilson score confidence interval for a binomial proportion."""
+    if total <= 0:
+        return (0.0, 0.0)
+    p = wins / total
+    z2 = z * z
+    denom = 1.0 + z2 / total
+    center = (p + z2 / (2.0 * total)) / denom
+    half = (z / denom) * math.sqrt((p * (1.0 - p) + z2 / (4.0 * total)) / total)
+    return (max(0.0, center - half), min(1.0, center + half))
+
+
+def _mcnemar_exact_pvalue(b: int, c: int) -> float:
+    """Exact two-sided binomial p-value for paired discordant wins (b = A-only, c = B-only)."""
+    n = b + c
+    if n <= 0:
+        return 1.0
+    k = min(b, c)
+    if n <= 1000:
+        tail = sum(math.comb(n, i) for i in range(k + 1)) * (0.5 ** n)
+        return min(1.0, 2.0 * tail)
+    # Normal approximation with continuity correction for very large n.
+    z = max(0.0, abs(b - c) - 1.0) / math.sqrt(n)
+    return math.erfc(z / math.sqrt(2.0))
+
+
+@dataclass(frozen=True)
+class PairedComparisonReport:
+    common_seeds: int
+    wins_a: int
+    wins_b: int
+    win_rate_a: float
+    win_rate_b: float
+    ci_a: tuple[float, float]
+    ci_b: tuple[float, float]
+    a_won_b_lost: int
+    b_won_a_lost: int
+    net_delta: float
+    p_value: float
+
+
+def write_games_jsonl(report: "EvalReport", path: Path) -> Path:
+    """Write one JSON line per evaluated seed for reproducible paired model comparison."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        for ep in report.episodes:
+            fh.write(
+                json.dumps(
+                    {
+                        "seed": ep.seed,
+                        "character": ep.character,
+                        "ascension": ep.ascension,
+                        "won": ep.outcome == RunOutcome.VICTORY,
+                        "outcome": ep.outcome.name,
+                        "final_floor": ep.final_floor,
+                        "final_act": ep.final_act,
+                        "steps": ep.steps,
+                        "total_reward": round(ep.total_reward, 5),
+                        "stalled": ep.stalled,
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+    return path
+
+
+def compare_eval_jsonl(path_a: Path, path_b: Path) -> PairedComparisonReport:
+    """Compare two models on identical seeds from their games.jsonl logs."""
+
+    def _load(p: Path) -> dict[int, bool]:
+        out: dict[int, bool] = {}
+        for line in p.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            out[int(row["seed"])] = bool(row["won"])
+        return out
+
+    a_map = _load(path_a)
+    b_map = _load(path_b)
+    common = sorted(set(a_map).intersection(b_map))
+    if not common:
+        raise ValueError("no overlapping seeds between evaluation logs")
+    wins_a = sum(1 for s in common if a_map[s])
+    wins_b = sum(1 for s in common if b_map[s])
+    a_only = sum(1 for s in common if a_map[s] and not b_map[s])
+    b_only = sum(1 for s in common if b_map[s] and not a_map[s])
+    n = len(common)
+    return PairedComparisonReport(
+        common_seeds=n,
+        wins_a=wins_a,
+        wins_b=wins_b,
+        win_rate_a=wins_a / n,
+        win_rate_b=wins_b / n,
+        ci_a=wilson_interval(wins_a, n),
+        ci_b=wilson_interval(wins_b, n),
+        a_won_b_lost=a_only,
+        b_won_a_lost=b_only,
+        net_delta=(wins_a - wins_b) / n,
+        p_value=_mcnemar_exact_pvalue(a_only, b_only),
+    )
 
 
 @dataclass(frozen=True)
@@ -112,6 +224,8 @@ class EvalReport:
     stalled_episodes: int
     elapsed_sec: float
     episodes: tuple[EpisodeSummary, ...]
+    win_rate_ci_low: float = 0.0
+    win_rate_ci_high: float = 0.0
     encounter_breakdown: tuple[EncounterDiagnostics, ...] = ()
     death_by_screen: dict[str, int] = field(default_factory=dict)
     stall_by_screen: dict[str, int] = field(default_factory=dict)
@@ -336,6 +450,7 @@ def evaluate_policy(
         vocab = None
     encounter_breakdown = aggregate_encounter_diagnostics(ordered, vocab=vocab)
 
+    ci_lo, ci_hi = wilson_interval(wins, len(ordered))
     return EvalReport(
         num_episodes=len(ordered),
         character=character,
@@ -343,6 +458,8 @@ def evaluate_policy(
         greedy=greedy,
         temperature=temperature,
         win_rate=wins / len(ordered),
+        win_rate_ci_low=ci_lo,
+        win_rate_ci_high=ci_hi,
         mean_floor=statistics.fmean(floors),
         median_floor=float(statistics.median(floors)),
         max_floor=max(floors),
@@ -460,11 +577,13 @@ def _log_encounter_diagnostics(report: EvalReport, top_k: int = 10) -> None:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Evaluate a trained STS2 RL checkpoint on held-out seeds.")
-    p.add_argument("--checkpoint", type=Path, required=True, help="Path to checkpoint .pt file.")
+    p.add_argument("--checkpoint", type=Path, default=None, help="Path to checkpoint .pt file.")
+    p.add_argument("--compare", type=Path, nargs=2, metavar=("GAMES_A", "GAMES_B"), default=None, help="Compare two games.jsonl files on paired seeds.")
     p.add_argument("--use-raw-model", action="store_true", help="Evaluate raw weights instead of EMA.")
     p.add_argument("--character", type=str, default="IRONCLAD")
     p.add_argument("--ascension", type=int, default=10)
     p.add_argument("--backend", choices=("godot", "headless-host"), default="godot")
+    p.add_argument("--panel", choices=("custom", "dev", "blind"), default="custom", help="Evaluation seed panel (disjoint dev/blind panels inside SeedDomain.EVALUATION).")
     p.add_argument("--ascension-ladder", action="store_true", help="Run A0->A20 auto-ascension ladder.")
     p.add_argument("--ascension-start", type=int, default=0)
     p.add_argument("--ascension-max", type=int, default=20)
@@ -478,6 +597,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--no-bf16", action="store_true")
     p.add_argument("--output", type=Path, default=None, help="Optional path to write JSON report.")
+    p.add_argument("--games-jsonl", type=Path, default=None, help="Optional path to write per-seed games.jsonl.")
     return p
 
 
@@ -487,6 +607,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
     args = build_arg_parser().parse_args(argv)
+    if args.compare is not None:
+        cmp_rep = compare_eval_jsonl(args.compare[0], args.compare[1])
+        print(json.dumps(asdict(cmp_rep), indent=2))
+        return 0
+    if args.checkpoint is None:
+        raise ValueError("--checkpoint is required unless --compare is used")
     device = torch.device(args.device)
     check_vram_budget(device, max_fraction=0.75, enforce=True)
 
@@ -494,6 +620,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     raw_cfg = dict(ckpt["model_config"])
     if "value_bins" not in raw_cfg:
         raw_cfg["value_bins"] = 1
+    raw_cfg.setdefault("value_symlog", False)
+    for k in ("use_film", "use_owner_pooling", "use_additive_pointer", "use_static_prior"):
+        raw_cfg.setdefault(k, False)
     model_cfg = ModelConfig(**raw_cfg)
     model = EntityTokenTransformer(model_cfg).to(device)
     weights = (
@@ -504,7 +633,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     model.load_state_dict(weights)
     model.eval()
 
-    seeds = evaluation_seeds(count=args.num_episodes, start=args.seed_start)
+    if args.panel == "dev":
+        seeds = dev_panel_seeds(count=args.num_episodes)
+    elif args.panel == "blind":
+        seeds = blind_panel_seeds(count=args.num_episodes)
+    else:
+        seeds = evaluation_seeds(count=args.num_episodes, start=args.seed_start)
     greedy = args.temperature <= 0.0
 
     if args.ascension_ladder:
@@ -554,12 +688,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     logger.info(
-        "Eval complete (%d eps, %s A%d, %.1fs): win_rate=%.1f%% mean_floor=%.2f median=%.1f max=%d mean_reward=%.2f stalled=%d skipped_free=%d",
+        "Eval complete (%d eps, %s A%d, %.1fs): win_rate=%.1f%% [%.1f%%, %.1f%%] mean_floor=%.2f median=%.1f max=%d mean_reward=%.2f stalled=%d skipped_free=%d",
         report.num_episodes,
         report.character,
         report.ascension,
         report.elapsed_sec,
         100.0 * report.win_rate,
+        100.0 * report.win_rate_ci_low,
+        100.0 * report.win_rate_ci_high,
         report.mean_floor,
         report.median_floor,
         report.max_floor,
@@ -569,6 +705,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     _log_encounter_diagnostics(report)
 
+    if args.games_jsonl is not None:
+        write_games_jsonl(report, args.games_jsonl)
+        logger.info("Saved per-game results to %s", args.games_jsonl)
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report.to_dict(), indent=2), encoding="utf-8")

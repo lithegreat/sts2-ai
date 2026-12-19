@@ -14,12 +14,16 @@ from .model import EntityTokenTransformer, ModelConfig
 from .ppo import PopArtNormalizer, load_checkpoint
 
 S2AI_MAGIC = b"S2AI"
-S2AI_VERSION = 2
+S2AI_VERSION = 3
 # Header: magic(4s) + version(u32) + 12 x u32 config fields + tensor_count(u32)
 _HEADER_STRUCT = struct.Struct("<4sI12II")
 
 
-def _tensor_order(n_layers: int, *, include_value_bins: bool = False) -> list[str]:
+def _tensor_order(
+    cfg: ModelConfig,
+    *,
+    include_value_bins: bool = False,
+) -> list[str]:
     names = [
         "feature_proj.weight",
         "feature_proj.bias",
@@ -31,7 +35,29 @@ def _tensor_order(n_layers: int, *, include_value_bins: bool = False) -> list[st
         "slot_embedding.weight",
         "subtype_embedding.weight",
     ]
-    for i in range(n_layers):
+    if cfg.use_owner_pooling:
+        names.extend(
+            [
+                "child_pool.0.weight",
+                "child_pool.0.bias",
+                "child_pool.1.weight",
+                "child_pool.1.bias",
+                "child_pool.3.weight",
+                "child_pool.3.bias",
+            ]
+        )
+    if cfg.use_film:
+        names.extend(
+            [
+                "cond_char_proj.weight",
+                "cond_char_proj.bias",
+                "cond_scalar_proj.weight",
+                "cond_scalar_proj.bias",
+                "cond_mlp.1.weight",
+                "cond_mlp.1.bias",
+            ]
+        )
+    for i in range(cfg.n_layers):
         p = f"blocks.{i}"
         names.extend(
             [
@@ -47,6 +73,7 @@ def _tensor_order(n_layers: int, *, include_value_bins: bool = False) -> list[st
                 f"{p}.ffn.up.bias",
                 f"{p}.ffn.down.weight",
                 f"{p}.ffn.down.bias",
+                *([f"{p}.film.weight", f"{p}.film.bias"] if cfg.use_film else []),
             ]
         )
     names.extend(
@@ -86,6 +113,17 @@ def _tensor_order(n_layers: int, *, include_value_bins: bool = False) -> list[st
             "discard_potion_head.bias",
             "option_head.weight",
             "option_head.bias",
+            *(
+                [
+                    "ctx_pointer_key.weight",
+                    "ctx_pointer_key.bias",
+                    "option_add_q.weight",
+                    "option_add_q.bias",
+                    "pointer_add_score.weight",
+                ]
+                if cfg.use_additive_pointer
+                else []
+            ),
         ]
     )
     return names
@@ -97,15 +135,25 @@ def export_model_to_s2m(
     *,
     dtype: str = "fp16",
 ) -> Path:
-    """Serialize EntityTokenTransformer weights into deterministic binary .s2m format."""
+    """Serialize EntityTokenTransformer weights into deterministic binary .s2m v3 format."""
     if dtype not in ("fp16", "fp32"):
         raise ValueError(f"unsupported export dtype: {dtype}")
     dtype_code = 1 if dtype == "fp16" else 0
     np_dtype = np.float16 if dtype == "fp16" else np.float32
 
     cfg = model.config
-    state = model.state_dict()
-    expected_names = _tensor_order(cfg.n_layers, include_value_bins=(cfg.value_bins > 1))
+    was_training = model.training
+    model.eval()
+    try:
+        state = dict(model.state_dict())
+        # Fold differentiable StaticPrior directly into entity_embedding.weight (zero C# runtime cost).
+        with torch.no_grad():
+            state["entity_embedding.weight"] = model.effective_entity_embedding_weight().detach().clone()
+    finally:
+        if was_training:
+            model.train()
+
+    expected_names = _tensor_order(cfg, include_value_bins=(cfg.value_bins > 1))
     missing = [name for name in expected_names if name not in state]
     if missing:
         raise KeyError(f"missing tensors for export: {missing}")
@@ -160,6 +208,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         raw_cfg = dict(ckpt["model_config"])
         if "value_bins" not in raw_cfg:
             raw_cfg["value_bins"] = 1
+        raw_cfg.setdefault("value_symlog", False)
+        for k in ("use_film", "use_owner_pooling", "use_additive_pointer", "use_static_prior"):
+            raw_cfg.setdefault(k, False)
         cfg = ModelConfig(**raw_cfg)
         model = EntityTokenTransformer(cfg)
         weights = (
@@ -169,7 +220,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         model.load_state_dict(weights)
         popart_state = ckpt.get("extra", {}).get("popart_state") or ckpt.get("popart_state")
-        if popart_state is not None:
+        if popart_state is not None and not (cfg.value_bins > 1 and cfg.value_symlog):
             pa = PopArtNormalizer.from_state_dict(popart_state)
             if cfg.value_bins > 1 and model.value_bin_centers is not None:
                 model.value_bin_centers.mul_(pa.std).add_(pa.mean)

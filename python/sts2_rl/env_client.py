@@ -20,6 +20,7 @@ from .runtime_isolation import (
     DEFAULT_WORKERS_ROOT,
     BridgeClient,
     JobObject,
+    StdioBridgeClient,
     WorkerPaths,
     launch_headless_host,
     launch_worker,
@@ -209,12 +210,14 @@ class Sts2WorkerEnv:
         step_timeout: float = 120.0,
         job: JobObject | None = None,
         decode_obs: bool = True,
+        use_stdio: bool = False,
     ) -> None:
         if backend not in ("godot", "headless-host"):
             raise ValueError(f"unsupported worker backend: {backend!r}")
         self.worker_id = worker_id
         self.backend = backend
         self.decode_obs = decode_obs
+        self.use_stdio = bool(use_stdio and backend == "headless-host")
         self.paths: WorkerPaths = (
             prepare_headless_host_worker(worker_id, workers_root=workers_root, clean=True)
             if backend == "headless-host"
@@ -224,7 +227,7 @@ class Sts2WorkerEnv:
         self._job = job if job is not None else JobObject()
         self._proc: subprocess.Popen[bytes] | None = None
         self._stdout_file = None
-        self._client: BridgeClient | None = None
+        self._client: BridgeClient | StdioBridgeClient | None = None
 
         try:
             if backend == "headless-host":
@@ -233,13 +236,18 @@ class Sts2WorkerEnv:
                     exe_path=headless_host_exe,
                     game_dir=headless_game_dir,
                     job=self._job,
+                    use_stdio=self.use_stdio,
                 )
             else:
                 self._proc, self._stdout_file = launch_worker(
                     self.paths, game_root=game_root, job=self._job, fps_limit=fps_limit
                 )
-            port = wait_for_port(self.paths, self._proc, timeout=startup_timeout)
-            self._client = BridgeClient(port, timeout=step_timeout)
+            if self.use_stdio:
+                assert self._proc is not None
+                self._client = StdioBridgeClient(self._proc)
+            else:
+                port = wait_for_port(self.paths, self._proc, timeout=startup_timeout)
+                self._client = BridgeClient(port, timeout=step_timeout)
             self._wait_ready(startup_timeout)
             self.set_options(
                 non_interactive=True,

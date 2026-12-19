@@ -8,6 +8,7 @@ directly to its token position for the Entity-Pointer action heads.
 
 from __future__ import annotations
 
+import math
 import struct
 from collections import deque
 from dataclasses import dataclass
@@ -20,7 +21,9 @@ from .observation import (
     MAX_ENEMIES,
     NO_MAP_NODE,
     AllyToken,
+    CardCostKind,
     CardToken,
+    CombatView,
     DrawPileEntry,
     EnemyToken,
     MapNodeKind,
@@ -41,6 +44,20 @@ from .vocab import UNKNOWN_ID
 
 if TYPE_CHECKING:  # pragma: no cover
     import torch
+
+SYMLOG_CLIP = 8.0
+
+
+def _symlog_norm(x: float) -> float:
+    if x == 0.0:
+        return 0.0
+    v = math.copysign(math.log1p(abs(x)), x)
+    if v > SYMLOG_CLIP:
+        v = SYMLOG_CLIP
+    elif v < -SYMLOG_CLIP:
+        v = -SYMLOG_CLIP
+    return v / SYMLOG_CLIP
+
 
 FEATURE_COLUMNS: tuple[str, ...] = (
     "hp_ratio",
@@ -101,6 +118,29 @@ FEATURE_COLUMNS: tuple[str, ...] = (
     "option_risk_flag",
     "option_reward_flag",
     "option_key_scaled",
+    # Fair-play derived features (v4: symlog, small-int buckets, CALC summary, shop budget, 16-step Map DAG DP)
+    "hp_symlog",
+    "block_symlog",
+    "amount_symlog",
+    "gold_symlog",
+    "damage_symlog",
+    "small_int_is_zero",
+    "small_int_is_one",
+    "small_int_is_two",
+    "small_int_is_neg",
+    "calc_incoming_damage_symlog",
+    "calc_net_hp_loss_symlog",
+    "calc_is_lethal_incoming",
+    "calc_playable_damage_symlog",
+    "calc_playable_block_symlog",
+    "calc_killable_flag",
+    "calc_clearable_flag",
+    "shop_gold_surplus_symlog",
+    "shop_price_to_gold_ratio",
+    "map_max_path_elites_scaled",
+    "map_min_path_elites_scaled",
+    "map_dist_rest_scaled",
+    "map_rest_before_elite",
 )
 FEATURE_DIM = len(FEATURE_COLUMNS)
 IDX = {name: index for index, name in enumerate(FEATURE_COLUMNS)}
@@ -152,13 +192,17 @@ class _MapTopology:
     downstream_elites: tuple[int, ...]
     downstream_rests: tuple[int, ...]
     downstream_shops: tuple[int, ...]
+    max_path_elites: tuple[int, ...]
+    min_path_elites: tuple[int, ...]
+    dist_rest: tuple[int, ...]
+    rest_before_elite: tuple[float, ...]
 
 
 @lru_cache(maxsize=256)
 def _compute_map_topology(map_state: MapState) -> _MapTopology:
     n = len(map_state.nodes)
     if n == 0:
-        return _MapTopology((), (), (), (), (), (), (), ())
+        return _MapTopology((), (), (), (), (), (), (), (), (), (), (), ())
 
     adj: list[list[int]] = [[] for _ in range(n)]
     in_deg = [0] * n
@@ -227,6 +271,32 @@ def _compute_map_topology(map_state: MapState) -> _MapTopology:
         downstream_rests[start] = rests
         downstream_shops[start] = shops
 
+    # 16-step synchronous DAG DP for single-path elite bounds and nearest Rest/Elite hop distances.
+    is_elite = [1 if node.kind == MapNodeKind.ELITE else 0 for node in map_state.nodes]
+    is_rest = [1 if node.kind == MapNodeKind.REST_SITE else 0 for node in map_state.nodes]
+    max_e = list(is_elite)
+    min_e = list(is_elite)
+    dist_r = [0 if r else 16 for r in is_rest]
+    dist_e = [0 if e else 16 for e in is_elite]
+    for _ in range(16):
+        n_max_e = list(max_e)
+        n_min_e = list(min_e)
+        n_dist_r = list(dist_r)
+        n_dist_e = list(dist_e)
+        for u in range(n):
+            nbrs = adj[u]
+            if not nbrs:
+                continue
+            n_max_e[u] = is_elite[u] + max(max_e[v] for v in nbrs)
+            n_min_e[u] = is_elite[u] + min(min_e[v] for v in nbrs)
+            n_dist_r[u] = 0 if is_rest[u] else min(16, 1 + min(dist_r[v] for v in nbrs))
+            n_dist_e[u] = 0 if is_elite[u] else min(16, 1 + min(dist_e[v] for v in nbrs))
+        max_e, min_e, dist_r, dist_e = n_max_e, n_min_e, n_dist_r, n_dist_e
+
+    rest_before_elite = tuple(
+        1.0 if (dist_r[u] < 16 and dist_r[u] < dist_e[u]) else 0.0 for u in range(n)
+    )
+
     return _MapTopology(
         is_current=tuple(is_current),
         is_adjacent_step=tuple(is_adjacent),
@@ -236,6 +306,10 @@ def _compute_map_topology(map_state: MapState) -> _MapTopology:
         downstream_elites=tuple(downstream_elites),
         downstream_rests=tuple(downstream_rests),
         downstream_shops=tuple(downstream_shops),
+        max_path_elites=tuple(max_e),
+        min_path_elites=tuple(min_e),
+        dist_rest=tuple(dist_r),
+        rest_before_elite=rest_before_elite,
     )
 
 
@@ -495,12 +569,110 @@ class _TokenBuilder:
         return index
 
 
+@dataclass(frozen=True)
+class _CombatCalc:
+    incoming_total: int
+    net_hp_loss: int
+    is_lethal_incoming: float
+    playable_damage: int
+    playable_block: int
+    any_killable: float
+    clearable: float
+
+
+def _greedy_playable_sum(items: list[tuple[int, int, int]], energy: int) -> int:
+    total = 0
+    paid: list[tuple[int, int, int]] = []
+    for val, cost, slot in items:
+        if val <= 0:
+            continue
+        if cost <= 0:
+            total += val
+        elif cost <= energy:
+            paid.append((val, cost, slot))
+    paid.sort(key=lambda t: (-t[0], t[1], t[2]))
+    rem = energy
+    for val, cost, _ in paid:
+        if cost <= rem:
+            total += val
+            rem -= cost
+    return total
+
+
+def _compute_combat_calc(player: PlayerState, combat: CombatView) -> _CombatCalc:
+    incoming = 0
+    for enemy in combat.enemies[:MAX_ENEMIES]:
+        if enemy.hp <= 0:
+            continue
+        intent = enemy.visible_intent
+        if intent.damage > 0:
+            hits = intent.hits if intent.hits > 0 else 1
+            incoming += intent.damage * hits
+
+    player_block = player.block if player.block > 0 else 0
+    net_loss = incoming - player_block if incoming > player_block else 0
+    is_lethal = 1.0 if (player.hp > 0 and net_loss >= player.hp) else 0.0
+
+    energy = player.energy if player.energy > 0 else 0
+    dmg_items: list[tuple[int, int, int]] = []
+    blk_items: list[tuple[int, int, int]] = []
+    for slot, card in enumerate(combat.hand[:HAND_SLOTS]):
+        if card.playable != 1:
+            continue
+        if card.cost_kind == CardCostKind.NORMAL:
+            eff_cost = card.cost if card.cost > 0 else 0
+        elif card.cost_kind == CardCostKind.X:
+            eff_cost = energy
+        else:
+            continue
+        if card.preview_damage > 0:
+            hits = card.preview_hits if card.preview_hits > 0 else 1
+            dmg_items.append((card.preview_damage * hits, eff_cost, slot))
+        if card.preview_block > 0:
+            blk_items.append((card.preview_block, eff_cost, slot))
+
+    playable_dmg = _greedy_playable_sum(dmg_items, energy)
+    playable_blk = _greedy_playable_sum(blk_items, energy)
+
+    any_killable = 0.0
+    total_eff_hp = 0
+    for enemy in combat.enemies[:MAX_ENEMIES]:
+        if enemy.hp <= 0:
+            continue
+        eff_hp = enemy.hp + (enemy.block if enemy.block > 0 else 0)
+        total_eff_hp += eff_hp
+        if eff_hp <= playable_dmg:
+            any_killable = 1.0
+    clearable = 1.0 if (total_eff_hp > 0 and total_eff_hp <= playable_dmg) else 0.0
+    return _CombatCalc(
+        incoming_total=incoming,
+        net_hp_loss=net_loss,
+        is_lethal_incoming=is_lethal,
+        playable_damage=playable_dmg,
+        playable_block=playable_blk,
+        any_killable=any_killable,
+        clearable=clearable,
+    )
+
+
+def _fill_small_int_buckets(f: list[float], val: int) -> None:
+    if val == 0:
+        f[IDX["small_int_is_zero"]] = 1.0
+    elif val == 1:
+        f[IDX["small_int_is_one"]] = 1.0
+    elif val == 2:
+        f[IDX["small_int_is_two"]] = 1.0
+    elif val < 0:
+        f[IDX["small_int_is_neg"]] = 1.0
+
+
 def _add_player(
     b: _TokenBuilder,
     summary: SummaryState,
     player: PlayerState,
     turn_number: int,
     round_number: int,
+    calc: _CombatCalc,
 ) -> None:
     f = _vector()
     f[IDX["hp_ratio"]] = player.hp / player.max_hp if player.max_hp > 0 else 0.0
@@ -526,6 +698,16 @@ def _add_player(
     f[IDX["selected_count_scaled"]] = summary.selected_count / 10.0
     f[IDX["player_count_scaled"]] = summary.player_count / 4.0
     f[IDX["is_player_flag"]] = 1.0
+    f[IDX["hp_symlog"]] = _symlog_norm(float(player.hp))
+    f[IDX["block_symlog"]] = _symlog_norm(float(player.block))
+    f[IDX["gold_symlog"]] = _symlog_norm(float(player.gold))
+    f[IDX["calc_incoming_damage_symlog"]] = _symlog_norm(float(calc.incoming_total))
+    f[IDX["calc_net_hp_loss_symlog"]] = _symlog_norm(float(calc.net_hp_loss))
+    f[IDX["calc_is_lethal_incoming"]] = calc.is_lethal_incoming
+    f[IDX["calc_playable_damage_symlog"]] = _symlog_norm(float(calc.playable_damage))
+    f[IDX["calc_playable_block_symlog"]] = _symlog_norm(float(calc.playable_block))
+    f[IDX["calc_killable_flag"]] = calc.any_killable
+    f[IDX["calc_clearable_flag"]] = calc.clearable
     b.add(
         f,
         TOKEN_PLAYER,
@@ -541,6 +723,8 @@ def _add_power(b: _TokenBuilder, power: PowerToken, owner_id: int) -> None:
     f = _vector()
     f[IDX["amount_scaled"]] = power.amount / 100.0
     f[IDX["display_amount_scaled"]] = power.display_amount / 100.0
+    f[IDX["amount_symlog"]] = _symlog_norm(float(power.amount))
+    _fill_small_int_buckets(f, power.amount)
     b.add(f, TOKEN_POWER, primary_id=power.power_id, owner_id=owner_id)
 
 
@@ -549,6 +733,8 @@ def _add_relic(b: _TokenBuilder, relic: RelicToken) -> None:
     f[IDX["stack_or_count_scaled"]] = relic.stack_count / 100.0
     f[IDX["counter_scaled"]] = relic.counter / 100.0
     f[IDX["used_up_or_visited"]] = float(relic.used_up)
+    f[IDX["amount_symlog"]] = _symlog_norm(float(relic.counter))
+    _fill_small_int_buckets(f, relic.counter)
     b.add(f, TOKEN_RELIC, primary_id=relic.relic_id, owner_id=OWNER_PLAYER)
 
 
@@ -570,6 +756,7 @@ def _add_orb(b: _TokenBuilder, orb: OrbToken, slot_index: int) -> None:
     f = _vector()
     f[IDX["amount_scaled"]] = orb.passive_value / 100.0
     f[IDX["display_amount_scaled"]] = orb.evoke_value / 100.0
+    f[IDX["amount_symlog"]] = _symlog_norm(float(orb.passive_value))
     b.add(
         f,
         TOKEN_ORB,
@@ -587,6 +774,8 @@ def _add_ally(b: _TokenBuilder, ally: AllyToken, ally_index: int) -> int:
     f[IDX["max_hp_scaled"]] = ally.max_hp / 100.0
     f[IDX["block_scaled"]] = ally.block / 100.0
     f[IDX["is_player_flag"]] = float(ally.is_player)
+    f[IDX["hp_symlog"]] = _symlog_norm(float(ally.hp))
+    f[IDX["block_symlog"]] = _symlog_norm(float(ally.block))
     token_idx = b.add(
         f,
         TOKEN_ALLY,
@@ -599,17 +788,26 @@ def _add_ally(b: _TokenBuilder, ally: AllyToken, ally_index: int) -> int:
     return token_idx
 
 
-def _add_enemy(b: _TokenBuilder, enemy: EnemyToken, enemy_index: int) -> int:
+def _add_enemy(b: _TokenBuilder, enemy: EnemyToken, enemy_index: int, playable_dmg: int) -> int:
     owner = OWNER_ENEMY_BASE + enemy_index
     f = _vector()
     f[IDX["hp_ratio"]] = enemy.hp / enemy.max_hp if enemy.max_hp > 0 else 0.0
     f[IDX["hp_scaled"]] = enemy.hp / 100.0
     f[IDX["max_hp_scaled"]] = enemy.max_hp / 100.0
     f[IDX["block_scaled"]] = enemy.block / 100.0
+    f[IDX["hp_symlog"]] = _symlog_norm(float(enemy.hp))
+    f[IDX["block_symlog"]] = _symlog_norm(float(enemy.block))
     intent = enemy.visible_intent
     f[IDX["intent_damage_scaled"]] = intent.damage / 100.0
     f[IDX["intent_hits_scaled"]] = intent.hits / 10.0
     f[IDX["intent_block_scaled"]] = intent.block / 100.0
+    if intent.damage > 0:
+        hits = intent.hits if intent.hits > 0 else 1
+        f[IDX["damage_symlog"]] = _symlog_norm(float(intent.damage * hits))
+    if enemy.hp > 0:
+        eff_hp = enemy.hp + (enemy.block if enemy.block > 0 else 0)
+        if eff_hp <= playable_dmg:
+            f[IDX["calc_killable_flag"]] = 1.0
     iflags = intent.intent_flags
     f[IDX["intent_has_attack"]] = 1.0 if (iflags & ((1 << 1) | (1 << 11))) else 0.0
     f[IDX["intent_has_defend"]] = 1.0 if (iflags & (1 << 2)) else 0.0
@@ -638,6 +836,12 @@ def _add_card(b: _TokenBuilder, card: CardToken, token_type: int, slot_id: int =
     f[IDX["preview_block_scaled"]] = card.preview_block / 100.0
     f[IDX["preview_hits_scaled"]] = card.preview_hits / 10.0
     f[IDX["flags_scaled"]] = card.flags / 1000.0
+    if card.preview_damage > 0:
+        hits = card.preview_hits if card.preview_hits > 0 else 1
+        f[IDX["damage_symlog"]] = _symlog_norm(float(card.preview_damage * hits))
+    if card.preview_block > 0:
+        f[IDX["block_symlog"]] = _symlog_norm(float(card.preview_block))
+    _fill_small_int_buckets(f, card.cost)
     return b.add(
         f,
         token_type,
@@ -679,6 +883,10 @@ def _fill_map_node_features(
     f[IDX["map_downstream_elites_scaled"]] = topo.downstream_elites[node_idx] / 10.0
     f[IDX["map_downstream_rests_scaled"]] = topo.downstream_rests[node_idx] / 10.0
     f[IDX["map_downstream_shops_scaled"]] = topo.downstream_shops[node_idx] / 10.0
+    f[IDX["map_max_path_elites_scaled"]] = min(topo.max_path_elites[node_idx], 6) / 6.0
+    f[IDX["map_min_path_elites_scaled"]] = min(topo.min_path_elites[node_idx], 6) / 6.0
+    f[IDX["map_dist_rest_scaled"]] = topo.dist_rest[node_idx] / 16.0
+    f[IDX["map_rest_before_elite"]] = topo.rest_before_elite[node_idx]
 
 
 def _add_option(
@@ -687,6 +895,7 @@ def _add_option(
     option_index: int,
     map_state: MapState,
     topo: _MapTopology,
+    player_gold: int,
 ) -> int:
     f = _vector()
     f[IDX["upgrade_or_count_scaled"]] = option.upgrade_level / 10.0
@@ -694,6 +903,14 @@ def _add_option(
     f[IDX["price_scaled"]] = option.price / 1000.0
     f[IDX["amount_scaled"]] = option.amount / 100.0
     f[IDX["selected_or_discardable"]] = float(option.selected)
+    f[IDX["amount_symlog"]] = _symlog_norm(float(option.amount))
+    if option.price > 0:
+        f[IDX["gold_symlog"]] = _symlog_norm(float(option.price))
+        surplus = player_gold - option.price if player_gold > option.price else 0
+        f[IDX["shop_gold_surplus_symlog"]] = _symlog_norm(float(surplus))
+        denom = player_gold if player_gold > 1 else 1
+        ratio = option.price / denom
+        f[IDX["shop_price_to_gold_ratio"]] = (2.0 if ratio > 2.0 else ratio) / 2.0
     oflags = option.option_flags
     f[IDX["option_risk_flag"]] = 1.0 if (oflags & ((1 << 0) | (1 << 2) | (1 << 4) | (1 << 6))) else 0.0
     f[IDX["option_reward_flag"]] = 1.0 if (oflags & ((1 << 1) | (1 << 3) | (1 << 5) | (1 << 7))) else 0.0
@@ -740,6 +957,7 @@ def extract_features(obs: ObservationSnapshot) -> FeatureBatch:
     c = canonicalize(obs)
     b = _TokenBuilder()
     topo = _compute_map_topology(c.map)
+    calc = _compute_combat_calc(c.player, c.combat)
 
     hand_indices = [-1] * HAND_SLOTS
     potion_indices = [-1] * POTION_SLOTS
@@ -747,7 +965,7 @@ def extract_features(obs: ObservationSnapshot) -> FeatureBatch:
     ally_indices = [-1] * MAX_ALLIES
     option_indices = [-1] * SELECT_OPTION_SLOTS
 
-    _add_player(b, c.summary, c.player, c.combat.turn_number, c.combat.round_number)
+    _add_player(b, c.summary, c.player, c.combat.turn_number, c.combat.round_number, calc)
     for power in c.player.powers:
         _add_power(b, power, OWNER_PLAYER)
     for relic in c.player.relics:
@@ -760,7 +978,7 @@ def extract_features(obs: ObservationSnapshot) -> FeatureBatch:
     for ally_index, ally in enumerate(c.combat.allies[:MAX_ALLIES]):
         ally_indices[ally_index] = _add_ally(b, ally, ally_index)
     for enemy_index, enemy in enumerate(c.combat.enemies[:MAX_ENEMIES]):
-        enemy_indices[enemy_index] = _add_enemy(b, enemy, enemy_index)
+        enemy_indices[enemy_index] = _add_enemy(b, enemy, enemy_index, calc.playable_damage)
 
     for hand_index, card in enumerate(c.combat.hand[:HAND_SLOTS]):
         hand_indices[hand_index] = _add_card(b, card, TOKEN_HAND_CARD, slot_id=1 + hand_index)
@@ -774,7 +992,7 @@ def extract_features(obs: ObservationSnapshot) -> FeatureBatch:
         _add_card(b, card, TOKEN_MASTER_DECK_CARD)
 
     for option_index, option in enumerate(c.choices.options[:SELECT_OPTION_SLOTS]):
-        option_indices[option_index] = _add_option(b, option, option_index, c.map, topo)
+        option_indices[option_index] = _add_option(b, option, option_index, c.map, topo, c.player.gold)
     for node_index, node in enumerate(c.map.nodes):
         _add_map_node(b, node, node_index, topo, c.summary)
 

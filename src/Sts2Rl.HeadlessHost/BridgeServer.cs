@@ -156,18 +156,41 @@ internal static class BridgeServer
         public TaskCompletionSource<byte[]> Reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    public static int RunServe(string vocabPath, bool strict)
+    public static int RunServe(string vocabPath, bool strict, bool useStdio = false)
     {
+        Stream? rawStdin = null;
+        Stream? rawStdout = null;
+        if (useStdio)
+        {
+            rawStdin = Console.OpenStandardInput();
+            rawStdout = Console.OpenStandardOutput();
+            Console.SetOut(Console.Error);
+        }
+
         VocabTable vocab = VocabTable.LoadFromFile(vocabPath);
         var projector = new HeadlessProjector(vocab);
         var queue = new BlockingCollection<PendingCommand>();
         var shutdownCts = new CancellationTokenSource();
 
-        StartWatchdog(shutdownCts, queue);
+        StartWatchdog(shutdownCts, queue, allowStdinWatch: !useStdio);
 
         return HostSession.Run(CreateHostOptions(strict), session =>
         {
             session.Registry.SetCanonicalCardClasses(projector.CanonicalCardClasses, "sts2rl:v3-card-token");
+
+            if (useStdio)
+            {
+                var ioThread = new Thread(() => StdioLoop(rawStdin!, rawStdout!, queue, shutdownCts))
+                {
+                    IsBackground = true,
+                    Name = "Sts2Rl.HeadlessStdio"
+                };
+                ioThread.Start();
+
+                var stdioController = new ServeController(session, vocab, projector, queue, 0, shutdownCts);
+                stdioController.RunEngineLoop();
+                return 0;
+            }
 
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start(1);
@@ -680,11 +703,73 @@ internal static class BridgeServer
         return true;
     }
 
-    private static void StartWatchdog(CancellationTokenSource shutdownCts, BlockingCollection<PendingCommand> queue)
+    private static void StdioLoop(
+        Stream stdin,
+        Stream stdout,
+        BlockingCollection<PendingCommand> queue,
+        CancellationTokenSource shutdownCts)
+    {
+        CancellationToken ct = shutdownCts.Token;
+        byte[] header = new byte[12];
+        byte[] replyHeader = new byte[12];
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                if (!ReadExactStream(stdin, header, 12)) break;
+                uint magic = BitConverter.ToUInt32(header, 0);
+                ushort version = BitConverter.ToUInt16(header, 4);
+                ushort flags = BitConverter.ToUInt16(header, 6);
+                uint payloadLen = BitConverter.ToUInt32(header, 8);
+                if (magic != FrameMagic || version != ProtocolVersion || flags != 0 || payloadLen == 0 || payloadLen > 1_048_576)
+                {
+                    break;
+                }
+                byte[] payload = new byte[payloadLen];
+                if (!ReadExactStream(stdin, payload, payload.Length)) break;
+                var pending = new PendingCommand { Payload = payload };
+                queue.Add(pending, ct);
+                if (!pending.Reply.Task.Wait(120_000, ct)) break;
+                byte[] reply = pending.Reply.Task.Result;
+                BitConverter.GetBytes(FrameMagic).CopyTo(replyHeader, 0);
+                BitConverter.GetBytes(ProtocolVersion).CopyTo(replyHeader, 4);
+                BitConverter.GetBytes((ushort)0).CopyTo(replyHeader, 6);
+                BitConverter.GetBytes((uint)reply.Length).CopyTo(replyHeader, 8);
+                stdout.Write(replyHeader, 0, replyHeader.Length);
+                stdout.Write(reply, 0, reply.Length);
+                stdout.Flush();
+            }
+        }
+        catch
+        {
+            // Pipe closed or shutting down.
+        }
+        finally
+        {
+            shutdownCts.Cancel();
+        }
+    }
+
+    private static bool ReadExactStream(Stream stream, byte[] buffer, int count)
+    {
+        int offset = 0;
+        while (offset < count)
+        {
+            int read = stream.Read(buffer, offset, count - offset);
+            if (read <= 0) return false;
+            offset += read;
+        }
+        return true;
+    }
+
+    private static void StartWatchdog(
+        CancellationTokenSource shutdownCts,
+        BlockingCollection<PendingCommand> queue,
+        bool allowStdinWatch = true)
     {
         int parentPid = 0;
         _ = int.TryParse(Environment.GetEnvironmentVariable("STS2RL_PARENT_PID"), out parentPid);
-        bool watchStdin = Environment.GetEnvironmentVariable("STS2RL_WATCH_STDIN") == "1";
+        bool watchStdin = allowStdinWatch && Environment.GetEnvironmentVariable("STS2RL_WATCH_STDIN") == "1";
         if (parentPid <= 0 && !watchStdin) return;
 
         var exit = new ManualResetEventSlim(false);

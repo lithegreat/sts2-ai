@@ -21,16 +21,23 @@ from .action_mask import (
     SELECT_OPTION_SLOTS,
     TARGET_SLOTS,
 )
+from .entity_priors import DEFAULT_PRIORS_PATH, DEFAULT_VOCAB_PATH, PRIOR_DIM, prior_matrix_from_files
 from .features import (
     FEATURE_DIM,
+    IDX as FEAT_IDX,
     MAX_TOKENS,
     N_OWNER_SLOTS,
     N_SLOT_IDS,
     N_SUBTYPE_IDS,
     N_TOKEN_TYPES,
+    OWNER_ALLY_BASE,
+    OWNER_ENEMY_BASE,
+    TOKEN_POWER,
     VOCAB_CAPACITY,
 )
 from .observation import MAX_ALLIES, MAX_ENEMIES
+
+MAX_PLAN_SLOTS = 16
 
 
 @dataclass(frozen=True)
@@ -40,6 +47,7 @@ class ModelConfig:
     n_heads: int = 4
     ffn_dim: int = 1536
     pointer_dim: int = 128
+    d_cond: int = 64
     feature_dim: int = FEATURE_DIM
     vocab_size: int = VOCAB_CAPACITY
     n_token_types: int = N_TOKEN_TYPES
@@ -50,24 +58,54 @@ class ModelConfig:
     action_dim: int = ACTION_COUNT
     dropout: float = 0.02
     value_bins: int = 51
-    value_min: float = -4.0
-    value_max: float = 4.0
+    value_min: float = -6.0
+    value_max: float = 6.0
+    value_symlog: bool = True
+    use_film: bool = True
+    use_owner_pooling: bool = True
+    use_additive_pointer: bool = True
+    use_static_prior: bool = True
+    id_dropout: float = 0.0
+    plan_slots: int = MAX_PLAN_SLOTS
 
     def validate(self) -> None:
         if self.d_model % self.n_heads != 0:
             raise ValueError("d_model must be divisible by n_heads")
         if self.pointer_dim <= 0:
             raise ValueError("pointer_dim must be positive")
+        if self.d_cond <= 0:
+            raise ValueError("d_cond must be positive")
         if self.max_seq_len > MAX_TOKENS:
             raise ValueError("max_seq_len exceeds token capacity")
         if self.action_dim != ACTION_COUNT:
             raise ValueError(f"action_dim must match ACTION_COUNT ({ACTION_COUNT})")
         if not 0.0 <= self.dropout < 1.0:
             raise ValueError("dropout must be in [0, 1)")
+        if not 0.0 <= self.id_dropout < 1.0:
+            raise ValueError("id_dropout must be in [0, 1)")
         if self.value_bins < 1:
             raise ValueError("value_bins must be >= 1")
         if self.value_bins > 1 and not (self.value_max > self.value_min):
             raise ValueError("value_max must be strictly greater than value_min")
+        if self.plan_slots < 0:
+            raise ValueError("plan_slots must be non-negative")
+
+
+MODEL_PRESETS: dict[str, ModelConfig] = {
+    "5m": ModelConfig(d_model=256, n_layers=4, n_heads=4, ffn_dim=1536, pointer_dim=128),
+    "12m": ModelConfig(d_model=320, n_layers=6, n_heads=8, ffn_dim=1280, pointer_dim=128),
+    "19m": ModelConfig(d_model=384, n_layers=8, n_heads=8, ffn_dim=1536, pointer_dim=128),
+}
+
+
+def symlog(x: torch.Tensor) -> torch.Tensor:
+    """Symmetric log compression: sign(x) * ln(1 + |x|) (DreamerV3)."""
+    return torch.sign(x) * torch.log1p(torch.abs(x))
+
+
+def symexp(x: torch.Tensor) -> torch.Tensor:
+    """Inverse of symlog: sign(x) * (exp(|x|) - 1)."""
+    return torch.sign(x) * torch.expm1(torch.abs(x).clamp_max(20.0))
 
 
 def hl_gauss_loss(
@@ -78,14 +116,16 @@ def hl_gauss_loss(
     v_max: float = 4.0,
     num_bins: int = 51,
     sigma_ratio: float = 0.75,
+    symlog_targets: bool = False,
 ) -> torch.Tensor:
     """HL-Gauss categorical cross-entropy loss (Farebrother et al., 2024).
 
-    Projects scalar targets onto Gaussian-smoothed histogram bins across [v_min, v_max]
-    so the critic learns multimodal / long-tail return distributions cleanly.
+    Projects scalar targets (optionally symlog-compressed) onto Gaussian-smoothed histogram
+    bins across [v_min, v_max] so the critic learns multimodal / long-tail returns cleanly.
     """
     logits_f32 = logits.float()
-    targets_f32 = targets.float().clamp(v_min, v_max)
+    raw_targets = symlog(targets.float()) if symlog_targets else targets.float()
+    targets_f32 = raw_targets.clamp(v_min, v_max)
     bin_width = (v_max - v_min) / float(num_bins - 1)
     sigma = sigma_ratio * bin_width
     edges = torch.linspace(
@@ -150,15 +190,32 @@ class TransformerBlock(nn.Module):
         self.n_heads = config.n_heads
         self.head_dim = config.d_model // config.n_heads
         self.dropout = config.dropout
+        self.use_film = config.use_film
         self.norm1 = nn.LayerNorm(config.d_model)
         self.qkv = nn.Linear(config.d_model, 3 * config.d_model)
         self.out_proj = nn.Linear(config.d_model, config.d_model)
         self.norm2 = nn.LayerNorm(config.d_model)
         self.ffn = FeedForward(config.d_model, config.ffn_dim)
+        if config.use_film:
+            self.film = nn.Linear(config.d_cond, 4 * config.d_model)
+            nn.init.zeros_(self.film.weight)
+            nn.init.zeros_(self.film.bias)
+        else:
+            self.film = None
 
-    def forward(self, x: torch.Tensor, valid_mask: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        valid_mask: torch.Tensor,
+        cond: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         batch, length, d_model = x.shape
         h = self.norm1(x)
+        if self.film is not None and cond is not None:
+            s1, b1, s2, b2 = self.film(cond).unsqueeze(1).chunk(4, dim=-1)
+            h = h * (1.0 + s1) + b1
+        else:
+            s2 = b2 = None
         qkv = self.qkv(h).view(batch, length, 3, self.n_heads, self.head_dim)
         qkv = qkv.permute(2, 0, 3, 1, 4)
         q, k, v = qkv[0], qkv[1], qkv[2]
@@ -175,7 +232,10 @@ class TransformerBlock(nn.Module):
         )
         attended = attended.transpose(1, 2).contiguous().view(batch, length, d_model)
         x = x + self.out_proj(attended)
-        x = x + self.ffn(self.norm2(x))
+        h2 = self.norm2(x)
+        if s2 is not None and b2 is not None:
+            h2 = h2 * (1.0 + s2) + b2
+        x = x + self.ffn(h2)
         return x
 
 
@@ -193,8 +253,15 @@ def _gather_entity_tokens(
     return gathered, valid
 
 
+_COND_SCALAR_INDICES = (
+    FEAT_IDX["act_index_scaled"],
+    FEAT_IDX["ascension_scaled"],
+    FEAT_IDX["player_count_scaled"],
+)
+
+
 class EntityTokenTransformer(nn.Module):
-    """Shared fair-observation trunk with Entity-Pointer policy head and scalar value head."""
+    """Shared fair-observation trunk with FiLM, DeepSets power pooling, StaticPrior, and Entity-Pointer heads."""
 
     def __init__(self, config: ModelConfig | None = None) -> None:
         super().__init__()
@@ -211,6 +278,67 @@ class EntityTokenTransformer(nn.Module):
         self.slot_embedding = nn.Embedding(c.n_slot_ids, c.d_model)
         self.subtype_embedding = nn.Embedding(c.n_subtype_ids, c.d_model)
 
+        # Online differentiable StaticPrior (zero-init output; folded into entity_embedding on .s2m export).
+        if c.use_static_prior:
+            if DEFAULT_VOCAB_PATH.exists() and DEFAULT_PRIORS_PATH.exists():
+                mat_np, cov_np = prior_matrix_from_files(
+                    DEFAULT_VOCAB_PATH, DEFAULT_PRIORS_PATH, vocab_capacity=c.vocab_size
+                )
+                prior_feats = torch.from_numpy(mat_np)
+                prior_mask = torch.from_numpy(cov_np.astype("float32"))
+            else:
+                prior_feats = torch.zeros((c.vocab_size, PRIOR_DIM), dtype=torch.float32)
+                prior_mask = torch.zeros((c.vocab_size,), dtype=torch.float32)
+            self.register_buffer("static_prior_feats", prior_feats, persistent=False)
+            self.register_buffer("static_prior_mask", prior_mask, persistent=False)
+            self.static_prior_net = nn.Sequential(
+                nn.Linear(PRIOR_DIM, 128),
+                nn.GELU(),
+                nn.Linear(128, c.d_model),
+            )
+            nn.init.zeros_(self.static_prior_net[2].weight)
+            nn.init.zeros_(self.static_prior_net[2].bias)
+        else:
+            self.register_buffer("static_prior_feats", None, persistent=False)
+            self.register_buffer("static_prior_mask", None, persistent=False)
+            self.static_prior_net = None
+
+        # Zero-init DeepSets child pooling (Power -> owner Creature) before Transformer.
+        if c.use_owner_pooling:
+            self.child_pool = nn.Sequential(
+                nn.LayerNorm(c.d_model),
+                nn.Linear(c.d_model, c.d_model),
+                nn.GELU(),
+                nn.Linear(c.d_model, c.d_model),
+            )
+            nn.init.zeros_(self.child_pool[3].weight)
+            nn.init.zeros_(self.child_pool[3].bias)
+        else:
+            self.child_pool = None
+
+        # FiLM conditioning from token 0 (character embedding + [act, ascension, player_count]).
+        if c.use_film:
+            self.cond_char_proj = nn.Linear(c.d_model, c.d_cond)
+            self.cond_scalar_proj = nn.Linear(3, c.d_cond)
+            self.cond_mlp = nn.Sequential(
+                nn.GELU(),
+                nn.Linear(c.d_cond, c.d_cond),
+                nn.GELU(),
+            )
+        else:
+            self.cond_char_proj = None
+            self.cond_scalar_proj = None
+            self.cond_mlp = None
+
+        # Zero-init training-time conditioning for random card bans & archetype plans (0.0 when absent).
+        self.ban_proj = nn.Linear(c.d_model, c.d_model, bias=False)
+        nn.init.zeros_(self.ban_proj.weight)
+        if c.plan_slots > 0:
+            self.plan_emb = nn.Embedding(c.plan_slots, c.d_model)
+            nn.init.zeros_(self.plan_emb.weight)
+        else:
+            self.plan_emb = None
+
         self.blocks = nn.ModuleList([TransformerBlock(c) for _ in range(c.n_layers)])
         self.final_norm = nn.LayerNorm(c.d_model)
 
@@ -222,10 +350,10 @@ class EntityTokenTransformer(nn.Module):
 
         self.value_head = nn.Linear(c.d_model, c.value_bins)
         if c.value_bins > 1:
-            self.register_buffer(
-                "value_bin_centers",
-                torch.linspace(c.value_min, c.value_max, c.value_bins, dtype=torch.float32),
-            )
+            centers = torch.linspace(c.value_min, c.value_max, c.value_bins, dtype=torch.float32)
+            if c.value_symlog:
+                centers = symexp(centers)
+            self.register_buffer("value_bin_centers", centers)
         else:
             self.register_buffer("value_bin_centers", None)
         self.win_prob_head = nn.Linear(c.d_model, 1)
@@ -247,6 +375,34 @@ class EntityTokenTransformer(nn.Module):
 
         self.option_head = nn.Linear(c.d_model, 1)
 
+        if c.use_additive_pointer:
+            self.ctx_pointer_key = nn.Linear(c.d_model, c.pointer_dim)
+            self.option_add_q = nn.Linear(c.d_model, c.pointer_dim)
+            self.pointer_add_score = nn.Linear(c.pointer_dim, 1, bias=False)
+            nn.init.zeros_(self.pointer_add_score.weight)
+        else:
+            self.ctx_pointer_key = None
+            self.option_add_q = None
+            self.pointer_add_score = None
+
+    def effective_entity_embedding_weight(self) -> torch.Tensor:
+        """Return effective entity embedding table [V, D] (with StaticPrior folded & optional id_dropout)."""
+        learned = self.entity_embedding.weight
+        if self.static_prior_net is None or self.static_prior_feats is None or self.static_prior_mask is None:
+            return learned
+        prior_mask = self.static_prior_mask.to(dtype=learned.dtype).unsqueeze(-1)
+        prior_emb = self.static_prior_net(self.static_prior_feats.to(dtype=learned.dtype)) * prior_mask
+        if self.training and self.config.id_dropout > 0.0:
+            keep = (
+                torch.rand((learned.shape[0], 1), device=learned.device) >= self.config.id_dropout
+            ).to(dtype=learned.dtype)
+            # Only drop learned IDs on rows that have a static prior; keep others intact.
+            learned = learned * torch.where(prior_mask > 0.5, keep, torch.ones_like(keep))
+        eff = learned + prior_emb
+        # Keep padding row 0 strictly zero.
+        row0 = torch.zeros_like(eff[:1])
+        return torch.cat([row0, eff[1:]], dim=0)
+
     def forward(
         self,
         token_features: torch.Tensor,
@@ -264,6 +420,8 @@ class EntityTokenTransformer(nn.Module):
         ally_token_idx: torch.Tensor,
         option_token_idx: torch.Tensor,
         action_mask: torch.Tensor | None = None,
+        banned_card_ids: torch.Tensor | None = None,
+        plan_id: torch.Tensor | None = None,
     ) -> PolicyValue:
         if token_features.ndim != 3:
             raise ValueError("token_features must have shape [B, L, F]")
@@ -317,21 +475,83 @@ class EntityTokenTransformer(nn.Module):
         if not bool(valid.any(dim=1).all()):
             raise ValueError("every batch item needs at least one valid token")
 
+        eff_emb = self.effective_entity_embedding_weight()
+        p_emb = F.embedding(p_ids, eff_emb, padding_idx=0)
+        s_emb = F.embedding(s_ids, eff_emb, padding_idx=0)
+        t_emb = F.embedding(t_ids, eff_emb, padding_idx=0)
+
         h = (
             self.feature_proj(x)
-            + self.entity_embedding(p_ids)
-            + self.secondary_proj(self.entity_embedding(s_ids))
-            + self.tertiary_proj(self.entity_embedding(t_ids))
+            + p_emb
+            + self.secondary_proj(s_emb)
+            + self.tertiary_proj(t_emb)
             + self.type_embedding(types)
             + self.owner_embedding(owners)
             + self.slot_embedding(slots)
             + self.subtype_embedding(subtypes)
         )
+
+        # Optional per-episode banned card set & plan conditioning injected into global token 0.
+        global_delta: torch.Tensor | None = None
+        if banned_card_ids is not None and banned_card_ids.numel() > 0:
+            ban_valid = (banned_card_ids > 0) & (banned_card_ids < self.config.vocab_size)
+            safe_ban = banned_card_ids.clamp(0, self.config.vocab_size - 1)
+            ban_vecs = F.embedding(safe_ban, eff_emb, padding_idx=0) * ban_valid.unsqueeze(-1).to(h.dtype)
+            ban_cnt = ban_valid.sum(dim=1, keepdim=True).clamp_min(1).to(h.dtype)
+            ban_mean = ban_vecs.sum(dim=1) / ban_cnt
+            global_delta = self.ban_proj(ban_mean)
+        if plan_id is not None and self.plan_emb is not None:
+            safe_plan = plan_id.clamp(0, self.config.plan_slots - 1)
+            p_vec = self.plan_emb(safe_plan)
+            # Anchor plan_id==0 (free mode) at baseline by detaching its row during training.
+            if self.training:
+                is_free = (safe_plan == 0).unsqueeze(-1)
+                p_vec = torch.where(is_free, p_vec.detach(), p_vec)
+            global_delta = p_vec if global_delta is None else (global_delta + p_vec)
+        if global_delta is not None:
+            delta_seq = torch.zeros_like(h)
+            delta_seq[:, 0, :] = global_delta
+            h = h + delta_seq
+
+        # DeepSets child pooling: fold TOKEN_POWER rows into their exact owner token and exclude from attention.
+        if self.child_pool is not None:
+            is_power = valid & (types == TOKEN_POWER)
+            is_power[:, 0] = False
+            child_out = self.child_pool(h) * is_power.unsqueeze(-1).to(h.dtype)
+
+            owner_tok_idx = torch.zeros_like(owners, dtype=torch.long)
+            is_enemy_owner = (owners >= OWNER_ENEMY_BASE) & (owners < OWNER_ENEMY_BASE + MAX_ENEMIES)
+            enemy_slot = (owners - OWNER_ENEMY_BASE).clamp(0, MAX_ENEMIES - 1).long()
+            enemy_tok = torch.gather(enemy_token_idx, 1, enemy_slot)
+            enemy_tok = torch.where((enemy_tok >= 0) & (enemy_tok < active_len), enemy_tok, torch.zeros_like(enemy_tok))
+            owner_tok_idx = torch.where(is_enemy_owner, enemy_tok, owner_tok_idx)
+
+            is_ally_owner = (owners >= OWNER_ALLY_BASE) & (owners < OWNER_ALLY_BASE + MAX_ALLIES)
+            ally_slot = (owners - OWNER_ALLY_BASE).clamp(0, MAX_ALLIES - 1).long()
+            ally_tok = torch.gather(ally_token_idx, 1, ally_slot)
+            ally_tok = torch.where((ally_tok >= 0) & (ally_tok < active_len), ally_tok, torch.zeros_like(ally_tok))
+            owner_tok_idx = torch.where(is_ally_owner, ally_tok, owner_tok_idx)
+
+            h = h.scatter_add(1, owner_tok_idx.unsqueeze(-1).expand_as(child_out), child_out)
+            attn_valid = valid & (~is_power)
+        else:
+            attn_valid = valid
+
+        # FiLM conditioning vector from token 0 (character + [act, ascension, player_count]).
+        cond: torch.Tensor | None = None
+        if self.cond_char_proj is not None and self.cond_scalar_proj is not None and self.cond_mlp is not None:
+            char_emb = F.embedding(p_ids[:, 0], eff_emb, padding_idx=0)
+            cond_scalars = torch.stack(
+                [x[:, 0, _COND_SCALAR_INDICES[0]], x[:, 0, _COND_SCALAR_INDICES[1]], x[:, 0, _COND_SCALAR_INDICES[2]]],
+                dim=-1,
+            )
+            cond = self.cond_mlp(self.cond_char_proj(char_emb) + self.cond_scalar_proj(cond_scalars))
+
         for block in self.blocks:
-            h = block(h, valid)
+            h = block(h, attn_valid, cond)
         h = self.final_norm(h)
 
-        weights = valid.unsqueeze(-1).to(h.dtype)
+        weights = attn_valid.unsqueeze(-1).to(h.dtype)
         denom = weights.sum(dim=1).clamp_min(1.0)
         mean_pooled = (h * weights).sum(dim=1) / denom
         ctx = self.context_proj(torch.cat([h[:, 0, :], mean_pooled], dim=-1))
@@ -356,23 +576,42 @@ class EntityTokenTransformer(nn.Module):
         target_k = torch.cat([no_target_k, enemy_k, ally_k], dim=1)
         assert target_k.shape[1] == TARGET_SLOTS
 
+        ctx_k = self.ctx_pointer_key(ctx) if self.ctx_pointer_key is not None else None
+
         hand_h, _ = _gather_entity_tokens(h, hand_token_idx)
         card_q = self.card_query(hand_h)
-        play_card_logits = (
+        play_card_scores = (
             torch.bmm(card_q, target_k.transpose(1, 2)) * self.pointer_scale
             + self.card_bias(hand_h)
-        ).reshape(batch, HAND_SLOTS * TARGET_SLOTS)
+        )
+        if self.pointer_add_score is not None and ctx_k is not None:
+            add_card = self.pointer_add_score(
+                F.gelu(card_q.unsqueeze(2) + target_k.unsqueeze(1) + ctx_k.unsqueeze(1).unsqueeze(2))
+            ).squeeze(-1)
+            play_card_scores = play_card_scores + add_card
+        play_card_logits = play_card_scores.reshape(batch, HAND_SLOTS * TARGET_SLOTS)
 
         potion_h, _ = _gather_entity_tokens(h, potion_token_idx)
         potion_q = self.potion_query(potion_h)
-        use_potion_logits = (
+        use_potion_scores = (
             torch.bmm(potion_q, target_k.transpose(1, 2)) * self.pointer_scale
             + self.potion_bias(potion_h)
-        ).reshape(batch, POTION_SLOTS * TARGET_SLOTS)
+        )
+        if self.pointer_add_score is not None and ctx_k is not None:
+            add_pot = self.pointer_add_score(
+                F.gelu(potion_q.unsqueeze(2) + target_k.unsqueeze(1) + ctx_k.unsqueeze(1).unsqueeze(2))
+            ).squeeze(-1)
+            use_potion_scores = use_potion_scores + add_pot
+        use_potion_logits = use_potion_scores.reshape(batch, POTION_SLOTS * TARGET_SLOTS)
         discard_potion_logits = self.discard_potion_head(potion_h).squeeze(-1)
 
         option_h, _ = _gather_entity_tokens(h, option_token_idx)
         select_option_logits = self.option_head(option_h).squeeze(-1)
+        if self.pointer_add_score is not None and self.option_add_q is not None and ctx_k is not None:
+            add_opt = self.pointer_add_score(
+                F.gelu(self.option_add_q(option_h) + ctx_k.unsqueeze(1))
+            ).squeeze(-1)
+            select_option_logits = select_option_logits + add_opt
 
         logits = torch.cat(
             [

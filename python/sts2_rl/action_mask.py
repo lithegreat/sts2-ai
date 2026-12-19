@@ -7,6 +7,7 @@ from .observation import (
     MAX_ENEMIES,
     CardTargetKind,
     ObservationSnapshot,
+    OptionKind,
     ScreenKind,
     canonicalize,
 )
@@ -149,3 +150,135 @@ def action_mask_bytes(mask: tuple[bool, ...] | list[bool]) -> bytes:
 def validate_action_mask(mask: tuple[bool, ...] | list[bool]) -> None:
     if len(mask) != ACTION_COUNT:
         raise ValueError("invalid action mask length")
+
+
+# Relics whose deck-addition or gold-gain hooks fire on subsequent reward clicks.
+# Claiming them before CardReward / GoldReward strictly dominates taking them after.
+REWARD_RELIC_BEFORE_CARD_KEYS: tuple[str, ...] = (
+    "RELIC.BOOK_OF_FIVE_RINGS",
+    "RELIC.LUCKY_FYSH",
+    "RELIC.MOLTEN_EGG",
+    "RELIC.TOXIC_EGG",
+    "RELIC.FROZEN_EGG",
+    "RELIC.FRESNEL_LENS",
+)
+REWARD_RELIC_BEFORE_GOLD_KEYS: tuple[str, ...] = (
+    "RELIC.BOWLER_HAT",
+    "RELIC.DRAGON_FRUIT",
+)
+ECTOPLASM_RELIC_KEY: str = "RELIC.ECTOPLASM"
+
+
+def apply_dominated_action_filter(
+    obs: ObservationSnapshot,
+    mask: tuple[bool, ...] | list[bool],
+    *,
+    relic_before_card_ids: frozenset[int] = frozenset(),
+    relic_before_gold_ids: frozenset[int] = frozenset(),
+    ectoplasm_id: int = 0,
+    mask_dominated_potion_discard: bool = True,
+) -> tuple[bool, ...]:
+    """Prune strictly dominated actions using ONLY visible public observation fields.
+
+    Always preserves at least one legal action if the input mask had any legal action.
+    """
+    validate_action_mask(mask)
+    out = list(mask)
+    if not any(out):
+        return tuple(out)
+
+    c = canonicalize(obs)
+    options = c.choices.options[:SELECT_OPTION_SLOTS]
+
+    if c.summary.screen_kind == ScreenKind.REWARD and options:
+        has_card_relic = False
+        has_gold_relic = False
+        for i, opt in enumerate(options):
+            if opt.enabled != 1 or opt.option_kind != OptionKind.RELIC_REWARD:
+                continue
+            aid = select_option_action(i)
+            if not out[aid]:
+                continue
+            if opt.entity_id in relic_before_card_ids:
+                has_card_relic = True
+            if opt.entity_id in relic_before_gold_ids:
+                has_gold_relic = True
+        if has_card_relic:
+            for i, opt in enumerate(options):
+                if opt.option_kind == OptionKind.CARD_REWARD:
+                    out[select_option_action(i)] = False
+        if has_gold_relic:
+            has_ectoplasm = ectoplasm_id > 0 and any(r.relic_id == ectoplasm_id for r in c.player.relics)
+            if not has_ectoplasm:
+                for i, opt in enumerate(options):
+                    if opt.option_kind == OptionKind.GOLD_REWARD:
+                        out[select_option_action(i)] = False
+
+    if mask_dominated_potion_discard:
+        has_non_discard = any(out[:DISCARD_POTION_START]) or any(out[SELECT_OPTION_START:])
+        if has_non_discard:
+            potions = c.player.potion_slots[:POTION_SLOTS]
+            belt_full = bool(potions) and all(p.potion_id != 0 for p in potions)
+            potion_offer = belt_full and any(
+                o.enabled == 1 and o.option_kind in (OptionKind.POTION_REWARD, OptionKind.SHOP_POTION)
+                for o in options
+            )
+            if not potion_offer:
+                for slot in range(POTION_SLOTS):
+                    out[discard_potion_action(slot)] = False
+
+    return tuple(out) if any(out) else tuple(mask)
+
+
+class RoomCycleGuard:
+    """Room-local ban on actions observed to close a deterministic non-combat menu cycle."""
+
+    def __init__(self) -> None:
+        self._screen: int = -1
+        self._floor: int = -1
+        self._seen_states: set[bytes] = set()
+        self._banned_edges: dict[bytes, set[int]] = {}
+        self._last_state: bytes | None = None
+        self._last_action: int = -1
+
+    def reset(self) -> None:
+        self._screen = -1
+        self._floor = -1
+        self._seen_states.clear()
+        self._banned_edges.clear()
+        self._last_state = None
+        self._last_action = -1
+
+    def observe(self, *, screen_kind: int, total_floor: int, state_key: bytes) -> None:
+        if screen_kind == int(ScreenKind.COMBAT) or screen_kind != self._screen or total_floor != self._floor:
+            self._screen = screen_kind
+            self._floor = total_floor
+            self._seen_states.clear()
+            self._banned_edges.clear()
+            self._last_state = None
+            self._last_action = -1
+        elif (
+            self._last_state is not None
+            and self._last_action >= 0
+            and state_key != self._last_state
+            and state_key in self._seen_states
+        ):
+            self._banned_edges.setdefault(self._last_state, set()).add(self._last_action)
+
+        if screen_kind != int(ScreenKind.COMBAT):
+            self._seen_states.add(state_key)
+        self._last_state = state_key
+        self._last_action = -1
+
+    def record_action(self, action_id: int) -> None:
+        self._last_action = int(action_id)
+
+    def filter_mask(self, state_key: bytes, mask: tuple[bool, ...] | list[bool]) -> tuple[bool, ...]:
+        banned = self._banned_edges.get(state_key)
+        if not banned:
+            return tuple(mask)
+        out = list(mask)
+        for aid in banned:
+            if 0 <= aid < len(out):
+                out[aid] = False
+        return tuple(out) if any(out) else tuple(mask)

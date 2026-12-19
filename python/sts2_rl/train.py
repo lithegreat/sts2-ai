@@ -20,11 +20,14 @@ import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
+from .curriculum import AscensionCurriculum, AscensionCurriculumConfig
 from .entity_priors import DEFAULT_PRIORS_PATH, DEFAULT_VOCAB_PATH, apply_entity_priors
 from .eval import evaluate_policy
-from .model import EntityTokenTransformer, ModelConfig
+from .kickstart import KickstartConfig, KickstartTeacher
+from .model import MODEL_PRESETS, EntityTokenTransformer, ModelConfig
 from .observation import RunOutcome
 from .ppo import (
+    BucketedInferenceGraph,
     ExponentialMovingAverage,
     PPOConfig,
     PopArtNormalizer,
@@ -70,14 +73,39 @@ def _set_optimizer_lr(optimizer: torch.optim.Optimizer, lr: float) -> None:
 def _load_init_weights_compatible(
     model: EntityTokenTransformer,
     weights: dict[str, torch.Tensor],
+    *,
+    src_model_config: dict[str, object] | None = None,
 ) -> tuple[int, int, list[str]]:
-    """Load compatible weights for warm-start (supports v2 51-dim -> v3 58-dim + new aux heads)."""
+    """Load compatible weights for warm-start (supports feature expansion & value-head schema changes)."""
     target_state = model.state_dict()
     merged: dict[str, torch.Tensor] = {}
     exact_count = 0
     expanded_count = 0
     fresh_keys: list[str] = []
+
+    skip_value_head = False
+    if src_model_config is not None:
+        src_bins = int(src_model_config.get("value_bins", 1))
+        src_min = float(src_model_config.get("value_min", -4.0))
+        src_max = float(src_model_config.get("value_max", 4.0))
+        src_symlog = bool(src_model_config.get("value_symlog", False))
+        dst_cfg = model.config
+        if (
+            src_bins != dst_cfg.value_bins
+            or src_symlog != dst_cfg.value_symlog
+            or abs(src_min - dst_cfg.value_min) > 1e-6
+            or abs(src_max - dst_cfg.value_max) > 1e-6
+        ):
+            skip_value_head = True
+
     for key, dst in target_state.items():
+        # Never overwrite deterministic value_bin_centers buffer from an older checkpoint.
+        if key == "value_bin_centers" or (
+            skip_value_head and key in ("value_head.weight", "value_head.bias")
+        ):
+            merged[key] = dst
+            fresh_keys.append(key)
+            continue
         src = weights.get(key)
         if src is not None and src.shape == dst.shape:
             merged[key] = src.to(dtype=dst.dtype, device=dst.device)
@@ -118,7 +146,25 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--init-weights", type=Path, default=None, help="Warm-start model weights from a checkpoint for a new curriculum stage (fresh optimizer & counters).")
     p.add_argument("--characters", type=str, default="IRONCLAD", help="Comma-separated characters.")
     p.add_argument("--ascension", type=int, default=10)
+    p.add_argument("--model-preset", choices=("5m", "12m", "19m"), default="5m", help="EntityTokenTransformer capacity preset.")
+    p.add_argument("--id-dropout", type=float, default=0.0, help="Training-only learned entity-ID dropout (forces StaticPrior generalization).")
+    p.add_argument("--reward-preset", choices=("legacy", "unbiased"), default="legacy", help="Reward preset: legacy shaped or SpireNet-calibrated unbiased potential-based HP shaping.")
+    p.add_argument("--auto-curriculum", action="store_true", help="Enable automated Ascension Curriculum (A0->max_ascension based on rolling win rate).")
+    p.add_argument("--curriculum-start", type=int, default=0, help="Initial a* ascension for --auto-curriculum.")
+    p.add_argument("--curriculum-threshold", type=float, default=0.15, help="Win rate threshold to advance a* in --auto-curriculum.")
+    p.add_argument("--curriculum-min-episodes", type=int, default=200, help="Minimum episodes per ascension before advancing a*.")
+    p.add_argument("--kickstart-teacher", type=Path, default=None, help="Teacher checkpoint path for small->large Kickstart distillation.")
+    p.add_argument("--kickstart-phase", type=int, choices=(0, 1), default=1, help="0=teacher acts & student distills, 1=student acts & teacher fades.")
+    p.add_argument("--kickstart-pi-coef", type=float, default=1.0)
+    p.add_argument("--kickstart-v-coef", type=float, default=0.5)
+    p.add_argument("--kickstart-fade-updates", type=int, default=1200)
+    p.add_argument("--kickstart-wait-release", action="store_true", help="Hold teacher full strength until run_dir/KICK_RELEASE appears.")
+    p.add_argument("--plans-file", type=Path, default=None, help="Optional JSON archetype ban-plan file for multi-archetype mastery.")
+    p.add_argument("--plan-free-prob", type=float, default=0.72, help="Probability of free (unplanned) episode when --plans-file is set.")
     p.add_argument("--backend", choices=("godot", "headless-host"), default="godot", help="Worker backend: godot or pure-.NET headless-host.")
+    p.add_argument("--headless-stdio", action="store_true", help="Use zero-TCP stdio binary pipe transport for headless-host workers.")
+    p.add_argument("--cuda-graphs", action="store_true", help="Enable bucketed CUDA Graph capture for rollout GPU inference.")
+    p.add_argument("--torch-compile", action="store_true", help="Wrap training model with torch.compile for fused kernels.")
     p.add_argument("--num-workers", type=int, default=6)
     p.add_argument("--auto-workers", action="store_true", help="Dynamically scale active workers based on training RAM budget between updates.")
     p.add_argument("--min-workers", type=int, default=8, help="Minimum active workers when --auto-workers is enabled.")
@@ -128,25 +174,26 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--coop-base-port", type=int, default=34500, help="Starting localhost UDP port for co-op rooms.")
     p.add_argument("--rollout-steps", type=int, default=128)
     p.add_argument("--total-updates", type=int, default=1000)
-    p.add_argument("--ppo-epochs", type=int, default=4)
-    p.add_argument("--minibatch-size", type=int, default=64)
-    p.add_argument("--lr", type=float, default=3e-4)
-    p.add_argument("--min-lr", type=float, default=3e-5)
+    p.add_argument("--ppo-epochs", type=int, default=2)
+    p.add_argument("--minibatch-size", type=int, default=512)
+    p.add_argument("--lr", type=float, default=1.2e-4)
+    p.add_argument("--min-lr", type=float, default=2e-5)
     p.add_argument("--gamma", type=float, default=0.9985)
     p.add_argument("--gae-lambda", type=float, default=0.95)
     p.add_argument("--no-macro-micro-gae", action="store_true", help="Disable Semi-MDP Macro/Micro dual-stream GAE.")
     p.add_argument("--macro-gae-lambda", type=float, default=0.99, help="GAE lambda for out-of-combat strategic Macro stream.")
-    p.add_argument("--combat-temperature", type=float, default=1.0, help="Behavior sampling temperature inside combat (<1.0 = more decisive).")
-    p.add_argument("--strategic-temperature", type=float, default=1.0, help="Behavior sampling temperature on strategic non-combat screens (>1.0 = broader deck/route exploration).")
-    p.add_argument("--strategic-epsilon", type=float, default=0.0, help="Uniform exploration mixture on multi-action strategic screens (e.g. 0.06 penetrates saturated REST_SITE/REWARD logits).")
+    p.add_argument("--combat-temperature", type=float, default=0.90, help="Behavior sampling temperature inside combat (<1.0 = more decisive).")
+    p.add_argument("--strategic-temperature", type=float, default=1.08, help="Behavior sampling temperature on strategic non-combat screens (>1.0 = broader deck/route exploration).")
+    p.add_argument("--strategic-epsilon", type=float, default=0.01, help="Uniform exploration mixture strictly on multi-action REWARD/REST_SITE screens.")
     p.add_argument("--value-bins", type=int, default=51, help="Number of HL-Gauss value bins (51 = distributional critic, 1 = scalar MSE critic).")
+    p.add_argument("--no-value-symlog", action="store_true", help="Disable symlog spacing on HL-Gauss value bins (reverts to linear [-4, 4] + PopArt).")
     p.add_argument("--max-mb-tokens", type=int, default=98304, help="Max padded tokens per GPU minibatch to prevent VRAM spills on late-game decks.")
-    p.add_argument("--ent-coef", type=float, default=0.015)
-    p.add_argument("--ent-coef-final", type=float, default=0.005)
-    p.add_argument("--strategic-ent-mult", type=float, default=1.5, help="Entropy multiplier on strategic non-combat screens.")
+    p.add_argument("--ent-coef", type=float, default=0.005)
+    p.add_argument("--ent-coef-final", type=float, default=0.002)
+    p.add_argument("--strategic-ent-mult", type=float, default=3.0, help="Entropy multiplier on strategic non-combat screens.")
     p.add_argument("--confident-threshold", type=float, default=0.92, help="State-only max_prob threshold for combat confidence filtering.")
     p.add_argument("--confident-keep-prob", type=float, default=0.25, help="Keep fraction for confident combat states (1.0 disables; strategic screens always 100%% kept).")
-    p.add_argument("--shaping-min-scale", type=float, default=0.25, help="Final multiplier for intermediate reward shaping annealing.")
+    p.add_argument("--shaping-min-scale", type=float, default=0.20, help="Final multiplier for intermediate reward shaping annealing.")
     p.add_argument("--kl-lr-target", type=float, default=0.0, help="If >0, adapt LR dynamically to keep approx_kl near this target.")
     p.add_argument("--ema-decay", type=float, default=0.995)
     p.add_argument("--seed-start", type=int, default=0)
@@ -160,15 +207,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-bf16", action="store_true")
     p.add_argument("--steam-presence", action="store_true", help="Show live AI training status in Steam Friends (AppID 2868840).")
     p.add_argument("--sync-rollout", action="store_true", help="Use lockstep sync stepping instead of async micro-batched rollout.")
-    p.add_argument("--no-double-buffer", action="store_true", help="Disable overlapping rollout collection with GPU training.")
-    p.add_argument("--ppg-every", type=int, default=16, help="Run PPG auxiliary value+clone phase every N updates (0 disables).")
-    p.add_argument("--ppg-epochs", type=int, default=4)
+    p.add_argument("--double-buffer", action="store_true", help="Opt-in 1-step pipelined double-buffer rollout (faster, slightly off-policy; disabled by default for exact on-policy PPO).")
+    p.add_argument("--no-double-buffer", action="store_true", help="Disable overlapping rollout collection with GPU training (default behavior; kept for CLI compatibility).")
+    p.add_argument("--ppg-every", type=int, default=24, help="Run PPG auxiliary value+clone phase every N updates (0 disables).")
+    p.add_argument("--ppg-epochs", type=int, default=2)
     p.add_argument("--ppg-minibatch-size", type=int, default=512)
     p.add_argument("--ppg-beta-clone", type=float, default=1.0)
-    p.add_argument("--ppg-replay-rollouts", type=int, default=4)
+    p.add_argument("--ppg-replay-rollouts", type=int, default=2)
     p.add_argument("--no-popart", action="store_true", help="Disable PopArt adaptive value normalization.")
     p.add_argument("--hard-seed-prob", type=float, default=0.25, help="Probability of replaying near-miss high-floor TRAINING seeds.")
-    p.add_argument("--hard-floor-threshold", type=int, default=14, help="Minimum floor reached for a defeat seed to enter prioritized pool.")
+    p.add_argument("--hard-floor-threshold", type=int, default=24, help="Minimum floor reached for a defeat seed to enter prioritized pool.")
     p.add_argument("--card-ban-prob", type=float, default=0.0, help="Training-only per-episode random card ban fraction on REWARD screens (e.g. 0.25 prevents single-archetype collapse).")
     p.add_argument("--no-watchdog", action="store_true", help="Disable continuous local-optimum detection and automatic self-correction.")
     p.add_argument("--no-entity-priors", action="store_true", help="Disable structured entity prior initialization on fresh runs.")
@@ -249,11 +297,62 @@ def main(argv: Sequence[str] | None = None) -> int:
         raw_cfg = dict(resume_ckpt["model_config"])  # type: ignore[arg-type]
         if "value_bins" not in raw_cfg:
             raw_cfg["value_bins"] = 1
+        raw_cfg.setdefault("value_symlog", False)
+        for k in ("use_film", "use_owner_pooling", "use_additive_pointer", "use_static_prior"):
+            raw_cfg.setdefault(k, False)
         model_cfg = ModelConfig(**raw_cfg)
     else:
-        model_cfg = ModelConfig(value_bins=args.value_bins)
+        base_preset = MODEL_PRESETS[args.model_preset]
+        if args.reward_preset == "unbiased":
+            use_symlog = False
+            val_min, val_max = (-0.5, 2.5)
+        else:
+            use_symlog = (not args.no_value_symlog) and (args.value_bins > 1)
+            val_min, val_max = (-6.0, 6.0) if use_symlog else (-4.0, 4.0)
+        model_cfg = replace(
+            base_preset,
+            value_bins=args.value_bins,
+            value_min=val_min,
+            value_max=val_max,
+            value_symlog=use_symlog,
+            id_dropout=args.id_dropout,
+        )
     model = EntityTokenTransformer(model_cfg).to(device)
+    if args.torch_compile and hasattr(torch, "compile"):
+        model = torch.compile(model)  # type: ignore[assignment]
     ema = ExponentialMovingAverage(model, decay=ppo_cfg.ema_decay)
+
+    curriculum = AscensionCurriculum(
+        AscensionCurriculumConfig(
+            enabled=args.auto_curriculum,
+            start_ascension=min(args.curriculum_start, args.ascension),
+            max_ascension=args.ascension,
+            win_rate_threshold=args.curriculum_threshold,
+            min_episodes=args.curriculum_min_episodes,
+            window_size=max(400, args.curriculum_min_episodes * 2),
+        )
+    )
+    kickstart_teacher: KickstartTeacher | None = None
+    if args.kickstart_teacher is not None:
+        kickstart_teacher = KickstartTeacher(
+            KickstartConfig(
+                teacher_path=args.kickstart_teacher,
+                phase=args.kickstart_phase,
+                pi_coef=args.kickstart_pi_coef,
+                v_coef=args.kickstart_v_coef,
+                fade_updates=args.kickstart_fade_updates,
+                wait_for_release_file=args.kickstart_wait_release,
+            ),
+            device=device,
+        )
+        logger.info(
+            "Kickstart enabled: teacher=%s phase=%d pi_coef=%.2f v_coef=%.2f fade=%d",
+            args.kickstart_teacher,
+            args.kickstart_phase,
+            args.kickstart_pi_coef,
+            args.kickstart_v_coef,
+            args.kickstart_fade_updates,
+        )
     optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=ppo_cfg.learning_rate,
@@ -266,7 +365,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     episodes_completed = 0
     seed_cursor = args.seed_start
     best_eval_score = float("-inf")
-    popart: PopArtNormalizer | None = None if args.no_popart else PopArtNormalizer()
+    use_symlog_critic = model_cfg.value_bins > 1 and model_cfg.value_symlog
+    popart: PopArtNormalizer | None = (
+        None if (args.no_popart or use_symlog_critic) else PopArtNormalizer()
+    )
     watchdog = LocalOptimumWatchdog(WatchdogConfig(enabled=not args.no_watchdog))
     try:
         diag_vocab: VocabTable | None = VocabTable.load()
@@ -323,9 +425,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.init_weights is not None:
         ckpt = load_checkpoint(args.init_weights, map_location=device)
         weights = ckpt.get("ema_state") or ckpt["model_state"]
-        exact_n, expanded_n, fresh_keys = _load_init_weights_compatible(model, weights)
+        exact_n, expanded_n, fresh_keys = _load_init_weights_compatible(
+            model,
+            weights,
+            src_model_config=ckpt.get("model_config"),
+        )
         saved_popart = ckpt.get("extra", {}).get("popart_state")
-        if saved_popart is not None:
+        if saved_popart is not None and not use_symlog_critic:
             PopArtNormalizer.from_state_dict(saved_popart).fold_into_linear(model.value_head)
         if args.prior_blend > 0.0 and DEFAULT_PRIORS_PATH.exists():
             n_priors = apply_entity_priors(
@@ -392,7 +498,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, _handle_stop)
 
-    reward_cfg = RewardConfig(max_steps_per_episode=args.max_steps_per_episode)
+    reward_cfg = (
+        RewardConfig.unbiased(gamma=ppo_cfg.gamma, max_steps_per_episode=args.max_steps_per_episode)
+        if args.reward_preset == "unbiased"
+        else RewardConfig(max_steps_per_episode=args.max_steps_per_episode)
+    )
     vec_cfg = VecEnvConfig(
         num_workers=args.num_workers,
         seed_domain=SeedDomain.TRAINING,
@@ -404,7 +514,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         hard_seed_prob=args.hard_seed_prob,
         hard_floor_threshold=args.hard_floor_threshold,
         card_ban_prob=args.card_ban_prob,
+        plans_file=args.plans_file,
+        plan_free_prob=args.plan_free_prob,
         backend=args.backend,
+        headless_stdio=args.headless_stdio,
         auto_workers=args.auto_workers,
         min_workers=args.min_workers,
         min_free_ram_gb=args.min_free_ram_gb,
@@ -424,7 +537,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         steam_rp.start()
     recent_episodes: deque[EpisodeSummary] = deque(maxlen=100)
     use_async = not args.sync_rollout
-    use_double_buffer = use_async and (not args.no_double_buffer)
+    use_double_buffer = use_async and args.double_buffer and (not args.no_double_buffer)
     target_rollout_steps = args.num_workers * ppo_cfg.rollout_steps
 
     ppg_replay = (
@@ -469,9 +582,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             else None
         )
 
+    actor_graph_runner: BucketedInferenceGraph | None = None
+    if args.cuda_graphs and device.type == "cuda":
+        actor_graph_runner = BucketedInferenceGraph(
+            actor_model if actor_model is not None else model,
+            device=device,
+            use_bf16=ppo_cfg.use_bf16,
+        )
+
     def _infer_actor(f: list, m: list) -> tuple[np.ndarray, ...]:
-        infer_net = actor_model if actor_model is not None else model
-        infer_popart = actor_popart if actor_model is not None else popart
+        if kickstart_teacher is not None and kickstart_teacher.config.phase == 0:
+            infer_net = kickstart_teacher.model
+            infer_popart = None
+            graph_runner = None
+        else:
+            infer_net = actor_model if actor_model is not None else model
+            infer_popart = actor_popart if actor_model is not None else popart
+            graph_runner = actor_graph_runner
         if actor_stream is not None:
             with torch.cuda.stream(actor_stream):
                 return select_actions(
@@ -486,6 +613,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     strategic_epsilon=ppo_cfg.strategic_epsilon,
                     popart=infer_popart,
                     return_max_probs=True,
+                    cuda_graph_runner=graph_runner,
                 )
         return select_actions(
             infer_net,
@@ -499,9 +627,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             strategic_epsilon=ppo_cfg.strategic_epsilon,
             popart=infer_popart,
             return_max_probs=True,
+            cuda_graph_runner=graph_runner,
         )
 
-    with Sts2VecEnv(vec_cfg) as vec_env:
+    with Sts2VecEnv(vec_cfg, curriculum=curriculum if args.auto_curriculum else None) as vec_env:
         obs_feats, obs_masks, _ = vec_env.reset()
         update = start_update
 
@@ -542,6 +671,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     and (update % args.eval_every == 0)
                     and not stop_requested
                 )
+                will_ppg_this_update = (
+                    ppg_replay is not None
+                    and ppo_cfg.ppg_every > 0
+                    and (update % ppo_cfg.ppg_every == 0)
+                    and not stop_requested
+                )
 
                 active_buffer: RolloutBuffer | VariableRolloutBuffer
                 if use_double_buffer and pipe_executor is not None:
@@ -562,11 +697,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
                     # Sync latest learner weights -> actor_model while no worker is reading it,
                     # optionally auto-tune active worker count based on live free RAM,
-                    # then immediately overlap next rollout collection with this update's GPU training!
+                    # then overlap next rollout unless this update will run EVAL or PPG
+                    # (which materially moves the shared trunk and would make prefetch stale).
                     if args.auto_workers and (update % 2 == 0):
                         vec_env.auto_tune_workers()
                     next_slot = 1 - cur_slot
-                    if update < args.total_updates and not stop_requested and not will_eval_this_update:
+                    if (
+                        update < args.total_updates
+                        and not stop_requested
+                        and not will_eval_this_update
+                        and not will_ppg_this_update
+                    ):
                         _sync_actor_weights()
                         pending_rollout = pipe_executor.submit(
                             _collect_async_into, buf_slots[next_slot]
@@ -655,6 +796,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
 
                 t_train_start = time.perf_counter()
+                kick_scale = (
+                    kickstart_teacher.current_scale(update, run_dir=run_dir)
+                    if kickstart_teacher is not None
+                    else 0.0
+                )
                 metrics = ppo_update(
                     model,
                     optimizer,
@@ -664,6 +810,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     ent_coef=current_ent,
                     ema=ema,
                     popart=popart,
+                    kickstart_teacher=kickstart_teacher,
+                    kickstart_scale=kick_scale,
+                    kickstart_phase=kickstart_teacher.config.phase if kickstart_teacher is not None else 1,
                 )
                 if ppo_cfg.kl_lr_target is not None:
                     adaptive_lr = adapt_learning_rate(
@@ -969,6 +1118,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                         reward_config=reward_cfg,
                     )
                     eval_score = 100.0 * eval_report.win_rate + eval_report.mean_floor
+                    # Advance prioritized hard-seed frontier alongside true greedy eval performance
+                    # so replay budget stays concentrated on Act 2 Boss / Act 3 near-miss seeds.
+                    target_hard_floor = max(
+                        vec_env.hard_floor_threshold,
+                        min(46, int(round(eval_report.mean_floor - 2.0))),
+                    )
+                    if target_hard_floor > vec_env.hard_floor_threshold:
+                        vec_env.set_hard_floor_threshold(target_hard_floor)
+                        logger.info(
+                            "Advanced hard_floor_threshold -> %d (eval mean_floor=%.2f)",
+                            target_hard_floor,
+                            eval_report.mean_floor,
+                        )
                     watchdog.observe_eval(
                         update,
                         eval_win_rate=eval_report.win_rate,

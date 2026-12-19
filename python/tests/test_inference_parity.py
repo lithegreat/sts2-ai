@@ -92,3 +92,53 @@ def test_csharp_simd_matches_pytorch_entity_pointer_model(
     # Verify best action agrees and CPU latency is snappy (< 50ms).
     assert cs["best_action"] == int(np.argmax(py_probs))
     assert cs["latency_ms"] < 50.0
+
+
+def test_csharp_simd_matches_pytorch_with_nonzero_v3_modules(tmp_path: Path) -> None:
+    """Randomize all zero-init v3 modules (FiLM, DeepSets child_pool, StaticPrior, additive pointer)."""
+    torch.manual_seed(98765)
+    model = EntityTokenTransformer(ModelConfig(dropout=0.0))
+    with torch.no_grad():
+        for name, param in model.named_parameters():
+            if any(k in name for k in ("film", "child_pool", "static_prior_net", "pointer_add_score")):
+                param.normal_(0.0, 0.08)
+    model.eval()
+
+    frame_path = tmp_path / "obs_v3.bin"
+    s2m_path = tmp_path / "model_v3_fp32.s2m"
+    export_model_to_s2m(model, s2m_path, dtype="fp32")
+
+    proc = subprocess.run(
+        [
+            "dotnet",
+            "run",
+            "--project",
+            str(CSHARP_TESTS_CSPROJ),
+            "-c",
+            "Release",
+            "--",
+            "--infer-s2m",
+            str(s2m_path),
+            str(frame_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    cs = json.loads(proc.stdout.strip().splitlines()[-1])
+
+    obs = decode_observation(frame_path.read_bytes())
+    feat = extract_features(obs)
+    mask = build_action_mask(obs)
+    inputs = collate_feature_batches([feat], [mask], device="cpu")
+    amask = inputs.pop("action_mask")
+
+    with torch.no_grad():
+        pv = model(**inputs, action_mask=amask)
+        py_value = float(pv.value[0].item())
+        py_probs = pv.action_probabilities(temperature=1.0)[0].numpy()
+
+    max_prob_diff = float(np.max(np.abs(np.asarray(cs["probs"], dtype=np.float32) - py_probs)))
+    assert abs(cs["value"] - py_value) < 2e-4
+    assert max_prob_diff < 2e-4
+    assert cs["best_action"] == int(np.argmax(py_probs))

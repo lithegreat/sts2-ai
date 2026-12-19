@@ -10,22 +10,27 @@ from collections import deque
 from dataclasses import dataclass
 
 from .env_client import Transition
-from .observation import OptionKind, RunOutcome, ScreenKind
+from .observation import MapNodeKind, NO_MAP_NODE, OptionKind, RunOutcome, ScreenKind
 
 
 @dataclass(frozen=True)
 class RewardConfig:
-    victory_reward: float = 80.0
+    victory_reward: float = 160.0
     defeat_penalty: float = -3.0
     abandoned_penalty: float = -4.0
-    floor_advance_reward: float = 1.5
-    act_advance_bonus: float = 15.0
+    floor_advance_reward: float = 1.0
+    act_advance_bonus: float = 18.0
     combat_clear_reward: float = 1.0
+    elite_clear_reward: float = 0.0
+    boss_clear_reward: float = 0.0
     enemy_kill_reward: float = 0.20
     enemy_damage_coef: float = 0.006
     enemy_damage_cap: int = 200
     hp_loss_ratio_coef: float = -0.9
-    hp_gain_ratio_coef: float = 0.15
+    hp_gain_ratio_coef: float = 0.40
+    potential_hp_shaping: bool = False
+    potential_hp_coef: float = 0.1
+    potential_gamma: float = 0.9985
     max_hp_gain_coef: float = 0.02
     gold_gain_coef: float = 0.006
     relic_gain_reward: float = 0.35
@@ -33,7 +38,7 @@ class RewardConfig:
     card_gain_base_reward: float = 0.16
     card_gain_baseline_deck: int = 10
     card_gain_soft_cap: int = 18
-    card_upgrade_reward: float = 0.65
+    card_upgrade_reward: float = 0.25
     skip_free_reward_penalty: float = -1.50
     step_penalty: float = -0.002
     stall_penalty: float = -8.0
@@ -42,6 +47,37 @@ class RewardConfig:
     max_noncombat_screen_steps: int = 40
     max_cycle_hits: int = 6
     shaping_scale: float = 1.0
+
+    @classmethod
+    def unbiased(cls, *, gamma: float = 0.9985, max_steps_per_episode: int = 2000) -> "RewardConfig":
+        """SpireNet-calibrated unbiased reward with potential-based HP shaping (fits HL-Gauss [-0.5, 2.5])."""
+        return cls(
+            victory_reward=1.0,
+            defeat_penalty=-0.1,
+            abandoned_penalty=-0.1,
+            floor_advance_reward=0.01,
+            act_advance_bonus=0.0,
+            combat_clear_reward=0.0,
+            elite_clear_reward=0.02,
+            boss_clear_reward=0.10,
+            enemy_kill_reward=0.0,
+            enemy_damage_coef=0.0,
+            hp_loss_ratio_coef=0.0,
+            hp_gain_ratio_coef=0.0,
+            potential_hp_shaping=True,
+            potential_hp_coef=0.10,
+            potential_gamma=gamma,
+            max_hp_gain_coef=0.0,
+            gold_gain_coef=0.0,
+            relic_gain_reward=0.0,
+            potion_gain_reward=0.0,
+            card_gain_base_reward=0.0,
+            card_upgrade_reward=0.0,
+            skip_free_reward_penalty=0.0,
+            step_penalty=0.0,
+            stall_penalty=-0.25,
+            max_steps_per_episode=max_steps_per_episode,
+        )
 
 
 def _extract_telemetry(tr: Transition) -> tuple[int, int, int, int, bool]:
@@ -77,6 +113,25 @@ def _extract_context_id(tr: Transition) -> int:
     if tr.fast_features is not None and tr.fast_features.token_count > 0:
         return int(tr.fast_features.secondary_ids[0])
     return 0
+
+
+def _current_map_node_kind(tr: Transition) -> MapNodeKind:
+    if tr.observation is not None:
+        m = tr.observation.map
+        if m.current_node != NO_MAP_NODE and m.current_node < len(m.nodes):
+            return m.nodes[m.current_node].kind
+    if tr.fast_features is not None:
+        ff = tr.fast_features
+        types = ff.token_types
+        feats = ff.token_features
+        subtypes = ff.subtype_ids
+        # TOKEN_MAP_NODE = 13, IDX["map_is_current"] = 43, map subtype = 20 + MapNodeKind
+        for i in range(ff.token_count):
+            if int(types[i]) == 13 and float(feats[i, 43]) > 0.5:
+                kind_val = int(subtypes[i]) - 20
+                if 0 <= kind_val <= 8:
+                    return MapNodeKind(kind_val)
+    return MapNodeKind.UNKNOWN
 
 
 @dataclass(frozen=True)
@@ -360,17 +415,27 @@ class EpisodeTracker:
             combat_cleared = True
             self.combats_cleared += 1
             reward += shaping * cfg.combat_clear_reward
+            room_kind = _current_map_node_kind(prev)
+            if room_kind == MapNodeKind.ELITE and cfg.elite_clear_reward != 0.0:
+                reward += shaping * cfg.elite_clear_reward
+            elif room_kind == MapNodeKind.BOSS and cfg.boss_clear_reward != 0.0:
+                reward += shaping * cfg.boss_clear_reward
             self._combat_steps += 1
             self._close_combat(hp_after=curr.hp, cleared=True, died=False)
 
-        # HP preservation (scale-invariant across characters).
-        prev_ratio = prev.hp / max(prev.max_hp, 1)
-        curr_ratio = curr.hp / max(curr.max_hp, 1)
-        delta_ratio = curr_ratio - prev_ratio
-        if delta_ratio < 0.0:
-            reward += cfg.hp_loss_ratio_coef * (-delta_ratio)
-        elif delta_ratio > 0.0:
-            reward += cfg.hp_gain_ratio_coef * delta_ratio
+        # HP preservation (strict Ng et al. 1999 potential-based shaping or legacy asymmetric delta).
+        prev_ratio = max(0.0, min(1.0, prev.hp / max(prev.max_hp, 1)))
+        curr_ratio = max(0.0, min(1.0, curr.hp / max(curr.max_hp, 1)))
+        if cfg.potential_hp_shaping:
+            phi_prev = cfg.potential_hp_coef * prev_ratio
+            phi_curr = 0.0 if curr.is_run_over else (cfg.potential_hp_coef * curr_ratio)
+            reward += cfg.potential_gamma * phi_curr - phi_prev
+        else:
+            delta_ratio = curr_ratio - prev_ratio
+            if delta_ratio < 0.0:
+                reward += cfg.hp_loss_ratio_coef * (-delta_ratio)
+            elif delta_ratio > 0.0:
+                reward += cfg.hp_gain_ratio_coef * delta_ratio
 
         if curr.max_hp > prev.max_hp:
             reward += shaping * cfg.max_hp_gain_coef * (curr.max_hp - prev.max_hp)

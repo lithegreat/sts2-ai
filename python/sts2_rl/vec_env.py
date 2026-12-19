@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import queue
 import random
@@ -12,7 +13,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from .action_mask import ACTION_COUNT, SELECT_OPTION_START, build_action_mask
+import numpy as np
+
+from .action_mask import ACTION_COUNT, SELECT_OPTION_START, RoomCycleGuard, build_action_mask
+from .curriculum import AscensionCurriculum
 from .env_client import Sts2WorkerEnv, Transition
 from .features import FastFeatureBatch, FeatureBatch, extract_features
 from .observation import OptionKind, RunOutcome, ScreenKind
@@ -47,7 +51,11 @@ class VecEnvConfig:
     hard_seed_prob: float = 0.0
     hard_floor_threshold: int = 14
     card_ban_prob: float = 0.0
+    plans_file: Path | None = None
+    plan_free_prob: float = 0.72
+    enable_cycle_guard: bool = True
     backend: str = "godot"
+    headless_stdio: bool = False
     auto_workers: bool = False
     min_workers: int = 8
     min_free_ram_gb: float = 4.0
@@ -110,9 +118,12 @@ class Sts2VecEnv:
         config: VecEnvConfig,
         *,
         worker_factory: WorkerFactory | None = None,
+        curriculum: AscensionCurriculum | None = None,
     ) -> None:
         config.validate()
         self.config = config
+        self._curriculum = curriculum
+        self._curriculum_lock = threading.Lock()
         self._seed_cursor = config.seed_start
         self._char_cursor = 0
         self._seed_rng = random.Random(config.seed_start + 1337)
@@ -128,9 +139,16 @@ class Sts2VecEnv:
         self._restarts = [0] * config.num_workers
         self._card_ban_prob: float = float(config.card_ban_prob)
         self._slot_banned_cards: list[frozenset[int]] = [frozenset()] * config.num_workers
+        self._slot_plan_ids: list[int] = [0] * config.num_workers
+        self._plan_ban_sets: list[frozenset[int]] = []
         self._bannable_card_ids: tuple[int, ...] = ()
         if self._card_ban_prob > 0.0 and config.seed_domain == SeedDomain.TRAINING:
             self._ensure_bannable_card_ids()
+        if config.plans_file is not None and config.seed_domain == SeedDomain.TRAINING:
+            self._load_plans_file(config.plans_file)
+        self._cycle_guards: list[RoomCycleGuard] = [
+            RoomCycleGuard() for _ in range(config.num_workers)
+        ]
         self._trackers = [
             EpisodeTracker(config.worker_id_offset + i, config.reward)
             for i in range(config.num_workers)
@@ -205,6 +223,7 @@ class Sts2VecEnv:
             step_timeout=self.config.step_timeout,
             job=self._job,
             decode_obs=self.config.verify_action_mask,
+            use_stdio=self.config.headless_stdio,
         )
 
     @property
@@ -386,16 +405,63 @@ class Sts2VecEnv:
             with self._hard_seed_lock:
                 self._hard_seeds.hard_floor_threshold = max(1, int(floor))
 
+    def _load_plans_file(self, path: Path) -> None:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            vocab = VocabTable.load()
+            plans_raw = raw.get("plans", []) if isinstance(raw, dict) else raw
+            sets: list[frozenset[int]] = []
+            for entry in plans_raw:
+                card_keys = entry.get("ban_cards", []) if isinstance(entry, dict) else entry
+                ids = set()
+                for ck in card_keys:
+                    key = ck if str(ck).startswith("CARD.") else f"CARD.{str(ck).upper()}"
+                    vid = vocab.get_id(key)
+                    if vid > 1:
+                        ids.add(vid)
+                if ids:
+                    sets.append(frozenset(ids))
+            self._plan_ban_sets = sets[:15]
+        except Exception as exc:
+            logger.warning("Failed to load plans file %s: %s", path, exc)
+
+    def _sample_ascension_for_episode(self, character: str, seed: int) -> int:
+        if self._curriculum is None or not self._curriculum.config.enabled:
+            return self.config.ascension
+        rng = random.Random((int(seed) * 1664525 + 1013904223) & 0xFFFFFFFF)
+        with self._curriculum_lock:
+            return self._curriculum.sample_ascension(character, rng=rng)
+
     def _sample_slot_card_bans(self, slot: int, seed: int) -> None:
-        if not self._bannable_card_ids or self._card_ban_prob <= 0.0:
-            self._slot_banned_cards[slot] = frozenset()
-            return
-        k = int(round(len(self._bannable_card_ids) * min(0.85, self._card_ban_prob)))
-        if k <= 0:
-            self._slot_banned_cards[slot] = frozenset()
-            return
         rng = random.Random((int(seed) * 2654435761 + slot * 1013904223) & 0xFFFFFFFF)
-        self._slot_banned_cards[slot] = frozenset(rng.sample(self._bannable_card_ids, k))
+        banned: set[int] = set()
+        plan_id = 0
+        if self._plan_ban_sets and rng.random() >= self.config.plan_free_prob:
+            plan_idx = rng.randrange(len(self._plan_ban_sets))
+            plan_id = 1 + plan_idx
+            banned.update(self._plan_ban_sets[plan_idx])
+        if self._bannable_card_ids and self._card_ban_prob > 0.0:
+            k = int(round(len(self._bannable_card_ids) * min(0.85, self._card_ban_prob)))
+            if k > 0:
+                banned.update(rng.sample(self._bannable_card_ids, k))
+        self._slot_plan_ids[slot] = plan_id
+        self._slot_banned_cards[slot] = frozenset(banned)
+
+    def get_slot_conditioning(
+        self, slots: Sequence[int] | None = None, *, max_ban_cards: int = 48
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return (banned_card_ids [B, max_ban_cards] int64, plan_ids [B] int64) for active slots."""
+        idx_list = list(range(self._active_workers)) if slots is None else list(slots)
+        bsz = len(idx_list)
+        ban_arr = np.zeros((bsz, max_ban_cards), dtype=np.int64)
+        plan_arr = np.zeros((bsz,), dtype=np.int64)
+        for i, s in enumerate(idx_list):
+            if 0 <= s < len(self._slot_plan_ids):
+                plan_arr[i] = self._slot_plan_ids[s]
+            if 0 <= s < len(self._slot_banned_cards) and self._slot_banned_cards[s]:
+                sorted_ids = sorted(self._slot_banned_cards[s])[:max_ban_cards]
+                ban_arr[i, : len(sorted_ids)] = sorted_ids
+        return ban_arr, plan_arr
 
     def _prepare_obs(
         self, transition: Transition, *, slot: int = -1
@@ -417,15 +483,19 @@ class Sts2VecEnv:
                     transition.total_floor,
                 )
 
-        # Training-only per-episode random card bans (spirenet anti-local-optimum technique):
-        # mask out banned CARD_REWARD options while always keeping >=1 unbanned card choice.
+        # Training-only per-episode card bans (covers BOTH REWARD CardReward and SHOP ShopCard).
         if (
             0 <= slot < len(self._slot_banned_cards)
             and self._slot_banned_cards[slot]
-            and transition.screen_kind == ScreenKind.REWARD
+            and transition.screen_kind in (ScreenKind.REWARD, ScreenKind.SHOP)
             and not transition.is_run_over
         ):
             banned = self._slot_banned_cards[slot]
+            target_kind = (
+                int(OptionKind.CARD_REWARD)
+                if transition.screen_kind == ScreenKind.REWARD
+                else int(OptionKind.SHOP_CARD)
+            )
             card_actions: list[tuple[int, int]] = []
             opt_indices = features.option_token_indices
             subtypes = features.subtype_ids
@@ -438,25 +508,48 @@ class Sts2VecEnv:
                 act = SELECT_OPTION_START + k
                 if not bool(mask[act]):
                     continue
-                if int(subtypes[ti]) != int(OptionKind.CARD_REWARD):
+                if int(subtypes[ti]) != target_kind:
                     continue
                 eid = int(primaries[ti])
                 if eid > 0:
                     card_actions.append((act, eid))
-            if len(card_actions) >= 2:
+            if card_actions:
                 to_ban = [act for act, eid in card_actions if eid in banned]
                 if to_ban:
-                    if len(to_ban) >= len(card_actions):
+                    # On REWARD screen, always keep >=1 card choice if all offered cards were banned.
+                    if transition.screen_kind == ScreenKind.REWARD and len(to_ban) >= len(card_actions):
                         to_ban = to_ban[:-1]
-                    if hasattr(mask, "copy"):
-                        mask = mask.copy()
-                        for act in to_ban:
-                            mask[act] = False
-                    else:
-                        mask_list = list(mask)
-                        for act in to_ban:
-                            mask_list[act] = False
-                        mask = tuple(mask_list)
+                    if to_ban:
+                        if hasattr(mask, "copy"):
+                            cand = mask.copy()
+                            for act in to_ban:
+                                cand[act] = False
+                            if bool(cand.any()):
+                                mask = cand
+                        else:
+                            mask_list = list(mask)
+                            for act in to_ban:
+                                mask_list[act] = False
+                            if any(mask_list):
+                                mask = tuple(mask_list)
+
+        # Fair-play room-local menu cycle ban (SpireNet cycle.py).
+        if (
+            self.config.enable_cycle_guard
+            and 0 <= slot < len(self._cycle_guards)
+            and not transition.is_run_over
+        ):
+            guard = self._cycle_guards[slot]
+            guard.observe(
+                screen_kind=int(transition.screen_kind),
+                total_floor=int(transition.total_floor),
+                state_key=transition.obs_frame,
+            )
+            filtered = guard.filter_mask(transition.obs_frame, mask)
+            if isinstance(mask, np.ndarray):
+                mask = np.asarray(filtered, dtype=np.bool_)
+            else:
+                mask = filtered
 
         if not bool(mask.any() if hasattr(mask, "any") else any(mask)):
             # Defensive fallback so Categorical never receives all -inf logits.
@@ -491,6 +584,7 @@ class Sts2VecEnv:
         return new_worker
 
     def _reset_slot(self, slot: int, seed: int, character: str) -> Transition:
+        ascension = self._sample_ascension_for_episode(character, seed)
         for attempt in range(2):
             worker = self._workers[slot]
             if worker is None:
@@ -499,14 +593,16 @@ class Sts2VecEnv:
                 trans = worker.reset(
                     seed=str(seed),
                     character=character,
-                    ascension=self.config.ascension,
+                    ascension=ascension,
                 )
                 self._sample_slot_card_bans(slot, seed)
+                if 0 <= slot < len(self._cycle_guards):
+                    self._cycle_guards[slot].reset()
                 self._trackers[slot].reset(
                     trans,
                     seed=seed,
                     character=character,
-                    ascension=self.config.ascension,
+                    ascension=ascension,
                 )
                 return trans
             except Exception as exc:
@@ -717,6 +813,8 @@ class Sts2VecEnv:
         try:
             if worker is None:
                 raise RuntimeError(f"worker slot {slot} is not initialized")
+            if self.config.enable_cycle_guard and 0 <= slot < len(self._cycle_guards):
+                self._cycle_guards[slot].record_action(int(action_id))
             trans = worker.step(int(action_id))
             step_res = tracker.step(trans)
             reward = step_res.reward
@@ -757,6 +855,13 @@ class Sts2VecEnv:
         completed: EpisodeSummary | None = None
         if terminated or truncated:
             completed = tracker.build_summary(truncated=truncated, stalled=stalled)
+            if self._curriculum is not None and not completed.stalled:
+                with self._curriculum_lock:
+                    self._curriculum.record(
+                        completed.character,
+                        completed.ascension,
+                        completed.outcome == RunOutcome.VICTORY,
+                    )
             if self._hard_seeds is not None:
                 with self._hard_seed_lock:
                     self._hard_seeds.record_episode(

@@ -8,6 +8,9 @@ DOMAIN_BIT = 1 << 31
 MAX_SEED_INDEX = DOMAIN_BIT - 1
 MAX_SEED = 0xFFFFFFFF
 DEFAULT_EVALUATION_SET_SIZE = 256
+DEV_PANEL_START = 0
+BLIND_PANEL_START = 1_000_000
+MAX_DEV_PANEL_SIZE = BLIND_PANEL_START
 
 
 class SeedDomainError(ValueError):
@@ -73,6 +76,18 @@ def training_seeds(count: int, start: int = 0) -> tuple[int, ...]:
 
 def evaluation_seeds(count: int = DEFAULT_EVALUATION_SET_SIZE, start: int = 0) -> tuple[int, ...]:
     return _manifest(SeedDomain.EVALUATION, start, count)
+
+
+def dev_panel_seeds(count: int = 1000) -> tuple[int, ...]:
+    """Fixed development-monitoring evaluation panel strictly inside SeedDomain.EVALUATION."""
+    if count > MAX_DEV_PANEL_SIZE:
+        raise SeedDomainError(f"dev panel size {count} exceeds boundary {MAX_DEV_PANEL_SIZE}")
+    return _manifest(SeedDomain.EVALUATION, DEV_PANEL_START, count)
+
+
+def blind_panel_seeds(count: int = 1000) -> tuple[int, ...]:
+    """Disjoint blind holdout evaluation panel strictly inside SeedDomain.EVALUATION."""
+    return _manifest(SeedDomain.EVALUATION, BLIND_PANEL_START, count)
 
 
 def assert_disjoint_manifests(training: tuple[int, ...] | list[int],

@@ -105,3 +105,14 @@ def test_manifest_disjointness_guard_catches_contamination() -> None:
         assert_disjoint_manifests((0x80000005,), evaluation_seeds(4))
     with pytest.raises(SeedDomainError, match="overlap"):
         assert_disjoint_manifests([1, 2], [2, 0x80000003])
+
+
+def test_dev_and_blind_eval_panels_are_disjoint_and_in_eval_domain() -> None:
+    from sts2_rl.seeds import blind_panel_seeds, dev_panel_seeds
+
+    dev = dev_panel_seeds(1000)
+    blind = blind_panel_seeds(1000)
+    assert len(dev) == 1000 and len(blind) == 1000
+    assert all(domain_of(s) is SeedDomain.EVALUATION for s in dev)
+    assert all(domain_of(s) is SeedDomain.EVALUATION for s in blind)
+    assert set(dev).isdisjoint(blind)

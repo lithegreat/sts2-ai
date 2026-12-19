@@ -49,7 +49,8 @@ public static class Program
         }
 
         bool serveStrict = !HasFlag(args, "--no-strict");
-        return BridgeServer.RunServe(vocabPath, serveStrict);
+        bool useStdio = HasFlag(args, "--stdio");
+        return BridgeServer.RunServe(vocabPath, serveStrict, useStdio);
     }
 
     private static string? GetArg(string[] args, string flag)

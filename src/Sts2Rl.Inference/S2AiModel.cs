@@ -46,7 +46,7 @@ public sealed class S2AiModel
 {
     private const uint Magic = 0x49413253; // "S2AI" little-endian
     private const uint MinFormatVersion = 1;
-    private const uint MaxFormatVersion = 2;
+    private const uint MaxFormatVersion = 3;
 
     public int DModel { get; }
     public int NLayers { get; }
@@ -61,6 +61,10 @@ public sealed class S2AiModel
     public int NSlotIds { get; }
     public int NSubtypeIds { get; }
     public bool HasAuxHeads { get; }
+    public bool HasOwnerPooling { get; }
+    public bool HasFilm { get; }
+    public bool HasAdditivePointer { get; }
+    public int DCond { get; }
 
     private readonly float[] _featureProjW, _featureProjB;
     private readonly float[] _entityEmbW;
@@ -70,6 +74,14 @@ public sealed class S2AiModel
     private readonly float[] _ownerEmbW;
     private readonly float[] _slotEmbW;
     private readonly float[] _subtypeEmbW;
+
+    private readonly float[]? _childNormW, _childNormB;
+    private readonly float[]? _childFc1W, _childFc1B;
+    private readonly float[]? _childFc2W, _childFc2B;
+
+    private readonly float[]? _condCharW, _condCharB;
+    private readonly float[]? _condScalarW, _condScalarB;
+    private readonly float[]? _condMlpW, _condMlpB;
 
     private readonly BlockWeights[] _blocks;
 
@@ -91,6 +103,9 @@ public sealed class S2AiModel
     private readonly float[] _potionBiasW, _potionBiasB;
     private readonly float[] _discardPotionW, _discardPotionB;
     private readonly float[] _optionHeadW, _optionHeadB;
+    private readonly float[]? _ctxPointerKeyW, _ctxPointerKeyB;
+    private readonly float[]? _optionAddQW, _optionAddQB;
+    private readonly float[]? _pointerAddScoreW;
 
     private readonly float _pointerScale;
     private readonly float _attnScale;
@@ -103,6 +118,7 @@ public sealed class S2AiModel
         public required float[] Norm2W, Norm2B;
         public required float[] FfnUpW, FfnUpB;
         public required float[] FfnDownW, FfnDownB;
+        public float[]? FilmW, FilmB;
     }
 
     private S2AiModel(int[] cfg, Dictionary<string, float[]> tensors)
@@ -137,10 +153,39 @@ public sealed class S2AiModel
         _slotEmbW = Get("slot_embedding.weight");
         _subtypeEmbW = Get("subtype_embedding.weight");
 
+        if (tensors.TryGetValue("child_pool.0.weight", out float[]? cnW) &&
+            tensors.TryGetValue("child_pool.0.bias", out float[]? cnB) &&
+            tensors.TryGetValue("child_pool.1.weight", out float[]? cf1W) &&
+            tensors.TryGetValue("child_pool.1.bias", out float[]? cf1B) &&
+            tensors.TryGetValue("child_pool.3.weight", out float[]? cf2W) &&
+            tensors.TryGetValue("child_pool.3.bias", out float[]? cf2B))
+        {
+            _childNormW = cnW; _childNormB = cnB;
+            _childFc1W = cf1W; _childFc1B = cf1B;
+            _childFc2W = cf2W; _childFc2B = cf2B;
+            HasOwnerPooling = true;
+        }
+
+        if (tensors.TryGetValue("cond_char_proj.weight", out float[]? ccW) &&
+            tensors.TryGetValue("cond_char_proj.bias", out float[]? ccB) &&
+            tensors.TryGetValue("cond_scalar_proj.weight", out float[]? csW) &&
+            tensors.TryGetValue("cond_scalar_proj.bias", out float[]? csB) &&
+            tensors.TryGetValue("cond_mlp.1.weight", out float[]? cmW) &&
+            tensors.TryGetValue("cond_mlp.1.bias", out float[]? cmB))
+        {
+            _condCharW = ccW; _condCharB = ccB;
+            _condScalarW = csW; _condScalarB = csB;
+            _condMlpW = cmW; _condMlpB = cmB;
+            DCond = ccB.Length;
+            HasFilm = true;
+        }
+
         _blocks = new BlockWeights[NLayers];
         for (int i = 0; i < NLayers; i++)
         {
             string p = $"blocks.{i}";
+            tensors.TryGetValue($"{p}.film.weight", out float[]? fw);
+            tensors.TryGetValue($"{p}.film.bias", out float[]? fb);
             _blocks[i] = new BlockWeights
             {
                 Norm1W = Get($"{p}.norm1.weight"),
@@ -155,6 +200,8 @@ public sealed class S2AiModel
                 FfnUpB = Get($"{p}.ffn.up.bias"),
                 FfnDownW = Get($"{p}.ffn.down.weight"),
                 FfnDownB = Get($"{p}.ffn.down.bias"),
+                FilmW = fw,
+                FilmB = fb,
             };
         }
 
@@ -205,6 +252,17 @@ public sealed class S2AiModel
         _discardPotionB = Get("discard_potion_head.bias");
         _optionHeadW = Get("option_head.weight");
         _optionHeadB = Get("option_head.bias");
+        if (tensors.TryGetValue("ctx_pointer_key.weight", out float[]? cpkW) &&
+            tensors.TryGetValue("ctx_pointer_key.bias", out float[]? cpkB) &&
+            tensors.TryGetValue("option_add_q.weight", out float[]? oaqW) &&
+            tensors.TryGetValue("option_add_q.bias", out float[]? oaqB) &&
+            tensors.TryGetValue("pointer_add_score.weight", out float[]? pasW))
+        {
+            _ctxPointerKeyW = cpkW; _ctxPointerKeyB = cpkB;
+            _optionAddQW = oaqW; _optionAddQB = oaqB;
+            _pointerAddScoreW = pasW;
+            HasAdditivePointer = true;
+        }
     }
 
     public static S2AiModel LoadFromFile(string path)
@@ -294,35 +352,127 @@ public sealed class S2AiModel
 
         int L = seq.TokenCount;
         int D = DModel;
-        float[] h = new float[L * D];
+        float[] hFull = new float[L * D];
         float[] tmpEmb = new float[D];
 
         // 1. Token embeddings + feature projection.
         for (int i = 0; i < L; i++)
         {
-            EmbedToken(seq, i, h, tmpEmb, D);
+            EmbedToken(seq, i, hFull, tmpEmb, D);
+        }
+
+        // 1b. Optional DeepSets Power owner-pooling + sequence compaction (skips pooled Power rows in Transformer).
+        float[] h;
+        int LAct;
+        int[] origToAct = new int[L];
+        if (HasOwnerPooling && _childNormW != null && _childNormB != null &&
+            _childFc1W != null && _childFc1B != null && _childFc2W != null && _childFc2B != null)
+        {
+            float[] cNorm = new float[D];
+            float[] cHid = new float[D];
+            float[] cOut = new float[D];
+            for (int i = 1; i < L; i++)
+            {
+                if (seq.TokenTypes[i] != FeatureSequence.TokenPower) continue;
+                int owner = seq.OwnerIds[i];
+                int ownerTok = 0;
+                if (owner >= FeatureSequence.OwnerEnemyBase &&
+                    owner < FeatureSequence.OwnerEnemyBase + ObservationLimits.MaxEnemies)
+                {
+                    int cand = seq.EnemyTokenIndices[owner - FeatureSequence.OwnerEnemyBase];
+                    if (cand >= 0 && cand < L) ownerTok = cand;
+                }
+                else if (owner >= FeatureSequence.OwnerAllyBase &&
+                         owner < FeatureSequence.OwnerAllyBase + ObservationLimits.MaxAllies)
+                {
+                    int cand = seq.AllyTokenIndices[owner - FeatureSequence.OwnerAllyBase];
+                    if (cand >= 0 && cand < L) ownerTok = cand;
+                }
+                LayerNorm(hFull.AsSpan(i * D, D), _childNormW, _childNormB, cNorm);
+                LinearInto(cNorm, _childFc1W, _childFc1B, cHid, D, D);
+                GeluInPlace(cHid);
+                LinearInto(cHid, _childFc2W, _childFc2B, cOut, D, D);
+                AddInPlace(hFull.AsSpan(ownerTok * D, D), cOut, D);
+            }
+
+            LAct = 0;
+            for (int i = 0; i < L; i++)
+            {
+                if (i == 0 || seq.TokenTypes[i] != FeatureSequence.TokenPower)
+                {
+                    origToAct[i] = LAct++;
+                }
+                else
+                {
+                    origToAct[i] = -1;
+                }
+            }
+            h = new float[LAct * D];
+            for (int i = 0; i < L; i++)
+            {
+                int dstIdx = origToAct[i];
+                if (dstIdx >= 0)
+                {
+                    Array.Copy(hFull, i * D, h, dstIdx * D, D);
+                }
+            }
+        }
+        else
+        {
+            LAct = L;
+            h = hFull;
+            for (int i = 0; i < L; i++) origToAct[i] = i;
+        }
+
+        // 1c. Optional FiLM conditioning vector from token 0 (character + [act, ascension, player_count]).
+        float[]? cond = null;
+        float[]? filmBuf = null;
+        if (HasFilm && _condCharW != null && _condCharB != null &&
+            _condScalarW != null && _condScalarB != null && _condMlpW != null && _condMlpB != null)
+        {
+            float[] condPre = new float[DCond];
+            float[] condSc = new float[DCond];
+            int charId = seq.PrimaryIds[0];
+            LinearInto(_entityEmbW.AsSpan(charId * D, D), _condCharW, _condCharB, condPre, D, DCond);
+            Span<float> scalars = stackalloc float[3];
+            scalars[0] = seq.TokenFeatures[11]; // act_index_scaled
+            scalars[1] = seq.TokenFeatures[12]; // ascension_scaled
+            scalars[2] = seq.TokenFeatures[21]; // player_count_scaled
+            LinearInto(scalars, _condScalarW, _condScalarB, condSc, 3, DCond);
+            AddInPlace(condPre, condSc, DCond);
+            GeluInPlace(condPre);
+            cond = new float[DCond];
+            LinearInto(condPre, _condMlpW, _condMlpB, cond, DCond, DCond);
+            GeluInPlace(cond);
+            filmBuf = new float[4 * D];
         }
 
         // 2. Transformer blocks (single-thread L1/L2 cache-resident SIMD; invoked off main thread via Task.Run).
-        float[] normed = new float[L * D];
-        float[] qkv = new float[L * 3 * D];
-        float[] attnOut = new float[L * D];
+        float[] normed = new float[LAct * D];
+        float[] qkv = new float[LAct * 3 * D];
+        float[] attnOut = new float[LAct * D];
         float[] ffnHidden = new float[FfnDim];
         float[] projTmp = new float[D];
 
         for (int layer = 0; layer < NLayers; layer++)
         {
             BlockWeights blk = _blocks[layer];
-
-            for (int i = 0; i < L; i++)
+            bool layerFilm = cond != null && filmBuf != null && blk.FilmW != null && blk.FilmB != null;
+            if (layerFilm)
             {
-                LayerNorm(
-                    h.AsSpan(i * D, D),
-                    blk.Norm1W,
-                    blk.Norm1B,
-                    normed.AsSpan(i * D, D));
+                LinearInto(cond!, blk.FilmW!, blk.FilmB!, filmBuf!, DCond, 4 * D);
+            }
+
+            for (int i = 0; i < LAct; i++)
+            {
+                Span<float> normRow = normed.AsSpan(i * D, D);
+                LayerNorm(h.AsSpan(i * D, D), blk.Norm1W, blk.Norm1B, normRow);
+                if (layerFilm)
+                {
+                    ApplyFilm(normRow, filmBuf!.AsSpan(0, D), filmBuf!.AsSpan(D, D), D);
+                }
                 LinearInto(
-                    normed.AsSpan(i * D, D),
+                    normRow,
                     blk.QkvW,
                     blk.QkvB,
                     qkv.AsSpan(i * 3 * D, 3 * D),
@@ -333,17 +483,19 @@ public sealed class S2AiModel
             Array.Clear(attnOut);
             for (int head = 0; head < NHeads; head++)
             {
-                RunAttentionHead(qkv, attnOut, L, D, head);
+                RunAttentionHead(qkv, attnOut, LAct, D, head);
             }
 
-            for (int i = 0; i < L; i++)
+            for (int i = 0; i < LAct; i++)
             {
-                RunOutAndFfnToken(h, attnOut, normed, blk, i, D, ffnHidden, projTmp);
+                RunOutAndFfnToken(
+                    h, attnOut, normed, blk, i, D, ffnHidden, projTmp,
+                    layerFilm ? filmBuf : null);
             }
         }
 
         // 3. Final norm.
-        for (int i = 0; i < L; i++)
+        for (int i = 0; i < LAct; i++)
         {
             LayerNorm(h.AsSpan(i * D, D), _finalNormW, _finalNormB, h.AsSpan(i * D, D));
         }
@@ -351,8 +503,8 @@ public sealed class S2AiModel
         // 4. Context vector: Linear(cat(h[0], mean(h))) -> GELU -> LayerNorm.
         float[] catCtx = new float[2 * D];
         Array.Copy(h, 0, catCtx, 0, D);
-        float invL = 1f / L;
-        for (int i = 0; i < L; i++)
+        float invL = 1f / LAct;
+        for (int i = 0; i < LAct; i++)
         {
             ReadOnlySpan<float> row = h.AsSpan(i * D, D);
             for (int j = 0; j < D; j++)
@@ -422,11 +574,24 @@ public sealed class S2AiModel
         float[] targetKeys = new float[ActionSpace.TargetSlots * PointerDim];
         LinearInto(ctx, _noTargetKeyW, _noTargetKeyB, targetKeys.AsSpan(0, PointerDim), D, PointerDim);
 
+        float[]? ctxKey = null;
+        float[]? addBuf = null;
+        bool useAddPtr = HasAdditivePointer && _ctxPointerKeyW != null && _ctxPointerKeyB != null &&
+                         _optionAddQW != null && _optionAddQB != null && _pointerAddScoreW != null;
+        if (useAddPtr)
+        {
+            ctxKey = new float[PointerDim];
+            addBuf = new float[PointerDim];
+            LinearInto(ctx, _ctxPointerKeyW!, _ctxPointerKeyB!, ctxKey, D, PointerDim);
+        }
+
+        int MapIdx(int rawIdx) => (rawIdx >= 0 && rawIdx < L) ? origToAct[rawIdx] : -1;
+
         float[] zeroD = new float[D];
         for (int e = 0; e < ObservationLimits.MaxEnemies; e++)
         {
-            int idx = seq.EnemyTokenIndices[e];
-            ReadOnlySpan<float> eh = (idx >= 0 && idx < L) ? h.AsSpan(idx * D, D) : zeroD;
+            int idx = MapIdx(seq.EnemyTokenIndices[e]);
+            ReadOnlySpan<float> eh = (idx >= 0 && idx < LAct) ? h.AsSpan(idx * D, D) : zeroD;
             LinearInto(
                 eh,
                 _enemyTargetKeyW,
@@ -437,8 +602,8 @@ public sealed class S2AiModel
         }
         for (int a = 0; a < ObservationLimits.MaxAllies; a++)
         {
-            int idx = seq.AllyTokenIndices[a];
-            ReadOnlySpan<float> ah = (idx >= 0 && idx < L) ? h.AsSpan(idx * D, D) : zeroD;
+            int idx = MapIdx(seq.AllyTokenIndices[a]);
+            ReadOnlySpan<float> ah = (idx >= 0 && idx < LAct) ? h.AsSpan(idx * D, D) : zeroD;
             LinearInto(
                 ah,
                 _allyTargetKeyW,
@@ -452,30 +617,40 @@ public sealed class S2AiModel
         float[] queryBuf = new float[PointerDim];
         for (int hi = 0; hi < ActionSpace.HandSlots; hi++)
         {
-            int idx = seq.HandTokenIndices[hi];
-            ReadOnlySpan<float> hh = (idx >= 0 && idx < L) ? h.AsSpan(idx * D, D) : zeroD;
+            int idx = MapIdx(seq.HandTokenIndices[hi]);
+            ReadOnlySpan<float> hh = (idx >= 0 && idx < LAct) ? h.AsSpan(idx * D, D) : zeroD;
             LinearInto(hh, _cardQueryW, _cardQueryB, queryBuf, D, PointerDim);
             float bias = Dot(hh, _cardBiasW) + _cardBiasB[0];
             int baseAction = ActionSpace.PlayCardStart + hi * ActionSpace.TargetSlots;
             for (int t = 0; t < ActionSpace.TargetSlots; t++)
             {
                 ReadOnlySpan<float> tk = targetKeys.AsSpan(t * PointerDim, PointerDim);
-                logits[baseAction + t] = Dot(queryBuf, tk) * _pointerScale + bias;
+                float score = Dot(queryBuf, tk) * _pointerScale + bias;
+                if (useAddPtr)
+                {
+                    score += AdditivePointerTerm(queryBuf, tk, ctxKey!, _pointerAddScoreW!, addBuf!);
+                }
+                logits[baseAction + t] = score;
             }
         }
 
         // 8. UsePotion logits (12 x 21) & DiscardPotion logits (12).
         for (int pi = 0; pi < ActionSpace.PotionSlots; pi++)
         {
-            int idx = seq.PotionTokenIndices[pi];
-            ReadOnlySpan<float> ph = (idx >= 0 && idx < L) ? h.AsSpan(idx * D, D) : zeroD;
+            int idx = MapIdx(seq.PotionTokenIndices[pi]);
+            ReadOnlySpan<float> ph = (idx >= 0 && idx < LAct) ? h.AsSpan(idx * D, D) : zeroD;
             LinearInto(ph, _potionQueryW, _potionQueryB, queryBuf, D, PointerDim);
             float bias = Dot(ph, _potionBiasW) + _potionBiasB[0];
             int baseAction = ActionSpace.UsePotionStart + pi * ActionSpace.TargetSlots;
             for (int t = 0; t < ActionSpace.TargetSlots; t++)
             {
                 ReadOnlySpan<float> tk = targetKeys.AsSpan(t * PointerDim, PointerDim);
-                logits[baseAction + t] = Dot(queryBuf, tk) * _pointerScale + bias;
+                float score = Dot(queryBuf, tk) * _pointerScale + bias;
+                if (useAddPtr)
+                {
+                    score += AdditivePointerTerm(queryBuf, tk, ctxKey!, _pointerAddScoreW!, addBuf!);
+                }
+                logits[baseAction + t] = score;
             }
             logits[ActionSpace.DiscardPotionStart + pi] = Dot(ph, _discardPotionW) + _discardPotionB[0];
         }
@@ -483,9 +658,17 @@ public sealed class S2AiModel
         // 9. SelectOption logits (64).
         for (int oi = 0; oi < ActionSpace.SelectOptionSlots; oi++)
         {
-            int idx = seq.OptionTokenIndices[oi];
-            ReadOnlySpan<float> oh = (idx >= 0 && idx < L) ? h.AsSpan(idx * D, D) : zeroD;
-            logits[ActionSpace.SelectOptionStart + oi] = Dot(oh, _optionHeadW) + _optionHeadB[0];
+            int idx = MapIdx(seq.OptionTokenIndices[oi]);
+            ReadOnlySpan<float> oh = (idx >= 0 && idx < LAct) ? h.AsSpan(idx * D, D) : zeroD;
+            float score = Dot(oh, _optionHeadW) + _optionHeadB[0];
+            if (useAddPtr)
+            {
+                LinearInto(oh, _optionAddQW!, _optionAddQB!, queryBuf, D, PointerDim);
+                for (int k = 0; k < PointerDim; k++) addBuf![k] = queryBuf[k] + ctxKey![k];
+                GeluInPlace(addBuf!);
+                score += Dot(addBuf!, _pointerAddScoreW!);
+            }
+            logits[ActionSpace.SelectOptionStart + oi] = score;
         }
 
         // 10. Apply action mask + compute calibrated probabilities + argmax.
@@ -604,9 +787,46 @@ public sealed class S2AiModel
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ApplyFilm(Span<float> dst, ReadOnlySpan<float> scale, ReadOnlySpan<float> shift, int len)
+    {
+        int i = 0;
+        int vecLen = Vector<float>.Count;
+        if (Vector.IsHardwareAccelerated && len >= vecLen)
+        {
+            var ones = Vector<float>.One;
+            int limit = len - vecLen;
+            for (; i <= limit; i += vecLen)
+            {
+                var d = new Vector<float>(dst.Slice(i, vecLen));
+                var s = new Vector<float>(scale.Slice(i, vecLen));
+                var b = new Vector<float>(shift.Slice(i, vecLen));
+                (d * (ones + s) + b).CopyTo(dst.Slice(i, vecLen));
+            }
+        }
+        for (; i < len; i++)
+        {
+            dst[i] = dst[i] * (1f + scale[i]) + shift[i];
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float AdditivePointerTerm(
+        ReadOnlySpan<float> q, ReadOnlySpan<float> k, ReadOnlySpan<float> ctxKey,
+        ReadOnlySpan<float> scoreW, float[] buf)
+    {
+        int p = q.Length;
+        for (int i = 0; i < p; i++)
+        {
+            buf[i] = q[i] + k[i] + ctxKey[i];
+        }
+        GeluInPlace(buf);
+        return Dot(buf, scoreW);
+    }
+
     private void RunOutAndFfnToken(
         float[] h, float[] attnOut, float[] normed, BlockWeights blk,
-        int i, int D, float[] ffnHidden, float[] projTmp)
+        int i, int D, float[] ffnHidden, float[] projTmp, float[]? filmBuf)
     {
         Span<float> hRow = h.AsSpan(i * D, D);
         LinearInto(attnOut.AsSpan(i * D, D), blk.OutProjW, blk.OutProjB, projTmp, D, D);
@@ -614,6 +834,10 @@ public sealed class S2AiModel
 
         Span<float> normRow = normed.AsSpan(i * D, D);
         LayerNorm(hRow, blk.Norm2W, blk.Norm2B, normRow);
+        if (filmBuf != null)
+        {
+            ApplyFilm(normRow, filmBuf.AsSpan(2 * D, D), filmBuf.AsSpan(3 * D, D), D);
+        }
         LinearInto(normRow, blk.FfnUpW, blk.FfnUpB, ffnHidden, D, FfnDim);
         GeluInPlace(ffnHidden);
         LinearInto(ffnHidden, blk.FfnDownW, blk.FfnDownB, projTmp, FfnDim, D);
@@ -699,7 +923,50 @@ public sealed class S2AiModel
         ReadOnlySpan<float> x, float[] weight, float[] bias, Span<float> dst, int inDim, int outDim)
     {
         ReadOnlySpan<float> wSpan = weight;
-        for (int o = 0; o < outDim; o++)
+        int vecLen = Vector<float>.Count;
+        int o = 0;
+        if (Vector.IsHardwareAccelerated && inDim >= vecLen)
+        {
+            int limitK = inDim - vecLen;
+            int limitO = outDim - 3;
+            for (; o < limitO; o += 4)
+            {
+                ReadOnlySpan<float> w0 = wSpan.Slice(o * inDim, inDim);
+                ReadOnlySpan<float> w1 = wSpan.Slice((o + 1) * inDim, inDim);
+                ReadOnlySpan<float> w2 = wSpan.Slice((o + 2) * inDim, inDim);
+                ReadOnlySpan<float> w3 = wSpan.Slice((o + 3) * inDim, inDim);
+                Vector<float> acc0 = Vector<float>.Zero;
+                Vector<float> acc1 = Vector<float>.Zero;
+                Vector<float> acc2 = Vector<float>.Zero;
+                Vector<float> acc3 = Vector<float>.Zero;
+                int k = 0;
+                for (; k <= limitK; k += vecLen)
+                {
+                    var xv = new Vector<float>(x.Slice(k, vecLen));
+                    acc0 += xv * new Vector<float>(w0.Slice(k, vecLen));
+                    acc1 += xv * new Vector<float>(w1.Slice(k, vecLen));
+                    acc2 += xv * new Vector<float>(w2.Slice(k, vecLen));
+                    acc3 += xv * new Vector<float>(w3.Slice(k, vecLen));
+                }
+                float s0 = Vector.Sum(acc0);
+                float s1 = Vector.Sum(acc1);
+                float s2 = Vector.Sum(acc2);
+                float s3 = Vector.Sum(acc3);
+                for (; k < inDim; k++)
+                {
+                    float xk = x[k];
+                    s0 += xk * w0[k];
+                    s1 += xk * w1[k];
+                    s2 += xk * w2[k];
+                    s3 += xk * w3[k];
+                }
+                dst[o] = s0 + bias[o];
+                dst[o + 1] = s1 + bias[o + 1];
+                dst[o + 2] = s2 + bias[o + 2];
+                dst[o + 3] = s3 + bias[o + 3];
+            }
+        }
+        for (; o < outDim; o++)
         {
             dst[o] = Dot(x, wSpan.Slice(o * inDim, inDim)) + bias[o];
         }
