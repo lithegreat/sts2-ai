@@ -19,7 +19,7 @@ namespace Sts2AiAutoPlay;
 /// (singleplayer + multiplayer co-op safe), and Sts2Rl.Inference (pure-C# .NET 9 SIMD).
 /// </summary>
 [ModInitializer(nameof(Init))]
-public static class PlayerAiMod
+public static partial class PlayerAiMod
 {
     public const string ModId = "Sts2AiAutoPlay";
     private const int MaxConsecutiveFailures = 5;
@@ -56,30 +56,36 @@ public static class PlayerAiMod
         try
         {
             _storage = ModStorage.For(ModId);
+            InitSpireNetSubsystem(_storage);
+            bool hasSpireNet = _spireScanner != null && (_activeSnm != null || HasAnySpireNetModel(_storage));
+
             string? vocabJson = _storage.ReadModFolderText("data/vocab_v1.json")
                 ?? _storage.ReadModFolderText("vocab_v1.json");
             if (string.IsNullOrWhiteSpace(vocabJson))
             {
-                _loadError = "Missing data/vocab_v1.json in mod folder";
-                GD.PrintErr($"[Sts2AiAutoPlay] {_loadError}");
+                if (!hasSpireNet)
+                {
+                    _loadError = "Missing data/vocab_v1.json in mod folder";
+                    GD.PrintErr($"[Sts2AiAutoPlay] {_loadError}");
+                }
             }
             else
             {
                 VocabTable vocab = VocabTable.LoadFromJson(vocabJson);
                 _projector = new FairPlayProjector(vocab);
 
-                // Preload default model if present; per-character models under models/<CHARACTER>.s2m
+                // Preload default .s2m model if present; per-character models under models/<CHARACTER>.s2m
                 // (in user ModStorage or shipped mod folder) are resolved dynamically on run entry as well.
                 if (!TrySwitchModel(null, out string err))
                 {
-                    if (!HasAnyPerCharacterModel(_storage))
+                    if (!HasAnyPerCharacterModel(_storage) && !hasSpireNet)
                     {
                         _loadError = err;
                         GD.PrintErr($"[Sts2AiAutoPlay] {_loadError}");
                     }
                     else
                     {
-                        GD.Print("[Sts2AiAutoPlay] Ready with per-character .s2m models");
+                        GD.Print("[Sts2AiAutoPlay] Ready with per-character models");
                     }
                 }
             }
@@ -294,6 +300,7 @@ public static class PlayerAiMod
                     notReadySinceMs = -1;
                     Deduplicator.Reset();
                     CircuitBreaker.Reset();
+                    ResetSpireNetRunState();
                 }
                 _overlay?.SetVisible(false);
                 continue;
@@ -334,13 +341,6 @@ public static class PlayerAiMod
                 continue;
             }
 
-            if (_projector == null)
-            {
-                _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, strings.StatusWaiting);
-                _overlay?.ClearRecommendations(strings.StatusWaiting);
-                continue;
-            }
-
             _wasInRun = true;
 
             if (_isExecuting)
@@ -355,6 +355,26 @@ public static class PlayerAiMod
                 continue;
             }
             inferTimer.Restart();
+
+            // Prefer native pure-.NET SpireNet (.snm) strong weights when available for the active character;
+            // otherwise seamlessly fall back to the .s2m engine (e.g. multiplayer co-op or non-.snm character).
+            if (await TryStepSpireNetAsync(
+                actionTimer,
+                clock,
+                delaySec,
+                strings,
+                v => notReadySinceMs = v,
+                () => notReadySinceMs))
+            {
+                continue;
+            }
+
+            if (_projector == null)
+            {
+                _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, strings.StatusWaiting);
+                _overlay?.ClearRecommendations(strings.StatusWaiting);
+                continue;
+            }
 
             // In AutoFullRun mode, also advance non-decision intro dialogues automatically.
             if (_mode == AiModMode.AutoFullRun && FullRunActionExecutor.TryAdvanceNonDecisionUi())

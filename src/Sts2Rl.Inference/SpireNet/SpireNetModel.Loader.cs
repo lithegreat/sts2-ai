@@ -1,0 +1,532 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+
+namespace Sts2Rl.Inference.SpireNet;
+
+public sealed class SpireNetPrediction
+{
+    public required float[] Logits { get; init; }
+    public required float[] Probabilities { get; init; }
+    public required int BestAction { get; init; }
+    public required float Value { get; init; }
+    public required float WinProbability { get; init; }
+    public required float PredictedRemainingFloors { get; init; }
+    public required float PredictedPostHpRatio { get; init; }
+}
+
+internal sealed class SpireNetLayoutMeta
+{
+    public int NTypes { get; init; }
+    public int Width { get; init; }
+    public int NWide { get; init; }
+    public int NIdSlots { get; init; }
+    public int NNum { get; init; }
+    public int FcLo { get; init; }
+    public int FcHi { get; init; }
+    public int CcLo { get; init; }
+    public int CcHi { get; init; }
+    public int AhLo { get; init; }
+    public int AhHi { get; init; }
+    public int LegacyInputWidth { get; init; }
+    public int SeatScreenSlot { get; init; }
+    public int MendKey { get; init; }
+    public int[] PtIds { get; init; } = Array.Empty<int>();
+    public int[] IntentMissingColumns { get; init; } = Array.Empty<int>();
+    public int[][] SlotCols { get; init; } = Array.Empty<int[]>();
+    public Dictionary<string, int>[] DerivedSlots { get; init; } = Array.Empty<Dictionary<string, int>>();
+
+    public int StaticCardOff { get; init; }
+    public int StaticCardRows { get; init; }
+    public int StaticCardLevels { get; init; }
+    public int StaticMonsterOff { get; init; }
+    public int StaticMonsterRows { get; init; }
+    public int StaticRelicOff { get; init; }
+    public int StaticRelicRows { get; init; }
+    public int StaticPotionOff { get; init; }
+    public int StaticPotionRows { get; init; }
+    public int StaticPowerOff { get; init; }
+    public int StaticPowerRows { get; init; }
+
+    public int[] CreatureOff { get; init; } = Array.Empty<int>();
+    public int[] CreatureRows { get; init; } = Array.Empty<int>();
+    public int[] OptKeyOff { get; init; } = Array.Empty<int>();
+    public int[] OptKeyRows { get; init; } = Array.Empty<int>();
+    public int[] RefOff { get; init; } = Array.Empty<int>();
+    public int[] RefRows { get; init; } = Array.Empty<int>();
+}
+
+internal sealed class SpireNetDecoderTables
+{
+    public required int[] IdSlot { get; init; }
+    public required int[] IdAdd { get; init; }
+    public required int[] IdMax { get; init; }
+    public required int[] IdOff { get; init; }
+    public required int[] NumSrc { get; init; }
+    public required int[] NumSrc2 { get; init; }
+    public required int[] NumMode { get; init; }
+    public required int[] NumArg { get; init; }
+    public required float[] NumScale { get; init; }
+    public required byte[] NumNull { get; init; }
+    public required int[] NumWCol { get; init; }
+}
+
+/// <summary>
+/// Pure-.NET 9 SIMD runtime for MIT-licensed SpireNet (SNM1 binary format, rf=795 base architecture).
+/// Zero System.IO.File, zero Python, zero native/PInvoke dependencies.
+/// </summary>
+public sealed partial class SpireNetModel
+{
+    private const uint SnmMagic = 0x314D4E53; // "SNM1"
+    private const uint SnmVersion = 1;
+
+    public string Character { get; }
+    public string RunName { get; }
+    public int VocabHash { get; }
+    public int CatalogHash { get; }
+    public int ResetFlags { get; }
+    public float FloorsScale { get; }
+
+    public int DModel { get; }
+    public int NLayers { get; }
+    public int NHeads { get; }
+    public int HeadDim { get; }
+    public int DFf { get; }
+    public int DId { get; }
+    public int DCond { get; }
+    public bool SeatSymmetry { get; }
+    public int ValueBins { get; }
+
+    public bool ForecastEnabled { get; }
+    public bool CalcEnabled { get; }
+    public bool RouteSummaryEnabled { get; }
+    public bool DropMapInCombat { get; }
+    public bool CoopFeatures { get; }
+    public bool MendTarget { get; }
+    public bool StructuredObsEnabled { get; }
+    public bool PublicInputsV2Enabled { get; }
+    public int PlanSlots { get; }
+
+    internal SpireNetLayoutMeta Layout { get; }
+    internal SpireNetDecoderTables Decoder { get; }
+
+    private readonly MechSharedMeta? _mechShared;
+    private readonly RelicMechData? _relicMech;
+    private readonly ClassMechData? _classMech;
+    private readonly TacticalMechData? _tacticalMech;
+    private readonly FoolMechData? _foolMech;
+    private readonly StructuredObsData? _structuredObs;
+    private readonly PublicInputsV2Data? _pubV2;
+    private readonly float[]? _planCondEmbW;
+    private readonly float[]? _planGlobalEmbW;
+    private readonly float[]? _planPostEmbW;
+
+    private sealed class BlockWeights
+    {
+        public required float[] FilmW, FilmB;
+        public required float[] QkvW, QkvB;
+        public required float[] ProjW, ProjB;
+        public required float[] Ff1W, Ff1B;
+        public required float[] Ff2W, Ff2B;
+    }
+
+    private readonly float[] _mergedIdTable; // (n_rows, d_id)
+    private readonly int _mergedIdRows;
+    private readonly float[] _typeEmbW;      // (n_types, d_model)
+    private readonly float[] _inProjW;       // (d_model, d_id + fc_lo)
+    private readonly float[] _inProjB;       // (d_model)
+    private readonly int _inProjInDim;
+    private readonly float[]? _multiseatIntentMissing; // (d_model, 4)
+    private readonly float[]? _coopScreenW;  // (16, d_model)
+    private readonly float[]? _forecastInW;  // (d_model, fc_hi - fc_lo)
+    private readonly float _forecastGate;
+    private readonly float[]? _calcInW;      // (d_model, cc_hi - cc_lo)
+    private readonly float[]? _calcGate;     // (3)
+    private readonly float[]? _aheadInW;     // (d_model, ah_hi - ah_lo)
+    private readonly float _aheadGate;
+    private readonly float _mendTargetGate;
+    private readonly bool _hasMendTargetGate;
+
+    private readonly float[] _linkOwnW;
+    private readonly float[] _linkRelW;
+    private readonly float[] _phiVar0W, _phiVar0B, _phiVar2W, _phiVar2B;
+    private readonly float[] _phiKid0W, _phiKid0B, _phiKid2W, _phiKid2B;
+    private readonly float[] _inNormW, _inNormB;
+
+    private readonly float[] _condAscW, _condSeatsW, _condCharW;
+    private readonly int _condCharRows;
+    private readonly float[] _condMlp0W, _condMlp0B, _condMlp2W, _condMlp2B;
+
+    private readonly BlockWeights[] _blocks;
+    private readonly float[] _outNormW, _outNormB;
+
+    private readonly float[] _actRefsW, _actCtxW;
+    private readonly float[] _actScore1W, _actScore1B, _actScore3W;
+
+    private readonly float[]? _value0W, _value0B, _value2W, _value2B;
+    private readonly float[]? _valDist0W, _valDist0B, _valDist2W, _valDist2B, _valCenters;
+    private readonly float[] _aux0W, _aux0B, _aux2W, _aux2B;
+
+    private SpireNetModel(
+        JsonElement meta,
+        SpireNetLayoutMeta layout,
+        SpireNetDecoderTables decoder,
+        Dictionary<string, float[]> decF32,
+        Dictionary<string, int[]> decI32,
+        Dictionary<string, byte[]> decU8,
+        Dictionary<string, (float[] Data, int[] Shape)> tensors)
+    {
+        Character = meta.TryGetProperty("character", out var ch) ? ch.GetString() ?? "" : "";
+        RunName = meta.TryGetProperty("run", out var rn) ? rn.GetString() ?? "" : "";
+        VocabHash = meta.GetProperty("vocab_hash").GetInt32();
+        CatalogHash = meta.GetProperty("catalog_hash").GetInt32();
+        ResetFlags = meta.GetProperty("reset_flags").GetInt32();
+        FloorsScale = meta.TryGetProperty("floors_scale", out var fs) ? fs.GetSingle() : 50f;
+
+        JsonElement mc = meta.GetProperty("model_config");
+        DModel = mc.GetProperty("d_model").GetInt32();
+        NLayers = mc.GetProperty("n_layers").GetInt32();
+        NHeads = mc.GetProperty("n_heads").GetInt32();
+        HeadDim = DModel / NHeads;
+        DFf = mc.GetProperty("d_ff").GetInt32();
+        DId = mc.GetProperty("d_id").GetInt32();
+        DCond = mc.GetProperty("d_cond").GetInt32();
+        SeatSymmetry = mc.TryGetProperty("seat_symmetry", out var ss) && ss.GetBoolean();
+        ValueBins = mc.TryGetProperty("value_bins", out var vb) ? vb.GetInt32() : 0;
+        PlanSlots = mc.TryGetProperty("plan_slots", out var ps) ? ps.GetInt32() : 0;
+
+        JsonElement tc = meta.GetProperty("tokenizer_config");
+        ForecastEnabled = tc.TryGetProperty("forecast", out var fc) && fc.GetBoolean();
+        CalcEnabled = tc.TryGetProperty("calc", out var cc) && cc.GetBoolean();
+        RouteSummaryEnabled = tc.TryGetProperty("route_summary", out var rs) && rs.GetBoolean();
+        DropMapInCombat = tc.TryGetProperty("map_tokens", out var mt) && mt.GetString() == "no_combat";
+        CoopFeatures = tc.TryGetProperty("coop_features", out var cf) && cf.GetBoolean();
+        MendTarget = tc.TryGetProperty("mend_target", out var mend) && mend.GetBoolean();
+        StructuredObsEnabled = tc.TryGetProperty("structured_obs", out var soFlag) && soFlag.GetBoolean();
+        PublicInputsV2Enabled = tc.TryGetProperty("public_inputs_v2", out var pv2Flag) && pv2Flag.GetBoolean();
+
+        Layout = layout;
+        Decoder = decoder;
+
+        if (meta.TryGetProperty("mech", out var mechEl) && mechEl.ValueKind == JsonValueKind.Object)
+        {
+            _mechShared = SpireNetMechParser.ParseShared(mechEl, decF32);
+            _relicMech = SpireNetMechParser.ParseRelicMech(mechEl, decF32, decI32, decU8, tensors);
+            _classMech = SpireNetMechParser.ParseClassMech(mechEl, decF32, decU8, tensors);
+            _tacticalMech = SpireNetMechParser.ParseTacticalMech(mechEl, decF32, decI32, tensors);
+            _foolMech = SpireNetMechParser.ParseFoolMech(mechEl, decF32, tensors);
+            _structuredObs = SpireNetMechParser.ParseStructuredObs(mechEl, tensors);
+            _pubV2 = SpireNetMechParser.ParsePublicInputsV2(mechEl, tensors);
+        }
+
+        float[] Req(string name) => tensors.TryGetValue(name, out var t)
+            ? t.Data
+            : throw new InvalidDataException($"Missing tensor '{name}' in .snm file.");
+        float[]? Opt(string name) => tensors.TryGetValue(name, out var t) ? t.Data : null;
+
+        var idEntry = tensors["merged_id_table"];
+        _mergedIdTable = idEntry.Data;
+        _mergedIdRows = idEntry.Shape[0];
+
+        _typeEmbW = Req("type_emb.weight");
+        var inProjEntry = tensors["in_proj.weight"];
+        _inProjW = inProjEntry.Data;
+        _inProjInDim = inProjEntry.Shape[1];
+        _inProjB = Req("in_proj.bias");
+
+        _multiseatIntentMissing = Opt("multiseat_intent_missing");
+        _coopScreenW = Opt("coop_screen.weight");
+        _forecastInW = Opt("forecast_in.weight");
+        _forecastGate = Opt("forecast_gate") is { Length: > 0 } fg ? fg[0] : 0f;
+        _calcInW = Opt("calc_in.weight");
+        _calcGate = Opt("calc_gate");
+        _aheadInW = Opt("ahead_in.weight");
+        _aheadGate = Opt("ahead_gate") is { Length: > 0 } ag ? ag[0] : 0f;
+        if (Opt("mend_target_gate") is { Length: > 0 } mg)
+        {
+            _mendTargetGate = mg[0];
+            _hasMendTargetGate = true;
+        }
+
+        _linkOwnW = Req("link_own.weight");
+        _linkRelW = Req("link_rel.weight");
+        _phiVar0W = Req("phi_var.1.0.weight");
+        _phiVar0B = Req("phi_var.1.0.bias");
+        _phiVar2W = Req("phi_var.1.2.weight");
+        _phiVar2B = Req("phi_var.1.2.bias");
+        _phiKid0W = Req("phi_kid.1.0.weight");
+        _phiKid0B = Req("phi_kid.1.0.bias");
+        _phiKid2W = Req("phi_kid.1.2.weight");
+        _phiKid2B = Req("phi_kid.1.2.bias");
+        _inNormW = Req("in_norm.weight");
+        _inNormB = Req("in_norm.bias");
+
+        _condAscW = Req("cond_asc.weight");
+        _condSeatsW = Req("cond_seats.weight");
+        var ccEntry = tensors["cond_char.weight"];
+        _condCharW = ccEntry.Data;
+        _condCharRows = ccEntry.Shape[0];
+        _condMlp0W = Req("cond_mlp.0.weight");
+        _condMlp0B = Req("cond_mlp.0.bias");
+        _condMlp2W = Req("cond_mlp.2.weight");
+        _condMlp2B = Req("cond_mlp.2.bias");
+
+        _blocks = new BlockWeights[NLayers];
+        for (int i = 0; i < NLayers; i++)
+        {
+            _blocks[i] = new BlockWeights
+            {
+                FilmW = Req($"blocks.{i}.film.weight"),
+                FilmB = Req($"blocks.{i}.film.bias"),
+                QkvW = Req($"blocks.{i}.qkv.weight"),
+                QkvB = Req($"blocks.{i}.qkv.bias"),
+                ProjW = Req($"blocks.{i}.proj.weight"),
+                ProjB = Req($"blocks.{i}.proj.bias"),
+                Ff1W = Req($"blocks.{i}.ff1.weight"),
+                Ff1B = Req($"blocks.{i}.ff1.bias"),
+                Ff2W = Req($"blocks.{i}.ff2.weight"),
+                Ff2B = Req($"blocks.{i}.ff2.bias"),
+            };
+        }
+
+        _outNormW = Req("out_norm.weight");
+        _outNormB = Req("out_norm.bias");
+
+        _actRefsW = Req("act_refs.weight");
+        _actCtxW = Req("act_ctx.weight");
+        _actScore1W = Req("act_score.1.weight");
+        _actScore1B = Req("act_score.1.bias");
+        _actScore3W = Req("act_score.3.weight");
+
+        if (ValueBins > 0)
+        {
+            _valDist0W = Req("val_dist.1.0.weight");
+            _valDist0B = Req("val_dist.1.0.bias");
+            _valDist2W = Req("val_dist.1.2.weight");
+            _valDist2B = Req("val_dist.1.2.bias");
+            _valCenters = Req("val_centers");
+        }
+        else
+        {
+            _value0W = Req("value_head.1.0.weight");
+            _value0B = Req("value_head.1.0.bias");
+            _value2W = Req("value_head.1.2.weight");
+            _value2B = Req("value_head.1.2.bias");
+        }
+
+        _aux0W = Req("aux_head.1.0.weight");
+        _aux0B = Req("aux_head.1.0.bias");
+        _aux2W = Req("aux_head.1.2.weight");
+        _aux2B = Req("aux_head.1.2.bias");
+
+        _planCondEmbW = Opt("plan_cond_emb.weight");
+        _planGlobalEmbW = Opt("plan_global_emb.weight");
+        _planPostEmbW = Opt("plan_post_emb.weight");
+    }
+
+    public static SpireNetModel LoadFromBytes(byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        using var ms = new MemoryStream(bytes, writable: false);
+        return LoadFromStream(ms);
+    }
+
+    public static SpireNetModel LoadFromStream(Stream stream)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        using var br = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+
+        uint magic = br.ReadUInt32();
+        if (magic != SnmMagic) throw new InvalidDataException($"Invalid .snm magic: 0x{magic:X8}");
+        uint version = br.ReadUInt32();
+        if (version != SnmVersion) throw new InvalidDataException($"Unsupported .snm version: {version}");
+
+        int metaLen = (int)br.ReadUInt32();
+        byte[] metaBytes = br.ReadBytes(metaLen);
+        using JsonDocument doc = JsonDocument.Parse(metaBytes);
+        JsonElement meta = doc.RootElement;
+        SpireNetLayoutMeta layout = ParseLayoutMeta(meta.GetProperty("layout"));
+
+        uint decCount = br.ReadUInt32();
+        var decInt = new Dictionary<string, int[]>(StringComparer.Ordinal);
+        var decF32 = new Dictionary<string, float[]>(StringComparer.Ordinal);
+        var decU8 = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        for (uint i = 0; i < decCount; i++)
+        {
+            ushort nameLen = br.ReadUInt16();
+            byte dtype = br.ReadByte();
+            byte ndim = br.ReadByte();
+            string name = Encoding.UTF8.GetString(br.ReadBytes(nameLen));
+            int numel = 1;
+            for (int d = 0; d < ndim; d++) numel *= (int)br.ReadUInt32();
+
+            if (dtype == 0) // f32
+            {
+                byte[] raw = br.ReadBytes(numel * 4);
+                float[] arr = new float[numel];
+                Buffer.BlockCopy(raw, 0, arr, 0, raw.Length);
+                decF32[name] = arr;
+            }
+            else if (dtype == 1) // i32
+            {
+                byte[] raw = br.ReadBytes(numel * 4);
+                int[] arr = new int[numel];
+                Buffer.BlockCopy(raw, 0, arr, 0, raw.Length);
+                decInt[name] = arr;
+            }
+            else if (dtype == 2) // u8
+            {
+                decU8[name] = br.ReadBytes(numel);
+            }
+            else
+            {
+                throw new InvalidDataException($"Unknown decoder table dtype {dtype} for '{name}'.");
+            }
+        }
+
+        var decoder = new SpireNetDecoderTables
+        {
+            IdSlot = decInt["id_slot"],
+            IdAdd = decInt["id_add"],
+            IdMax = decInt["id_max"],
+            IdOff = decInt["id_off"],
+            NumSrc = decInt["num_src"],
+            NumSrc2 = decInt["num_src2"],
+            NumMode = decInt["num_mode"],
+            NumArg = decInt["num_arg"],
+            NumScale = decF32["num_scale"],
+            NumNull = decU8["num_null"],
+            NumWCol = decInt["num_wcol"],
+        };
+
+        uint tensorCount = br.ReadUInt32();
+        var tensors = new Dictionary<string, (float[] Data, int[] Shape)>((int)tensorCount, StringComparer.Ordinal);
+        for (uint i = 0; i < tensorCount; i++)
+        {
+            ushort nameLen = br.ReadUInt16();
+            byte dtype = br.ReadByte();
+            byte ndim = br.ReadByte();
+            string name = Encoding.UTF8.GetString(br.ReadBytes(nameLen));
+            int[] shape = new int[ndim];
+            long numel = 1;
+            for (int d = 0; d < ndim; d++)
+            {
+                int dim = (int)br.ReadUInt32();
+                shape[d] = dim;
+                numel *= dim;
+            }
+
+            float[] data = new float[numel];
+            if (dtype == 1) // fp16
+            {
+                byte[] raw = br.ReadBytes((int)(numel * 2));
+                for (int k = 0; k < numel; k++)
+                {
+                    data[k] = (float)BitConverter.ToHalf(raw, k * 2);
+                }
+            }
+            else if (dtype == 0) // fp32
+            {
+                byte[] raw = br.ReadBytes((int)(numel * 4));
+                Buffer.BlockCopy(raw, 0, data, 0, raw.Length);
+            }
+            else
+            {
+                throw new InvalidDataException($"Unknown weight dtype {dtype} for '{name}'.");
+            }
+            tensors[name] = (data, shape);
+        }
+
+        return new SpireNetModel(meta, layout, decoder, decF32, decInt, decU8, tensors);
+    }
+
+    private static SpireNetLayoutMeta ParseLayoutMeta(JsonElement l)
+    {
+        int nTypes = l.GetProperty("n_types").GetInt32();
+        int nEntAll = l.TryGetProperty("n_ent_all", out var nea) ? nea.GetInt32() : nTypes;
+        var slotCols = new int[nEntAll][];
+        var derivedSlots = new Dictionary<string, int>[nEntAll];
+        JsonElement scObj = l.GetProperty("slot_cols");
+        JsonElement dsObj = l.GetProperty("derived_slot");
+        for (int e = 0; e < nEntAll; e++)
+        {
+            string key = e.ToString();
+            slotCols[e] = scObj.TryGetProperty(key, out var arr) ? ReadIntArray(arr) : Array.Empty<int>();
+            var d = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (dsObj.TryGetProperty(key, out var dobj))
+            {
+                foreach (JsonProperty p in dobj.EnumerateObject())
+                {
+                    d[p.Name] = p.Value.GetInt32();
+                }
+            }
+            derivedSlots[e] = d;
+        }
+
+        JsonElement st = l.GetProperty("static");
+        static (int off, int rows, int lv) ReadStatic(JsonElement parent, string name)
+        {
+            if (!parent.TryGetProperty(name, out var e)) return (0, 0, 1);
+            return (e.GetProperty("off").GetInt32(), e.GetProperty("rows").GetInt32(), e.GetProperty("levels").GetInt32());
+        }
+
+        var (cOff, cRows, cLv) = ReadStatic(st, "card");
+        var (mOff, mRows, _) = ReadStatic(st, "monster");
+        var (rOff, rRows, _) = ReadStatic(st, "relic");
+        var (pOff, pRows, _) = ReadStatic(st, "potion");
+        var (pwOff, pwRows, _) = ReadStatic(st, "power");
+
+        return new SpireNetLayoutMeta
+        {
+            NTypes = nTypes,
+            Width = l.GetProperty("width").GetInt32(),
+            NWide = l.GetProperty("n_wide").GetInt32(),
+            NIdSlots = l.GetProperty("n_id_slots").GetInt32(),
+            NNum = l.GetProperty("n_num").GetInt32(),
+            FcLo = l.GetProperty("fc_lo").GetInt32(),
+            FcHi = l.GetProperty("fc_hi").GetInt32(),
+            CcLo = l.GetProperty("cc_lo").GetInt32(),
+            CcHi = l.GetProperty("cc_hi").GetInt32(),
+            AhLo = l.GetProperty("ah_lo").GetInt32(),
+            AhHi = l.GetProperty("ah_hi").GetInt32(),
+            LegacyInputWidth = l.GetProperty("legacy_input_width").GetInt32(),
+            SeatScreenSlot = l.GetProperty("seat_screen_slot").GetInt32(),
+            MendKey = l.GetProperty("mend_key").GetInt32(),
+            PtIds = ReadIntArray(l.GetProperty("pt_ids")),
+            IntentMissingColumns = ReadIntArray(l.GetProperty("intent_missing_columns")),
+            SlotCols = slotCols,
+            DerivedSlots = derivedSlots,
+            StaticCardOff = cOff,
+            StaticCardRows = cRows,
+            StaticCardLevels = cLv,
+            StaticMonsterOff = mOff,
+            StaticMonsterRows = mRows,
+            StaticRelicOff = rOff,
+            StaticRelicRows = rRows,
+            StaticPotionOff = pOff,
+            StaticPotionRows = pRows,
+            StaticPowerOff = pwOff,
+            StaticPowerRows = pwRows,
+            CreatureOff = ReadIntArray(l.GetProperty("creature_off")),
+            CreatureRows = ReadIntArray(l.GetProperty("creature_rows")),
+            OptKeyOff = ReadIntArray(l.GetProperty("opt_key_off")),
+            OptKeyRows = ReadIntArray(l.GetProperty("opt_key_rows")),
+            RefOff = ReadIntArray(l.GetProperty("ref_off")),
+            RefRows = ReadIntArray(l.GetProperty("ref_rows")),
+        };
+    }
+
+    private static int[] ReadIntArray(JsonElement arr)
+    {
+        int len = arr.GetArrayLength();
+        int[] res = new int[len];
+        int i = 0;
+        foreach (JsonElement item in arr.EnumerateArray())
+        {
+            res[i++] = item.GetInt32();
+        }
+        return res;
+    }
+}

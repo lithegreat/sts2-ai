@@ -1,0 +1,594 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading.Tasks;
+using Godot;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Modding;
+using MegaCrit.Sts2.Core.Rewards;
+using MegaCrit.Sts2.Core.Runs;
+using SpireAdvisor.Advisor;
+using SpireAdvisor.Decisions;
+using SpireAdvisor.Game;
+using SpireHost.Driver;
+using Sts2Rl.GameCore;
+using Sts2Rl.Inference;
+using Sts2Rl.Inference.SpireNet;
+
+namespace Sts2AiAutoPlay;
+
+public static partial class PlayerAiMod
+{
+    private static readonly Dictionary<string, SpireNetModel> SnmCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly SpireNetCycleGuard SpireCycleGuard = new();
+    private static readonly HashSet<CardReward> SkippedCardRewards = new();
+
+    private static FrameSource? _spireFrameSource;
+    private static Scanner? _spireScanner;
+    private static SpireNetModel? _activeSnm;
+    private static string _activeSnmKey = string.Empty;
+    private static string _activeSnmTag = string.Empty;
+    private static bool _spireHooksInstalled;
+    private static int _spireStepId;
+    private static ulong _lastSpireDispatchedHash;
+    private static int _lastSpireDispatchedAction = -1;
+    private static long _lastSpireDispatchedAtMs;
+    private static RewardsSet? _trackedRewardsSet;
+    private static CardReward? _lastViewedCardReward;
+    private static int _trackedRelicCount;
+
+    private static void InitSpireNetSubsystem(ModStorage storage)
+    {
+        try
+        {
+            string? spireVocabJson = storage.ReadModFolderText("data/spirenet/vocab.json");
+            if (string.IsNullOrWhiteSpace(spireVocabJson))
+            {
+                return;
+            }
+
+            string? engLocJson = storage.ReadModFolderText("data/spirenet/fair-localization-eng.json");
+
+            // Resolve catalog hash from any bundled .snm model if present, else fall back to v0.114.0 catalog hash.
+            int catalogHash = -1799481386;
+            if (TrySwitchSpireNetModel("IRONCLAD") || TrySwitchSpireNetModel(null))
+            {
+                catalogHash = _activeSnm!.CatalogHash;
+            }
+
+            if (!_spireHooksInstalled)
+            {
+                var harmony = new Harmony("sts2rl.spireobs.capture");
+                SelectionCapture.Install(harmony);
+                IntentTracker.Install(harmony);
+                PreviewCloneGuard.Install(harmony);
+                AsyncActivityTracker.Install(harmony);
+                DrawKnowledgeTracker.RunContextProvider = () => _spireScanner?.Context;
+                DrawKnowledgeTracker.Install(harmony);
+                _spireHooksInstalled = true;
+            }
+
+            _spireFrameSource = new FrameSource(spireVocabJson, catalogHash, engLocJson, FrameSource.ResetFlags);
+            _spireScanner = new Scanner(_spireFrameSource);
+            if (_activeSnm != null)
+            {
+                _spireFrameSource.SetResetFlags(_activeSnm.ResetFlags);
+            }
+            GD.Print($"[Sts2AiAutoPlay] SpireNet pure-.NET engine ready (vocab=0x{unchecked((uint)_spireFrameSource.Vocab.Hash):X8}, rf={_spireFrameSource.EffectiveResetFlags}, drawHooks={DrawKnowledgeTracker.IsFullyInstalled})");
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"[Sts2AiAutoPlay] SpireNet init skipped (falling back to .s2m): {ex.Message}");
+            _spireFrameSource = null;
+            _spireScanner = null;
+        }
+    }
+
+    private static bool HasAnySpireNetModel(ModStorage storage)
+    {
+        foreach (string entry in storage.ListModFolder())
+        {
+            if (entry.EndsWith(".snm", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        if (storage.FolderExists("models"))
+        {
+            foreach (string entry in storage.List("models"))
+            {
+                if (entry.EndsWith(".snm", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool TrySwitchSpireNetModel(string? characterKey)
+    {
+        if (_storage == null)
+        {
+            return false;
+        }
+
+        ModStorage storage = _storage;
+        (string? relPath, string displayName) = CharacterModelResolver.ResolveSnm(
+            name => storage.Exists(name),
+            characterKey);
+        bool fromUserData = relPath != null;
+        if (relPath == null)
+        {
+            (relPath, displayName) = CharacterModelResolver.ResolveSnm(
+                name => storage.ModFolderFileExists(name),
+                characterKey);
+        }
+
+        if (string.IsNullOrEmpty(relPath))
+        {
+            return false;
+        }
+
+        string cacheKey = (fromUserData ? "user:" : "mod:") + relPath;
+        if (_activeSnm != null && string.Equals(_activeSnmKey, cacheKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        try
+        {
+            if (!SnmCache.TryGetValue(cacheKey, out SpireNetModel? cached))
+            {
+                byte[]? bytes = fromUserData
+                    ? storage.ReadBytes(relPath)
+                    : storage.ReadModFolderBytes(relPath);
+                if (bytes == null || bytes.Length == 0)
+                {
+                    return false;
+                }
+                cached = SpireNetModel.LoadFromBytes(bytes);
+                SnmCache[cacheKey] = cached;
+            }
+
+            _activeSnm = cached;
+            _activeSnmKey = cacheKey;
+            _activeSnmTag = $"SpireNet:{displayName}";
+            _spireFrameSource?.SetResetFlags(cached.ResetFlags);
+            GD.Print($"[Sts2AiAutoPlay] Active SpireNet model -> {displayName} (char={characterKey ?? "default"}, d={cached.DModel}, layers={cached.NLayers}, rf={cached.ResetFlags})");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"[Sts2AiAutoPlay] Failed loading SpireNet {displayName}: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static void ResetSpireNetRunState()
+    {
+        _spireStepId = 0;
+        _lastSpireDispatchedHash = 0;
+        _lastSpireDispatchedAction = -1;
+        _lastSpireDispatchedAtMs = 0;
+        _trackedRewardsSet = null;
+        _lastViewedCardReward = null;
+        _trackedRelicCount = 0;
+        SkippedCardRewards.Clear();
+        SpireCycleGuard.Reset();
+        Assist.CurrentSelection = null;
+    }
+
+    private static void TrackCardRewardSkipState(Decision decision, Player localPlayer)
+    {
+        if (decision.Kind == DecisionKind.CardReward && decision.Context is CardRewardContext crc)
+        {
+            _lastViewedCardReward = crc.Reward;
+            return;
+        }
+
+        if (decision.Kind == DecisionKind.Reward && decision.Context is RewardContext rc)
+        {
+            if (!ReferenceEquals(rc.Set, _trackedRewardsSet))
+            {
+                _trackedRewardsSet = rc.Set;
+                _trackedRelicCount = localPlayer.Relics.Count;
+                SkippedCardRewards.Clear();
+                _lastViewedCardReward = null;
+            }
+            else
+            {
+                // Acquiring a new relic (e.g., Egg/Lens) on the same reward screen allows one fresh re-evaluation.
+                if (localPlayer.Relics.Count > _trackedRelicCount)
+                {
+                    _trackedRelicCount = localPlayer.Relics.Count;
+                    SkippedCardRewards.Clear();
+                }
+
+                // Returned from a CardReward screen to the same RewardsSet without picking a card -> mark skipped.
+                if (_lastViewedCardReward != null)
+                {
+                    if (!_lastViewedCardReward.SuccessfullySelected
+                        && rc.Set.Rewards.Contains(_lastViewedCardReward))
+                    {
+                        SkippedCardRewards.Add(_lastViewedCardReward);
+                    }
+                    _lastViewedCardReward = null;
+                }
+            }
+            return;
+        }
+
+        if (decision.Kind != DecisionKind.Map)
+        {
+            _lastViewedCardReward = null;
+        }
+    }
+
+    private static List<int> BuildSpireNetExtraBans(Decision decision)
+    {
+        var bans = new List<int>(4);
+        int n = decision.Actions.Count;
+        if (n <= 1)
+        {
+            return bans;
+        }
+
+        // 1. Always suppress re-opening CardRewards that were already opened and skipped on this RewardsSet.
+        if (decision.Kind == DecisionKind.Reward && SkippedCardRewards.Count > 0)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                LegalAction a = decision.Actions[i];
+                if (a.Verb == Verb.ChooseOption
+                    && a.Source.Kind == RefKind.Reward
+                    && a.Source.Reward is CardReward cr
+                    && SkippedCardRewards.Contains(cr))
+                {
+                    bans.Add(i);
+                }
+            }
+        }
+
+        if (!GuardOptions.Enabled)
+        {
+            return bans;
+        }
+
+        // 2. On Reward screen, claim unclaimed Gold / Relic rewards before opening CardReward.
+        if (decision.Kind == DecisionKind.Reward && GuardOptions.PrioritizeFreeRewards)
+        {
+            bool hasUnclaimedGoldOrRelic = false;
+            for (int i = 0; i < n; i++)
+            {
+                LegalAction a = decision.Actions[i];
+                if (a.Verb == Verb.ChooseOption
+                    && a.Source.Kind == RefKind.Reward
+                    && a.Source.Reward is GoldReward or RelicReward)
+                {
+                    hasUnclaimedGoldOrRelic = true;
+                    break;
+                }
+            }
+            if (hasUnclaimedGoldOrRelic)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    LegalAction a = decision.Actions[i];
+                    if (a.Verb == Verb.ChooseOption
+                        && a.Source.Kind == RefKind.Reward
+                        && a.Source.Reward is CardReward
+                        && !bans.Contains(i))
+                    {
+                        bans.Add(i);
+                    }
+                }
+            }
+        }
+
+        // 3. Block pointless DiscardPotion (combat / map / rest / reward without PotionReward).
+        if (GuardOptions.BlockPointlessPotionDiscard)
+        {
+            bool allowDiscard = decision.Kind == DecisionKind.Shop || decision.Kind == DecisionKind.Event;
+            if (decision.Kind == DecisionKind.Reward)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    LegalAction a = decision.Actions[i];
+                    if (a.Source.Kind == RefKind.Reward && a.Source.Reward is PotionReward)
+                    {
+                        allowDiscard = true;
+                        break;
+                    }
+                }
+            }
+            if (!allowDiscard)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    if (decision.Actions[i].Verb == Verb.DiscardPotion && !bans.Contains(i))
+                    {
+                        bans.Add(i);
+                    }
+                }
+            }
+        }
+
+        // 4. Commit-select: prevent Cancel loop on out-of-combat DeckUpgrade / DeckEnchant prompts.
+        if (decision.Kind == DecisionKind.CardSelect
+            && decision.Context is CardSelectContext csc
+            && csc.Kind is CardSelectKind.DeckUpgrade or CardSelectKind.DeckEnchant)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                if (decision.Actions[i].Verb == Verb.Cancel && !bans.Contains(i))
+                {
+                    bans.Add(i);
+                }
+            }
+        }
+
+        return bans;
+    }
+
+    /// <summary>
+    /// Attempts to handle the current tick using the native pure-.NET SpireNet (.snm) engine
+    /// (supports both singleplayer and multiplayer co-op by controlling only the local seat).
+    /// Returns false to fall back to the .s2m engine if no matching .snm model exists.
+    /// </summary>
+    private static async Task<bool> TryStepSpireNetAsync(
+        Stopwatch actionTimer,
+        Stopwatch clock,
+        float delaySec,
+        HudStrings strings,
+        Action<long> setNotReadySince,
+        Func<long> getNotReadySince)
+    {
+        if (_spireScanner == null || _spireFrameSource == null)
+        {
+            return false;
+        }
+
+        RunState? run = RunManager.Instance?.DebugOnlyGetState();
+        if (run == null || run.Players.Count == 0)
+        {
+            return false;
+        }
+
+        Player? localPlayer = FairPlayProjector.ResolveLocalPlayer(run);
+        if (localPlayer == null)
+        {
+            return false;
+        }
+
+        string charKey = localPlayer.Character.Id.Entry;
+        if (!string.Equals(_activeCharacterKey, charKey, StringComparison.OrdinalIgnoreCase) || _activeSnm == null)
+        {
+            if (!TrySwitchSpireNetModel(charKey))
+            {
+                return false;
+            }
+            _activeCharacterKey = charKey;
+        }
+
+        if (_activeSnm == null)
+        {
+            return false;
+        }
+
+        if (Assist.Running)
+        {
+            return true;
+        }
+
+        ScanResult scan;
+        try
+        {
+            scan = _spireScanner.Scan();
+        }
+        catch (Exception ex)
+        {
+            _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
+            _overlay?.SetDecisionTransition($"Scan wait: {ex.Message}");
+            return true;
+        }
+
+        if (scan.State == ScanState.NoRun)
+        {
+            return true;
+        }
+
+        if (scan.State == ScanState.Busy)
+        {
+            long now = clock.ElapsedMilliseconds;
+            if (getNotReadySince() < 0) setNotReadySince(now);
+            _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
+            if (now - getNotReadySince() >= 2000)
+            {
+                _overlay?.ClearRecommendations(strings.StatusWaiting);
+            }
+            else
+            {
+                _overlay?.SetDecisionTransition(strings.StatusTransition);
+            }
+            return true;
+        }
+
+        setNotReadySince(-1);
+        Assist.CurrentSelection = scan.Selection;
+
+        bool shouldAutoAct =
+            _mode == AiModMode.AutoFullRun ||
+            (_mode == AiModMode.AutoCombat && scan.Decision.Kind == DecisionKind.Combat);
+
+        // Auto-advance unambiguous host-auto steps (e.g., single choice or free gold reward)
+        if (scan.State == ScanState.Auto && scan.AutoIndex >= 0 && scan.AutoIndex < scan.Decision.Actions.Count)
+        {
+            if (shouldAutoAct && actionTimer.Elapsed.TotalSeconds >= delaySec || _stepOnceRequested)
+            {
+                _stepOnceRequested = false;
+                _pendingManualActionId = -1;
+                actionTimer.Restart();
+                await ExecuteSpireNetActionAsync(scan.Decision, scan.AutoIndex);
+            }
+            return true;
+        }
+
+        if (scan.State != ScanState.Ask || scan.Decision.Actions.Count == 0)
+        {
+            return true;
+        }
+
+        TrackCardRewardSkipState(scan.Decision, localPlayer);
+
+        byte[] frameBytes;
+        try
+        {
+            frameBytes = _spireFrameSource.Encode(scan.Decision, _spireScanner.Episode, ++_spireStepId, 0);
+        }
+        catch (Exception ex)
+        {
+            _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
+            _overlay?.SetDecisionTransition($"Encode wait: {ex.Message}");
+            return true;
+        }
+
+        ulong frameHash = FrameSource.ContentHash(frameBytes);
+        SpireNetFrame parsedFrame = SpireNetFrame.Parse(frameBytes);
+        SpireNetRoomKey roomKey = SpireNetCycleGuard.ExtractRoomKey(parsedFrame, _spireScanner.Episode);
+        List<int> extraBans = BuildSpireNetExtraBans(scan.Decision);
+        int[] bannedActions = SpireCycleGuard.Observe(
+            frameHash,
+            roomKey,
+            parsedFrame.InCombat,
+            parsedFrame.Kind,
+            parsedFrame.NActions,
+            extraBans);
+
+        SpireNetModel activeSnm = _activeSnm;
+        SpireNetPrediction pred;
+        double inferMs;
+        try
+        {
+            var sw = Stopwatch.StartNew();
+            pred = await Task.Run(() => activeSnm.Predict(parsedFrame, bannedActions));
+            sw.Stop();
+            inferMs = sw.Elapsed.TotalMilliseconds;
+        }
+        catch (Exception ex)
+        {
+            _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, $"SpireNet err: {ex.Message}");
+            return true;
+        }
+
+        if (_mode == AiModMode.Off || !RunManager.Instance!.IsInProgress)
+        {
+            return true;
+        }
+
+        bool showBadges = !shouldAutoAct;
+        int totalFloor = run.TotalFloor;
+        int maxHp = localPlayer.Creature.MaxHp;
+
+        _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
+        _overlay?.UpdateSpireNetRecommendations(
+            scan.Decision,
+            pred,
+            totalFloor,
+            maxHp,
+            scan.PlayerCount,
+            inferMs,
+            _activeSnmTag,
+            _pauseBanner,
+            showBadges);
+
+        bool stepNow = _stepOnceRequested;
+        int manualIdx = _pendingManualActionId;
+        int chosen = pred.BestAction;
+        if (stepNow && manualIdx >= 0)
+        {
+            if (manualIdx < scan.Decision.Actions.Count)
+            {
+                chosen = manualIdx;
+            }
+            else
+            {
+                _stepOnceRequested = false;
+                _pendingManualActionId = -1;
+                stepNow = false;
+            }
+        }
+
+        long nowMs = clock.ElapsedMilliseconds;
+        bool isDup = frameHash == _lastSpireDispatchedHash
+            && chosen == _lastSpireDispatchedAction
+            && (nowMs - _lastSpireDispatchedAtMs) < 1500;
+        bool allowAutoDispatch = shouldAutoAct
+            && actionTimer.Elapsed.TotalSeconds >= delaySec
+            && !isDup;
+
+        if (chosen >= 0 && chosen < scan.Decision.Actions.Count && (stepNow || allowAutoDispatch))
+        {
+            _stepOnceRequested = false;
+            _pendingManualActionId = -1;
+            actionTimer.Restart();
+            _lastSpireDispatchedHash = frameHash;
+            _lastSpireDispatchedAction = chosen;
+            _lastSpireDispatchedAtMs = nowMs;
+            SpireCycleGuard.RecordDispatched(frameHash, chosen, parsedFrame.InCombat, parsedFrame.Kind);
+            if (scan.Decision.Kind == DecisionKind.CardReward
+                && scan.Decision.Context is CardRewardContext skipCtx
+                && scan.Decision.Actions[chosen].Source.Kind == RefKind.CardRewardAlt
+                && string.Equals(scan.Decision.Actions[chosen].Source.CardRewardAlt.OptionId, "Skip", StringComparison.OrdinalIgnoreCase))
+            {
+                SkippedCardRewards.Add(skipCtx.Reward);
+            }
+            await ExecuteSpireNetActionAsync(scan.Decision, chosen);
+        }
+
+        return true;
+    }
+
+    private static async Task ExecuteSpireNetActionAsync(Decision decision, int actionIndex)
+    {
+        _isExecuting = true;
+        try
+        {
+            LegalAction action = decision.Actions[actionIndex];
+            bool ok = await Assist.Perform(decision.Kind, action, decision.Context);
+            Assist.DismissStuckHoverTips(releaseFocus: true);
+            if (ok)
+            {
+                CircuitBreaker.RecordSuccess();
+                _pauseBanner = string.Empty;
+            }
+            else
+            {
+                HandleSpireNetFailure($"Action failed ({decision.Kind} {action.Verb})");
+            }
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"[Sts2AiAutoPlay] SpireNet action {actionIndex} threw: {ex.Message}");
+            HandleSpireNetFailure(ex.Message);
+        }
+        finally
+        {
+            _isExecuting = false;
+        }
+    }
+
+    private static void HandleSpireNetFailure(string message)
+    {
+        if (CircuitBreaker.RecordFailure(message))
+        {
+            if (_mode is AiModMode.AutoCombat or AiModMode.AutoFullRun)
+            {
+                _mode = AiModMode.Advisor;
+            }
+            _pauseBanner = HudStrings.Current.StatusAutoPaused(MaxConsecutiveFailures, message);
+            GD.PrintErr($"[Sts2AiAutoPlay] {_pauseBanner}");
+        }
+    }
+}

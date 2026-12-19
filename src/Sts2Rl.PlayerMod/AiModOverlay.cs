@@ -3,9 +3,13 @@ using System.Collections.Generic;
 using Godot;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Modding;
+using SpireAdvisor.Decisions;
+using SpireHost.Driver;
 using Sts2Rl.Contracts.Observation;
 using Sts2Rl.GameCore;
 using Sts2Rl.Inference;
+using Sts2Rl.Inference.SpireNet;
+using Sts2Rl.SpireObs;
 
 namespace Sts2AiAutoPlay;
 
@@ -762,6 +766,113 @@ public sealed class AiModOverlay
 
         List<AnchorRecommendation> anchors = ActionFormatter.CollectAnchorBadges(
             state, guardResult.Probabilities, guardResult.BestAction);
+        RenderFloatingBadges(anchors);
+    }
+
+    public void UpdateSpireNetRecommendations(
+        Decision decision,
+        SpireNetPrediction pred,
+        int totalFloor,
+        int playerMaxHp,
+        int playerCount,
+        double inferMs,
+        string modelTag,
+        string alertBanner,
+        bool showFloatingBadges)
+    {
+        if (!IsValid) return;
+
+        SyncLanguageIfNeeded();
+        HudStrings s = HudStrings.For(_activeLang);
+        Labels.Chinese = _activeLang != HudLanguage.En;
+
+        bool wasActive = _activeSection.Visible;
+        _idleCard.Visible = false;
+        _activeSection.Visible = true;
+        _stepBtn.Disabled = false;
+
+        if (!string.IsNullOrEmpty(alertBanner))
+        {
+            ShowBanner(alertBanner, isError: true);
+        }
+        else
+        {
+            _alertBannerPanel.Visible = false;
+        }
+
+        float winPct = Math.Clamp(pred.WinProbability, 0f, 1f);
+        _kpiWin.Root.Visible = true;
+        _kpiWin.SetCaption(s.KpiWin);
+        _kpiWin.SetValue($"{winPct * 100f:0.0}%", HudTheme.GetWinRateColor(winPct));
+
+        _kpiValue.SetCaption(s.KpiValue);
+        _kpiValue.SetValue($"{pred.Value:+0.00;-0.00}", HudTheme.GetValueColor(pred.Value));
+
+        if (decision.Kind == DecisionKind.Combat && playerMaxHp > 0 && float.IsFinite(pred.PredictedPostHpRatio))
+        {
+            float hpRatio = Math.Clamp(pred.PredictedPostHpRatio, 0f, 1f);
+            int estHp = (int)MathF.Round(hpRatio * playerMaxHp);
+            _kpiHp.Root.Visible = true;
+            _kpiHp.SetCaption(s.KpiEstHp);
+            _kpiHp.SetValue($"{estHp}/{playerMaxHp}", HudTheme.GetWinRateColor(hpRatio));
+        }
+        else
+        {
+            _kpiHp.Root.Visible = true;
+            _kpiHp.SetCaption(s.KpiFloor);
+            _kpiHp.SetValue(s.FormatFloorShort(totalFloor), HudTheme.GoldAccent);
+        }
+
+        _kpiFloors.Root.Visible = true;
+        _kpiFloors.SetCaption(s.KpiRemFloors);
+        _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, pred.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
+
+        _lastCompactMetric = s.CompactWin(winPct);
+        RefreshCompactBadgeText();
+
+        string mpPart = playerCount > 1 ? $" · {s.FormatCoop(playerCount)}" : string.Empty;
+        string modelPart = string.IsNullOrEmpty(modelTag) ? string.Empty : $" · {modelTag}";
+        _metaLabel.Text = $"{Labels.Kind(decision.Kind)} · {s.FormatFloorShort(totalFloor)}{mpPart}{modelPart} · {inferMs:0.0}ms";
+        _metaLabel.TooltipText = _metaLabel.Text;
+
+        List<(int ActionId, float Probability)> top = TopActions(pred.Probabilities, MaxRecommendations);
+        for (int i = 0; i < MaxRecommendations; i++)
+        {
+            if (i < top.Count && top[i].ActionId < decision.Actions.Count)
+            {
+                (int actionId, float prob) = top[i];
+                string label = Labels.Of(decision, actionId);
+                bool isBest = actionId == pred.BestAction || (i == 0 && pred.BestAction < 0);
+                _actionRows[i].Bind(actionId, label, prob, isBest, s);
+            }
+            else
+            {
+                _actionRows[i].HideRow();
+            }
+        }
+
+        if (!wasActive)
+        {
+            Callable.From(ResetAndClampLayout).CallDeferred();
+        }
+
+        if (!showFloatingBadges || !_prefs.ShowFloatingBadges)
+        {
+            ClearBadges();
+            return;
+        }
+
+        List<SpireUiAnchor> spireAnchors = SpireUiAnchors.Collect(decision, pred.Probabilities, pred.BestAction);
+        var anchors = new List<AnchorRecommendation>(spireAnchors.Count);
+        foreach (SpireUiAnchor sa in spireAnchors)
+        {
+            anchors.Add(new AnchorRecommendation(sa.Control, sa.Probability, sa.IsTop, string.Empty));
+        }
+        RenderFloatingBadges(anchors);
+    }
+
+    private void RenderFloatingBadges(List<AnchorRecommendation> anchors)
+    {
         EnsureBadgePool(anchors.Count);
 
         Vector2 viewportSize = GetViewportSize();

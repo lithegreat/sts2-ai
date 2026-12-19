@@ -9,7 +9,8 @@
   "extra_dlls": [
     "Sts2Rl.Contracts.dll",
     "Sts2Rl.GameCore.dll",
-    "Sts2Rl.Inference.dll"
+    "Sts2Rl.Inference.dll",
+    "Sts2Rl.SpireObs.dll"
   ],
   "affects_gameplay": false,
   "min_game_version": "0.0.0"

@@ -6,6 +6,7 @@ using Sts2Rl.Contracts.Observation;
 using Sts2Rl.Contracts.Seeding;
 using Sts2Rl.Contracts.Vocab;
 using Sts2Rl.Inference;
+using Sts2Rl.Inference.SpireNet;
 
 namespace Sts2Rl.Tests;
 
@@ -21,6 +22,10 @@ internal static partial class Program
         if (args.Length >= 3 && args[0] == "--infer-s2m")
         {
             return RunInferS2m(args[1], args[2]);
+        }
+        if (args.Length >= 3 && args[0] == "--infer-snm")
+        {
+            return RunInferSnm(args[1], args[2]);
         }
 
         var emitFixtures = args.Contains("--emit-fixtures", StringComparer.Ordinal);
@@ -153,6 +158,31 @@ internal static partial class Program
             best_action = res.BestAction,
             latency_ms = sw.Elapsed.TotalMilliseconds,
             logits = res.Logits.Select(v => float.IsNegativeInfinity(v) ? (float?)null : v).ToArray(),
+            probs = res.Probabilities,
+        };
+        Console.WriteLine(JsonSerializer.Serialize(output));
+        return 0;
+    }
+
+    private static int RunInferSnm(string modelPath, string framePath)
+    {
+        var model = SpireNetModel.LoadFromBytes(File.ReadAllBytes(modelPath));
+        byte[] frameBytes = File.ReadAllBytes(framePath);
+        // Warmup + timed inference
+        SpireNetPrediction res = model.Predict(frameBytes);
+        var sw = Stopwatch.StartNew();
+        res = model.Predict(frameBytes);
+        sw.Stop();
+
+        var output = new
+        {
+            value = res.Value,
+            win_prob = res.WinProbability,
+            rem_floors = res.PredictedRemainingFloors,
+            post_hp_ratio = res.PredictedPostHpRatio,
+            best_action = res.BestAction,
+            latency_ms = sw.Elapsed.TotalMilliseconds,
+            logits = res.Logits,
             probs = res.Probabilities,
         };
         Console.WriteLine(JsonSerializer.Serialize(output));

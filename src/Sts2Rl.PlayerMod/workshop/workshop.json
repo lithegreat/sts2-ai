@@ -1,7 +1,7 @@
 {
   "title": "AI 自动战斗与决策辅助 | AI Auto-Play & AI Copilot",
   "visibility": "private",
-  "changeNote": "Expanded auto-play speed presets to 6 levels (0.10s to 2.50s) with left/right-click stepping and preference persistence.",
+  "changeNote": "Bundled all 6 high-win-rate SpireNet v2.1 19M character models (Ironclad 87.6%, Silent 89.9%, Defect 90.4%, Regent 86.8%, Necrobinder 81.7%, Fool 72.6% A10) with pure .NET 9 SIMD multi-core inference and DrawKnowledgeTracker.",
   "tags": [
     "QoL"
   ],

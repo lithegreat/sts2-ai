@@ -37,5 +37,5 @@ A plug-and-play AI copilot and auto-play buddy for Slay the Spire 2! Subscribe a
 [*] [b]Built-in Safety Nets[/b]: Avoids wasting potions, grabs free gold and relics first, avoids getting stuck in loops, and automatically pauses if anything goes wrong.
 [/list]
 
-[i]当前版本（v0.1.0）先带来铁甲战士的 AI，后续会继续打磨变强并陆续加入更多角色，欢迎在评论区提建议或反馈！
-Current v0.1.0 starts with our Ironclad AI. Stronger updates and more characters are on the way — feedback is always welcome![/i]
+[i]全角色高胜率开箱即用：已内置全部 6 位角色的独立专精 AI（铁甲战士、静默猎手、故障机器人、储君、亡灵契约师、愚者），开局自动按所选角色切换，无需手动选模型！欢迎在评论区提建议或反馈！
+All 6 Characters Ready Out of the Box: Ships with dedicated specialist AI weights for Ironclad, Silent, Defect, Regent, Necrobinder, and Fool — switches automatically when you start a run! Feedback is always welcome![/i]

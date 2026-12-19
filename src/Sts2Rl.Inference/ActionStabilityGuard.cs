@@ -11,15 +11,16 @@ public sealed class ActionDeduplicator
 {
     private readonly long _cooldownMs;
     private readonly int _cycleWindow;
-    private readonly Queue<ulong> _recentNonCombatStates = new();
+    private readonly List<(ulong StateHash, int ActionId)> _nonCombatPath = new();
+    private readonly Dictionary<ulong, int> _pathPos = new();
     private readonly Dictionary<ulong, HashSet<int>> _cycleBannedActions = new();
 
-    private ScreenKind _lastScreen = ScreenKind.GameOver;
     private ushort _lastFloor = ushort.MaxValue;
     private ulong _lastDispatchedStateHash;
     private int _lastDispatchedAction = -1;
     private long _lastDispatchedAtMs;
     private bool _hasLastDispatch;
+    private bool _lastDispatchWasNonCombat;
 
     public ActionDeduplicator(long cooldownMs = 1500, int cycleWindow = 8)
     {
@@ -48,14 +49,15 @@ public sealed class ActionDeduplicator
 
     public void Reset()
     {
-        _recentNonCombatStates.Clear();
+        _nonCombatPath.Clear();
+        _pathPos.Clear();
         _cycleBannedActions.Clear();
-        _lastScreen = ScreenKind.GameOver;
         _lastFloor = ushort.MaxValue;
         _lastDispatchedStateHash = 0;
         _lastDispatchedAction = -1;
         _lastDispatchedAtMs = 0;
         _hasLastDispatch = false;
+        _lastDispatchWasNonCombat = false;
     }
 
     public bool ObserveState(ObservationSnapshot snapshot, out ulong stateHash)
@@ -65,30 +67,53 @@ public sealed class ActionDeduplicator
         ushort floor = snapshot.Summary.TotalFloor;
 
         bool advanced = !_hasLastDispatch || stateHash != _lastDispatchedStateHash;
-        if (advanced) _hasLastDispatch = false;
-
-        if (screen == ScreenKind.Combat || screen != _lastScreen || floor != _lastFloor)
+        if (advanced && _hasLastDispatch)
         {
-            _recentNonCombatStates.Clear();
+            // Commit the previous non-combat transition to the path once state actually changed.
+            if (_lastDispatchWasNonCombat && _lastDispatchedAction >= 0 && !_pathPos.ContainsKey(_lastDispatchedStateHash))
+            {
+                _pathPos[_lastDispatchedStateHash] = _nonCombatPath.Count;
+                _nonCombatPath.Add((_lastDispatchedStateHash, _lastDispatchedAction));
+                while (_nonCombatPath.Count > _cycleWindow)
+                {
+                    _pathPos.Remove(_nonCombatPath[0].StateHash);
+                    _nonCombatPath.RemoveAt(0);
+                    for (int i = 0; i < _nonCombatPath.Count; i++)
+                    {
+                        _pathPos[_nonCombatPath[i].StateHash] = i;
+                    }
+                }
+            }
+            _hasLastDispatch = false;
+        }
+
+        // Preserve non-combat cycle memory across screen hops on the same floor (e.g. Reward -> CardSelect -> Reward);
+        // only reset when entering Combat or advancing to a different floor.
+        if (screen == ScreenKind.Combat || floor != _lastFloor)
+        {
+            _nonCombatPath.Clear();
+            _pathPos.Clear();
             _cycleBannedActions.Clear();
-            _lastScreen = screen;
             _lastFloor = floor;
         }
-        else if (advanced && _lastDispatchedAction >= 0 && _recentNonCombatStates.Contains(stateHash))
+        else if (_pathPos.TryGetValue(stateHash, out int loopIdx))
         {
-            if (!_cycleBannedActions.TryGetValue(_lastDispatchedStateHash, out HashSet<int>? banned))
+            int cyclingAction = _nonCombatPath[loopIdx].ActionId;
+            if (!_cycleBannedActions.TryGetValue(stateHash, out HashSet<int>? banned))
             {
                 banned = new HashSet<int>();
-                _cycleBannedActions[_lastDispatchedStateHash] = banned;
+                _cycleBannedActions[stateHash] = banned;
             }
-            banned.Add(_lastDispatchedAction);
+            banned.Add(cyclingAction);
+
+            for (int i = loopIdx; i < _nonCombatPath.Count; i++)
+            {
+                _pathPos.Remove(_nonCombatPath[i].StateHash);
+            }
+            _nonCombatPath.RemoveRange(loopIdx, _nonCombatPath.Count - loopIdx);
         }
 
-        if (screen != ScreenKind.Combat && !_recentNonCombatStates.Contains(stateHash))
-        {
-            _recentNonCombatStates.Enqueue(stateHash);
-            while (_recentNonCombatStates.Count > _cycleWindow) _recentNonCombatStates.Dequeue();
-        }
+        _lastDispatchWasNonCombat = screen != ScreenKind.Combat;
         return advanced;
     }
 
