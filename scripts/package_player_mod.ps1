@@ -182,6 +182,12 @@ Features:
 
 One-Click Installation:
   Run Install_Sts2AiAutoPlay.bat (or copy this folder into <Slay the Spire 2>\mods\Sts2AiAutoPlay\).
+
+Credits & Open-Source Attribution:
+  Built-in 6-character specialist AI weights (v2.1 19M) and fair-play observation encoding are
+  derived from SpireNet (https://github.com/YuuLuo/spirenet) and spire-advisor
+  (https://github.com/YuuLuo/spire-advisor) by YuuLuo, used under the MIT License.
+  See THIRD_PARTY_NOTICES.md for the full license text.
 '@
 Set-Content -Path (Join-Path $OutDir "README.txt") -Value $Readme -Encoding UTF8
 

@@ -88,6 +88,10 @@ dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Re
 - `F10`：折叠 / 展开 AI HUD 面板（拖动标题栏可自由移动并经由官方 `ModStorage` 自动保存位置与偏好，双击标题栏复位至右上角；支持透明度切换与 `Guard` / `Tags` 悬浮角标开关）
 - 按角色自动切换模型：单人与多人联机模式均优先加载 `models\<CHARACTER>.snm`（原生纯 .NET 9 SIMD 推理的 MIT SpireNet `v2.1` 全 6 角色 19M 权重：铁甲 87.6% / 静默 89.9% / 机器人 90.4% / 储君 86.8% / 亡灵 81.7% / 愚者 72.6% A10 胜率；联机时以 `TEAM` 视角编码队友可见手牌/牌堆并仅控制本地玩家席位），未命中时自动回退至 `models\<CHARACTER>.s2m` / `model.s2m`
 
+## 致谢与开源署名 / Credits
+
+- **SpireNet & spire-advisor (`YuuLuo`, MIT License)**：本仓库纯 .NET 9 推理引擎所支持的 `.snm` 模型架构、6 角色 v2.1 专精预训练权重、`Sts2Rl.SpireObs` 公平观测编码层及 `Sts2Rl.HeadlessHost` 无头宿主衍生自 [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet) 与 [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor)（MIT License, Copyright (c) 2026 YuuLuo）。完整开源声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
+
 ## 延伸文档
 
 - 面向人类的介绍与上手教学：[docs/GUIDE.md](./docs/GUIDE.md)

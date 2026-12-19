@@ -39,3 +39,10 @@ A plug-and-play AI copilot and auto-play buddy for Slay the Spire 2! Subscribe a
 
 [i]全角色高胜率开箱即用：已内置全部 6 位角色的独立专精 AI（铁甲战士、静默猎手、故障机器人、储君、亡灵契约师、愚者），开局自动按所选角色切换，无需手动选模型！欢迎在评论区提建议或反馈！
 All 6 Characters Ready Out of the Box: Ships with dedicated specialist AI weights for Ironclad, Silent, Defect, Regent, Necrobinder, and Fool — switches automatically when you start a run! Feedback is always welcome![/i]
+
+[hr][/hr]
+[h2]致谢与开源许可 / Credits & Open-Source Attribution[/h2]
+[list]
+[*] [b]SpireNet & spire-advisor (YuuLuo, MIT License)[/b]：本模组内置的 6 角色高胜率 AI 模型权重（v2.1 19M）、公平观测编码协议与特征机制衍生自开源项目 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 与 [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url]（MIT 协议，Copyright (c) 2026 YuuLuo），并由本项目移植为纯 .NET 9 SIMD 零依赖推理引擎及现代化单/多人自动游玩 HUD。完整 MIT 声明见模组目录内的 [code]THIRD_PARTY_NOTICES.md[/code]。
+[*] [b]SpireNet & spire-advisor (YuuLuo, MIT License)[/b]: The bundled 6-character specialist AI weights (v2.1 19M), fair-play observation encoding, and tactical feature schema are derived from [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] and [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] (MIT License, Copyright (c) 2026 YuuLuo), ported to a zero-dependency pure-.NET 9 SIMD inference engine with a modern solo/co-op HUD and auto-play controller. See [code]THIRD_PARTY_NOTICES.md[/code] inside the mod folder for the full MIT license text.
+[/list]
