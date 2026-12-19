@@ -175,12 +175,12 @@ def build_coop_config(
             "micro_tokens": prof["micro_tokens"],
             "clip": 0.2,
             "adv_norm": True,
-            "ent_coef": 0.0025,
-            "ent_coef_by_kind": [[8, 0.025], [5, 0.025], [7, 0.025]],
-            "ent_coef_seat_scaled": True,
-            "exploration_by_kind": [[8, 0.02], [5, 0.02], [7, 0.02], [1, 0.01], [6, 0.02]],
+            "ent_coef": 0.0008,
+            "ent_coef_by_kind": [[8, 0.02], [5, 0.02], [7, 0.02]],
+            "ent_coef_seat_scaled": False,
+            "exploration_by_kind": [[8, 0.015], [5, 0.015], [7, 0.015], [1, 0.01], [6, 0.015]],
             "exploration_choice_uniform": True,
-            "uniform_kl_by_kind": [[8, 0.0025], [5, 0.0025], [7, 0.0025], [1, 0.001], [2, 0.0005], [3, 0.0005], [6, 0.001]],
+            "uniform_kl_by_kind": [[8, 0.002], [5, 0.002], [7, 0.002], [1, 0.001], [2, 0.0004], [3, 0.0004], [6, 0.001]],
             "ent_normalize": False,
             "vf_coef": 0.5,
             "value_clip": None,
@@ -199,14 +199,14 @@ def build_coop_config(
             "adam_eps": 1e-05,
             "grad_clip": 1.0,
             "target_kl": 0.03,
-            "kl_lr_target": 0.004,
-            "ema_decay": 0.995,
+            "kl_lr_target": 0.006,
+            "ema_decay": 0.992,
             "bf16": True,
             "recompute_values": False,
             "decoupled_clip_anchor": False,
             "advice": [],
             "rules": {"coef_removal": 0.0, "fade_updates": 1000, "floor_removal": 0.0},
-            "combat_temperature": 0.85,
+            "combat_temperature": 0.70,
             "gae": {
                 "gamma": 1.0,
                 "lam": 0.99,
@@ -462,7 +462,7 @@ def main() -> int:
     ap.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
     ap.add_argument("--ascension", type=int, default=10)
     ap.add_argument("--profile", choices=tuple(PROFILES.keys()), default="lite")
-    ap.add_argument("--lr", type=float, default=1.5e-5)
+    ap.add_argument("--lr", type=float, default=4e-5)
     ap.add_argument("--max-updates", type=int, default=None)
     ap.add_argument("--duration", type=float, default=None)
     ap.add_argument("--seed", type=int, default=20269001)

@@ -204,7 +204,7 @@ def compute_curriculum_stage_and_sampling(
         if (n10 >= 30 and wr10 >= 0.35) or (n5 >= 25 and wr5 >= 0.75 and fl10 >= 34.0) or best_eval_wr >= 0.45:
             stage = "master_a10_4p_random"
     if stage == "master_a10_4p_random":
-        if (n10_4p >= 60 and wr10_4p >= 0.65) or best_eval_wr >= 0.65:
+        if n10_4p >= 120 or best_eval_wr >= 0.40:
             stage = "hard_lineup_mining_100pct"
 
     if stage == "bootstrap_a0_a5_a10":
@@ -220,19 +220,26 @@ def compute_curriculum_stage_and_sampling(
         lineups += [[lu, round(0.22 / len(DUPLICATE_4P), 5)] for lu in DUPLICATE_4P]
         ascensions = [[10, 1.0]]
     else:
-        # Stage 4: Hard-lineup mining across all 21 4P random-role squads at pure A10.
-        per_lu: dict[str, list[int]] = {}
+        # Stage 4: Hard-lineup mining across all 21 4P random-role squads at pure A10
+        # (weights combine inverse win-rate and floor deficit to focus extra reps on weak squads e.g. SILENT).
+        per_lu_wins: dict[str, list[int]] = {}
+        per_lu_floors: dict[str, list[float]] = {}
         for e in a10_4p:
             lu = str(e.get("lineup", ""))
-            per_lu.setdefault(lu, []).append(1 if e.get("result") == "win" else 0)
+            per_lu_wins.setdefault(lu, []).append(1 if e.get("result") == "win" else 0)
+            per_lu_floors.setdefault(lu, []).append(float(e.get("floor", 0)))
         raw_weights: list[tuple[str, float]] = []
         for lu in ALL_21_RANDOM_4P:
-            hist = per_lu.get(lu, [])
+            hist = per_lu_wins.get(lu, [])
+            fl_hist = per_lu_floors.get(lu, [])
             if len(hist) < 3:
-                wr_lu = 0.50
+                wr_lu = 0.25
+                fl_lu = 35.0
             else:
                 wr_lu = sum(hist) / len(hist)
-            w = max(0.15, (1.05 - wr_lu) ** 1.5)
+                fl_lu = sum(fl_hist) / len(fl_hist)
+            floor_deficit = max(0.0, (46.0 - fl_lu) / 46.0)
+            w = max(0.20, ((1.05 - wr_lu) ** 1.3) * (1.0 + 0.55 * floor_deficit))
             raw_weights.append((lu, w))
         total_w = sum(w for _, w in raw_weights) or 1.0
         lineups = [[lu, round(w / total_w, 5)] for lu, w in raw_weights]
@@ -697,8 +704,8 @@ def main() -> int:
     ap.add_argument("--profile", choices=("lite", "full"), default="lite")
     ap.add_argument("--poll-s", type=float, default=30.0)
     ap.add_argument("--stall-timeout-s", type=float, default=900.0)
-    ap.add_argument("--eval-every-updates", type=int, default=40)
-    ap.add_argument("--eval-interval-s", type=float, default=3600.0)
+    ap.add_argument("--eval-every-updates", type=int, default=80)
+    ap.add_argument("--eval-interval-s", type=float, default=7200.0)
     ap.add_argument("--eval-games", type=int, default=12)
     ap.add_argument("--eval-workers", type=int, default=4)
     ap.add_argument("--auto-upgrade-full", action="store_true", default=True)
