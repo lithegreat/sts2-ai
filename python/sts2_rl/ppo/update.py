@@ -13,7 +13,7 @@ from torch import nn
 from ..features import IDX as FEAT_IDX
 from ..model import EntityTokenTransformer, hl_gauss_loss
 from ..observation import ScreenKind
-from .batching import iter_prefetched_microbatches, partition_logical_minibatches
+from .batching import GpuSampleBlock, iter_prefetched_microbatches, partition_logical_minibatches
 from .config import (
     ExponentialMovingAverage,
     PPOConfig,
@@ -230,6 +230,7 @@ def ppo_update(
         [int(np.count_nonzero(m)) > 1 if isinstance(m, np.ndarray) else (sum(1 for x in m if x) > 1) for m in flat_masks],
         dtype=np.float32,
     )
+    gpu_block = GpuSampleBlock.try_build(flat_features, flat_masks, device=device, token_counts=token_counts)
 
     # Device-side accumulators eliminate per-minibatch .item() GPU-CPU sync stalls.
     stats_acc = torch.zeros(20, dtype=torch.float64, device=device)
@@ -261,9 +262,15 @@ def ppo_update(
                 flat_micros.append(idx_np)
                 micro_meta.append((mi == 0, mi == k_count - 1, mb_n, mb_pol, mb_win_d, mb_hp_d, mb_fl_d))
 
-        for step_i, (mb_idx, batch_inputs) in enumerate(
-            iter_prefetched_microbatches(flat_micros, flat_features, flat_masks, device=device, prefetch=device.type == "cuda")
-        ):
+        if gpu_block is not None:
+            micro_iter = (
+                (mb_idx, gpu_block.gather(torch.from_numpy(mb_idx).to(device=device, non_blocking=True), int(token_counts[mb_idx[0]])))
+                for mb_idx in flat_micros
+            )
+        else:
+            micro_iter = iter_prefetched_microbatches(flat_micros, flat_features, flat_masks, device=device, prefetch=False)
+
+        for step_i, (mb_idx, batch_inputs) in enumerate(micro_iter):
             is_first, is_last, mb_n, mb_pol, mb_win_d, mb_hp_d, mb_fl_d = micro_meta[step_i]
             mb_amask = batch_inputs.pop("action_mask")
             idx_t = torch.from_numpy(mb_idx).to(device=device, non_blocking=True)

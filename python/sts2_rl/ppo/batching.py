@@ -332,3 +332,120 @@ def iter_prefetched_microbatches(
         yield idx_np, collate_feature_batches(
             [flat_features[i] for i in idx_list], [flat_masks[i] for i in idx_list], device=device
         )
+
+
+_GPU_SAMPLE_BLOCK_MAX_TOKENS = 2_600_000
+
+
+class GpuSampleBlock:
+    """Zero-GIL GPU-resident flat SampleBlock for O(1)-sync micro-batch gathering during PPO updates."""
+
+    def __init__(
+        self,
+        flat_features: Sequence[FeatureBatch | FastFeatureBatch],
+        flat_masks: Sequence[Any],
+        *,
+        device: torch.device,
+        token_counts: np.ndarray,
+    ) -> None:
+        n = len(flat_features)
+        lengths = np.asarray(token_counts, dtype=np.int64)
+        total_tokens = int(lengths.sum())
+        offsets = np.empty((n,), dtype=np.int64)
+        offsets[0] = 0
+        if n > 1:
+            np.cumsum(lengths[:-1], out=offsets[1:])
+
+        all_fast = all(isinstance(b, FastFeatureBatch) for b in flat_features)
+        if all_fast:
+            feat_cat = np.concatenate([b.token_features for b in flat_features], axis=0)  # type: ignore[arg-type]
+            meta_cat = np.empty((7, total_tokens), dtype=np.int16)
+            meta_cat[0] = np.concatenate([b.token_types for b in flat_features], axis=0)  # type: ignore[arg-type]
+            meta_cat[1] = np.concatenate([b.primary_ids for b in flat_features], axis=0)  # type: ignore[arg-type]
+            meta_cat[2] = np.concatenate([b.secondary_ids for b in flat_features], axis=0)  # type: ignore[arg-type]
+            meta_cat[3] = np.concatenate([b.tertiary_ids for b in flat_features], axis=0)  # type: ignore[arg-type]
+            meta_cat[4] = np.concatenate([b.owner_ids for b in flat_features], axis=0)  # type: ignore[arg-type]
+            meta_cat[5] = np.concatenate([b.slot_ids for b in flat_features], axis=0)  # type: ignore[arg-type]
+            meta_cat[6] = np.concatenate([b.subtype_ids for b in flat_features], axis=0)  # type: ignore[arg-type]
+            if flat_features[0].ptr_array is not None:  # type: ignore[union-attr]
+                ptr_cat = np.stack([b.ptr_array for b in flat_features], axis=0)  # type: ignore[union-attr]
+            else:
+                ptr_cat = np.empty((n, _PTR_TOTAL), dtype=np.int16)
+                for i, b in enumerate(flat_features):
+                    ptr_cat[i, :_PTR_OFF_POT] = b.hand_token_indices
+                    ptr_cat[i, _PTR_OFF_POT:_PTR_OFF_ENEMY] = b.potion_token_indices
+                    ptr_cat[i, _PTR_OFF_ENEMY:_PTR_OFF_ALLY] = b.enemy_token_indices
+                    ptr_cat[i, _PTR_OFF_ALLY:_PTR_OFF_OPT] = b.ally_token_indices
+                    ptr_cat[i, _PTR_OFF_OPT:] = b.option_token_indices
+        else:
+            feat_cat = np.empty((total_tokens, FEATURE_DIM), dtype=np.float32)
+            meta_cat = np.empty((7, total_tokens), dtype=np.int16)
+            ptr_cat = np.empty((n, _PTR_TOTAL), dtype=np.int16)
+            pos = 0
+            for i, b in enumerate(flat_features):
+                k = int(lengths[i])
+                feat_cat[pos : pos + k] = b.token_features
+                meta_cat[0, pos : pos + k] = b.token_types
+                meta_cat[1, pos : pos + k] = b.primary_ids
+                meta_cat[2, pos : pos + k] = b.secondary_ids
+                meta_cat[3, pos : pos + k] = b.tertiary_ids
+                meta_cat[4, pos : pos + k] = b.owner_ids
+                meta_cat[5, pos : pos + k] = b.slot_ids
+                meta_cat[6, pos : pos + k] = b.subtype_ids
+                ptr_cat[i, :_PTR_OFF_POT] = b.hand_token_indices
+                ptr_cat[i, _PTR_OFF_POT:_PTR_OFF_ENEMY] = b.potion_token_indices
+                ptr_cat[i, _PTR_OFF_ENEMY:_PTR_OFF_ALLY] = b.enemy_token_indices
+                ptr_cat[i, _PTR_OFF_ALLY:_PTR_OFF_OPT] = b.ally_token_indices
+                ptr_cat[i, _PTR_OFF_OPT:] = b.option_token_indices
+                pos += k
+
+        amask_cat = np.stack(flat_masks, axis=0) if isinstance(flat_masks[0], np.ndarray) else np.asarray(flat_masks, dtype=np.bool_)
+
+        self.device = device
+        self.total_tokens = total_tokens
+        self.feat_gpu = torch.from_numpy(np.ascontiguousarray(feat_cat)).to(device=device, non_blocking=True)
+        # Transpose meta to [SumL, 7] so a single 2D gather fetches all 7 metadata fields coalesced.
+        self.meta_gpu = torch.from_numpy(np.ascontiguousarray(meta_cat.T)).to(device=device, dtype=torch.int32, non_blocking=True)
+        self.ptr_gpu = torch.from_numpy(np.ascontiguousarray(ptr_cat)).to(device=device, dtype=torch.int64, non_blocking=True)
+        self.amask_gpu = torch.from_numpy(np.ascontiguousarray(amask_cat)).to(device=device, non_blocking=True)
+        self.offsets_gpu = torch.from_numpy(offsets).to(device=device, non_blocking=True)
+        self.lengths_gpu = torch.from_numpy(lengths).to(device=device, non_blocking=True)
+        self._arange_gpu = torch.arange(MAX_TOKENS, dtype=torch.int64, device=device)
+
+    @classmethod
+    def try_build(
+        cls,
+        flat_features: Sequence[FeatureBatch | FastFeatureBatch],
+        flat_masks: Sequence[Any],
+        *,
+        device: torch.device,
+        token_counts: np.ndarray,
+    ) -> "GpuSampleBlock | None":
+        if device.type != "cuda" or len(flat_features) == 0:
+            return None
+        total_tokens = int(token_counts.sum())
+        if total_tokens <= 0 or total_tokens > _GPU_SAMPLE_BLOCK_MAX_TOKENS:
+            return None
+        try:
+            return cls(flat_features, flat_masks, device=device, token_counts=token_counts)
+        except RuntimeError:
+            return None
+
+    def gather(self, idx_t: torch.Tensor, max_len: int) -> dict[str, torch.Tensor]:
+        ar = self._arange_gpu[:max_len].unsqueeze(0)
+        lens = self.lengths_gpu[idx_t].unsqueeze(1)
+        tmask = ar < lens
+        pos = (self.offsets_gpu[idx_t].unsqueeze(1) + ar).clamp_max(self.total_tokens - 1)
+        feat = self.feat_gpu[pos] * tmask.unsqueeze(-1)
+        meta = self.meta_gpu[pos] * tmask.unsqueeze(-1)
+        t_type, t_prim, t_sec, t_tert, t_owner, t_slot, t_sub = meta.unbind(-1)
+        t_hand, t_pot, t_enemy, t_ally, t_opt = torch.split(self.ptr_gpu[idx_t], _PTR_SLOTS_TUPLE, dim=1)
+        return {
+            "token_features": feat,
+            "token_type": t_type, "primary_id": t_prim, "secondary_id": t_sec, "tertiary_id": t_tert,
+            "owner_id": t_owner, "slot_id": t_slot, "subtype_id": t_sub,
+            "token_mask": tmask,
+            "hand_token_idx": t_hand, "potion_token_idx": t_pot, "enemy_token_idx": t_enemy,
+            "ally_token_idx": t_ally, "option_token_idx": t_opt,
+            "action_mask": self.amask_gpu[idx_t],
+        }

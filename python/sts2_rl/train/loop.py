@@ -11,12 +11,13 @@ from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
+from ..actor_pool import AsyncActorPool
 from ..observation import RunOutcome, ScreenKind
 from ..ppo import (
     BucketedInferenceGraph,
@@ -199,6 +200,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             p.requires_grad_(False)
         if device.type == "cuda":
             actor_stream = torch.cuda.Stream(device=device)
+
+    if args.actor_procs > 0:
+        return _run_multiprocess_actor_learner(
+            args=args, st=st, characters=characters, device=device, run_dir=run_dir,
+            ckpt_dir=ckpt_dir, metrics_path=metrics_path, vec_cfg=vec_cfg, reward_cfg=reward_cfg,
+            writer=writer, steam_rp=steam_rp, stop_flag=lambda: stop_requested,
+        )
 
     use_episode_gated = use_async and st.ppo_cfg.episode_gated_rollout
     ep_gated_buffer = (
@@ -505,4 +513,182 @@ def main(argv: Sequence[str] | None = None) -> int:
             writer.flush()
             writer.close()
 
+    return 0
+
+
+def _run_multiprocess_actor_learner(
+    *,
+    args: Any,
+    st: TrainState,
+    characters: tuple[str, ...],
+    device: torch.device,
+    run_dir: Path,
+    ckpt_dir: Path,
+    metrics_path: Path,
+    vec_cfg: VecEnvConfig,
+    reward_cfg: RewardConfig,
+    writer: SummaryWriter,
+    steam_rp: SteamPresenceThread | None,
+    stop_flag: Any,
+) -> int:
+    """Decoupled multi-process Actor-Learner loop breaking the single-process Python GIL."""
+    target_rollout_steps = args.num_workers * st.ppo_cfg.rollout_steps
+    actor_dev = args.actor_device.strip() if getattr(args, "actor_device", "") else str(device)
+    recent_episodes: deque[EpisodeSummary] = deque(maxlen=100)
+    ppg_replay = PpgReplayBuffer(max_rollouts=st.ppo_cfg.ppg_replay_rollouts) if st.ppo_cfg.ppg_every > 0 else None
+
+    pool = AsyncActorPool(
+        num_actors=args.actor_procs,
+        base_vec_cfg=vec_cfg,
+        model_cfg=st.model_cfg,
+        ppo_cfg=st.ppo_cfg,
+        run_dir=run_dir,
+        actor_device=actor_dev,
+        use_cuda_graphs=args.cuda_graphs,
+        max_staleness=getattr(args, "max_staleness", 8),
+    )
+    evaluator = PeriodicEvaluator(args, st, pool, reward_cfg, writer, ckpt_dir, metrics_path)  # type: ignore[arg-type]
+    with pool:
+        pool.start(st.model, popart=st.popart)
+        update = st.start_update
+        adaptive_lr = st.ppo_cfg.learning_rate
+        watchdog_lr_scale = 1.0
+        try:
+            while update < args.total_updates and not stop_flag():
+                update += 1
+                t_update_start = time.perf_counter()
+                evaluator.poll()
+
+                progress = (update - 1) / max(args.total_updates - 1, 1)
+                base_lr = st.ppo_cfg.learning_rate if st.ppo_cfg.lr_schedule == "constant" else cosine_schedule(st.ppo_cfg.learning_rate, st.ppo_cfg.min_learning_rate, progress)
+                sched_lr = max(st.ppo_cfg.min_learning_rate, min(st.ppo_cfg.learning_rate, base_lr * watchdog_lr_scale))
+                current_lr = min(adaptive_lr, sched_lr) if st.ppo_cfg.kl_lr_target is not None else sched_lr
+                current_ent = cosine_schedule(st.ppo_cfg.ent_coef, st.ppo_cfg.ent_coef_final, progress)
+                current_shaping = cosine_schedule(1.0, args.shaping_min_scale, progress)
+                pool.set_shaping_scale(current_shaping)
+                set_optimizer_lr(st.optimizer, current_lr)
+
+                t_roll = time.perf_counter()
+                packed_batch, update_episodes, steps_collected, dropped_stale = pool.collect_batch(
+                    target_rollout_steps, current_version=update - 1
+                )
+                rollout_sec = time.perf_counter() - t_roll
+                st.total_env_steps += steps_collected
+                if update_episodes:
+                    recent_episodes.extend(update_episodes)
+                    st.episodes_completed += len(update_episodes)
+
+                flat_f, flat_m, flat_act, _, _, _, flat_ret = packed_batch.flatten()
+                if ppg_replay is not None:
+                    ppg_replay.add_rollout(flat_f, flat_m, flat_ret)
+                diversity = compute_rollout_diversity(flat_f, flat_act, vocab=st.diag_vocab)
+
+                vram_pre = check_vram_budget(device, max_fraction=st.ppo_cfg.max_vram_fraction, enforce=True)
+                if device.type == "cuda":
+                    torch.cuda.reset_peak_memory_stats(device)
+
+                t_train = time.perf_counter()
+                kick_scale = st.kickstart_teacher.current_scale(update, run_dir=run_dir) if st.kickstart_teacher is not None else 0.0
+                metrics = ppo_update(
+                    st.model, st.optimizer, packed_batch, st.ppo_cfg, device=device, ent_coef=current_ent,  # type: ignore[arg-type]
+                    ema=st.ema, popart=st.popart, kickstart_teacher=st.kickstart_teacher, kickstart_scale=kick_scale,
+                    kickstart_phase=st.kickstart_teacher.config.phase if st.kickstart_teacher is not None else 1,
+                    removal_priority_table=st.removal_priority_table,
+                    removal_coef=st.removal_cfg.current_coef(max(0, update - st.start_update)),
+                )
+                pool.publish_weights(st.model, version=update, popart=st.popart)
+
+                if st.ppo_cfg.kl_lr_target is not None:
+                    adaptive_lr = adapt_learning_rate(
+                        current_lr, metrics.approx_kl, st.ppo_cfg.kl_lr_target,
+                        min_lr=st.ppo_cfg.min_learning_rate, max_lr=st.ppo_cfg.learning_rate,
+                    )
+
+                train_sec = time.perf_counter() - t_train
+                update_sec = time.perf_counter() - t_update_start
+                sps = steps_collected / max(update_sec, 1e-6)
+
+                ep_src = list(recent_episodes) if recent_episodes else update_episodes
+                mean_ep_reward = statistics.fmean(e.total_reward for e in ep_src) if ep_src else 0.0
+                mean_floor = statistics.fmean(e.final_floor for e in ep_src) if ep_src else 0.0
+                max_floor = max((e.final_floor for e in ep_src), default=0)
+                win_rate = sum(1 for e in ep_src if e.outcome == RunOutcome.VICTORY) / len(ep_src) if ep_src else 0.0
+                vram_mb = (torch.cuda.max_memory_allocated(device) if device.type == "cuda" else (vram_pre.allocated_bytes if vram_pre else 0)) / 1048576.0
+                low_hp_tot = diversity.low_hp_rest_heals + diversity.low_hp_rest_smiths + diversity.low_hp_rest_other
+                low_hp_heal_rate = diversity.low_hp_rest_heals / float(low_hp_tot) if low_hp_tot > 0 else None
+
+                record: dict[str, object] = {
+                    "update": update, "env_steps": st.total_env_steps, "episodes_completed": st.episodes_completed,
+                    "seed_cursor": pool.seed_cursor, "lr": current_lr, "ent_coef": current_ent,
+                    "rollout_sec": round(rollout_sec, 3), "train_sec": round(train_sec, 3),
+                    "update_sec": round(update_sec, 3), "steps_per_sec": round(sps, 2),
+                    "policy_loss": round(metrics.policy_loss, 5), "value_loss": round(metrics.value_loss, 5),
+                    "aux_loss": round(metrics.aux_loss, 5), "uniform_kl_loss": round(metrics.uniform_kl_loss, 5),
+                    "kept_fraction": round(metrics.kept_fraction, 4), "dropped_stale": dropped_stale,
+                    "shaping_scale": round(current_shaping, 4), "entropy": round(metrics.entropy, 5),
+                    "combat_entropy": round(metrics.combat_entropy, 5), "strategic_entropy": round(metrics.strategic_entropy, 5),
+                    "reward_entropy": round(metrics.reward_entropy, 5), "rest_entropy": round(metrics.rest_entropy, 5),
+                    "card_pick_unique": diversity.unique_cards_picked, "card_pick_top5_share": round(diversity.top5_card_share, 4),
+                    "low_hp_rest_heals": diversity.low_hp_rest_heals, "low_hp_rest_smiths": diversity.low_hp_rest_smiths,
+                    "low_hp_heal_rate": round(low_hp_heal_rate, 4) if low_hp_heal_rate is not None else None,
+                    "approx_kl": round(metrics.approx_kl, 6), "clip_fraction": round(metrics.clip_fraction, 4),
+                    "grad_norm": round(metrics.grad_norm, 4), "explained_variance": round(metrics.explained_variance, 4),
+                    "epochs_run": metrics.epochs_run, "mean_ep_reward_100": round(mean_ep_reward, 3),
+                    "mean_floor_100": round(mean_floor, 2), "max_floor_100": max_floor, "win_rate_100": round(win_rate, 4),
+                    "stalled_in_update": sum(1 for e in update_episodes if e.stalled),
+                    "active_workers": pool.active_workers, "vram_allocated_mb": round(vram_mb, 1),
+                }
+                append_jsonl(metrics_path, record)
+
+                for tag, val in (
+                    ("train/policy_loss", metrics.policy_loss), ("train/value_loss", metrics.value_loss),
+                    ("train/aux_loss", metrics.aux_loss), ("train/uniform_kl_loss", metrics.uniform_kl_loss),
+                    ("train/entropy", metrics.entropy), ("train/approx_kl", metrics.approx_kl),
+                    ("train/clip_fraction", metrics.clip_fraction), ("train/grad_norm", metrics.grad_norm),
+                    ("train/explained_variance", metrics.explained_variance), ("train/lr", current_lr),
+                    ("rollout/steps_per_sec", sps), ("rollout/mean_ep_reward_100", mean_ep_reward),
+                    ("rollout/mean_floor_100", mean_floor), ("rollout/win_rate_100", win_rate),
+                    ("diag/combat_entropy", metrics.combat_entropy), ("diag/strategic_entropy", metrics.strategic_entropy),
+                    ("diag/reward_entropy", metrics.reward_entropy), ("diag/rest_entropy", metrics.rest_entropy),
+                    ("system/vram_allocated_mb", vram_mb), ("system/active_workers", pool.active_workers),
+                ):
+                    writer.add_scalar(tag, val, st.total_env_steps)
+                if low_hp_heal_rate is not None:
+                    writer.add_scalar("diag/low_hp_heal_rate", low_hp_heal_rate, st.total_env_steps)
+
+                logger.info(
+                    "Upd %d/%d [MP×%d] | steps=%d (%.1f sps, wait=%.1fs tr=%.2fs) | eps=%d fl=%.2f(max=%d) wr=%.1f%% rew=%.2f | pg=%.4f vf=%.4f ent=%.3f kl=%.4f ev=%.3f",
+                    update, args.total_updates, args.actor_procs, st.total_env_steps, sps, rollout_sec, train_sec,
+                    st.episodes_completed, mean_floor, max_floor, 100.0 * win_rate, mean_ep_reward,
+                    metrics.policy_loss, metrics.value_loss, metrics.entropy, metrics.approx_kl, metrics.explained_variance,
+                )
+
+                if update % args.save_every == 0 or update == args.total_updates or stop_flag():
+                    ckpt_extra = {
+                        "characters": list(characters), "ascension": args.ascension,
+                        "popart_state": st.popart.state_dict() if st.popart is not None else None,
+                        "watchdog_state": st.watchdog.state_dict(),
+                        "curriculum_state": st.curriculum.state_dict() if args.auto_curriculum else None,
+                    }
+                    save_checkpoint(
+                        ckpt_dir / "latest.pt", model=st.model, ema=st.ema, optimizer=st.optimizer, ppo_config=st.ppo_cfg,
+                        update_count=update, total_env_steps=st.total_env_steps, episodes_completed=st.episodes_completed,
+                        seed_cursor=pool.seed_cursor, best_eval_score=st.best_eval_score, extra=ckpt_extra,
+                    )
+                    if update % (args.save_every * 5) == 0:
+                        save_checkpoint(
+                            ckpt_dir / f"update_{update:06d}.pt", model=st.model, ema=st.ema, optimizer=st.optimizer,
+                            ppo_config=st.ppo_cfg, update_count=update, total_env_steps=st.total_env_steps,
+                            episodes_completed=st.episodes_completed, seed_cursor=pool.seed_cursor,
+                            best_eval_score=st.best_eval_score, extra=ckpt_extra,
+                        )
+
+                if args.eval_every > 0 and (update % args.eval_every == 0) and not stop_flag():
+                    evaluator.trigger(update)
+        finally:
+            evaluator.close()
+            if steam_rp is not None:
+                steam_rp.stop()
+            writer.flush()
+            writer.close()
     return 0

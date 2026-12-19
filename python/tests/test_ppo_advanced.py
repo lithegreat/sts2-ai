@@ -601,4 +601,48 @@ def test_spirenet_recipe_cli_and_combat_sequence_trimming() -> None:
     assert combat_batch.token_count <= map_batch.token_count - 20
 
 
+def test_packed_rollout_batch_and_gpu_sample_block_roundtrip() -> None:
+    from sts2_rl.actor_pool import PackedRolloutBatch, pack_buffer_to_chunk
+    from sts2_rl.ppo.batching import GpuSampleBlock, collate_feature_batches
+
+    obs = create_visible_base()
+    feat = extract_features(obs)
+    mask = build_action_mask(obs)
+
+    buf = VariableRolloutBuffer(num_workers=2)
+    for w in range(2):
+        for s in range(4):
+            buf.add_step(
+                w, feature=feat, action_mask=mask, action=0, log_prob=-0.5, value=0.2,
+                reward=0.01, terminated=(s == 3), truncated=False, floor=1 + s,
+                in_combat=True, combat_cleared=(s == 3), post_hp_ratio=0.85,
+                victory=(w == 1 and s == 3), final_floor=4, max_prob=0.6,
+            )
+    buf.compute_gae(np.zeros((2,), dtype=np.float32), gamma=1.0, gae_lambda=0.99)
+    chunk = pack_buffer_to_chunk(buf, actor_id=0, weight_version=3, episodes=[])
+    merged = PackedRolloutBatch([chunk, chunk])
+    feats, masks, acts, lps, vals, advs, rets = merged.flatten()
+    assert len(feats) == 16 and len(masks) == 16
+    assert acts.shape == (16,) and rets.shape == (16,)
+
+    # Verify PPO update consumes PackedRolloutBatch directly on CPU (and GpuSampleBlock on CUDA if available).
+    model = EntityTokenTransformer(ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16, dropout=0.0))
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    cfg = PPOConfig(rollout_steps=4, ppo_epochs=1, minibatch_size=16, micro_batch_size=8, use_bf16=False)
+    m = ppo_update(model, opt, merged, cfg, device=torch.device("cpu"))  # type: ignore[arg-type]
+    assert np.isfinite(m.policy_loss) and np.isfinite(m.value_loss)
+
+    if torch.cuda.is_available():
+        dev = torch.device("cuda")
+        counts = np.asarray([b.token_count for b in feats], dtype=np.int32)
+        gb = GpuSampleBlock.try_build(feats, masks, device=dev, token_counts=counts)
+        assert gb is not None
+        idx_np = np.array([0, 3, 7, 15], dtype=np.int64)
+        ref = collate_feature_batches([feats[i] for i in idx_np], [masks[i] for i in idx_np], device=dev)
+        got = gb.gather(torch.from_numpy(idx_np).to(dev), int(counts[idx_np].max()))
+        for k in ref:
+            assert torch.equal(ref[k], got[k])
+
+
+
 
