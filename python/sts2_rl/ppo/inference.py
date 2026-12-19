@@ -29,12 +29,24 @@ class BucketedInferenceGraph:
 
     _B_BUCKETS: tuple[int, ...] = (1, 2, 4, 8, 16, 32, 64, 128, 256)
     _L_BUCKETS: tuple[int, ...] = (32, 64, 96, 128, 192, 256, 384, 512, MAX_TOKENS)
+    _MAX_BAN_CARDS: int = 48
 
     def __init__(self, model: EntityTokenTransformer, *, device: torch.device, use_bf16: bool = True) -> None:
         self.model = model
         self.device = device
         self.use_bf16 = bool(use_bf16 and device.type == "cuda")
-        self._graphs: dict[tuple[int, int], tuple[torch.cuda.CUDAGraph, dict[str, torch.Tensor], torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+        self._graphs: dict[
+            tuple[int, int, bool, bool],
+            tuple[
+                torch.cuda.CUDAGraph,
+                dict[str, torch.Tensor],
+                torch.Tensor,
+                torch.Tensor | None,
+                torch.Tensor | None,
+                torch.Tensor,
+                torch.Tensor,
+            ],
+        ] = {}
         self._mem_pool = torch.cuda.graph_pool_handle() if (self.device.type == "cuda" and torch.cuda.is_available()) else None
         self._capture_stream = torch.cuda.Stream(device=self.device) if (self.device.type == "cuda" and torch.cuda.is_available()) else None
 
@@ -42,16 +54,34 @@ class BucketedInferenceGraph:
         self._graphs.clear()
 
     @torch.inference_mode()
-    def forward(self, inputs: dict[str, torch.Tensor], action_mask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def forward(
+        self,
+        inputs: dict[str, torch.Tensor],
+        action_mask: torch.Tensor,
+        *,
+        banned_card_ids: torch.Tensor | None = None,
+        plan_id: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         bsz, seq_len = inputs["token_mask"].shape
-        if self.device.type != "cuda" or not torch.cuda.is_available() or bsz > self._B_BUCKETS[-1]:
+        ban_w = int(banned_card_ids.shape[1]) if (banned_card_ids is not None and banned_card_ids.ndim == 2) else 0
+        if (
+            self.device.type != "cuda"
+            or not torch.cuda.is_available()
+            or bsz > self._B_BUCKETS[-1]
+            or ban_w > self._MAX_BAN_CARDS
+        ):
             with torch.amp.autocast(device_type=self.device.type, dtype=torch.bfloat16, enabled=self.use_bf16):
-                pv = self.model(**inputs, action_mask=action_mask)
+                pv = self.model(
+                    **inputs, action_mask=action_mask, banned_card_ids=banned_card_ids, plan_id=plan_id, trim_padding=False
+                )
             return pv.logits, pv.value
 
         b_pad = _bucket_size(bsz, self._B_BUCKETS)
         l_pad = _bucket_size(seq_len, self._L_BUCKETS)
-        entry = self._graphs.get((b_pad, l_pad))
+        has_ban = banned_card_ids is not None
+        has_plan = plan_id is not None
+        key = (b_pad, l_pad, has_ban, has_plan)
+        entry = self._graphs.get(key)
         if entry is None:
             static_in: dict[str, torch.Tensor] = {
                 "token_features": torch.zeros((b_pad, l_pad, FEATURE_DIM), dtype=torch.float32, device=self.device),
@@ -67,6 +97,10 @@ class BucketedInferenceGraph:
             static_in["token_mask"][:, 0] = True
             static_amask = torch.zeros((b_pad, ACTION_COUNT), dtype=torch.bool, device=self.device)
             static_amask[:, 0] = True
+            static_ban = (
+                torch.zeros((b_pad, self._MAX_BAN_CARDS), dtype=torch.int64, device=self.device) if has_ban else None
+            )
+            static_plan = torch.zeros((b_pad,), dtype=torch.int64, device=self.device) if has_plan else None
 
             self.model.eval()
             self.model.ensure_eval_cache()
@@ -75,7 +109,10 @@ class BucketedInferenceGraph:
             cap_stream.wait_stream(caller_stream)
             with torch.cuda.stream(cap_stream):
                 with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=self.use_bf16):
-                    _ = self.model(**static_in, action_mask=static_amask, trim_padding=False)
+                    _ = self.model(
+                        **static_in, action_mask=static_amask,
+                        banned_card_ids=static_ban, plan_id=static_plan, trim_padding=False,
+                    )
                 cap_stream.synchronize()
 
                 graph = torch.cuda.CUDAGraph()
@@ -84,16 +121,19 @@ class BucketedInferenceGraph:
                 graph.capture_begin(pool=self._mem_pool, capture_error_mode="thread_local")
                 try:
                     with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=self.use_bf16):
-                        pv_cap = self.model(**static_in, action_mask=static_amask, trim_padding=False)
+                        pv_cap = self.model(
+                            **static_in, action_mask=static_amask,
+                            banned_card_ids=static_ban, plan_id=static_plan, trim_padding=False,
+                        )
                     out_logits, out_value = pv_cap.logits, pv_cap.value
                 finally:
                     graph.capture_end()
             caller_stream.wait_stream(cap_stream)
-            entry = (graph, static_in, static_amask, out_logits, out_value)
-            self._graphs[(b_pad, l_pad)] = entry
+            entry = (graph, static_in, static_amask, static_ban, static_plan, out_logits, out_value)
+            self._graphs[key] = entry
 
         self.model.ensure_eval_cache()
-        graph, static_in, static_amask, out_logits, out_value = entry
+        graph, static_in, static_amask, static_ban, static_plan, out_logits, out_value = entry
         for k, t in inputs.items():
             dst = static_in[k]
             if k in SEQ_TENSOR_KEYS:
@@ -111,6 +151,16 @@ class BucketedInferenceGraph:
         if bsz < b_pad:
             static_amask[bsz:].zero_()
             static_amask[bsz:, 0] = True
+        if static_ban is not None and banned_card_ids is not None:
+            static_ban[:bsz, :ban_w].copy_(banned_card_ids, non_blocking=True)
+            if ban_w < self._MAX_BAN_CARDS:
+                static_ban[:bsz, ban_w:].zero_()
+            if bsz < b_pad:
+                static_ban[bsz:].zero_()
+        if static_plan is not None and plan_id is not None:
+            static_plan[:bsz].copy_(plan_id, non_blocking=True)
+            if bsz < b_pad:
+                static_plan[bsz:].zero_()
 
         graph.replay()
         return out_logits[:bsz], out_value[:bsz]
@@ -147,8 +197,8 @@ def select_actions(
         ban_t = torch.as_tensor(banned_card_ids, dtype=torch.long, device=device) if banned_card_ids is not None else None
         plan_t = torch.as_tensor(plan_id, dtype=torch.long, device=device) if plan_id is not None else None
 
-        if cuda_graph_runner is not None and ban_t is None and plan_t is None:
-            logits_out, val_out = cuda_graph_runner.forward(inputs, amask)
+        if cuda_graph_runner is not None:
+            logits_out, val_out = cuda_graph_runner.forward(inputs, amask, banned_card_ids=ban_t, plan_id=plan_t)
         else:
             with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_bf16 and device.type == "cuda"):
                 pv = model(**inputs, action_mask=amask, banned_card_ids=ban_t, plan_id=plan_t, trim_padding=False)

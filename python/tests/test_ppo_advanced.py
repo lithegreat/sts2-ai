@@ -802,6 +802,27 @@ def test_packed_gpu_sample_block_and_learner_cuda_graph_parity() -> None:
     for (k, pe), (_, pg) in zip(m_eager.state_dict().items(), m_graph.state_dict().items()):
         assert torch.allclose(pe.float(), pg.float(), atol=1e-4), f"parameter mismatch on {k}"
 
+    # 3. BucketedInferenceGraph supports banned_card_ids & plan_id conditioning with numerical parity vs eager.
+    from sts2_rl.ppo import BucketedInferenceGraph
+    from sts2_rl.ppo.batching import collate_feature_batches
+
+    m_inf = EntityTokenTransformer(m_cfg).to(dev).eval()
+    with torch.no_grad():
+        m_inf.ban_proj.weight.normal_(0.0, 0.1)
+        if m_inf.plan_emb is not None:
+            m_inf.plan_emb.weight.normal_(0.0, 0.1)
+    inf_graph = BucketedInferenceGraph(m_inf, device=dev, use_bf16=False)
+    inp = collate_feature_batches([feat, feat], [mask, mask], device=dev)
+    am = inp.pop("action_mask")
+    ban_t = torch.zeros((2, 48), dtype=torch.long, device=dev)
+    ban_t[0, :3] = torch.tensor([10, 20, 30], device=dev)
+    plan_t = torch.tensor([0, 2], dtype=torch.long, device=dev)
+    with torch.inference_mode():
+        ref_pv = m_inf(**inp, action_mask=am, banned_card_ids=ban_t, plan_id=plan_t, trim_padding=False)
+        g_logits, g_val = inf_graph.forward(inp, am, banned_card_ids=ban_t, plan_id=plan_t)
+    assert torch.allclose(ref_pv.logits[am], g_logits[am], atol=1e-4)
+    assert torch.allclose(ref_pv.value, g_val, atol=1e-4)
+
 
 
 
