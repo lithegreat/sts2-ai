@@ -444,3 +444,161 @@ def test_hl_gauss_distributional_critic_strategic_temp_and_random_card_bans() ->
         assert legal_cards == 1
 
 
+def test_uniform_kl_barrier_and_logical_minibatch_grad_accumulation() -> None:
+    import copy
+    from sts2_rl.ppo import partition_logical_minibatches, uniform_cross_entropy
+
+    # 1. uniform_cross_entropy provides non-vanishing gradient on a collapsed logit and 0 on 1-action states.
+    collapsed = torch.full((2, 539), -20.0, requires_grad=True)
+    with torch.no_grad():
+        collapsed[0, 0] = 20.0
+        collapsed[0, 1] = -20.0
+        collapsed[1, 0] = 5.0
+    mask = torch.zeros((2, 539), dtype=torch.bool)
+    mask[0, 0] = True
+    mask[0, 1] = True
+    mask[1, 0] = True  # single legal action
+    ce = uniform_cross_entropy(collapsed, mask, choice_uniform=True)
+    assert float(ce[0].item()) > 10.0
+    assert float(ce[1].item()) == 0.0
+    ce.sum().backward()
+    assert collapsed.grad is not None
+    # Collapsed unchosen action receives strong negative gradient (-0.5) to pull its logit back up.
+    assert float(collapsed.grad[0, 1].item()) == pytest.approx(-0.5, abs=1e-4)
+    assert float(collapsed.grad[1, 0].item()) == 0.0
+
+    # 2. partition_logical_minibatches covers all indices once and keeps micro-batches length-sorted.
+    counts = np.asarray([35, 90, 40, 120, 38, 115, 85, 42] * 4, dtype=np.int32)
+    logical = partition_logical_minibatches(counts, minibatch_size=16, micro_batch_size=4, max_mb_tokens=600)
+    all_idx = [int(i) for mb in logical for micro in mb for i in micro]
+    assert sorted(all_idx) == list(range(len(counts)))
+    assert len(logical) == 2
+
+    # 3. Micro-batch gradient accumulation matches single-batch update with uniform_kl_by_screen active.
+    torch.manual_seed(11)
+    obs = create_visible_base()
+    rest_obs = replace(obs, summary=replace(obs.summary, screen_kind=ScreenKind.REST_SITE))
+    c_feat, r_feat = extract_features(obs), extract_features(rest_obs)
+    c_mask = build_action_mask(obs)
+    r_mask = tuple([True, True] + [False] * (len(c_mask) - 2))
+
+    m_single = EntityTokenTransformer(ModelConfig(d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16, dropout=0.0))
+    m_accum = copy.deepcopy(m_single)
+    buf = RolloutBuffer(rollout_steps=8, num_workers=2)
+    for _ in range(8):
+        acts, lps, vals = select_actions(m_single, [c_feat, r_feat], [c_mask, r_mask], device=torch.device("cpu"), use_bf16=False)
+        buf.add([c_feat, r_feat], [c_mask, r_mask], acts, lps, vals, [0.05, 0.1], [False, False], [False, False], in_combat=[True, False])
+    buf.compute_gae(np.zeros((2,), dtype=np.float32), gamma=1.0, gae_lambda=0.99)
+
+    base_cfg = PPOConfig(
+        rollout_steps=8, ppo_epochs=1, minibatch_size=16, max_mb_tokens=0,
+        use_bf16=False, confident_keep_prob=1.0,
+        uniform_kl_by_screen=((int(ScreenKind.REST_SITE), 0.005),),
+    )
+    opt_s = torch.optim.AdamW(m_single.parameters(), lr=1e-3, weight_decay=0.0)
+    opt_a = torch.optim.AdamW(m_accum.parameters(), lr=1e-3, weight_decay=0.0)
+    np.random.seed(123)
+    ms = ppo_update(m_single, opt_s, buf, replace(base_cfg, micro_batch_size=16), device=torch.device("cpu"))
+    np.random.seed(123)
+    ma = ppo_update(m_accum, opt_a, buf, replace(base_cfg, micro_batch_size=4), device=torch.device("cpu"))
+    assert ms.uniform_kl_loss > 0.0
+    assert ma.uniform_kl_loss == pytest.approx(ms.uniform_kl_loss, rel=1e-3, abs=1e-4)
+    for ps, pa in zip(m_single.parameters(), m_accum.parameters()):
+        assert torch.allclose(ps, pa, atol=1e-5)
+
+
+def test_episode_gated_rollout_full_episode_aux_and_stitched_gae() -> None:
+    from sts2_rl.ppo import EpisodeGatedRolloutBuffer
+
+    obs = create_visible_base()
+    feat = extract_features(obs)
+    mask = build_action_mask(obs)
+
+    # Multi-rollout episode: 3 steps in rollout 1 (ongoing) + 2 steps in rollout 2 (victory at floor 50).
+    ep_buf = EpisodeGatedRolloutBuffer(num_workers=1, segment_len=3, max_pending_steps=20, stitch_segments=True)
+    for step_floor in (1, 2, 3):
+        ep_buf.add_step(
+            0, feature=feat, action_mask=mask, action=0, log_prob=-0.5, value=0.2,
+            reward=0.01, terminated=False, truncated=False, floor=step_floor, in_combat=False,
+        )
+    assert ep_buf.ready_steps == 0  # Held in pending until episode resolves
+
+    ep_buf.add_step(
+        0, feature=feat, action_mask=mask, action=0, log_prob=-0.5, value=0.4,
+        reward=0.01, terminated=False, truncated=False, floor=25, in_combat=True, combat_cleared=True, post_hp_ratio=0.8,
+    )
+    ep_buf.add_step(
+        0, feature=feat, action_mask=mask, action=0, log_prob=-0.5, value=0.6,
+        reward=1.0, terminated=True, truncated=False, floor=50, in_combat=False, victory=True, final_floor=50,
+    )
+    assert ep_buf.ready_steps == 5
+
+    ep_buf.compute_gae(np.zeros((1,), dtype=np.float32), gamma=1.0, gae_lambda=0.99, macro_micro=True, macro_gae_lambda=0.99)
+    feats, _, _, _, _, advs, rets = ep_buf.flatten()
+    win_t, win_m, hp_t, hp_m, fl_t, fl_m = ep_buf.flatten_aux()
+    assert len(feats) == 5
+    # Floor-1 step from rollout 1 received full terminal win & remaining-floors targets and un-truncated victory return!
+    assert win_m.tolist() == [1.0] * 5
+    assert win_t.tolist() == [1.0] * 5
+    assert fl_t[0] == pytest.approx((50 - 1) / 60.0)
+    assert hp_m[3] == 1.0 and hp_t[3] == pytest.approx(0.8)
+    assert float(rets[0]) > 1.0  # Un-truncated return from floor 1 propagates the +1.0 victory reward all the way back
+
+    # Force-release guard bounds memory when an episode hits max_pending_steps without ending.
+    long_buf = EpisodeGatedRolloutBuffer(num_workers=1, segment_len=16, max_pending_steps=32)
+    for k in range(32):
+        long_buf.add_step(0, feature=feat, action_mask=mask, action=0, log_prob=-0.5, value=0.1, reward=0.0, terminated=False, truncated=False)
+    assert long_buf.ready_steps == 16
+
+
+def test_spirenet_recipe_cli_and_combat_sequence_trimming() -> None:
+    from sts2_rl.features import TOKEN_MAP_NODE, TOKEN_MASTER_DECK_CARD
+    from sts2_rl.observation import CardCostKind, CardTargetKind, CardToken, MapEdge, MapNodeKind, MapNodeToken, MapState
+    from sts2_rl.train.cli import build_model_config, build_ppo_config, parse_train_args
+
+    # 1. --recipe spirenet populates verified SpireNet defaults while allowing explicit CLI overrides.
+    args = parse_train_args(["--recipe", "spirenet", "--lr", "5e-5", "--num-workers", "64"])
+    ppo_cfg = build_ppo_config(args)
+    model_cfg = build_model_config(args, None)
+    assert args.reward_preset == "unbiased"
+    assert args.num_workers == 64
+    assert ppo_cfg.learning_rate == pytest.approx(5e-5)
+    assert ppo_cfg.effective_gae_gamma == pytest.approx(1.0)
+    assert ppo_cfg.gamma == pytest.approx(0.9998)
+    assert ppo_cfg.ppo_epochs == 1
+    assert ppo_cfg.ppg_every == 0
+    assert ppo_cfg.minibatch_size == 4096
+    assert ppo_cfg.micro_batch_size == 512
+    assert ppo_cfg.episode_gated_rollout is True
+    assert len(ppo_cfg.uniform_kl_by_screen) >= 5
+    assert model_cfg.dropout == 0.0
+    assert model_cfg.value_symlog is False
+    assert model_cfg.value_min == pytest.approx(-0.5)
+    assert model_cfg.value_max == pytest.approx(2.5)
+
+    # 2. Combat screen trims redundant MasterDeck and non-current MapNodes while keeping current MapNode.
+    base = create_visible_base()
+    deck = tuple(
+        CardToken(
+            card_id=10 + i, upgrade_level=0, cost_kind=CardCostKind.NORMAL, cost=1, playable=0,
+            target_kind=CardTargetKind.ENEMY, preview_damage=6, preview_block=0, preview_hits=1,
+            flags=0, enchantment_id=0, affliction_id=0,
+        )
+        for i in range(12)
+    )
+    nodes = tuple(MapNodeToken(col=i % 4, row=i // 4, kind=MapNodeKind.ELITE if i == 0 else MapNodeKind.MONSTER, visited=0) for i in range(12))
+    rich = replace(
+        base,
+        player=replace(base.player, master_deck=deck),
+        map=MapState(nodes=nodes, edges=(MapEdge(0, 4),), current_node=0),
+    )
+    combat_batch = extract_features(replace(rich, summary=replace(rich.summary, screen_kind=ScreenKind.COMBAT)))
+    map_batch = extract_features(replace(rich, summary=replace(rich.summary, screen_kind=ScreenKind.MAP)))
+    assert sum(1 for t in combat_batch.token_types if t == TOKEN_MASTER_DECK_CARD) == 0
+    assert sum(1 for t in combat_batch.token_types if t == TOKEN_MAP_NODE) == 1
+    assert sum(1 for t in map_batch.token_types if t == TOKEN_MASTER_DECK_CARD) == 12
+    assert sum(1 for t in map_batch.token_types if t == TOKEN_MAP_NODE) == 12
+    assert combat_batch.token_count <= map_batch.token_count - 20
+
+
+

@@ -216,3 +216,28 @@ def masked_behavior_and_entropy(
         return torch.log(sample_p.gather(-1, actions.unsqueeze(-1)).squeeze(-1).clamp_min(1e-12)), entropy
 
     return log_p_beh.gather(-1, actions.unsqueeze(-1)).squeeze(-1), entropy
+
+
+def uniform_cross_entropy(
+    logits: torch.Tensor,
+    action_mask: torch.Tensor,
+    *,
+    choice_uniform: bool = True,
+) -> torch.Tensor:
+    """CE(uniform_ref, base_policy) barrier (SpireNet uniform_kl_by_kind).
+
+    Gradient w.r.t. legal logits is pi(a) - u(a), continuously restoring collapsed
+    actions even when pi(a) -> 0. Returns 0 for states with <= 1 legal action.
+    """
+    mask = action_mask.to(torch.bool)
+    n_legal = mask.sum(dim=-1, keepdim=True)
+    has_choice = (n_legal > 1).squeeze(-1)
+    safe = torch.where(mask, logits.float(), torch.full_like(logits.float(), -1e30))
+    log_p = F.log_softmax(safe, dim=-1)
+    log_p = torch.where(mask, log_p, torch.zeros_like(log_p))
+    if choice_uniform:
+        ref = choice_uniform_probs(mask, exclude_discard_potion=True)
+        ce = -(ref * log_p).sum(dim=-1)
+    else:
+        ce = -log_p.sum(dim=-1) / n_legal.squeeze(-1).float().clamp_min(1.0)
+    return torch.where(has_choice, ce, torch.zeros_like(ce))

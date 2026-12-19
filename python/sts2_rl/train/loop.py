@@ -17,9 +17,10 @@ import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from ..observation import RunOutcome
+from ..observation import RunOutcome, ScreenKind
 from ..ppo import (
     BucketedInferenceGraph,
+    EpisodeGatedRolloutBuffer,
     PopArtNormalizer,
     PpgReplayBuffer,
     RolloutBuffer,
@@ -37,7 +38,7 @@ from ..seeds import SeedDomain
 from ..steam_presence import SteamPresenceThread
 from ..vec_env import Sts2VecEnv, VecEnvConfig
 from ..watchdog import compute_rollout_diversity
-from .cli import build_arg_parser
+from .cli import parse_train_args
 from .eval_manager import PeriodicEvaluator
 from .setup import TrainState, append_jsonl, init_train_state, seed_everything, set_optimizer_lr
 
@@ -78,11 +79,21 @@ def _apply_watchdog(
         vec_env.set_hard_floor_threshold(wd_action.new_hard_floor_threshold)
         changes.append(f"hard_floor={wd_action.new_hard_floor_threshold}")
     if any(x is not None for x in (wd_action.new_strategic_temperature, wd_action.new_strategic_ent_mult, wd_action.new_strategic_epsilon)):
+        new_ent_by_screen = st.ppo_cfg.ent_coef_by_screen
+        if wd_action.new_strategic_ent_mult is not None and st.ppo_cfg.ent_coef_by_screen:
+            ratio = wd_action.new_strategic_ent_mult / max(st.ppo_cfg.strategic_ent_mult, 1e-6)
+            hi = st.watchdog.config.strategic_ent_mult_bounds[1]
+            lo = st.watchdog.config.strategic_ent_mult_bounds[0]
+            new_ent_by_screen = tuple(
+                (sid, val if sid == int(ScreenKind.COMBAT) else max(lo, min(hi, round(val * ratio, 3))))
+                for sid, val in st.ppo_cfg.ent_coef_by_screen
+            )
         st.ppo_cfg = replace(
             st.ppo_cfg,
             strategic_temperature=wd_action.new_strategic_temperature if wd_action.new_strategic_temperature is not None else st.ppo_cfg.strategic_temperature,
             strategic_ent_mult=wd_action.new_strategic_ent_mult if wd_action.new_strategic_ent_mult is not None else st.ppo_cfg.strategic_ent_mult,
             strategic_epsilon=wd_action.new_strategic_epsilon if wd_action.new_strategic_epsilon is not None else st.ppo_cfg.strategic_epsilon,
+            ent_coef_by_screen=new_ent_by_screen,
         )
         if wd_action.new_strategic_temperature is not None:
             changes.append(f"strat_temp={st.ppo_cfg.strategic_temperature:.2f}")
@@ -113,7 +124,7 @@ def _apply_watchdog(
 
 def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    args = build_arg_parser().parse_args(argv)
+    args = parse_train_args(argv)
     characters = tuple(c.strip().upper() for c in args.characters.split(",") if c.strip())
     if not characters:
         raise ValueError("--characters must specify at least one character")
@@ -189,6 +200,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         if device.type == "cuda":
             actor_stream = torch.cuda.Stream(device=device)
 
+    use_episode_gated = use_async and st.ppo_cfg.episode_gated_rollout
+    ep_gated_buffer = (
+        EpisodeGatedRolloutBuffer(
+            args.num_workers,
+            segment_len=st.ppo_cfg.rollout_steps,
+            max_pending_steps=st.ppo_cfg.max_pending_steps,
+            stitch_segments=st.ppo_cfg.stitch_segments,
+        )
+        if use_episode_gated
+        else None
+    )
     buf_slots = [VariableRolloutBuffer(args.num_workers), VariableRolloutBuffer(args.num_workers)]
     sync_buffer = RolloutBuffer(st.ppo_cfg.rollout_steps, args.num_workers)
     pipe_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sts2-pipe") if use_double_buffer else None
@@ -226,8 +248,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         update = st.start_update
         evaluator = PeriodicEvaluator(args, st, vec_env, reward_cfg, writer, ckpt_dir, metrics_path)
 
-        def _collect_async_into(buf: VariableRolloutBuffer) -> tuple[np.ndarray, list[EpisodeSummary], int, float]:
-            buf.reset()
+        def _collect_async_into(buf: VariableRolloutBuffer | EpisodeGatedRolloutBuffer) -> tuple[np.ndarray, list[EpisodeSummary], int, float]:
+            if not isinstance(buf, EpisodeGatedRolloutBuffer):
+                buf.reset()
             t0 = time.perf_counter()
             last_vals, eps, steps = vec_env.collect_async_rollout(target_rollout_steps, buf, _infer_actor, pass_conditioning=True)
             return last_vals, eps, steps, time.perf_counter() - t0
@@ -236,7 +259,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         cur_slot = 0
         if use_double_buffer and pipe_executor is not None and update < args.total_updates:
             _sync_actor()
-            pending_rollout = pipe_executor.submit(_collect_async_into, buf_slots[cur_slot])
+            first_buf = ep_gated_buffer if ep_gated_buffer is not None else buf_slots[cur_slot]
+            pending_rollout = pipe_executor.submit(_collect_async_into, first_buf)
 
         try:
             adaptive_lr = st.ppo_cfg.learning_rate
@@ -247,7 +271,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 evaluator.poll()
 
                 progress = (update - 1) / max(args.total_updates - 1, 1)
-                sched_lr = max(st.ppo_cfg.min_learning_rate, min(st.ppo_cfg.learning_rate, cosine_schedule(st.ppo_cfg.learning_rate, st.ppo_cfg.min_learning_rate, progress) * watchdog_lr_scale))
+                base_lr = st.ppo_cfg.learning_rate if st.ppo_cfg.lr_schedule == "constant" else cosine_schedule(st.ppo_cfg.learning_rate, st.ppo_cfg.min_learning_rate, progress)
+                sched_lr = max(st.ppo_cfg.min_learning_rate, min(st.ppo_cfg.learning_rate, base_lr * watchdog_lr_scale))
                 current_lr = min(adaptive_lr, sched_lr) if st.ppo_cfg.kl_lr_target is not None else sched_lr
                 current_ent = cosine_schedule(st.ppo_cfg.ent_coef, st.ppo_cfg.ent_coef_final, progress)
                 current_shaping = cosine_schedule(1.0, args.shaping_min_scale, progress)
@@ -258,27 +283,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 will_ppg = ppg_replay is not None and st.ppo_cfg.ppg_every > 0 and (update % st.ppo_cfg.ppg_every == 0) and not stop_requested
                 update_episodes: list[EpisodeSummary] = []
 
-                active_buffer: RolloutBuffer | VariableRolloutBuffer
+                active_buffer: RolloutBuffer | VariableRolloutBuffer | EpisodeGatedRolloutBuffer
                 if use_double_buffer and pipe_executor is not None:
                     if pending_rollout is None:
                         _sync_actor()
-                        pending_rollout = pipe_executor.submit(_collect_async_into, buf_slots[cur_slot])
+                        pending_rollout = pipe_executor.submit(
+                            _collect_async_into, ep_gated_buffer if ep_gated_buffer is not None else buf_slots[cur_slot]
+                        )
                     last_values, update_episodes, steps_collected, rollout_sec = pending_rollout.result()
                     pending_rollout = None
-                    active_buffer = buf_slots[cur_slot]
+                    active_buffer = ep_gated_buffer if ep_gated_buffer is not None else buf_slots[cur_slot]
                     st.total_env_steps += steps_collected
                     if args.auto_workers and (update % 2 == 0):
                         vec_env.auto_tune_workers()
-                    next_slot = 1 - cur_slot
-                    if update < args.total_updates and not stop_requested and not will_eval and not will_ppg:
-                        _sync_actor()
-                        pending_rollout = pipe_executor.submit(_collect_async_into, buf_slots[next_slot])
-                    cur_slot = next_slot
                 elif use_async:
                     if args.auto_workers and (update % 2 == 0):
                         vec_env.auto_tune_workers()
-                    active_buffer = buf_slots[0]
-                    last_values, update_episodes, steps_collected, rollout_sec = _collect_async_into(buf_slots[0])
+                    active_buffer = ep_gated_buffer if ep_gated_buffer is not None else buf_slots[0]
+                    last_values, update_episodes, steps_collected, rollout_sec = _collect_async_into(active_buffer)
                     st.total_env_steps += steps_collected
                 else:
                     sync_buffer.reset()
@@ -315,10 +337,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                     recent_episodes.extend(update_episodes)
                     st.episodes_completed += len(update_episodes)
 
-                active_buffer.compute_gae(
-                    last_values, gamma=st.ppo_cfg.gamma, gae_lambda=st.ppo_cfg.gae_lambda,
-                    macro_micro=st.ppo_cfg.macro_micro_gae, macro_gae_lambda=st.ppo_cfg.macro_gae_lambda,
-                )
+                if isinstance(active_buffer, EpisodeGatedRolloutBuffer):
+                    active_buffer.compute_gae(
+                        last_values, gamma=st.ppo_cfg.effective_gae_gamma, gae_lambda=st.ppo_cfg.gae_lambda,
+                        macro_micro=st.ppo_cfg.macro_micro_gae, macro_gae_lambda=st.ppo_cfg.macro_gae_lambda,
+                        max_batch_steps=target_rollout_steps,
+                    )
+                else:
+                    active_buffer.compute_gae(
+                        last_values, gamma=st.ppo_cfg.effective_gae_gamma, gae_lambda=st.ppo_cfg.gae_lambda,
+                        macro_micro=st.ppo_cfg.macro_micro_gae, macro_gae_lambda=st.ppo_cfg.macro_gae_lambda,
+                    )
+                if use_double_buffer and pipe_executor is not None:
+                    next_slot = 1 - cur_slot
+                    if update < args.total_updates and not stop_requested and not will_eval and not will_ppg:
+                        _sync_actor()
+                        next_buf = ep_gated_buffer if ep_gated_buffer is not None else buf_slots[next_slot]
+                        pending_rollout = pipe_executor.submit(_collect_async_into, next_buf)
+                    cur_slot = next_slot
                 flat_f, flat_m, flat_act, _, _, _, flat_ret = active_buffer.flatten()
                 if ppg_replay is not None:
                     ppg_replay.add_rollout(flat_f, flat_m, flat_ret)
@@ -370,7 +406,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "rollout_sec": round(rollout_sec, 3), "train_sec": round(train_sec, 3),
                     "update_sec": round(update_sec, 3), "steps_per_sec": round(sps, 2),
                     "policy_loss": round(metrics.policy_loss, 5), "value_loss": round(metrics.value_loss, 5),
-                    "aux_loss": round(metrics.aux_loss, 5), "kept_fraction": round(metrics.kept_fraction, 4),
+                    "aux_loss": round(metrics.aux_loss, 5), "uniform_kl_loss": round(metrics.uniform_kl_loss, 5),
+                    "kept_fraction": round(metrics.kept_fraction, 4),
                     "shaping_scale": round(current_shaping, 4), "entropy": round(metrics.entropy, 5),
                     "combat_entropy": round(metrics.combat_entropy, 5), "strategic_entropy": round(metrics.strategic_entropy, 5),
                     "reward_entropy": round(metrics.reward_entropy, 5), "rest_entropy": round(metrics.rest_entropy, 5),

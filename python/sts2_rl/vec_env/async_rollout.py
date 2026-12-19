@@ -49,7 +49,7 @@ def collect_async_rollout(
     buffer: Any,
     infer_fn: Callable[..., tuple[Any, ...]],
     *,
-    batch_wait_ms: float = 1.0,
+    batch_wait_ms: float = 0.4,
     pass_conditioning: bool = False,
 ) -> tuple[np.ndarray, list[EpisodeSummary], int]:
     """Collect ``target_steps`` on-policy transitions without lockstep straggler waits."""
@@ -151,7 +151,7 @@ def collect_async_rollout(
     futures = [env._pool.submit(worker_loop, slot) for slot in range(active_n)]
     served = 0
     coalesce_sec = max(0.0, batch_wait_ms / 1000.0)
-    target_batch = max(1, min(active_n, max(4, (active_n * 3) // 4)))
+    target_batch = max(1, min(active_n, 64, max(4, (active_n * 3) // 4)))
 
     try:
         while (served < target_steps) or (is_coop and not all(f.done() for f in futures)):

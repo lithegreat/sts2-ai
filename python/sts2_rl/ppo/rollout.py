@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+from collections import deque
+from dataclasses import dataclass
 from typing import Sequence
 
 import numpy as np
@@ -416,4 +419,292 @@ class VariableRolloutBuffer:
             np.asarray([v for w in self.worker_values for v in w], dtype=np.float32),
             self._flat_advantages,
             self._flat_returns,
+        )
+
+
+@dataclass
+class _PendingEpisode:
+    features: list[FeatureBatch]
+    masks: list[tuple[bool, ...]]
+    actions: list[int]
+    log_probs: list[float]
+    values: list[float]
+    rewards: list[float]
+    terminated: list[bool]
+    truncated: list[bool]
+    floors: list[int]
+    in_combat: list[bool]
+    combat_cleared: list[bool]
+    post_hp_ratios: list[float]
+    victory: list[bool]
+    final_floors: list[int]
+    max_probs: list[float]
+    banned_cards: list[tuple[int, ...]]
+    plan_ids: list[int]
+
+    @classmethod
+    def empty(cls) -> "_PendingEpisode":
+        return cls([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [])
+
+    def __len__(self) -> int:
+        return len(self.actions)
+
+    def slice_prefix(self, n: int) -> "_PendingEpisode":
+        prefix = _PendingEpisode(
+            self.features[:n], self.masks[:n], self.actions[:n], self.log_probs[:n],
+            self.values[:n], self.rewards[:n], self.terminated[:n], self.truncated[:n],
+            self.floors[:n], self.in_combat[:n], self.combat_cleared[:n], self.post_hp_ratios[:n],
+            self.victory[:n], self.final_floors[:n], self.max_probs[:n], self.banned_cards[:n], self.plan_ids[:n],
+        )
+        del self.features[:n], self.masks[:n], self.actions[:n], self.log_probs[:n]
+        del self.values[:n], self.rewards[:n], self.terminated[:n], self.truncated[:n]
+        del self.floors[:n], self.in_combat[:n], self.combat_cleared[:n], self.post_hp_ratios[:n]
+        del self.victory[:n], self.final_floors[:n], self.max_probs[:n], self.banned_cards[:n], self.plan_ids[:n]
+        return prefix
+
+
+@dataclass
+class _SealedTrajectory:
+    ep: _PendingEpisode
+    bootstrap_value: float
+
+
+class EpisodeGatedRolloutBuffer:
+    """SpireNet-style episode-gated trajectory store with full-episode aux backfill & unstitched-free GAE.
+
+    Each worker accumulates its ongoing episode until termination/truncation so every step from Floor 1
+    receives exact terminal aux targets (win, remaining floors, post-combat HP) and un-truncated
+    Macro/Micro GAE across the entire episode. Ultra-long episodes exceeding ``max_pending_steps``
+    force-release their oldest ``segment_len`` prefix with bootstrap V(s_T) to keep RAM bounded.
+    """
+
+    def __init__(
+        self,
+        num_workers: int,
+        *,
+        segment_len: int = 256,
+        max_pending_steps: int = 1280,
+        stitch_segments: bool = True,
+    ) -> None:
+        self.num_workers = num_workers
+        self.segment_len = max(16, int(segment_len))
+        self.max_pending_steps = max(self.segment_len, int(max_pending_steps))
+        self.stitch_segments = bool(stitch_segments)
+        self._pending: list[_PendingEpisode] = [_PendingEpisode.empty() for _ in range(num_workers)]
+        self._ready_lock = threading.Lock()
+        self._ready: deque[_SealedTrajectory] = deque()
+        self._ready_step_count = 0
+
+        # Active batch exposed via flatten() after compute_gae()
+        self._active_features: list[FeatureBatch] = []
+        self._active_masks: list[tuple[bool, ...]] = []
+        self._active_actions = np.empty((0,), dtype=np.int64)
+        self._active_log_probs = np.empty((0,), dtype=np.float32)
+        self._active_values = np.empty((0,), dtype=np.float32)
+        self._active_advantages = np.empty((0,), dtype=np.float32)
+        self._active_returns = np.empty((0,), dtype=np.float32)
+        self._active_max_probs = np.empty((0,), dtype=np.float32)
+        self._active_aux: tuple[np.ndarray, ...] = tuple(np.empty((0,), dtype=np.float32) for _ in range(6))
+        self._active_bans: list[tuple[int, ...]] = []
+        self._active_plans = np.empty((0,), dtype=np.int64)
+        self._active_has_cond = False
+
+    @property
+    def ready_steps(self) -> int:
+        return self._ready_step_count
+
+    def reset(self) -> None:
+        """Clear only the previous active batch; pending & surplus ready episodes persist across updates."""
+        self._active_features.clear()
+        self._active_masks.clear()
+        self._active_bans.clear()
+        self._active_has_cond = False
+
+    def clear_all(self) -> None:
+        """Full reset (e.g. environment reset or episode restart)."""
+        self.reset()
+        self._pending = [_PendingEpisode.empty() for _ in range(self.num_workers)]
+        with self._ready_lock:
+            self._ready.clear()
+            self._ready_step_count = 0
+
+    def _seal(self, ep: _PendingEpisode, bootstrap_value: float) -> None:
+        if len(ep) == 0:
+            return
+        with self._ready_lock:
+            self._ready.append(_SealedTrajectory(ep=ep, bootstrap_value=float(bootstrap_value)))
+            self._ready_step_count += len(ep)
+
+    def add_step(
+        self,
+        worker_slot: int,
+        *,
+        feature: FeatureBatch,
+        action_mask: tuple[bool, ...],
+        action: int,
+        log_prob: float,
+        value: float,
+        reward: float,
+        terminated: bool,
+        truncated: bool,
+        floor: int = 0,
+        in_combat: bool = False,
+        combat_cleared: bool = False,
+        post_hp_ratio: float = 0.0,
+        victory: bool = False,
+        final_floor: int = 0,
+        max_prob: float = 0.0,
+        banned_cards: tuple[int, ...] = (),
+        plan_id: int = 0,
+    ) -> None:
+        p = self._pending[worker_slot]
+        p.features.append(feature)
+        p.masks.append(action_mask)
+        p.actions.append(int(action))
+        p.log_probs.append(float(log_prob))
+        p.values.append(float(value))
+        p.rewards.append(float(reward))
+        p.terminated.append(bool(terminated))
+        p.truncated.append(bool(truncated))
+        p.floors.append(int(floor))
+        p.in_combat.append(bool(in_combat))
+        p.combat_cleared.append(bool(combat_cleared))
+        p.post_hp_ratios.append(float(post_hp_ratio))
+        p.victory.append(bool(victory))
+        p.final_floors.append(int(final_floor))
+        p.max_probs.append(float(max_prob))
+        p.banned_cards.append(banned_cards)
+        p.plan_ids.append(int(plan_id))
+
+        if terminated or truncated:
+            self._pending[worker_slot] = _PendingEpisode.empty()
+            self._seal(p, bootstrap_value=0.0 if terminated else float(value))
+        elif len(p) >= self.max_pending_steps:
+            # Force-release oldest segment_len prefix using next state's stored value as bootstrap.
+            cut = self.segment_len
+            boot_v = float(p.values[cut]) if cut < len(p) else float(value)
+            prefix = p.slice_prefix(cut)
+            self._seal(prefix, bootstrap_value=boot_v)
+
+    def compute_gae(
+        self,
+        last_values: np.ndarray,
+        *,
+        gamma: float,
+        gae_lambda: float,
+        macro_micro: bool = False,
+        macro_gae_lambda: float = 0.99,
+        max_batch_steps: int | None = None,
+    ) -> None:
+        trajs: list[_SealedTrajectory] = []
+        taken = 0
+        with self._ready_lock:
+            while self._ready:
+                if max_batch_steps is not None and taken >= max_batch_steps and len(trajs) > 0:
+                    break
+                seg = self._ready.popleft()
+                self._ready_step_count -= len(seg.ep)
+                trajs.append(seg)
+                taken += len(seg.ep)
+
+        # Fallback if no episode finished yet (e.g. warmup or short synthetic test): bootstrap ongoing trajectories.
+        if not trajs:
+            for w in range(self.num_workers):
+                if len(self._pending[w]) > 0:
+                    ep = self._pending[w]
+                    self._pending[w] = _PendingEpisode.empty()
+                    trajs.append(_SealedTrajectory(ep=ep, bootstrap_value=float(last_values[w])))
+
+        if not trajs:
+            raise RuntimeError("EpisodeGatedRolloutBuffer is empty")
+
+        feats: list[FeatureBatch] = []
+        masks: list[tuple[bool, ...]] = []
+        bans: list[tuple[int, ...]] = []
+        act_chunks: list[np.ndarray] = []
+        lp_chunks: list[np.ndarray] = []
+        val_chunks: list[np.ndarray] = []
+        adv_chunks: list[np.ndarray] = []
+        ret_chunks: list[np.ndarray] = []
+        mp_chunks: list[np.ndarray] = []
+        plan_chunks: list[np.ndarray] = []
+        aux_chunks: list[list[np.ndarray]] = [[] for _ in range(6)]
+        has_cond = False
+
+        for seg in trajs:
+            ep = seg.ep
+            vals = np.asarray(ep.values, dtype=np.float32)
+            rews = np.asarray(ep.rewards, dtype=np.float32)
+            terms = np.asarray(ep.terminated, dtype=np.bool_)
+            truncs = np.asarray(ep.truncated, dtype=np.bool_)
+            in_cb = np.asarray(ep.in_combat, dtype=np.bool_)
+
+            if self.stitch_segments or len(vals) <= self.segment_len:
+                adv = compute_trajectory_gae(
+                    vals, rews, terms, truncs, seg.bootstrap_value,
+                    gamma=gamma, gae_lambda=gae_lambda,
+                    in_combat=in_cb, macro_micro=macro_micro, macro_gae_lambda=macro_gae_lambda,
+                )
+            else:
+                parts: list[np.ndarray] = []
+                for start in range(0, len(vals), self.segment_len):
+                    end = min(len(vals), start + self.segment_len)
+                    boot = float(vals[end]) if end < len(vals) else seg.bootstrap_value
+                    parts.append(compute_trajectory_gae(
+                        vals[start:end], rews[start:end], terms[start:end], truncs[start:end], boot,
+                        gamma=gamma, gae_lambda=gae_lambda,
+                        in_combat=in_cb[start:end], macro_micro=macro_micro, macro_gae_lambda=macro_gae_lambda,
+                    ))
+                adv = np.concatenate(parts, axis=0)
+
+            feats.extend(ep.features)
+            masks.extend(ep.masks)
+            bans.extend(ep.banned_cards)
+            if not has_cond and (any(ep.banned_cards) or any(p != 0 for p in ep.plan_ids)):
+                has_cond = True
+            act_chunks.append(np.asarray(ep.actions, dtype=np.int64))
+            lp_chunks.append(np.asarray(ep.log_probs, dtype=np.float32))
+            val_chunks.append(vals)
+            adv_chunks.append(adv)
+            ret_chunks.append(adv + vals)
+            mp_chunks.append(np.asarray(ep.max_probs, dtype=np.float32))
+            plan_chunks.append(np.asarray(ep.plan_ids, dtype=np.int64))
+            aux = _compute_trajectory_aux_targets(
+                terms, truncs, ep.in_combat, ep.combat_cleared,
+                ep.post_hp_ratios, ep.victory, ep.floors, ep.final_floors,
+            )
+            for idx, arr in enumerate(aux):
+                aux_chunks[idx].append(arr)
+
+        self._active_features = feats
+        self._active_masks = masks
+        self._active_bans = bans
+        self._active_has_cond = has_cond
+        self._active_actions = np.concatenate(act_chunks, axis=0)
+        self._active_log_probs = np.concatenate(lp_chunks, axis=0)
+        self._active_values = np.concatenate(val_chunks, axis=0)
+        self._active_advantages = np.concatenate(adv_chunks, axis=0)
+        self._active_returns = np.concatenate(ret_chunks, axis=0)
+        self._active_max_probs = np.concatenate(mp_chunks, axis=0)
+        self._active_plans = np.concatenate(plan_chunks, axis=0)
+        self._active_aux = tuple(np.concatenate(chunks, axis=0) for chunks in aux_chunks)
+
+    def flatten_aux(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        return self._active_aux  # type: ignore[return-value]
+
+    def flatten_max_probs(self) -> np.ndarray:
+        return self._active_max_probs
+
+    def flatten_conditioning(self, *, max_ban_cards: int = 48) -> tuple[np.ndarray | None, np.ndarray | None]:
+        return _pack_conditioning(self._active_bans, self._active_plans, has_conditioning=self._active_has_cond, max_ban_cards=max_ban_cards)
+
+    def flatten(self) -> tuple[list[FeatureBatch], list[tuple[bool, ...]], np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        return (
+            self._active_features,
+            self._active_masks,
+            self._active_actions,
+            self._active_log_probs,
+            self._active_values,
+            self._active_advantages,
+            self._active_returns,
         )

@@ -1,6 +1,10 @@
 """PPO/PPG training primitives: collation, masked distributions, GAE, updates, and checkpoints."""
 
-from .batching import collate_feature_batches, length_bucketed_minibatches as _length_bucketed_minibatches
+from .batching import (
+    collate_feature_batches,
+    length_bucketed_minibatches as _length_bucketed_minibatches,
+    partition_logical_minibatches,
+)
 from .config import (
     ExponentialMovingAverage,
     PPOConfig,
@@ -14,14 +18,20 @@ from .config import (
     parse_screen_coeff_spec,
     save_checkpoint,
 )
-from .distributions import choice_uniform_probs, masked_categorical_stats
+from .distributions import choice_uniform_probs, masked_categorical_stats, uniform_cross_entropy
 from .inference import BucketedInferenceGraph, select_actions
 from .ppg import PPGUpdateMetrics, PpgReplayBuffer, ppg_auxiliary_update
-from .rollout import RolloutBuffer, VariableRolloutBuffer, compute_trajectory_gae as _compute_trajectory_gae
+from .rollout import (
+    EpisodeGatedRolloutBuffer,
+    RolloutBuffer,
+    VariableRolloutBuffer,
+    compute_trajectory_gae as _compute_trajectory_gae,
+)
 from .update import PPOUpdateMetrics, ppo_update
 
 __all__ = [
     "BucketedInferenceGraph",
+    "EpisodeGatedRolloutBuffer",
     "ExponentialMovingAverage",
     "PPGUpdateMetrics",
     "PPOConfig",
@@ -42,8 +52,10 @@ __all__ = [
     "load_checkpoint",
     "masked_categorical_stats",
     "parse_screen_coeff_spec",
+    "partition_logical_minibatches",
     "ppg_auxiliary_update",
     "ppo_update",
     "save_checkpoint",
     "select_actions",
+    "uniform_cross_entropy",
 ]

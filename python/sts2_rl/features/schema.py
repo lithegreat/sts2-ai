@@ -188,6 +188,7 @@ class FastFeatureBatch:
     enemy_token_indices: object
     ally_token_indices: object
     option_token_indices: object
+    ptr_array: object | None = None
 
     @property
     def token_count(self) -> int:
@@ -198,7 +199,7 @@ def decode_fast_features(buf: bytes | memoryview) -> tuple[FastFeatureBatch, int
     """Decode binary FeatureSequence emitted natively by C# into zero-copy NumPy views."""
     import numpy as np
 
-    raw = buf if isinstance(buf, bytes) else bytes(buf)
+    raw: bytes | memoryview = buf if isinstance(buf, (bytes, memoryview)) else bytes(buf)
     if len(raw) < 4:
         raise ValueError(f"fast feature buffer too short: {len(raw)}")
     n, act_index, _ = struct.unpack_from("<HBB", raw, 0)
@@ -244,6 +245,7 @@ def decode_fast_features(buf: bytes | memoryview) -> tuple[FastFeatureBatch, int
         enemy_token_indices=ptrs[p2:p3],
         ally_token_indices=ptrs[p3:p4],
         option_token_indices=ptrs[p4:],
+        ptr_array=ptrs,
     ), act_index
 
 

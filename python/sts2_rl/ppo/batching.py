@@ -1,10 +1,10 @@
-"""Dynamic-length tensor collation, pinned inference staging, and length-bucketed minibatching."""
+"""Dynamic-length tensor collation, double-buffered pinned staging, prefetching, and micro-batching."""
 
 from __future__ import annotations
 
 import random
 import threading
-from typing import Any, Sequence
+from typing import Any, Iterator, Sequence
 
 import numpy as np
 import torch
@@ -18,15 +18,15 @@ SEQ_TENSOR_KEYS = frozenset({
     "tertiary_id", "owner_id", "slot_id", "subtype_id", "token_mask",
 })
 
-_INFER_STAGE_MAX_B = 256
 _PTR_SLOTS_TUPLE = (HAND_SLOTS, POTION_SLOTS, MAX_ENEMIES, MAX_ALLIES, SELECT_OPTION_SLOTS)
 _PTR_TOTAL = sum(_PTR_SLOTS_TUPLE)
 _PTR_OFF_POT = HAND_SLOTS
 _PTR_OFF_ENEMY = _PTR_OFF_POT + POTION_SLOTS
 _PTR_OFF_ALLY = _PTR_OFF_ENEMY + MAX_ENEMIES
 _PTR_OFF_OPT = _PTR_OFF_ALLY + MAX_ALLIES
-_INFER_STAGE_LOCAL = threading.local()
-_PIN_MAX_BYTES = 32 * 1024 * 1024
+_STAGE_RING_LOCAL = threading.local()
+_DEFAULT_RING_SLOTS = 2
+_MAX_PINNED_TOKENS = 131072  # 131k tokens -> ~50 MB float32 pinned slot; covers 512x256 / 1024x128 micro-batches
 
 
 def _alloc_stage(shape: tuple[int, ...], dtype: torch.dtype, *, pin: bool) -> torch.Tensor:
@@ -38,20 +38,114 @@ def _alloc_stage(shape: tuple[int, ...], dtype: torch.dtype, *, pin: bool) -> to
     return torch.empty(shape, dtype=dtype)
 
 
-def _get_infer_stage(pin: bool = True) -> dict[str, Any]:
-    stage: dict[str, Any] | None = getattr(_INFER_STAGE_LOCAL, "stage", None)
-    if stage is None:
-        feat_buf = _alloc_stage((_INFER_STAGE_MAX_B * MAX_TOKENS * FEATURE_DIM,), torch.float32, pin=pin)
-        stage = {
-            "feat_buf": feat_buf,
-            "meta_buf": _alloc_stage((7 * _INFER_STAGE_MAX_B * MAX_TOKENS,), torch.int32, pin=pin),
-            "tmask_buf": _alloc_stage((_INFER_STAGE_MAX_B * MAX_TOKENS,), torch.bool, pin=pin),
-            "ptr_buf": _alloc_stage((_INFER_STAGE_MAX_B, _PTR_TOTAL), torch.int64, pin=pin),
-            "amask_buf": _alloc_stage((_INFER_STAGE_MAX_B, ACTION_COUNT), torch.bool, pin=pin),
-            "pinned": bool(feat_buf.is_pinned()),
-        }
-        _INFER_STAGE_LOCAL.stage = stage
-    return stage
+class _PinnedStageSlot:
+    """One resizable pinned host staging buffer with an optional CUDA copy-completion event."""
+
+    def __init__(self, cap_tokens: int, cap_batch: int, *, pin: bool = True) -> None:
+        self.cap_tokens = 0
+        self.cap_batch = 0
+        self.pin = pin
+        self.pinned = False
+        self.event: torch.cuda.Event | None = None
+        self.feat_buf: torch.Tensor
+        self.meta_buf: torch.Tensor
+        self.tmask_buf: torch.Tensor
+        self.ptr_buf: torch.Tensor
+        self.amask_buf: torch.Tensor
+        self.ensure(cap_tokens, cap_batch)
+
+    def ensure(self, need_tokens: int, need_batch: int) -> None:
+        if need_tokens <= self.cap_tokens and need_batch <= self.cap_batch:
+            return
+        if self.event is not None:
+            self.event.synchronize()
+            self.event = None
+        new_tokens = max(self.cap_tokens, need_tokens, 65536)
+        new_batch = max(self.cap_batch, need_batch, 512)
+        self.feat_buf = _alloc_stage((new_tokens * FEATURE_DIM,), torch.float32, pin=self.pin)
+        self.meta_buf = _alloc_stage((7 * new_tokens,), torch.int32, pin=self.pin)
+        self.tmask_buf = _alloc_stage((new_tokens,), torch.bool, pin=self.pin)
+        self.ptr_buf = _alloc_stage((new_batch, _PTR_TOTAL), torch.int64, pin=self.pin)
+        self.amask_buf = _alloc_stage((new_batch, ACTION_COUNT), torch.bool, pin=self.pin)
+        self.cap_tokens = new_tokens
+        self.cap_batch = new_batch
+        self.pinned = bool(self.feat_buf.is_pinned())
+
+
+class _PinnedStageRing:
+    """Thread-local double-buffered pinned host staging ring for zero-stall async H2D DMA."""
+
+    def __init__(self, n_slots: int = _DEFAULT_RING_SLOTS, *, pin: bool = True) -> None:
+        self.slots = [_PinnedStageSlot(65536, 512, pin=pin) for _ in range(max(1, n_slots))]
+        self.cursor = 0
+
+    def acquire(self, need_tokens: int, need_batch: int) -> _PinnedStageSlot:
+        slot = self.slots[self.cursor]
+        self.cursor = (self.cursor + 1) % len(self.slots)
+        if slot.event is not None:
+            slot.event.synchronize()
+            slot.event = None
+        slot.ensure(need_tokens, need_batch)
+        return slot
+
+
+def _get_stage_ring() -> _PinnedStageRing:
+    ring: _PinnedStageRing | None = getattr(_STAGE_RING_LOCAL, "ring", None)
+    if ring is None:
+        ring = _PinnedStageRing(n_slots=_DEFAULT_RING_SLOTS, pin=True)
+        _STAGE_RING_LOCAL.ring = ring
+    return ring
+
+
+def _fill_host_arrays(
+    batches: Sequence[FeatureBatch | FastFeatureBatch],
+    max_len: int,
+    feat_np: np.ndarray,
+    meta_np: np.ndarray,
+    tmask_np: np.ndarray,
+    ptr_np: np.ndarray,
+    *,
+    dirty_stage: bool,
+) -> None:
+    type_np, prim_np, sec_np, tert_np, owner_np, slot_np, sub_np = meta_np
+    hand_np = ptr_np[:, :_PTR_OFF_POT]
+    pot_np = ptr_np[:, _PTR_OFF_POT:_PTR_OFF_ENEMY]
+    enemy_np = ptr_np[:, _PTR_OFF_ENEMY:_PTR_OFF_ALLY]
+    ally_np = ptr_np[:, _PTR_OFF_ALLY:_PTR_OFF_OPT]
+    opt_np = ptr_np[:, _PTR_OFF_OPT:]
+
+    for i, b in enumerate(batches):
+        n = b.token_count
+        if n <= 0 or n > MAX_TOKENS:
+            raise FeatureLimitError(f"batch item {i} token_count {n} out of [1, {MAX_TOKENS}]")
+        if isinstance(b, FastFeatureBatch):
+            feat_np[i, :n, :] = b.token_features
+            if b.ptr_array is not None:
+                ptr_np[i] = b.ptr_array
+            else:
+                hand_np[i] = b.hand_token_indices
+                pot_np[i] = b.potion_token_indices
+                enemy_np[i] = b.enemy_token_indices
+                ally_np[i] = b.ally_token_indices
+                opt_np[i] = b.option_token_indices
+        else:
+            feat_np[i, :n, :] = np.asarray(b.token_features, dtype=np.float32)
+            hand_np[i] = b.hand_token_indices
+            pot_np[i] = b.potion_token_indices
+            enemy_np[i] = b.enemy_token_indices
+            ally_np[i] = b.ally_token_indices
+            opt_np[i] = b.option_token_indices
+        type_np[i, :n] = b.token_types
+        prim_np[i, :n] = b.primary_ids
+        sec_np[i, :n] = b.secondary_ids
+        tert_np[i, :n] = b.tertiary_ids
+        owner_np[i, :n] = b.owner_ids
+        slot_np[i, :n] = b.slot_ids
+        sub_np[i, :n] = b.subtype_ids
+        tmask_np[i, :n] = True
+        if dirty_stage and n < max_len:
+            feat_np[i, n:, :] = 0.0
+            meta_np[:, i, n:] = 0
 
 
 def collate_feature_batches(
@@ -70,52 +164,18 @@ def collate_feature_batches(
         raise FeatureLimitError(f"max token count {max_len} is outside [1, {MAX_TOKENS}]")
 
     dev = torch.device(device)
-    reuse_stage = dev.type == "cuda" and bsz <= _INFER_STAGE_MAX_B
-    if reuse_stage:
-        st = _get_infer_stage(pin=True)
-        feat_t = st["feat_buf"][: bsz * max_len * FEATURE_DIM].view(bsz, max_len, FEATURE_DIM)
-        meta_t = st["meta_buf"][: 7 * bsz * max_len].view(7, bsz, max_len)
-        tmask_t = st["tmask_buf"][: bsz * max_len].view(bsz, max_len)
-        ptr_t = st["ptr_buf"][:bsz]
+    total_tokens = bsz * max_len
+    if dev.type == "cuda" and total_tokens <= _MAX_PINNED_TOKENS:
+        slot = _get_stage_ring().acquire(total_tokens, bsz)
+        feat_t = slot.feat_buf[: total_tokens * FEATURE_DIM].view(bsz, max_len, FEATURE_DIM)
+        meta_t = slot.meta_buf[: 7 * total_tokens].view(7, bsz, max_len)
+        tmask_t = slot.tmask_buf[:total_tokens].view(bsz, max_len)
+        ptr_t = slot.ptr_buf[:bsz]
         feat_np, meta_np, tmask_np, ptr_np = feat_t.numpy(), meta_t.numpy(), tmask_t.numpy(), ptr_t.numpy()
         tmask_np.fill(False)
-    else:
-        feat_np = np.zeros((bsz, max_len, FEATURE_DIM), dtype=np.float32)
-        meta_np = np.zeros((7, bsz, max_len), dtype=np.int32)
-        tmask_np = np.zeros((bsz, max_len), dtype=np.bool_)
-        ptr_np = np.full((bsz, _PTR_TOTAL), -1, dtype=np.int64)
+        _fill_host_arrays(batches, max_len, feat_np, meta_np, tmask_np, ptr_np, dirty_stage=True)
 
-    type_np, prim_np, sec_np, tert_np, owner_np, slot_np, sub_np = meta_np
-    hand_np = ptr_np[:, :_PTR_OFF_POT]
-    pot_np = ptr_np[:, _PTR_OFF_POT:_PTR_OFF_ENEMY]
-    enemy_np = ptr_np[:, _PTR_OFF_ENEMY:_PTR_OFF_ALLY]
-    ally_np = ptr_np[:, _PTR_OFF_ALLY:_PTR_OFF_OPT]
-    opt_np = ptr_np[:, _PTR_OFF_OPT:]
-
-    for i, b in enumerate(batches):
-        n = b.token_count
-        if n <= 0 or n > MAX_TOKENS:
-            raise FeatureLimitError(f"batch item {i} token_count {n} out of [1, {MAX_TOKENS}]")
-        feat_np[i, :n, :] = b.token_features if isinstance(b, FastFeatureBatch) else np.asarray(b.token_features, dtype=np.float32)
-        type_np[i, :n] = b.token_types
-        prim_np[i, :n] = b.primary_ids
-        sec_np[i, :n] = b.secondary_ids
-        tert_np[i, :n] = b.tertiary_ids
-        owner_np[i, :n] = b.owner_ids
-        slot_np[i, :n] = b.slot_ids
-        sub_np[i, :n] = b.subtype_ids
-        tmask_np[i, :n] = True
-        if reuse_stage and n < max_len:
-            feat_np[i, n:, :] = 0.0
-            meta_np[:, i, n:] = 0
-        hand_np[i] = b.hand_token_indices
-        pot_np[i] = b.potion_token_indices
-        enemy_np[i] = b.enemy_token_indices
-        ally_np[i] = b.ally_token_indices
-        opt_np[i] = b.option_token_indices
-
-    if reuse_stage:
-        nb = bool(st["pinned"])
+        nb = slot.pinned
         t_type, t_prim, t_sec, t_tert, t_owner, t_slot, t_sub = meta_t.to(device=dev, non_blocking=nb).unbind(0)
         t_hand, t_pot, t_enemy, t_ally, t_opt = torch.split(ptr_t.to(device=dev, non_blocking=nb), _PTR_SLOTS_TUPLE, dim=1)
         out: dict[str, torch.Tensor] = {
@@ -129,27 +189,29 @@ def collate_feature_batches(
         if action_masks is not None:
             if len(action_masks) != bsz:
                 raise ValueError("action_masks length must match batches length")
-            amask_t = st["amask_buf"][:bsz]
+            amask_t = slot.amask_buf[:bsz]
             amask_np = amask_t.numpy()
             if isinstance(action_masks[0], np.ndarray):
                 np.stack(action_masks, axis=0, out=amask_np)
             else:
                 amask_np[:] = np.asarray(action_masks, dtype=np.bool_)
             out["action_mask"] = amask_t.to(device=dev, non_blocking=nb)
+        if nb:
+            ev = torch.cuda.Event()
+            ev.record(torch.cuda.current_stream(dev))
+            slot.event = ev
         return out
 
-    allow_pin = dev.type == "cuda" and bsz >= 128
+    feat_np = np.zeros((bsz, max_len, FEATURE_DIM), dtype=np.float32)
+    meta_np = np.zeros((7, bsz, max_len), dtype=np.int32)
+    tmask_np = np.zeros((bsz, max_len), dtype=np.bool_)
+    ptr_np = np.full((bsz, _PTR_TOTAL), -1, dtype=np.int64)
+    _fill_host_arrays(batches, max_len, feat_np, meta_np, tmask_np, ptr_np, dirty_stage=False)
 
     def _to_dev(arr: np.ndarray) -> torch.Tensor:
         if not arr.flags.c_contiguous:
             arr = np.ascontiguousarray(arr)
-        t = torch.from_numpy(arr)
-        if allow_pin and arr.nbytes <= _PIN_MAX_BYTES:
-            try:
-                return t.pin_memory().to(device=dev, non_blocking=True)
-            except RuntimeError:
-                pass
-        return t.to(device=dev)
+        return torch.from_numpy(arr).to(device=dev)
 
     t_type, t_prim, t_sec, t_tert, t_owner, t_slot, t_sub = _to_dev(meta_np).unbind(0)
     t_hand, t_pot, t_enemy, t_ally, t_opt = torch.split(_to_dev(ptr_np), _PTR_SLOTS_TUPLE, dim=1)
@@ -204,3 +266,69 @@ def length_bucketed_minibatches(
             start = end
     random.shuffle(batches)
     return batches
+
+
+def partition_logical_minibatches(
+    token_counts: np.ndarray,
+    minibatch_size: int,
+    *,
+    micro_batch_size: int = 0,
+    max_mb_tokens: int | None = None,
+) -> list[list[np.ndarray]]:
+    """Unbiased random logical minibatches, each split into length-sorted micro-batches (SpireNet style).
+
+    Returns a list of logical minibatches; each logical minibatch is a list of micro-batch index arrays
+    whose samples have homogeneous token lengths (minimal padding) while the logical minibatch itself
+    remains an unbiased uniform draw over the full iteration.
+    """
+    n = int(len(token_counts))
+    if n == 0:
+        return []
+    mb = max(1, int(minibatch_size))
+    micro_cap = mb if micro_batch_size <= 0 else max(1, min(mb, int(micro_batch_size)))
+    budget = int(max_mb_tokens) if (max_mb_tokens is not None and max_mb_tokens > 0) else 0
+
+    perm = np.random.permutation(n)
+    logical_batches: list[list[np.ndarray]] = []
+    for start in range(0, n, mb):
+        chunk = perm[start : start + mb]
+        if len(chunk) == 0:
+            continue
+        # Sort descending inside each logical minibatch so micro-batches pack with minimal padding.
+        sub_order = chunk[np.argsort(-token_counts[chunk], kind="stable")]
+        micros: list[np.ndarray] = []
+        pos = 0
+        m = len(sub_order)
+        while pos < m:
+            cur_max = int(token_counts[sub_order[pos]])
+            limit = min(m, pos + micro_cap)
+            if budget > 0:
+                end = pos + 1
+                while end < limit:
+                    # Since sorted descending, cur_max is already the max length of this micro-batch.
+                    if (end - pos + 1) * cur_max > budget:
+                        break
+                    end += 1
+            else:
+                end = limit
+            micros.append(sub_order[pos:end])
+            pos = end
+        logical_batches.append(micros)
+    return logical_batches
+
+
+def iter_prefetched_microbatches(
+    micro_index_list: Sequence[np.ndarray],
+    flat_features: Sequence[FeatureBatch | FastFeatureBatch],
+    flat_masks: Sequence[Any],
+    *,
+    device: torch.device,
+    prefetch: bool = True,
+) -> Iterator[tuple[np.ndarray, dict[str, torch.Tensor]]]:
+    """Yield (idx_np, collated_tensors) using the persistent pinned staging ring with async H2D DMA."""
+    del prefetch  # Single-thread persistent pinned ring avoids WDDM cross-thread cudaHostAlloc & context stalls.
+    for idx_np in micro_index_list:
+        idx_list = idx_np.tolist()
+        yield idx_np, collate_feature_batches(
+            [flat_features[i] for i in idx_list], [flat_masks[i] for i in idx_list], device=device
+        )

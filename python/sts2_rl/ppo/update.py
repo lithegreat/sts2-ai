@@ -13,7 +13,7 @@ from torch import nn
 from ..features import IDX as FEAT_IDX
 from ..model import EntityTokenTransformer, hl_gauss_loss
 from ..observation import ScreenKind
-from .batching import collate_feature_batches, length_bucketed_minibatches
+from .batching import iter_prefetched_microbatches, partition_logical_minibatches
 from .config import (
     ExponentialMovingAverage,
     PPOConfig,
@@ -22,8 +22,13 @@ from .config import (
     screen_lookup_table,
     uses_symlog_distributional_value,
 )
-from .distributions import is_elite_or_boss_combat, masked_behavior_and_entropy, masked_categorical_stats
-from .rollout import RolloutBuffer, VariableRolloutBuffer
+from .distributions import (
+    is_elite_or_boss_combat,
+    masked_behavior_and_entropy,
+    masked_categorical_stats,
+    uniform_cross_entropy,
+)
+from .rollout import EpisodeGatedRolloutBuffer, RolloutBuffer, VariableRolloutBuffer
 
 
 @dataclass(frozen=True)
@@ -45,6 +50,7 @@ class PPOUpdateMetrics:
     rest_entropy: float = 0.0
     kickstart_pi_kl: float = 0.0
     kickstart_v_loss: float = 0.0
+    uniform_kl_loss: float = 0.0
 
 
 def _compute_value_loss(
@@ -80,27 +86,37 @@ def _compute_aux_loss(
     fl_t: torch.Tensor,
     fl_m: torch.Tensor,
     zero: torch.Tensor,
+    *,
+    win_denom: float | None = None,
+    hp_denom: float | None = None,
+    fl_denom: float | None = None,
 ) -> torch.Tensor:
     if pv.win_logit is None:
         return zero
     mb_win_m = win_m[idx_t]
     bce = F.binary_cross_entropy_with_logits(pv.win_logit.float(), win_t[idx_t], reduction="none")
-    aux = torch.where(mb_win_m.sum() > 0.0, (bce * mb_win_m).sum() / mb_win_m.sum().clamp_min(1.0), zero)
-    for logit, target, mask in (
-        (pv.post_hp_logit, hp_t, hp_m),
-        (pv.rem_floors_logit, fl_t, fl_m),
+    if win_denom is not None:
+        aux = (bce * mb_win_m).sum() / win_denom if win_denom > 0.0 else zero
+    else:
+        aux = torch.where(mb_win_m.sum() > 0.0, (bce * mb_win_m).sum() / mb_win_m.sum().clamp_min(1.0), zero)
+    for logit, target, mask, denom in (
+        (pv.post_hp_logit, hp_t, hp_m, hp_denom),
+        (pv.rem_floors_logit, fl_t, fl_m, fl_denom),
     ):
         if logit is not None:
             m = mask[idx_t]
             mse = (torch.sigmoid(logit.float()) - target[idx_t]).pow(2)
-            aux = aux + torch.where(m.sum() > 0.0, (mse * m).sum() / m.sum().clamp_min(1.0), zero)
+            if denom is not None:
+                aux = aux + ((mse * m).sum() / denom if denom > 0.0 else zero)
+            else:
+                aux = aux + torch.where(m.sum() > 0.0, (mse * m).sum() / m.sum().clamp_min(1.0), zero)
     return aux
 
 
 def ppo_update(
     model: EntityTokenTransformer,
     optimizer: torch.optim.Optimizer,
-    buffer: RolloutBuffer | VariableRolloutBuffer,
+    buffer: RolloutBuffer | VariableRolloutBuffer | EpisodeGatedRolloutBuffer,
     config: PPOConfig,
     *,
     device: torch.device,
@@ -183,6 +199,11 @@ def ppo_update(
     clamped_screens = np.clip(screen_ids_np, 0, len(ent_tbl_np) - 1)
     ent_weights_all = to_dev(ent_tbl_np[clamped_screens].astype(np.float32))
 
+    ukl_weights_all: torch.Tensor | None = None
+    if config.uniform_kl_by_screen:
+        ukl_tbl_np = screen_lookup_table(config.uniform_kl_by_screen, default_combat=0.0, default_strategic=0.0)
+        ukl_weights_all = to_dev(ukl_tbl_np[clamped_screens].astype(np.float32))
+
     behavior_temps_all = (
         to_dev(np.where(is_strategic_np, float(config.strategic_temperature), float(config.combat_temperature)).astype(np.float32))
         if (config.combat_temperature != 1.0 or config.strategic_temperature != 1.0)
@@ -204,8 +225,14 @@ def ppo_update(
     autocast_enabled = config.use_bf16 and device.type == "cuda"
     zero_f32 = torch.zeros((), dtype=torch.float32, device=device)
 
+    # Precompute per-sample choice mask once on CPU so logical-minibatch denominators are exact across micro-batches.
+    has_choice_np = np.asarray(
+        [int(np.count_nonzero(m)) > 1 if isinstance(m, np.ndarray) else (sum(1 for x in m if x) > 1) for m in flat_masks],
+        dtype=np.float32,
+    )
+
     # Device-side accumulators eliminate per-minibatch .item() GPU-CPU sync stalls.
-    stats_acc = torch.zeros(19, dtype=torch.float64, device=device)
+    stats_acc = torch.zeros(20, dtype=torch.float64, device=device)
     mb_total_count = 0
     epochs_run = 0
 
@@ -214,15 +241,39 @@ def ppo_update(
         epoch_kl_acc = torch.zeros((), dtype=torch.float64, device=device)
         epoch_mb_count = 0
 
-        for mb_idx in length_bucketed_minibatches(token_counts, config.minibatch_size, max_mb_tokens=config.max_mb_tokens):
-            idx_list = mb_idx.tolist()
-            batch_inputs = collate_feature_batches([flat_features[i] for i in idx_list], [flat_masks[i] for i in idx_list], device=device)
+        logical_mbs = partition_logical_minibatches(
+            token_counts,
+            config.minibatch_size,
+            micro_batch_size=config.micro_batch_size,
+            max_mb_tokens=config.max_mb_tokens,
+        )
+        flat_micros: list[np.ndarray] = []
+        micro_meta: list[tuple[bool, bool, float, float, float, float, float]] = []
+        for micros in logical_mbs:
+            mb_all = np.concatenate(micros) if len(micros) > 1 else micros[0]
+            mb_n = float(len(mb_all))
+            mb_pol = float(max(1.0, has_choice_np[mb_all].sum()))
+            mb_win_d = float(win_m_np[mb_all].sum())
+            mb_hp_d = float(hp_m_np[mb_all].sum())
+            mb_fl_d = float(fl_m_np[mb_all].sum())
+            k_count = len(micros)
+            for mi, idx_np in enumerate(micros):
+                flat_micros.append(idx_np)
+                micro_meta.append((mi == 0, mi == k_count - 1, mb_n, mb_pol, mb_win_d, mb_hp_d, mb_fl_d))
+
+        for step_i, (mb_idx, batch_inputs) in enumerate(
+            iter_prefetched_microbatches(flat_micros, flat_features, flat_masks, device=device, prefetch=device.type == "cuda")
+        ):
+            is_first, is_last, mb_n, mb_pol, mb_win_d, mb_hp_d, mb_fl_d = micro_meta[step_i]
             mb_amask = batch_inputs.pop("action_mask")
             idx_t = torch.from_numpy(mb_idx).to(device=device, non_blocking=True)
             mb_actions = actions_all[idx_t]
             mb_adv = advantages_all[idx_t]
+            micro_weight = float(len(mb_idx)) / mb_n
 
-            optimizer.zero_grad(set_to_none=True)
+            if is_first:
+                optimizer.zero_grad(set_to_none=True)
+
             with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=autocast_enabled):
                 pv = model(
                     **batch_inputs, action_mask=mb_amask,
@@ -256,15 +307,24 @@ def ppo_update(
                 from ..taste import taste_log_prob
                 new_log_probs = taste_log_prob(new_log_probs, taste_keep_all[idx_t], taste_add_all[idx_t])
 
+            has_choice_f = (mb_amask.sum(dim=-1) > 1).float()
             log_ratio = new_log_probs - old_log_probs_all[idx_t]
             ratio = torch.exp(log_ratio.clamp(-20.0, 20.0))
-            pg_loss = -torch.min(mb_adv * ratio, mb_adv * torch.clamp(ratio, 1.0 - config.clip_eps, 1.0 + config.clip_eps)).mean()
-            v_loss = _compute_value_loss(pv, model, target_returns_all[idx_t], target_old_values_all[idx_t], config.value_clip_eps)
+            pg_per = -torch.min(mb_adv * ratio, mb_adv * torch.clamp(ratio, 1.0 - config.clip_eps, 1.0 + config.clip_eps))
+            pg_loss = (pg_per * has_choice_f).sum() / mb_pol
+            v_loss = _compute_value_loss(pv, model, target_returns_all[idx_t], target_old_values_all[idx_t], config.value_clip_eps) * micro_weight
             aux_loss = (
-                _compute_aux_loss(pv, idx_t, win_t_all, win_m_all, hp_t_all, hp_m_all, fl_t_all, fl_m_all, zero_f32)
+                _compute_aux_loss(
+                    pv, idx_t, win_t_all, win_m_all, hp_t_all, hp_m_all, fl_t_all, fl_m_all, zero_f32,
+                    win_denom=mb_win_d, hp_denom=mb_hp_d, fl_denom=mb_fl_d,
+                )
                 if config.aux_coef > 0.0 else zero_f32
             )
-            weighted_entropy = (entropy * ent_weights_all[idx_t]).mean()
+            weighted_entropy = (entropy * ent_weights_all[idx_t] * has_choice_f).sum() / mb_pol
+            ukl_loss = (
+                (uniform_cross_entropy(pv.logits, mb_amask, choice_uniform=config.use_choice_uniform) * ukl_weights_all[idx_t]).sum() / mb_pol
+                if ukl_weights_all is not None else zero_f32
+            )
 
             kick_pi_val: float | torch.Tensor = 0.0
             kick_v_val: float | torch.Tensor = 0.0
@@ -273,27 +333,26 @@ def ppo_update(
                     pv, batch_inputs, mb_amask, is_strategic=is_strategic_all[idx_t],
                     scale=kickstart_scale, student_cfg=model.config, return_tensors=True,
                 )
+                kick_loss = kick_loss * micro_weight
+                kick_pi_val = kick_pi_val * micro_weight
+                kick_v_val = kick_v_val * micro_weight
                 if kickstart_phase == 0:
                     loss = kick_loss + config.vf_coef * v_loss + config.aux_coef * aux_loss
                 else:
-                    loss = pg_loss + config.vf_coef * v_loss + config.aux_coef * aux_loss - effective_ent_coef * weighted_entropy + kick_loss
+                    loss = pg_loss + config.vf_coef * v_loss + config.aux_coef * aux_loss - effective_ent_coef * weighted_entropy + ukl_loss + kick_loss
             else:
-                loss = pg_loss + config.vf_coef * v_loss + config.aux_coef * aux_loss - effective_ent_coef * weighted_entropy
+                loss = pg_loss + config.vf_coef * v_loss + config.aux_coef * aux_loss - effective_ent_coef * weighted_entropy + ukl_loss
 
             if removal_priority_table is not None and removal_coef > 0.0:
                 from ..removal_rules import removal_teach_loss
                 rem_loss, _, _ = removal_teach_loss(pv.logits, mb_amask, batch_inputs, removal_priority_table, coef=removal_coef)
-                loss = loss + rem_loss
+                loss = loss + rem_loss * micro_weight
 
             loss.backward()
-            grad_norm_t = nn.utils.clip_grad_norm_(model.parameters(), config.max_grad_norm)
-            optimizer.step()
-            if ema is not None:
-                ema.update(model)
 
             with torch.no_grad():
-                approx_kl_t = ((ratio - 1.0) - log_ratio).mean()
-                clip_frac_t = ((ratio - 1.0).abs() > config.clip_eps).float().mean()
+                approx_kl_t = (((ratio - 1.0) - log_ratio) * has_choice_f).sum() / mb_pol
+                clip_frac_t = (((ratio - 1.0).abs() > config.clip_eps).float() * has_choice_f).sum() / mb_pol
                 has_choice = mb_amask.sum(dim=-1) > 1
                 mb_screens = batch_inputs["subtype_id"][:, 0]
                 is_c = ((mb_screens == int(ScreenKind.COMBAT)) & has_choice).to(torch.float64)
@@ -309,11 +368,10 @@ def ppo_update(
                 stats_acc[0] += pg_loss.detach().to(torch.float64)
                 stats_acc[1] += v_loss.detach().to(torch.float64)
                 stats_acc[2] += aux_loss.detach().to(torch.float64)
-                stats_acc[3] += entropy.mean().detach().to(torch.float64)
+                stats_acc[3] += (entropy.detach() * has_choice_f).sum().to(torch.float64) / mb_pol
                 stats_acc[4] += loss.detach().to(torch.float64)
                 stats_acc[5] += approx_kl_t.to(torch.float64)
                 stats_acc[6] += clip_frac_t.to(torch.float64)
-                stats_acc[7] += grad_norm_t.detach().to(torch.float64)
                 stats_acc[8] += (ent64 * is_c).sum()
                 stats_acc[9] += is_c.sum()
                 stats_acc[10] += (ent64 * is_s).sum()
@@ -325,7 +383,16 @@ def ppo_update(
                 stats_acc[16] += kick_pi_val
                 stats_acc[17] += kick_v_val
                 stats_acc[18] += (~torch.isfinite(loss.detach())).to(torch.float64)
+                stats_acc[19] += ukl_loss.detach().to(torch.float64)
                 epoch_kl_acc += approx_kl_t.to(torch.float64)
+
+            if is_last:
+                grad_norm_t = nn.utils.clip_grad_norm_(model.parameters(), config.max_grad_norm)
+                optimizer.step()
+                if ema is not None:
+                    ema.update(model)
+                with torch.no_grad():
+                    stats_acc[7] += grad_norm_t.detach().to(torch.float64)
                 epoch_mb_count += 1
                 mb_total_count += 1
 
@@ -355,4 +422,5 @@ def ppo_update(
         rest_entropy=float(s[14] / s[15]) if s[15] > 0.0 else 0.0,
         kickstart_pi_kl=float(s[16] * inv_mb),
         kickstart_v_loss=float(s[17] * inv_mb),
+        uniform_kl_loss=float(s[19] * inv_mb),
     )

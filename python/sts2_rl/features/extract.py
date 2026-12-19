@@ -6,6 +6,7 @@ from ..action_mask import HAND_SLOTS, POTION_SLOTS, SELECT_OPTION_SLOTS
 from ..observation import (
     MAX_ALLIES,
     MAX_ENEMIES,
+    NO_MAP_NODE,
     AllyToken,
     CardToken,
     DrawPileEntry,
@@ -21,6 +22,7 @@ from ..observation import (
     PotionToken,
     PowerToken,
     RelicToken,
+    ScreenKind,
     SummaryState,
     canonicalize,
 )
@@ -415,6 +417,7 @@ def extract_features(obs: ObservationSnapshot) -> FeatureBatch:
     for i, enemy in enumerate(c.combat.enemies[:MAX_ENEMIES]):
         enemy_indices[i] = _add_enemy(b, enemy, i, calc.playable_damage, enemy_tp_dmg[i], enemy_tp_lethal[i])
 
+    is_combat_screen = c.summary.screen_kind == ScreenKind.COMBAT
     for i, card in enumerate(c.combat.hand[:HAND_SLOTS]):
         hand_indices[i] = _add_card(b, card, TOKEN_HAND_CARD, 1 + i, hand_tp_dmg[i], hand_tp_lethal[i])
     for entry in c.combat.draw_pile:
@@ -423,13 +426,19 @@ def extract_features(obs: ObservationSnapshot) -> FeatureBatch:
         _add_card(b, card, TOKEN_DISCARD_CARD)
     for card in c.combat.exhaust_pile:
         _add_card(b, card, TOKEN_EXHAUST_CARD)
-    for card in c.player.master_deck:
-        _add_card(b, card, TOKEN_MASTER_DECK_CARD)
+    if not is_combat_screen:
+        for card in c.player.master_deck:
+            _add_card(b, card, TOKEN_MASTER_DECK_CARD)
 
     for i, option in enumerate(c.choices.options[:SELECT_OPTION_SLOTS]):
         option_indices[i] = _add_option(b, option, i, c.map, topo, c.player.gold)
-    for i, node in enumerate(c.map.nodes):
-        _add_map_node(b, node, i, topo, c.summary)
+    if is_combat_screen:
+        cur_idx = c.map.current_node
+        if cur_idx != NO_MAP_NODE and 0 <= cur_idx < len(c.map.nodes):
+            _add_map_node(b, c.map.nodes[cur_idx], cur_idx, topo, c.summary)
+    else:
+        for i, node in enumerate(c.map.nodes):
+            _add_map_node(b, node, i, topo, c.summary)
 
     if len(b.types) > MAX_TOKENS:
         raise FeatureLimitError(f"visible state produced {len(b.types)} entity tokens; max is {MAX_TOKENS}")

@@ -70,6 +70,7 @@ def uses_symlog_distributional_value(model: EntityTokenTransformer) -> bool:
 class PPOConfig:
     rollout_steps: int = 128
     gamma: float = 0.9985
+    gae_gamma: float | None = None
     gae_lambda: float = 0.95
     macro_micro_gae: bool = True
     macro_gae_lambda: float = 0.99
@@ -79,8 +80,10 @@ class PPOConfig:
     max_mb_tokens: int = 57344
     ppo_epochs: int = 2
     minibatch_size: int = 512
+    micro_batch_size: int = 0
     learning_rate: float = 1.2e-4
     min_learning_rate: float = 2e-5
+    lr_schedule: str = "cosine"
     weight_decay: float = 1e-4
     clip_eps: float = 0.2
     value_clip_eps: float = 0.2
@@ -93,6 +96,7 @@ class PPOConfig:
     potion_exploration_eps: float = 0.0
     ent_coef_by_screen: tuple[tuple[int, float], ...] = ()
     exploration_by_screen: tuple[tuple[int, float], ...] = ()
+    uniform_kl_by_screen: tuple[tuple[int, float], ...] = ()
     confident_threshold: float = 0.92
     confident_keep_prob: float = 0.25
     kl_lr_target: float | None = None
@@ -106,12 +110,25 @@ class PPOConfig:
     ppg_minibatch_size: int = 512
     ppg_beta_clone: float = 1.0
     ppg_replay_rollouts: int = 2
+    episode_gated_rollout: bool = False
+    max_pending_steps: int = 1280
+    stitch_segments: bool = True
+
+    @property
+    def effective_gae_gamma(self) -> float:
+        return self.gamma if self.gae_gamma is None else float(self.gae_gamma)
 
     def validate(self) -> None:
         if self.rollout_steps <= 0 or self.ppo_epochs <= 0 or self.minibatch_size <= 0:
             raise ValueError("rollout_steps, ppo_epochs, and minibatch_size must be positive")
+        if self.micro_batch_size < 0:
+            raise ValueError("micro_batch_size must be non-negative")
         if not 0.0 < self.gamma <= 1.0 or not 0.0 <= self.gae_lambda <= 1.0:
             raise ValueError("invalid gamma or gae_lambda")
+        if self.gae_gamma is not None and not 0.0 < self.gae_gamma <= 1.0:
+            raise ValueError("invalid gae_gamma")
+        if self.lr_schedule not in ("cosine", "constant"):
+            raise ValueError(f"unsupported lr_schedule: {self.lr_schedule!r}")
         if not 0.0 < self.max_vram_fraction <= 0.95:
             raise ValueError("max_vram_fraction must be in (0, 0.95]")
 

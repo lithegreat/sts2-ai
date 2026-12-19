@@ -130,16 +130,31 @@ public static class FeatureExtractor
         for (int i = 0; i < Math.Min(c.Combat.Enemies.Count, ObservationLimits.MaxEnemies); i++)
             b.EnemyIdx[i] = AddEnemy(b, c.Combat.Enemies[i], i, calc.PlayableDamage, enemyTpDmg[i], enemyTpLethal[i]);
 
+        bool isCombatScreen = c.Summary.ScreenKind == ScreenKind.Combat;
         for (int i = 0; i < Math.Min(c.Combat.Hand.Count, ActionSpace.HandSlots); i++)
             b.HandIdx[i] = AddCard(b, c.Combat.Hand[i], FeatureSequence.TokenHandCard, 1 + i, handTpDmg[i], handTpLethal[i]);
         foreach (DrawPileEntry entry in c.Combat.DrawPile) AddDrawEntry(b, entry);
         foreach (CardToken card in c.Combat.DiscardPile) AddCard(b, card, FeatureSequence.TokenDiscardCard);
         foreach (CardToken card in c.Combat.ExhaustPile) AddCard(b, card, FeatureSequence.TokenExhaustCard);
-        foreach (CardToken card in c.Player.MasterDeck) AddCard(b, card, FeatureSequence.TokenMasterDeckCard);
+        if (!isCombatScreen)
+        {
+            foreach (CardToken card in c.Player.MasterDeck) AddCard(b, card, FeatureSequence.TokenMasterDeckCard);
+        }
 
         for (int i = 0; i < Math.Min(c.Choices.Options.Count, ActionSpace.SelectOptionSlots); i++)
             b.OptionIdx[i] = AddOption(b, c.Choices.Options[i], i, c.Map, topo, c.Player.Gold);
-        for (int i = 0; i < c.Map.Nodes.Count; i++) AddMapNode(b, c.Map.Nodes[i], i, topo, c.Summary);
+        if (isCombatScreen)
+        {
+            int curIdx = c.Map.CurrentNode;
+            if (curIdx != ObservationLimits.NoMapNode && curIdx >= 0 && curIdx < c.Map.Nodes.Count)
+            {
+                AddMapNode(b, c.Map.Nodes[curIdx], curIdx, topo, c.Summary);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < c.Map.Nodes.Count; i++) AddMapNode(b, c.Map.Nodes[i], i, topo, c.Summary);
+        }
 
         b.CommitCount();
         return b;
