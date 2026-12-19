@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Rewards;
@@ -409,6 +410,14 @@ public static partial class PlayerAiMod
 
         if (scan.State == ScanState.Busy)
         {
+            if (_mode == AiModMode.AutoFullRun
+                && !SaveLoadTracker.IsInSettleGrace(clock.ElapsedMilliseconds)
+                && actionTimer.Elapsed.TotalSeconds >= delaySec
+                && FullRunActionExecutor.TryAdvanceNonDecisionUi())
+            {
+                actionTimer.Restart();
+                return true;
+            }
             long now = clock.ElapsedMilliseconds;
             if (getNotReadySince() < 0) setNotReadySince(now);
             _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
@@ -426,13 +435,42 @@ public static partial class PlayerAiMod
         setNotReadySince(-1);
         Assist.CurrentSelection = scan.Selection;
 
+        bool isInCombatDecision = scan.Decision.Kind == DecisionKind.Combat
+            || (scan.Decision.Kind == DecisionKind.CardSelect && CombatManager.Instance?.IsInProgress == true);
         bool shouldAutoAct =
             _mode == AiModMode.AutoFullRun ||
-            (_mode == AiModMode.AutoCombat && scan.Decision.Kind == DecisionKind.Combat);
+            (_mode == AiModMode.AutoCombat && isInCombatDecision);
 
-        // Auto-advance unambiguous host-auto steps (e.g., single choice or free gold reward)
+        // Auto-advance unambiguous host-auto steps (e.g., single choice, confirm selection, or free gold reward).
+        // When not auto-acting (e.g., Advisor mode), still refresh the HUD with the single 100% action so the
+        // overlay never freezes on stale buttons from the previous screen.
         if (scan.State == ScanState.Auto && scan.AutoIndex >= 0 && scan.AutoIndex < scan.Decision.Actions.Count)
         {
+            int nAuto = scan.Decision.Actions.Count;
+            float[] autoProbs = new float[nAuto];
+            autoProbs[scan.AutoIndex] = 1.0f;
+            var autoPred = new SpireNetPrediction
+            {
+                Logits = autoProbs,
+                Probabilities = autoProbs,
+                BestAction = scan.AutoIndex,
+                Value = 0f,
+                WinProbability = 0.5f,
+                PredictedRemainingFloors = 0f,
+                PredictedPostHpRatio = float.NaN,
+            };
+            _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
+            _overlay?.UpdateSpireNetRecommendations(
+                scan.Decision,
+                autoPred,
+                run.TotalFloor,
+                localPlayer.Creature.MaxHp,
+                scan.PlayerCount,
+                0.0,
+                _activeSnmTag,
+                _pauseBanner,
+                showFloatingBadges: !shouldAutoAct);
+
             long autoNowMs = clock.ElapsedMilliseconds;
             bool allowAutoStep = shouldAutoAct
                 && !SaveLoadTracker.IsInSettleGrace(autoNowMs)
