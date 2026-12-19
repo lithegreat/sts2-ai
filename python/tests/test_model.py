@@ -158,3 +158,97 @@ def test_invalid_model_configs_rejected() -> None:
             pass
         else:
             raise AssertionError("invalid ModelConfig was accepted")
+
+
+def test_4m_preset_and_scalar_to_hl_gauss_migration(tmp_path) -> None:
+    from sts2_rl.model_config import MODEL_PRESETS, project_scalar_value_head_to_hl_gauss
+    from sts2_rl.ppo import ExponentialMovingAverage, PPOConfig, save_checkpoint
+    from sts2_rl.train.cli import parse_train_args
+    from sts2_rl.train.setup import init_train_state, load_init_weights_compatible
+
+    # 1. 4m preset matches SpireNet 4m scale (~3.5M-4.5M params) and runs cleanly.
+    cfg_4m = MODEL_PRESETS["4m"]
+    assert cfg_4m.d_model == 224 and cfg_4m.n_layers == 4 and cfg_4m.ffn_dim == 1024
+    m_4m = EntityTokenTransformer(cfg_4m)
+    assert 3_000_000 <= m_4m.parameter_count() <= 4_800_000
+
+    # 2. Exponential-family Gaussian projection preserves scalar critic values within < 0.01 across [-0.3, 2.3].
+    torch.manual_seed(7)
+    w_s = torch.randn((1, 32), dtype=torch.float32) * 0.08
+    b_s = torch.tensor([0.35], dtype=torch.float32)
+    w_d, b_d = project_scalar_value_head_to_hl_gauss(w_s, b_s, v_min=-0.5, v_max=2.5, num_bins=51)
+    centers = torch.linspace(-0.5, 2.5, 51, dtype=torch.float32)
+    ctx = torch.randn((64, 32), dtype=torch.float32)
+    v_scalar = (ctx @ w_s.T + b_s).squeeze(-1)
+    mask_interior = (v_scalar >= -0.3) & (v_scalar <= 2.3)
+    assert bool(mask_interior.any())
+    v_dist = (torch.softmax(ctx @ w_d.T + b_d, dim=-1) * centers).sum(dim=-1)
+    max_err = float((v_dist[mask_interior] - v_scalar[mask_interior]).abs().max().item())
+    assert max_err < 0.01
+
+    # 3. End-to-end --resume --migrate-hlgauss preserves policy logits bit-for-bit and value within < 0.01.
+    _, inp, amask = _inputs()
+
+    scalar_cfg = ModelConfig(
+        d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16,
+        dropout=0.0, value_bins=1, value_symlog=False,
+    )
+    m_scalar = EntityTokenTransformer(scalar_cfg).eval()
+    with torch.no_grad():
+        m_scalar.value_head.weight.mul_(0.1)
+        m_scalar.value_head.bias.fill_(0.25)
+        pv_before = m_scalar(**inp, action_mask=amask)
+
+    # Also test load_init_weights_compatible direct projection.
+    dist_cfg = ModelConfig(
+        d_model=32, n_layers=1, n_heads=2, ffn_dim=64, pointer_dim=16,
+        dropout=0.0, value_bins=51, value_min=-0.5, value_max=2.5, value_symlog=False,
+    )
+    m_dist = EntityTokenTransformer(dist_cfg).eval()
+    load_init_weights_compatible(m_dist, m_scalar.state_dict(), src_model_config={"value_bins": 1, "value_symlog": False})
+    with torch.no_grad():
+        pv_after = m_dist(**inp, action_mask=amask)
+    assert torch.allclose(pv_before.logits, pv_after.logits, atol=1e-6)
+    assert abs(float(pv_before.value.item()) - float(pv_after.value.item())) < 0.01
+
+    # Save scalar checkpoint with populated Adam state and resume with --migrate-hlgauss.
+    opt = torch.optim.AdamW(m_scalar.parameters(), lr=1e-4)
+    m_scalar.train()
+    pv_tr = m_scalar(**inp, action_mask=amask)
+    (pv_tr.value.pow(2).mean() + pv_tr.logits[amask].mean() * 0.0).backward()
+    opt.step()
+    m_scalar.eval()
+    with torch.no_grad():
+        pv_saved = m_scalar(**inp, action_mask=amask)
+
+    ckpt_path = tmp_path / "scalar.pt"
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    save_checkpoint(
+        ckpt_path,
+        model=m_scalar,
+        ema=ExponentialMovingAverage(m_scalar, decay=0.998),
+        optimizer=opt,
+        ppo_config=PPOConfig(use_bf16=False),
+        update_count=10,
+        total_env_steps=1000,
+        episodes_completed=5,
+        seed_cursor=5,
+        best_eval_score=10.0,
+    )
+    args = parse_train_args([
+        "--recipe", "spirenet",
+        "--run-dir", str(run_dir),
+        "--resume", str(ckpt_path),
+        "--migrate-hlgauss",
+        "--device", "cpu",
+        "--no-bf16",
+    ])
+    st = init_train_state(args, ("IRONCLAD",), torch.device("cpu"))
+    assert st.model.config.value_bins == 51 and not st.model.config.value_symlog
+    st.model.eval()
+    with torch.no_grad():
+        pv_migrated = st.model(**inp, action_mask=amask)
+    assert torch.allclose(pv_saved.logits, pv_migrated.logits, atol=1e-6)
+    assert abs(float(pv_saved.value.item()) - float(pv_migrated.value.item())) < 0.01
+

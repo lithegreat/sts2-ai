@@ -17,6 +17,7 @@ from ..curriculum import AscensionCurriculum, AscensionCurriculumConfig
 from ..entity_priors import DEFAULT_PRIORS_PATH, DEFAULT_VOCAB_PATH, apply_entity_priors
 from ..kickstart import KickstartConfig, KickstartTeacher
 from ..model import EntityTokenTransformer, ModelConfig
+from ..model_config import project_scalar_value_head_to_hl_gauss
 from ..ppo import ExponentialMovingAverage, PPOConfig, PopArtNormalizer, load_checkpoint
 from ..removal_rules import RemovalRuleConfig, build_removal_priority_table
 from ..vocab import VocabTable
@@ -56,9 +57,32 @@ def load_init_weights_compatible(
     exact_count = expanded_count = 0
     fresh_keys: list[str] = []
 
+    dst_cfg = model.config
+    can_project_scalar_to_hlgauss = (
+        dst_cfg.value_bins > 1
+        and not dst_cfg.value_symlog
+        and "value_head.weight" in weights
+        and "value_head.bias" in weights
+        and weights["value_head.weight"].ndim == 2
+        and weights["value_head.weight"].shape[0] == 1
+        and weights["value_head.weight"].shape[1] == target_state["value_head.weight"].shape[1]
+    )
+    projected_vh: tuple[torch.Tensor, torch.Tensor] | None = None
+    if can_project_scalar_to_hlgauss:
+        w_dist, b_dist = project_scalar_value_head_to_hl_gauss(
+            weights["value_head.weight"],
+            weights["value_head.bias"],
+            v_min=dst_cfg.value_min,
+            v_max=dst_cfg.value_max,
+            num_bins=dst_cfg.value_bins,
+        )
+        projected_vh = (
+            w_dist.to(dtype=target_state["value_head.weight"].dtype, device=target_state["value_head.weight"].device),
+            b_dist.to(dtype=target_state["value_head.bias"].dtype, device=target_state["value_head.bias"].device),
+        )
+
     skip_value_head = False
     if src_model_config is not None:
-        dst_cfg = model.config
         skip_value_head = (
             int(src_model_config.get("value_bins", 1)) != dst_cfg.value_bins
             or bool(src_model_config.get("value_symlog", False)) != dst_cfg.value_symlog
@@ -67,7 +91,19 @@ def load_init_weights_compatible(
         )
 
     for key, dst in target_state.items():
-        if key == "value_bin_centers" or (skip_value_head and key in ("value_head.weight", "value_head.bias")):
+        if key == "value_bin_centers":
+            merged[key] = dst
+            fresh_keys.append(key)
+            continue
+        if projected_vh is not None and key == "value_head.weight":
+            merged[key] = projected_vh[0]
+            expanded_count += 1
+            continue
+        if projected_vh is not None and key == "value_head.bias":
+            merged[key] = projected_vh[1]
+            expanded_count += 1
+            continue
+        if skip_value_head and key in ("value_head.weight", "value_head.bias"):
             merged[key] = dst
             fresh_keys.append(key)
             continue
@@ -173,19 +209,60 @@ def init_train_state(args: argparse.Namespace, characters: tuple[str, ...], devi
     )
 
     if resume_ckpt is not None:
-        model.load_state_dict(resume_ckpt["model_state"])
-        if resume_ckpt.get("ema_state") is not None:
-            ema.load_state_dict(resume_ckpt["ema_state"])
+        src_bins = int(resume_ckpt.get("model_config", {}).get("value_bins", 1))
+        migrating_hlgauss = bool(getattr(args, "migrate_hlgauss", False)) and src_bins == 1 and model_cfg.value_bins > 1
+        extra = resume_ckpt.get("extra", {})
+        if migrating_hlgauss:
+            def _fold_popart_scalar(sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+                pa_state = extra.get("popart_state")
+                if pa_state is None or "value_head.weight" not in sd or "value_head.bias" not in sd:
+                    return sd
+                pa = PopArtNormalizer.from_state_dict(pa_state)
+                out = dict(sd)
+                out["value_head.weight"] = sd["value_head.weight"] * pa.std
+                out["value_head.bias"] = sd["value_head.bias"] * pa.std + pa.mean
+                return out
+
+            load_init_weights_compatible(
+                model, _fold_popart_scalar(resume_ckpt["model_state"]), src_model_config=resume_ckpt.get("model_config")
+            )
+            if resume_ckpt.get("ema_state") is not None:
+                load_init_weights_compatible(
+                    ema.shadow, _fold_popart_scalar(resume_ckpt["ema_state"]), src_model_config=resume_ckpt.get("model_config")  # type: ignore[arg-type]
+                )
+            else:
+                state.ema = ExponentialMovingAverage(model, decay=ppo_cfg.ema_decay)
+            # Load optimizer state while dropping only value_head moments (whose shape changed 1 -> K).
+            saved_opt = resume_ckpt["optimizer_state"]
+            vh_param_ids = {id(p) for p in model.value_head.parameters()}
+            live_id_to_idx: dict[int, int] = {}
+            idx_counter = 0
+            for grp in optimizer.param_groups:
+                for p in grp["params"]:
+                    live_id_to_idx[id(p)] = idx_counter
+                    idx_counter += 1
+            vh_indices = {live_id_to_idx[pid] for pid in vh_param_ids if pid in live_id_to_idx}
+            filtered_state = {
+                k: v for k, v in saved_opt.get("state", {}).items() if int(k) not in vh_indices
+            }
+            optimizer.load_state_dict({"state": filtered_state, "param_groups": saved_opt["param_groups"]})
+            logger.warning(
+                "Migrated scalar value_head -> %d-bin HL-Gauss [%.2f, %.2f] on resume (policy/trunk/optimizer preserved)",
+                model_cfg.value_bins, model_cfg.value_min, model_cfg.value_max,
+            )
         else:
-            state.ema = ExponentialMovingAverage(model, decay=ppo_cfg.ema_decay)
-        optimizer.load_state_dict(resume_ckpt["optimizer_state"])
+            model.load_state_dict(resume_ckpt["model_state"])
+            if resume_ckpt.get("ema_state") is not None:
+                ema.load_state_dict(resume_ckpt["ema_state"])
+            else:
+                state.ema = ExponentialMovingAverage(model, decay=ppo_cfg.ema_decay)
+            optimizer.load_state_dict(resume_ckpt["optimizer_state"])
         state.start_update = int(resume_ckpt.get("update_count", 0))
         state.total_env_steps = int(resume_ckpt.get("total_env_steps", 0))
         state.episodes_completed = int(resume_ckpt.get("episodes_completed", 0))
         state.seed_cursor = int(resume_ckpt.get("seed_cursor", args.seed_start))
         state.best_eval_score = float(resume_ckpt.get("best_eval_score", float("-inf")))
-        extra = resume_ckpt.get("extra", {})
-        had_legacy_popart_on_dist = use_distributional_critic and (extra.get("popart_state") is not None)
+        had_legacy_popart_on_dist = (not migrating_hlgauss) and use_distributional_critic and (extra.get("popart_state") is not None)
         if extra.get("popart_state") is not None and state.popart is not None:
             state.popart = PopArtNormalizer.from_state_dict(extra["popart_state"])
         if getattr(args, "reset_value_head", False) or had_legacy_popart_on_dist:

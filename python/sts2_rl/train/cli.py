@@ -92,10 +92,11 @@ def build_arg_parser(*, recipe: str = "default") -> argparse.ArgumentParser:
     p.add_argument("--run-dir", type=Path, default=Path(r"D:\ss_ai\artifacts\runs\ironclad_a10"))
     p.add_argument("--resume", type=Path, default=None)
     p.add_argument("--reset-value-head", action="store_true")
+    p.add_argument("--migrate-hlgauss", action="store_true")
     p.add_argument("--init-weights", type=Path, default=None)
     p.add_argument("--characters", type=str, default="IRONCLAD")
     p.add_argument("--ascension", type=int, default=10)
-    p.add_argument("--model-preset", choices=("5m", "12m", "19m", "19m-moe"), default="5m")
+    p.add_argument("--model-preset", choices=("4m", "5m", "12m", "19m", "19m-moe"), default="5m")
     p.add_argument("--dropout", type=float, default=None)
     p.add_argument("--id-dropout", type=float, default=0.0)
     p.add_argument("--reward-preset", choices=("legacy", "unbiased"), default="legacy")
@@ -283,6 +284,19 @@ def build_model_config(args: argparse.Namespace, resume_ckpt: dict[str, Any] | N
         raw_cfg.setdefault("value_symlog", False)
         for k in ("use_film", "use_owner_pooling", "use_additive_pointer", "use_static_prior", "use_deck_relic_mech"):
             raw_cfg.setdefault(k, False)
+        if getattr(args, "migrate_hlgauss", False) and int(raw_cfg.get("value_bins", 1)) == 1:
+            target_bins = max(2, int(getattr(args, "value_bins", 51)))
+            if args.reward_preset == "unbiased":
+                raw_cfg["value_bins"] = target_bins
+                raw_cfg["value_symlog"] = False
+                raw_cfg["value_min"] = -0.5
+                raw_cfg["value_max"] = 2.5
+            else:
+                use_symlog = not args.no_value_symlog
+                raw_cfg["value_bins"] = target_bins
+                raw_cfg["value_symlog"] = use_symlog
+                raw_cfg["value_min"] = -6.0 if use_symlog else -4.0
+                raw_cfg["value_max"] = 6.0 if use_symlog else 4.0
         return ModelConfig(**raw_cfg)
 
     base_preset = MODEL_PRESETS[args.model_preset]

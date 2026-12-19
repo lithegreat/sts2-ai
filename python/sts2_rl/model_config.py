@@ -75,6 +75,7 @@ class ModelConfig:
 
 
 MODEL_PRESETS: dict[str, ModelConfig] = {
+    "4m": ModelConfig(d_model=224, n_layers=4, n_heads=4, ffn_dim=1024, pointer_dim=128),
     "5m": ModelConfig(d_model=256, n_layers=4, n_heads=4, ffn_dim=1536, pointer_dim=128),
     "12m": ModelConfig(d_model=320, n_layers=6, n_heads=8, ffn_dim=1280, pointer_dim=128),
     "19m": ModelConfig(d_model=384, n_layers=8, n_heads=8, ffn_dim=1536, pointer_dim=128),
@@ -122,6 +123,42 @@ def hl_gauss_loss(
     probs = (cdf[:, 1:] - cdf[:, :-1]).clamp_min(1e-8)
     probs = probs / probs.sum(dim=-1, keepdim=True)
     return -(probs * F.log_softmax(logits_f32, dim=-1)).sum(dim=-1).mean()
+
+
+def project_scalar_value_head_to_hl_gauss(
+    w_out: torch.Tensor,
+    b_out: torch.Tensor,
+    *,
+    v_min: float = -0.5,
+    v_max: float = 2.5,
+    num_bins: int = 51,
+    init_sigma: float | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Project a scalar Linear(d, 1) value head into an equivalent linear HL-Gauss Linear(d, K) head.
+
+    Uses the exponential-family Gaussian log-density parameterization (matching SpireNet hlgauss_migration):
+        W_dist[k, :] = ((c_k - v0) / s^2) * w_out
+        b_dist[k]    = ((c_k - v0) / s^2) * (b_out - v0) - (c_k - v0)^2 / (2 * s^2)
+    so softmax(W_dist @ ctx + b_dist) reproduces the scalar expectation v(ctx) within < 0.01 across [v_min + 2s, v_max - 2s].
+    """
+    if num_bins <= 1 or not (v_max > v_min):
+        raise ValueError("num_bins must be > 1 and v_max > v_min")
+    if w_out.ndim != 2 or w_out.shape[0] != 1 or b_out.numel() != 1:
+        raise ValueError(f"expected scalar value head shapes (1, d) and (1,), got {tuple(w_out.shape)} and {tuple(b_out.shape)}")
+    bin_width = (v_max - v_min) / float(num_bins - 1)
+    sigma = max(0.75 * bin_width, min(0.10, (v_max - v_min) / 30.0)) if init_sigma is None else float(init_sigma)
+    if sigma <= 0.0:
+        raise ValueError(f"init_sigma must be positive, got {sigma}")
+
+    w64 = w_out.detach().to(dtype=torch.float64)
+    b64 = float(b_out.detach().to(dtype=torch.float64).item())
+    centers = torch.linspace(v_min, v_max, num_bins, dtype=torch.float64, device=w64.device)
+    v0 = float(min(max(b64, v_min), v_max))
+    u = centers - v0
+    inv_var = 1.0 / (sigma * sigma)
+    w_dist = (u * inv_var).unsqueeze(1) * w64
+    b_dist = (u * inv_var) * (b64 - v0) - 0.5 * (u * u) * inv_var
+    return w_dist.to(dtype=w_out.dtype), b_dist.to(dtype=b_out.dtype)
 
 
 @dataclass(frozen=True)
