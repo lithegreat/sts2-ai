@@ -260,6 +260,10 @@ def _add_enemy(
     f[IDX["block_symlog"]] = symlog_norm(float(enemy.block))
     f[IDX["enemy_passive_damage_symlog"]] = symlog_norm(float(enemy.passive_turn_damage))
     f[IDX["enemy_passive_lethal"]] = float(enemy.passive_lethal)
+    f[IDX["enemy_forecast_damage_symlog"]] = symlog_norm(float(enemy.forecast_damage))
+    f[IDX["enemy_forecast_attack_prob"]] = enemy.forecast_attack_pct / 100.0
+    f[IDX["enemy_forecast_buff_prob"]] = enemy.forecast_buff_pct / 100.0
+    f[IDX["enemy_forecast_debuff_prob"]] = enemy.forecast_debuff_pct / 100.0
     f[IDX["target_preview_damage_symlog"]] = symlog_norm(float(tp_max_dmg))
     f[IDX["target_preview_lethal"]] = tp_lethal
     intent = enemy.visible_intent

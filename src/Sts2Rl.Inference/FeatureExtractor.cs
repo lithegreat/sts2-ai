@@ -249,6 +249,10 @@ public static class FeatureExtractor
         f[HpScaled] = enemy.Hp / 100f; f[MaxHpScaled] = enemy.MaxHp / 100f; f[BlockScaled] = enemy.Block / 100f;
         f[HpSymlog] = SymlogNorm(enemy.Hp); f[BlockSymlog] = SymlogNorm(enemy.Block);
         f[EnemyPassiveDamageSymlog] = SymlogNorm(enemy.PassiveTurnDamage); f[EnemyPassiveLethal] = enemy.PassiveLethal;
+        f[EnemyForecastDamageSymlog] = SymlogNorm(enemy.ForecastDamage);
+        f[EnemyForecastAttackProb] = enemy.ForecastAttackPct / 100f;
+        f[EnemyForecastBuffProb] = enemy.ForecastBuffPct / 100f;
+        f[EnemyForecastDebuffProb] = enemy.ForecastDebuffPct / 100f;
         f[TargetPreviewDamageSymlog] = SymlogNorm(tpMaxDmg); f[TargetPreviewLethal] = tpLethal;
         f[IntentDamageScaled] = intent.Damage / 100f; f[IntentHitsScaled] = intent.Hits / 10f; f[IntentBlockScaled] = intent.Block / 100f;
         if (intent.Damage > 0) f[DamageSymlog] = SymlogNorm(intent.Damage * (intent.Hits > 0 ? intent.Hits : 1));

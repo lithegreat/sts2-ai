@@ -156,8 +156,27 @@ def test_schema_action_space_matches_python_constants() -> None:
 
 
 def test_feature_dimension_matches_columns() -> None:
-    assert FEATURE_DIM == len(FEATURE_COLUMNS) == 96
+    assert FEATURE_DIM == len(FEATURE_COLUMNS) == 100
     assert len(set(FEATURE_COLUMNS)) == len(FEATURE_COLUMNS)
+
+
+def test_enemy_forecast_canonicalization_and_roundtrip() -> None:
+    from dataclasses import replace
+
+    raw = fs.create_visible_base()
+    # Enemy 0 has a visible ATTACK intent; enemy 1 has an UNKNOWN intent (must zero forecast).
+    e0 = replace(raw.combat.enemies[0], forecast_damage=24, forecast_attack_pct=80, forecast_buff_pct=20, forecast_debuff_pct=150)
+    e1 = replace(raw.combat.enemies[1], forecast_damage=99, forecast_attack_pct=100, forecast_buff_pct=50, forecast_debuff_pct=50)
+    obs = replace(raw, combat=replace(raw.combat, enemies=(e0, e1)))
+    dec = decode_observation(encode_observation(obs))
+    assert dec.combat.enemies[0].forecast_damage == 24
+    assert dec.combat.enemies[0].forecast_attack_pct == 80
+    assert dec.combat.enemies[0].forecast_buff_pct == 20
+    assert dec.combat.enemies[0].forecast_debuff_pct == 100
+    assert dec.combat.enemies[1].forecast_damage == 0
+    assert dec.combat.enemies[1].forecast_attack_pct == 0
+    assert dec.combat.enemies[1].forecast_buff_pct == 0
+    assert dec.combat.enemies[1].forecast_debuff_pct == 0
 
 
 def test_roundtrip_and_unknown_intent_zeroing() -> None:

@@ -220,7 +220,11 @@ public static partial class ObservationCanonicalizer
                     IntentFlags = (ushort)((intent.IntentFlags & 0x0FFEu) | (1u << (int)kind))
                 },
             PassiveTurnDamage = source.PassiveTurnDamage,
-            PassiveLethal = RequireBool(source.PassiveLethal, "enemy.passive_lethal")
+            PassiveLethal = RequireBool(source.PassiveLethal, "enemy.passive_lethal"),
+            ForecastDamage = kind == VisibleIntentKind.Unknown ? 0 : Math.Max(0, source.ForecastDamage),
+            ForecastAttackPct = kind == VisibleIntentKind.Unknown ? (byte)0 : Math.Min((byte)100, source.ForecastAttackPct),
+            ForecastBuffPct = kind == VisibleIntentKind.Unknown ? (byte)0 : Math.Min((byte)100, source.ForecastBuffPct),
+            ForecastDebuffPct = kind == VisibleIntentKind.Unknown ? (byte)0 : Math.Min((byte)100, source.ForecastDebuffPct)
         };
     }
 }

@@ -272,6 +272,10 @@ public sealed class EnemyToken
     public VisibleIntent VisibleIntent { get; set; } = new();
     public int PassiveTurnDamage { get; set; }
     public byte PassiveLethal { get; set; }
+    public int ForecastDamage { get; set; }
+    public byte ForecastAttackPct { get; set; }
+    public byte ForecastBuffPct { get; set; }
+    public byte ForecastDebuffPct { get; set; }
 }
 
 public sealed class HandTargetPreview

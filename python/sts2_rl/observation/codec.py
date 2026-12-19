@@ -56,7 +56,7 @@ _CARD = struct.Struct("<HBBhBBiiBIHH")
 _DRAW_ENTRY = struct.Struct("<HBH")
 _ALLY_HDR = struct.Struct("<HBiii")
 _ENEMY_HDR = struct.Struct("<Hiii")
-_ENEMY_TAIL = struct.Struct("<BiBiHiB")
+_ENEMY_TAIL = struct.Struct("<BiBiHiBiBBB")
 _TARGET_PREVIEW = struct.Struct("<BBiB")
 _MAP_NODE = struct.Struct("<BBBB")
 _MAP_EDGE = struct.Struct("<HH")
@@ -155,6 +155,7 @@ def encode_observation(obs: ObservationSnapshot) -> bytes:
         buf += _ENEMY_TAIL.pack(
             int(it.kind), it.damage, it.hits, it.block, it.intent_flags,
             e.passive_turn_damage, e.passive_lethal,
+            e.forecast_damage, e.forecast_attack_pct, e.forecast_buff_pct, e.forecast_debuff_pct,
         )
 
     _write_seq(buf, _TARGET_PREVIEW, cb.target_previews, lambda x: (x.hand_slot, x.enemy_slot, x.damage, x.lethal))
@@ -208,11 +209,12 @@ def decode_observation(frame: bytes | bytearray | memoryview) -> ObservationSnap
     for _ in range(r.count(MAX_ENEMIES, "combat.enemies")):
         mid, e_hp, e_mhp, e_blk = r.take(_ENEMY_HDR)
         e_powers = r.take_seq(_POWER, PowerToken, MAX_POWERS, "enemy.powers")
-        ik, idmg, ihits, iblk, iflags, pdmg, pleth = r.take(_ENEMY_TAIL)
+        ik, idmg, ihits, iblk, iflags, pdmg, pleth, fdmg, fatk, fbuff, fdebuff = r.take(_ENEMY_TAIL)
         enemies.append(EnemyToken(
             monster_id=mid, hp=e_hp, max_hp=e_mhp, block=e_blk, powers=e_powers,
             visible_intent=VisibleIntent(kind=ik, damage=idmg, hits=ihits, block=iblk, intent_flags=iflags),
             passive_turn_damage=pdmg, passive_lethal=pleth,
+            forecast_damage=fdmg, forecast_attack_pct=fatk, forecast_buff_pct=fbuff, forecast_debuff_pct=fdebuff,
         ))
 
     combat = CombatView(

@@ -127,6 +127,11 @@ FEATURE_COLUMNS: tuple[str, ...] = (
     "history_room_steps_scaled",
     "history_last_action_scaled",
     "history_declined_rewards_scaled",
+    # Public enemy move-pattern forecast (zero when intent is Unknown)
+    "enemy_forecast_damage_symlog",
+    "enemy_forecast_attack_prob",
+    "enemy_forecast_buff_prob",
+    "enemy_forecast_debuff_prob",
 )
 FEATURE_DIM = len(FEATURE_COLUMNS)
 IDX = {name: index for index, name in enumerate(FEATURE_COLUMNS)}

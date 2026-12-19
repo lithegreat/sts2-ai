@@ -181,7 +181,11 @@
       { "name": "powers", "type": "PowerToken[]" },
       { "name": "visible_intent", "type": "VisibleIntent" },
       { "name": "passive_turn_damage", "type": "i32" },
-      { "name": "passive_lethal", "type": "u8" }
+      { "name": "passive_lethal", "type": "u8" },
+      { "name": "forecast_damage", "type": "i32" },
+      { "name": "forecast_attack_pct", "type": "u8" },
+      { "name": "forecast_buff_pct", "type": "u8" },
+      { "name": "forecast_debuff_pct", "type": "u8" }
     ],
     "HandTargetPreview": [
       { "name": "hand_slot", "type": "u8" },

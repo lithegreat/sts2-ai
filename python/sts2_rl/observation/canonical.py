@@ -241,15 +241,21 @@ def _canonical_ally(ally: AllyToken, path: str) -> AllyToken:
 
 def _canonical_enemy(enemy: EnemyToken, path: str) -> EnemyToken:
     e = _not_null(enemy, path)
+    vis = _canonical_intent(e.visible_intent, f"{path}.visible_intent")
+    is_unknown = vis.kind == VisibleIntentKind.UNKNOWN
     return EnemyToken(
         monster_id=_u16(e.monster_id, f"{path}.monster_id"),
         hp=_i32(e.hp, f"{path}.hp"),
         max_hp=_i32(e.max_hp, f"{path}.max_hp"),
         block=_i32(e.block, f"{path}.block"),
         powers=_canonical_seq(e.powers, MAX_POWERS, f"{path}.powers", _canonical_power, _power_key),
-        visible_intent=_canonical_intent(e.visible_intent, f"{path}.visible_intent"),
+        visible_intent=vis,
         passive_turn_damage=_i32(e.passive_turn_damage, f"{path}.passive_turn_damage"),
         passive_lethal=_flag(e.passive_lethal, f"{path}.passive_lethal"),
+        forecast_damage=0 if is_unknown else max(0, _i32(e.forecast_damage, f"{path}.forecast_damage")),
+        forecast_attack_pct=0 if is_unknown else min(100, _u8(e.forecast_attack_pct, f"{path}.forecast_attack_pct")),
+        forecast_buff_pct=0 if is_unknown else min(100, _u8(e.forecast_buff_pct, f"{path}.forecast_buff_pct")),
+        forecast_debuff_pct=0 if is_unknown else min(100, _u8(e.forecast_debuff_pct, f"{path}.forecast_debuff_pct")),
     )
 
 

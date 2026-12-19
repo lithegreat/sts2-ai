@@ -8,7 +8,7 @@ namespace Sts2Rl.Inference;
 /// </summary>
 public sealed class FeatureSequence
 {
-    public const int FeatureDim = 96;
+    public const int FeatureDim = 100;
     public const int MaxTokens = 640;
     public const int VocabCapacity = 2048;
     public const int UnknownId = 1;
@@ -86,6 +86,8 @@ internal static class FeatureColumns
     public const int OptionCostDeltaScaled = 88, OptionDamageDeltaSymlog = 89, OptionBlockDeltaSymlog = 90;
     public const int TargetPreviewDamageSymlog = 91, TargetPreviewLethal = 92;
     public const int HistoryRoomStepsScaled = 93, HistoryLastActionScaled = 94, HistoryDeclinedRewardsScaled = 95;
+    public const int EnemyForecastDamageSymlog = 96, EnemyForecastAttackProb = 97;
+    public const int EnemyForecastBuffProb = 98, EnemyForecastDebuffProb = 99;
 
     private const float SymlogClip = 8f;
 

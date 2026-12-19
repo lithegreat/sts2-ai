@@ -217,6 +217,10 @@ class EnemyToken:
     visible_intent: VisibleIntent
     passive_turn_damage: int = 0
     passive_lethal: int = 0
+    forecast_damage: int = 0
+    forecast_attack_pct: int = 0
+    forecast_buff_pct: int = 0
+    forecast_debuff_pct: int = 0
 
 
 @dataclass(frozen=True)

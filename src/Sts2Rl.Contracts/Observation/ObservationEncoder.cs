@@ -185,6 +185,10 @@ public static class ObservationEncoder
             w.Write(enemy.VisibleIntent.IntentFlags);
             w.Write(enemy.PassiveTurnDamage);
             w.Write(enemy.PassiveLethal);
+            w.Write(enemy.ForecastDamage);
+            w.Write(enemy.ForecastAttackPct);
+            w.Write(enemy.ForecastBuffPct);
+            w.Write(enemy.ForecastDebuffPct);
         }
 
         w.Write((ushort)s.Combat.TargetPreviews.Count);

@@ -99,7 +99,8 @@ internal static class SharedGameProjection
         List<Creature> allies,
         List<Creature> enemies,
         Func<Creature, (int PassiveDamage, byte PassiveLethal)>? enemyPassive = null,
-        List<HandTargetPreview>? targetPreviews = null)
+        List<HandTargetPreview>? targetPreviews = null,
+        Func<Creature, CombatState, (int ForecastDamage, byte ForecastAttackPct, byte ForecastBuffPct, byte ForecastDebuffPct)>? enemyForecast = null)
     {
         if (combatState == null || pcs == null)
             return new CombatView();
@@ -145,6 +146,11 @@ internal static class SharedGameProjection
         foreach (Creature enemy in enemies)
         {
             (int passiveDmg, byte passiveLethal) = enemyPassive != null ? enemyPassive(enemy) : (0, (byte)0);
+            VisibleIntent visIntent = ProjectVisibleIntent(enemy, combatState);
+            (int fcDmg, byte fcAtk, byte fcBuff, byte fcDebuff) =
+                visIntent.Kind != VisibleIntentKind.Unknown && enemyForecast != null
+                    ? enemyForecast(enemy, combatState)
+                    : (0, (byte)0, (byte)0, (byte)0);
             enemyTokens.Add(new EnemyToken
             {
                 MonsterId = enemy.Monster != null ? VocabId(vocab, enemy.Monster.Id) : VocabTable.UnknownId,
@@ -152,9 +158,13 @@ internal static class SharedGameProjection
                 MaxHp = enemy.MaxHp,
                 Block = enemy.Block,
                 Powers = ProjectPowers(vocab, enemy),
-                VisibleIntent = ProjectVisibleIntent(enemy, combatState),
+                VisibleIntent = visIntent,
                 PassiveTurnDamage = passiveDmg,
-                PassiveLethal = passiveLethal
+                PassiveLethal = passiveLethal,
+                ForecastDamage = fcDmg,
+                ForecastAttackPct = fcAtk,
+                ForecastBuffPct = fcBuff,
+                ForecastDebuffPct = fcDebuff
             });
         }
 

@@ -619,7 +619,8 @@ internal sealed partial class HeadlessProjector
         => SharedGameProjection.ProjectCombat(
             _vocab, combatState, pcs, handTokens, allies, enemies,
             enemyPassive: ComputeEnemyPassiveDamage,
-            targetPreviews: pcs != null ? ComputeHandTargetPreviews(pcs, handTokens, enemies) : null);
+            targetPreviews: pcs != null ? ComputeHandTargetPreviews(pcs, handTokens, enemies) : null,
+            enemyForecast: ComputeEnemyPatternForecast);
 
     private CardToken ProjectCard(CardModel card, bool playable)
         => SharedGameProjection.ProjectCard(_vocab, card, playable);
