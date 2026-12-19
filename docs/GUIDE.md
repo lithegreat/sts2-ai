@@ -65,7 +65,7 @@
 .\scripts\package_player_mod.ps1 -Dtype fp16
 ```
 
-脚本会自动完成三件事：编译 `Sts2AiAutoPlay`、导出 `model.s2m`、在 `dist\Sts2AiAutoPlay\` 生成一键安装脚本。
+脚本会自动完成：编译 `Sts2AiAutoPlay`、导出 `model.s2m`、在 `dist\Sts2AiAutoPlay\` 生成一键安装脚本，并同步在 `dist\Sts2AiAutoPlay_Workshop\` 构建通过官方规则自检的 Steam Workshop 上传工作区（可直接配合 `megacrit/sts2-mod-uploader` 的 `ModUploader.exe upload -w dist\Sts2AiAutoPlay_Workshop` 上传）。
 
 #### 第 2 步：安装到游戏
 进入 `dist\Sts2AiAutoPlay\`，双击运行 `Install_Sts2AiAutoPlay.bat`。它会自动查找 Steam 下的《杀戮尖塔 2》目录并将 Mod 复制到 `mods\Sts2AiAutoPlay\`。
@@ -77,11 +77,12 @@
 |---|---|---|
 | `F7` | 单步执行 | 立即让 AI 执行当前最优的 1 步（在 `ADVISOR` 或 `AUTO COMBAT` 局外界面也可用，HUD 中也提供 `Step [F7]` 按钮） |
 | `F8` | 切换模式 | 在 **OFF（暂停）** / **ADVISOR（军师提示）** / **AUTO COMBAT（自动战斗）** / **AUTO FULL RUN（全程托管）** 之间循环 |
-| `F9` | 切换速度 | 调整自动出牌间隔（`0.15s` / `0.45s` / `0.90s`） |
+| `F9` | 切换速度 | 调整自动出牌间隔（`0.10s` / `0.25s` / `0.45s` / `0.80s` / `1.50s` / `2.50s`，HUD 按钮支持左/右键切换并自动保存） |
 | `F10` | 折叠面板 | 展开或收起屏幕上的 AI HUD 面板 |
 
 > 小贴士：
-> - 新手推荐先用 **ADVISOR** 模式配合 `F7` 单步执行，AI 会在手牌、选项和地图节点上方显示本地化推荐名称、概率和局势评分 `V`。
+> - **可拖动现代化 HUD**：按住面板顶部标题栏可自由拖动到屏幕任意位置（自动钳制在窗口内并通过游戏官方 `ModStorage` API 持久化保存位置、折叠态、透明度与悬浮角标偏好，零全局文件系统访问），双击标题栏可一键复位回右上角；悬停在半透明面板上时会自动恢复清晰显示。
+> - 新手推荐先用 **ADVISOR** 模式配合 `F7` 单步执行，或直接点击 HUD 推荐列表中的任意一条建议（带概率进度条）立即执行对应操作；同时支持通过顶部 `OFF / ADV / CMBT / FULL` 分段按钮一键直达任意模式，并用 `Tags` 按钮按需显隐卡牌与地图节点上的悬浮角标。
 > - 玩家端默认启用可开关的轻量 **UXGuard** 护栏（防止无收益丢弃药水、优先领取免费金币/遗物、屏蔽非战斗死循环），并内置动作防连点去重与连续 5 次执行失败自动切回 `ADVISOR` 暂停保护。
 > - 如需按角色使用不同专精权重，只需将对应模型放入 `mods\Sts2AiAutoPlay\models\<CHARACTER>.s2m`（如 `IRONCLAD.s2m`、`SILENT.s2m`），Mod 会按当前角色自动切换并在缺失时回退至默认 `model.s2m`。
 
@@ -137,6 +138,7 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 ```
 
 常用参数说明：
+- `--recipe spirenet`：推荐的 SpireNet 对齐高吞吐训练配方（一键开启 `--reward-preset unbiased` 势能无偏奖励与线性 `[-0.5, 2.5]` HL-Gauss、`--gamma 0.9998 --gae-gamma 1.0 --gae-lambda 0.99 --macro-gae-lambda 0.99`、`--ppo-epochs 1 --ppg-every 0 --dropout 0.0`、`--minibatch-size 4096 --micro-batch-size 512` 梯度累积、`--lr 1.4e-4 --lr-schedule constant --kl-lr-target 0.01`、`--uniform-kl-by-screen` 防坍塌势垒及 `--episode-gated-rollout` 整局门控跨段 GAE；仍可用任意显式 CLI 参数逐项覆盖）。
 - `--resume <checkpoint.pt>`：从上次中断的检查点恢复训练（保留优化器状态与步数）。
 - `--init-weights <checkpoint.pt>`：仅加载模型权重进行热启动（重置优化器与计数器），适用于课程学习阶段切换（例如从 A0 迁移到 A10）。
 - `--model-preset 5m|12m|19m`：选择 SpireNet 风格 v3 模型容量规格（默认搭配 80 维公平 CALC/DAG 特征与 `--value-bins 51` HL-Gauss 分布式 Critic）。

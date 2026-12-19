@@ -6,8 +6,8 @@
 
 - **严格 POMDP 公平观测**：只提取玩家 UI 可见的白名单状态，Actor 与 Critic 共享完全一致的观测张量；不读取 RNG、抽牌顺序、未揭示事件或未来掉落。
 - **跨语言二进制线协议与零拷贝特征流**：C#（.NET 9）与 Python（3.12）共享版本化 Schema（`schemas/observation_v4.json`，含当前幕 Boss 遭遇 ID、敌人多意图位掩码、事件选项语义、被动致死与目标预览特征）与紧凑二进制帧协议，支持由 `Sts2Rl.HeadlessHost` / `Sts2Rl.Bridge` 通过共享的 `NativeFeaturePayload` 直接流式传输原生 C# **96 维公平 CALC/DAG 特征张量**（可选 `--headless-stdio` 零 TCP 管道），消除 Python GIL 瓶颈。
-- **Entity-Token Transformer v3 + HL-Gauss Critic + PPO/PPG**：采用 SpireNet 风格 v3 模型（`--model-preset 5m/12m/19m`）与 HL-Gauss 51-bin 分布式 Critic；基于 `F.scaled_dot_product_attention`、`bf16` 混合精度及可选 CUDA Graphs / `torch.compile` 训练，内置动作掩码、Macro/Micro 双流 GAE、EMA、PopArt、多任务辅助头（`P(win)` / 战后血量 / 剩余层数）、长度分桶、结构化实体先验（`schemas/entity_priors_v1.json`）、自动进阶课程学习（`curriculum.py`）、Kickstart 蒸馏（`kickstart.py`）、防局部最优看门狗（`watchdog.py`）、困难训练种子回放、配对评估（`eval.py --compare` / `--panel dev|blind`）与 `A0→A20` 自动进阶爬梯。
-- **零外部依赖玩家 Mod（`Sts2AiAutoPlay`）**：将训练好的模型导出为 `.s2m`（v2 FP16，兼容 v1），在纯 .NET 9 SIMD 引擎中本地推理（无需 Python / PyTorch / CUDA），HUD 直观显示 `Win %` / `Est.HP` / 剩余层数与本地化操作建议，支持单人与多人联机协作。
+- **Entity-Token Transformer v3 + HL-Gauss Critic + SpireNet 配方 PPO**：采用 SpireNet 风格 v3 模型（`--model-preset 5m/12m/19m`）与 HL-Gauss 51-bin 分布式 Critic；支持 `--recipe spirenet` 一键启用无偏势能奖励（`--reward-preset unbiased`，线性 `[-0.5, 2.5]`）、分离式 `gae_gamma=1.0 / lam=0.99`、整局门控跨段 GAE 拼接（`EpisodeGatedRolloutBuffer`）、`uniform_kl_by_screen` 防坍塌势垒、无偏大逻辑 Minibatch + 长度齐整 Micro-batch 梯度累积（双缓冲 Pinned DMA）与战斗态序列瘦身（战斗中省略冗余 `MasterDeck` 与非当前 `MapNode` token）；内置动作掩码、Macro/Micro 双流 GAE、EMA、PopArt、多任务辅助头（`P(win)` / 战后血量 / 剩余层数）、结构化实体先验（`schemas/entity_priors_v1.json`）、自动进阶课程学习（`curriculum.py`）、Kickstart 蒸馏（`kickstart.py`）、困难训练种子回放、配对评估（`eval.py --compare` / `--panel dev|blind`）与 `A0→A20` 自动进阶爬梯。
+- **零外部依赖玩家 Mod（`Sts2AiAutoPlay`）**：将训练好的模型导出为 `.s2m`（v2 FP16，兼容 v1），在纯 .NET 9 SIMD 引擎中本地推理（无需 Python / PyTorch / CUDA），提供可自由拖动、自动记忆位置与透明度的现代化 HUD（分段模式直达切换、KPI 卡片展示 `Win %` / `V` / `Est.HP` / `+Floors`、带概率进度条且可点击执行的 Top-5 推荐列表与分级悬浮角标），支持单人与多人联机协作。
 
 ## 目录结构
 
@@ -76,14 +76,16 @@ dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Re
 .\scripts\package_player_mod.ps1 -CheckpointPath <path\to\checkpoint.pt> -Dtype fp16
 ```
 
-打包产物输出至 `dist\Sts2AiAutoPlay\`，运行其中的 `Install_Sts2AiAutoPlay.bat` 即可安装到游戏目录。
+打包产物同时输出至两处：
+- 本地一键安装包：`dist\Sts2AiAutoPlay\`（运行其中的 `Install_Sts2AiAutoPlay.bat` 即可安装到游戏目录）
+- Steam Workshop 纯净工作区：`dist\Sts2AiAutoPlay_Workshop\`（内置规则 1–5 PE 元数据自检，可直接执行 `ModUploader.exe upload -w dist\Sts2AiAutoPlay_Workshop` 与 `ModUploader.exe status -w dist\Sts2AiAutoPlay_Workshop`）
 
-游戏内热键：
-- `F7`：单步执行当前 AI 最优动作（HUD 同步提供 `Step [F7]` 与 `Guard: ON/OFF` 按钮）
-- `F8`：切换模式（`OFF` / `ADVISOR` / `AUTO COMBAT` / `AUTO FULL RUN`）
-- `F9`：切换自动操作速度（`0.15s` / `0.45s` / `0.90s`）
-- `F10`：折叠 / 展开 AI HUD 面板
-- 按角色自动切换模型：可选将 `models\<CHARACTER>.s2m` 放入 Mod 目录，未命中时自动回退至 `model.s2m`
+游戏内热键与 HUD 交互：
+- `F7`：单步执行当前 AI 最优动作（也可在 HUD 中点击 `Step [F7]` 或直接点击 Top-5 推荐列表中的任意动作立即执行）
+- `F8`：切换模式（`OFF` / `ADVISOR` / `AUTO COMBAT` / `AUTO FULL RUN`，HUD 顶部提供一键直达分段切换条）
+- `F9`：切换自动操作速度（`0.10s` / `0.25s` / `0.45s` / `0.80s` / `1.50s` / `2.50s`，HUD 速度按钮支持左键下一档、右键上一档并自动记忆）
+- `F10`：折叠 / 展开 AI HUD 面板（拖动标题栏可自由移动并经由官方 `ModStorage` 自动保存位置与偏好，双击标题栏复位至右上角；支持透明度切换与 `Guard` / `Tags` 悬浮角标开关）
+- 按角色自动切换模型：可选将 `models\<CHARACTER>.s2m` 放入 Mod 目录或官方 `ModStorage` 数据目录，未命中时自动回退至 `model.s2m`
 
 ## 延伸文档
 
