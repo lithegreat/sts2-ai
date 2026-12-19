@@ -90,9 +90,8 @@ class PerSeatSpecialistPolicy:
             self.models[cid] = (net, tok)
             print(f"Loaded specialist {role:12s} (cid={cid}) <- {ck_file.name}", flush=True)
 
-    def _score_frame(self, frame: Any) -> int:
+    def _score_frame(self, frame: Any, seat_char_ids: tuple[int, ...]) -> int:
         acts = frame.table(self._Table.ACTIONS)
-        seats_tbl = frame.table(self._Table.SEATS)
         n_act = int(acts.shape[0])
         if n_act <= 1:
             return 0
@@ -102,7 +101,7 @@ class PerSeatSpecialistPolicy:
         best_idx = 0
         best_prob = -1.0
         for seat in unique_seats:
-            cid = int(seats_tbl[seat, self._SeatCol.CHAR_ID])
+            cid = int(seat_char_ids[seat])
             net, tok = self.models[cid]
             sample = tok.encode(frame)
             batch = self._batch_to(tok.collate([sample]), self.device)
@@ -190,7 +189,7 @@ def run_specialists_eval(
             steps = 0
             while not f.is_terminal and steps < 12000:
                 with infer_lock:
-                    act = policy._score_frame(f)
+                    act = policy._score_frame(f, job.characters)
                 f = host.step(act)
                 steps += 1
             res_str = "win" if int(f.result) == 1 else "loss"
