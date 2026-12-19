@@ -43,6 +43,7 @@
 
   <ItemGroup>
     <Compile Include="$(SpireHostRoot)shared\IgnoresAccessChecksTo.cs" Link="Properties\IgnoresAccessChecksTo.cs" />
+    <Compile Include="..\Sts2Rl.GameCore\SharedGameProjection.cs" Link="SharedGameProjection.cs" />
     <Content Include="..\..\schemas\vocab_v1.json" Link="data\vocab_v1.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
