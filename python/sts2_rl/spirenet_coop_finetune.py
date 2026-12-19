@@ -139,7 +139,7 @@ def build_coop_config(
         "catalog": "host",
         "tokenizer": {
             "pool_children": True,
-            "token_buckets": [64, 128, 256, 384, 512],
+            "token_buckets": [64, 128, 192, 256, 384, 512],
             "action_align": 8,
             "child_align": 64,
             "public_history": False,
