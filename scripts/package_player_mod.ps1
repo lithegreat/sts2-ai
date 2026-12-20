@@ -209,6 +209,9 @@ Features:
 One-Click Installation:
   Run Install_Sts2AiAutoPlay.bat (or copy this folder into <Slay the Spire 2>\mods\Sts2AiAutoPlay\).
 
+Project GitHub:
+  https://github.com/lithegreat/sts2-ai
+
 Credits & Open-Source Attribution:
   Built-in 6-character specialist AI weights (v2.1 19M) and fair-play observation encoding are
   derived from SpireNet (https://github.com/YuuLuo/spirenet) and spire-advisor

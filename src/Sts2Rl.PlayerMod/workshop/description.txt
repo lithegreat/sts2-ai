@@ -37,7 +37,8 @@ An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no e
 [*] [b]Safety Nets[/b]: Avoids tossing useful potions, picks up free gold and relics first, and auto-pauses if anything gets stuck.
 [/list]
 
-有问题或建议欢迎在评论区留言！ / Feedback and bug reports are welcome in the comments!
+有问题或建议欢迎在评论区留言，源码与更新记录见 GitHub：[url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
+Feedback and bug reports are welcome in the comments! Source code & updates: [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
 
 [hr][/hr]
 [h2]开源致谢 / Credits[/h2]
