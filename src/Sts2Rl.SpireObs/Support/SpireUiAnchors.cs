@@ -32,7 +32,7 @@ public readonly record struct SpireUiAnchor(Control Control, float Probability, 
 /// </summary>
 public static class SpireUiAnchors
 {
-    public static List<SpireUiAnchor> Collect(Decision d, float[] probabilities, int bestAction)
+    public static List<SpireUiAnchor> Collect(Decision d, float[] probabilities, int bestAction, int localSeat = -1)
     {
         var byControl = new Dictionary<Control, (float Prob, bool IsTop)>();
         int n = Math.Min(d.Actions.Count, probabilities.Length);
@@ -40,6 +40,7 @@ public static class SpireUiAnchors
         {
             float p = probabilities[i];
             LegalAction act = d.Actions[i];
+            if (localSeat >= 0 && act.Seat != localSeat) continue;
             bool alwaysShow = i == bestAction
                 || act.Verb is Verb.EndTurn or Verb.Proceed or Verb.Skip or Verb.ConfirmSelection
                 || act.Source.Kind == RefKind.CardRewardAlt;

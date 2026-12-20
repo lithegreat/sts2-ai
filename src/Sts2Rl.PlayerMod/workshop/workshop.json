@@ -1,7 +1,7 @@
 {
   "title": "AI 辅助与自动打牌 | AI Helper & Auto-Play",
   "visibility": "friends_only",
-  "changeNote": "多人联机模式自动切换为训练后的联机专用模型（单人仍保留 6 角色专精模型）；精简模组介绍并附项目 GitHub 链接。 / Bundle trained multiplayer co-op model (solo keeps 6 specialists); simplify description and add GitHub link.",
+  "changeNote": "修复多人联机模式提示 single-seat 报错且不显示悬浮角标的问题，补全多人队友状态、地图/事件/宝箱投票与本地角标过滤。 / Fix multiplayer single-seat encoding error and missing floating badges; add multiplayer teammate status, map/event/treasure votes, and local-seat badge filtering.",
   "tags": [
     "QoL"
   ],

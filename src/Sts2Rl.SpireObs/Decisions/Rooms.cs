@@ -341,6 +341,23 @@ public static class RoomDecisions
             return false;
         }
         travelable.Sort(static (a, b) => a.coord.row != b.coord.row ? a.coord.row.CompareTo(b.coord.row) : a.coord.col.CompareTo(b.coord.col));
+        if (run.Players.Count > 1 && RunManager.Instance?.MapSelectionSynchronizer is { } mapSync)
+        {
+            for (int s = 0; s < run.Players.Count; s++)
+            {
+                MapPoint? voted = null;
+                try
+                {
+                    var mv = mapSync.GetVote(run.Players[s]);
+                    if (mv.HasValue)
+                    {
+                        voted = map.GetPoint(mv.Value.coord);
+                    }
+                }
+                catch { }
+                context.SeatVotes.Add(voted);
+            }
+        }
         d.Reset(DecisionKind.Map, null, actingSeat: seat, context: context);
         for (int i = 0; i < travelable.Count; i++)
         {
@@ -541,6 +558,24 @@ public static class RoomDecisions
     {
         context.BeginPage(ev);
         context.SeatVotes.Clear();
+        RunState? run = RunManager.Instance?.DebugOnlyGetState();
+        if (run != null && run.Players.Count > 1 && ev.IsShared && RunManager.Instance?.EventSynchronizer is { } evSync)
+        {
+            for (int s = 0; s < run.Players.Count; s++)
+            {
+                int v = -1;
+                try
+                {
+                    uint? pv = evSync.GetPlayerVote(run.Players[s]);
+                    if (pv.HasValue)
+                    {
+                        v = (int)pv.Value;
+                    }
+                }
+                catch { }
+                context.SeatVotes.Add(v);
+            }
+        }
         d.Reset(DecisionKind.Event, null, actingSeat: seat, context: context);
         if (ev.IsFinished)
         {
@@ -632,7 +667,29 @@ public static class RoomDecisions
         {
             d.Add(Verb.ChooseOption, seat, GameRef.OfTreasureRelic(relics[i], i));
         }
-        d.Add(Verb.Skip, seat);
+        RunState? run = RunManager.Instance?.DebugOnlyGetState();
+        bool multi = run != null && run.Players.Count > 1;
+        if (multi && RunManager.Instance?.TreasureRoomRelicSynchronizer is { } trSync)
+        {
+            for (int s = 0; s < run!.Players.Count; s++)
+            {
+                int v = -1;
+                try
+                {
+                    var pv = trSync.GetPlayerVote(run.Players[s]);
+                    if (pv != null && pv.voteReceived && pv.index.HasValue)
+                    {
+                        v = pv.index.Value;
+                    }
+                }
+                catch { }
+                context.SeatVotes.Add(v);
+            }
+        }
+        else if (!multi)
+        {
+            d.Add(Verb.Skip, seat);
+        }
     }
 
     /// <summary>

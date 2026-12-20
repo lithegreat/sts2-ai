@@ -779,7 +779,8 @@ public sealed class AiModOverlay
         string modelTag,
         string alertBanner,
         bool showFloatingBadges,
-        bool alertIsError = true)
+        bool alertIsError = true,
+        int localSeat = -1)
     {
         if (!IsValid) return;
 
@@ -863,7 +864,8 @@ public sealed class AiModOverlay
             return;
         }
 
-        List<SpireUiAnchor> spireAnchors = SpireUiAnchors.Collect(decision, pred.Probabilities, pred.BestAction);
+        int effectiveSeat = localSeat >= 0 ? localSeat : (decision.ActingSeat >= 0 ? decision.ActingSeat : -1);
+        List<SpireUiAnchor> spireAnchors = SpireUiAnchors.Collect(decision, pred.Probabilities, pred.BestAction, effectiveSeat);
         var anchors = new List<AnchorRecommendation>(spireAnchors.Count);
         foreach (SpireUiAnchor sa in spireAnchors)
         {

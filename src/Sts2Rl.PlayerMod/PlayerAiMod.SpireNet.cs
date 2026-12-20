@@ -469,7 +469,9 @@ public static partial class PlayerAiMod
                 0.0,
                 _activeSnmTag,
                 _pauseBanner,
-                showFloatingBadges: true);
+                showFloatingBadges: true,
+                alertIsError: true,
+                localSeat: scan.LocalSeat);
 
             long autoNowMs = clock.ElapsedMilliseconds;
             bool allowAutoStep = shouldAutoAct
@@ -627,7 +629,8 @@ public static partial class PlayerAiMod
             _activeSnmTag,
             bannerText,
             showBadges,
-            bannerIsError);
+            bannerIsError,
+            localSeat: scan.LocalSeat);
 
         bool stepNow = _stepOnceRequested;
         int manualIdx = _pendingManualActionId;
