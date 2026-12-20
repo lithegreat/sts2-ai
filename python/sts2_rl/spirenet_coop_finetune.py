@@ -217,8 +217,6 @@ def build_coop_config(
             "advice": [],
             "rules": {"coef_removal": 0.0, "fade_updates": 1000, "floor_removal": 0.0},
             "combat_temperature": 0.88,
-            "potion_exploration": 0.04,
-            "potion_exploration_rooms": ["Boss", "Elite"],
             "gae": {
                 "gamma": 1.0,
                 "lam": 0.99,

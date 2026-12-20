@@ -265,6 +265,9 @@ def _read_latest_metrics(metrics_path: Path) -> dict[str, object] | None:
                 except json.JSONDecodeError:
                     continue
                 if "floor" in ep and "result" in ep:
+                    src = str(ep.get("ep_source", "normal"))
+                    if src != "normal":
+                        continue
                     recent.append(ep)
                     if len(recent) >= 100:
                         break
