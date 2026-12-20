@@ -1,7 +1,7 @@
 {
-  "title": "AI 自动战斗与决策辅助 | AI Auto-Play & AI Copilot",
+  "title": "AI 辅助与自动打牌 | AI Helper & Auto-Play",
   "visibility": "friends_only",
-  "changeNote": "Default Workshop visibility to friends_only; auto-play in-combat CardSelect (discard/pick) in AutoCombat; add floating probability tags on CardSelect & EndTurn and keep HUD populated on single-action/EndTurn screens.",
+  "changeNote": "多人联机模式自动切换为训练后的联机专用模型（单人仍保留 6 角色专精模型）；精简模组介绍并附项目 GitHub 链接。 / Bundle trained multiplayer co-op model (solo keeps 6 specialists); simplify description and add GitHub link.",
   "tags": [
     "QoL"
   ],
