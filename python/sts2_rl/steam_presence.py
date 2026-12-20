@@ -74,17 +74,18 @@ def format_training_presence(
     else:
         mode_tag = custom_tag
     act_entry = _act_entry_for_floor(max_floor)
+    total_floors = max(48, int(max_floor))
 
     if update <= 0 and max_floor <= 0:
         detail = f"{ascension} · {mode_tag}"
         status_line = f"{mode_tag} · A{ascension}"
     elif win_rate > 0.0:
         wr_pct = int(round(win_rate * 100.0))
-        detail = f"{ascension} · {mode_tag} · 胜{wr_pct}% · {max_floor}层"
-        status_line = f"{mode_tag} · A{ascension} · 胜{wr_pct}% · 均{mean_floor:.0f}/{max_floor}层"
+        detail = f"{ascension} · {mode_tag} · 胜{wr_pct}% · 均{mean_floor:.0f}/{total_floors}层"
+        status_line = f"{mode_tag} · A{ascension} · 胜{wr_pct}% · 均{mean_floor:.0f}/{total_floors}层"
     else:
-        detail = f"{ascension} · {mode_tag} · 均{mean_floor:.0f}/{max_floor}层"
-        status_line = f"{mode_tag} · A{ascension} · 均{mean_floor:.0f}/{max_floor}层"
+        detail = f"{ascension} · {mode_tag} · 均{mean_floor:.0f}/{total_floors}层"
+        status_line = f"{mode_tag} · A{ascension} · 均{mean_floor:.0f}/{total_floors}层"
 
     return act_entry, detail, status_line
 

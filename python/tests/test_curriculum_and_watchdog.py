@@ -146,19 +146,19 @@ def test_steam_presence_concise_formatting() -> None:
     act0, detail0, status0 = format_training_presence(ascension=0, update=0)
     assert act0 == "OVERGROWTH"
     assert detail0 == "0 · AI训练中"
-    assert "准备中" in status0
+    assert status0 == "AI训练中 · A0"
 
-    # Climbing into Act 2 / Act 3: Act updates automatically, no Upd/sps jargon.
+    # Climbing into Act 2 / Act 3: shows mean_floor/total_floors, no Upd/sps jargon.
     act2, detail2, _ = format_training_presence(ascension=0, update=50, mean_floor=15.3, max_floor=25)
     assert act2 == "HIVE"
-    assert detail2 == "0 · AI训练中 · 最高25层(均15层)"
+    assert detail2 == "0 · AI训练中 · 均15/48层"
     assert "Upd" not in detail2 and "sps" not in detail2
 
     act3, detail3, _ = format_training_presence(
-        ascension=10, update=150, mean_floor=28.4, max_floor=48, win_rate=0.35, coop_players=2
+        ascension=10, update=150, mean_floor=40.8, max_floor=48, win_rate=0.35, coop_players=4, custom_tag="多人AI"
     )
     assert act3 == "GLORY"
-    assert detail3 == "10 · 2人联机AI训练中 · 胜率35% · 最高48层"
+    assert detail3 == "10 · 多人AI · 胜35% · 均41/48层"
 
 
 
