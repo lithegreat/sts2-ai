@@ -320,7 +320,7 @@ def run_blind_eval_4p_a10(
         start_timeout=180.0,
         reset_timeout=90.0,
         step_timeout=90.0,
-        transport="stdio",
+        transport="pipe",
     )
     eval_log_dir = checkpoint_path.parent.parent / "eval-host-logs"
     eval_log_dir.mkdir(parents=True, exist_ok=True)
@@ -331,7 +331,7 @@ def run_blind_eval_4p_a10(
         log_dir=eval_log_dir,
         name=f"eval{seed_offset}",
     )
-    policy = TorchPolicy(net, tok, mode="greedy", use_graphs=True, compile_model=False, version=version)
+    policy = TorchPolicy(net, tok, mode="greedy", use_graphs=True, max_graphs=16, compile_model=False, version=version)
     records: list[dict[str, Any]] = []
 
     def on_ep(rec: Any) -> None:
@@ -348,10 +348,10 @@ def run_blind_eval_4p_a10(
             JobList(jobs),
             ActorConfig(
                 mode="eval",
-                max_batch=max(4, min(32, workers)),
+                max_batch=max(2, min(4, workers)),
                 min_group=1,
                 reset_flags=rf,
-                max_episode_decisions=6000,
+                max_episode_decisions=12000,
             ),
             on_episode=on_ep,
         )
@@ -781,10 +781,10 @@ def main() -> int:
     ap.add_argument("--profile", choices=("lite", "full"), default="lite")
     ap.add_argument("--poll-s", type=float, default=30.0)
     ap.add_argument("--stall-timeout-s", type=float, default=900.0)
-    ap.add_argument("--eval-every-updates", type=int, default=160)
+    ap.add_argument("--eval-every-updates", type=int, default=240)
     ap.add_argument("--eval-interval-s", type=float, default=14400.0)
     ap.add_argument("--eval-games", type=int, default=24)
-    ap.add_argument("--eval-workers", type=int, default=6)
+    ap.add_argument("--eval-workers", type=int, default=4)
     ap.add_argument("--auto-upgrade-full", action="store_true", default=True)
     ap.add_argument("--once", action="store_true")
     # Subprocess mode for memory-isolated blind evaluation
