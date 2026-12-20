@@ -108,6 +108,39 @@ PROFILES: dict[str, dict[str, Any]] = {
         "learner_gpu_priority": "",
         "checkpoint_interval_s": 300.0,
     },
+    # Dedicated pure-2P A10 high-speed profile: shorter 2P frames (~14 CUDA graphs, ~8.5 GB VRAM)
+    # allow 72 Named Pipe workers & micro_tokens=12288, with warmer exploration (T=1.05, ent=4e-5)
+    # and lighter hard_case replay (p_hard=0.10) to accelerate 2P breakthrough from ~15% -> 70%+.
+    "full_2p": {
+        "topology": "threads",
+        "actors": 1,
+        "envs_per_actor": 72,
+        "max_batch": 72,
+        "min_group": 28,
+        "max_wait_ms": 8.0,
+        "iteration_samples": 16384,
+        "minibatch": 4096,
+        "micro_batch": 512,
+        "micro_tokens": 12288,
+        "ring_capacity_samples": 98304,
+        "shm_mb": 128,
+        "transport": "pipe",
+        "use_graphs": True,
+        "cuda_graphs": True,
+        "actor_compile": False,
+        "compile": False,
+        "pipeline_prepare": False,
+        "blocking_sync": False,
+        "actor_priority": "",
+        "actor_gpu_priority": "",
+        "learner_gpu_priority": "",
+        "checkpoint_interval_s": 300.0,
+        "ent_coef": 0.00004,
+        "combat_temperature": 1.05,
+        "exploration_by_kind": [[8, 0.030], [5, 0.030], [7, 0.012], [1, 0.030], [6, 0.006]],
+        "p_hard": 0.10,
+        "max_replays": 2,
+    },
 }
 
 
@@ -184,10 +217,10 @@ def build_coop_config(
             "micro_tokens": prof["micro_tokens"],
             "clip": 0.2,
             "adv_norm": True,
-            "ent_coef": 0.000015,
+            "ent_coef": prof.get("ent_coef", 0.000015),
             "ent_coef_by_kind": [[8, 0.006], [5, 0.006], [7, 0.003], [1, 0.003]],
             "ent_coef_seat_scaled": False,
-            "exploration_by_kind": [[8, 0.025], [5, 0.025], [7, 0.012], [1, 0.025], [6, 0.006]],
+            "exploration_by_kind": prof.get("exploration_by_kind", [[8, 0.025], [5, 0.025], [7, 0.012], [1, 0.025], [6, 0.006]]),
             "exploration_choice_uniform": True,
             "exclude_discard_potion_uniform": True,
             "uniform_kl_by_kind": [[8, 0.0012], [5, 0.0012], [7, 0.0004], [1, 0.0008], [3, 0.0001], [6, 0.0003]],
@@ -216,7 +249,7 @@ def build_coop_config(
             "decoupled_clip_anchor": False,
             "advice": [],
             "rules": {"coef_removal": 0.0, "fade_updates": 1000, "floor_removal": 0.0},
-            "combat_temperature": 0.96,
+            "combat_temperature": prof.get("combat_temperature", 0.96),
             "gae": {
                 "gamma": 1.0,
                 "lam": 0.99,
@@ -253,9 +286,9 @@ def build_coop_config(
         },
         "hard_case": {
             "mode": "seed_replay",
-            "p_hard": 0.30,
+            "p_hard": prof.get("p_hard", 0.30),
             "pool_size": 512,
-            "max_replays": 3,
+            "max_replays": prof.get("max_replays", 3),
             "max_age_updates": 200,
         },
         "actor": {

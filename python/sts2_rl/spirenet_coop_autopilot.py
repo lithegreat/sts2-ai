@@ -616,7 +616,8 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
             "goal_achieved": False,
         }
 
-    log(f"Autopilot started for {run_dir} (stage={state['stage']}, profile={state['profile']}, target=100% 4P A10 random)")
+    target_lbl = "2P" if args.party_mode == "2p" else ("4P" if args.party_mode == "4p" else "2P/3P/4P")
+    log(f"Autopilot started for {run_dir} (stage={state['stage']}, profile={state['profile']}, target=100% {target_lbl} A10 random)")
 
     while True:
         if state.get("goal_achieved"):
@@ -877,7 +878,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Autopilot supervisor for A10 4P random-role co-op PPO training.")
     ap.add_argument("--run-name", default="spirenet_coop_a10_all6")
     ap.add_argument("--run-root", type=Path, default=Path(r"D:\ss_ai\artifacts\runs"))
-    ap.add_argument("--profile", choices=("lite", "full"), default="lite")
+    ap.add_argument("--profile", choices=("lite", "full", "full_2p"), default="lite")
     ap.add_argument("--party-mode", choices=("mixed", "2p", "4p"), default="mixed")
     ap.add_argument("--poll-s", type=float, default=30.0)
     ap.add_argument("--stall-timeout-s", type=float, default=900.0)
