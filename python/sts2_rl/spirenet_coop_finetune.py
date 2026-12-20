@@ -93,7 +93,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "iteration_samples": 16384,
         "minibatch": 4096,
         "micro_batch": 512,
-        "micro_tokens": 12288,
+        "micro_tokens": 10240,
         "ring_capacity_samples": 98304,
         "shm_mb": 128,
         "transport": "pipe",
@@ -217,6 +217,8 @@ def build_coop_config(
             "advice": [],
             "rules": {"coef_removal": 0.0, "fade_updates": 1000, "floor_removal": 0.0},
             "combat_temperature": 0.88,
+            "potion_exploration": 0.04,
+            "potion_exploration_rooms": ["Boss", "Elite"],
             "gae": {
                 "gamma": 1.0,
                 "lam": 0.99,
