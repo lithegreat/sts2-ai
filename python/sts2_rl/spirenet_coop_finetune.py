@@ -86,7 +86,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     "full": {
         "topology": "threads",
         "actors": 1,
-        "envs_per_actor": 50,
+        "envs_per_actor": 54,
         "max_batch": 64,
         "min_group": 24,
         "max_wait_ms": 8.0,
@@ -209,7 +209,7 @@ def build_coop_config(
             "adam_eps": 1e-05,
             "grad_clip": 1.0,
             "target_kl": 0.02,
-            "kl_lr_target": 0.0080,
+            "kl_lr_target": 0.0065,
             "ema_decay": 0.988,
             "bf16": True,
             "recompute_values": False,
@@ -253,9 +253,9 @@ def build_coop_config(
         },
         "hard_case": {
             "mode": "seed_replay",
-            "p_hard": 0.25,
+            "p_hard": 0.15,
             "pool_size": 512,
-            "max_replays": 3,
+            "max_replays": 2,
             "max_age_updates": 200,
         },
         "actor": {

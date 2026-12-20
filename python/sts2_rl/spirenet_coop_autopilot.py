@@ -540,7 +540,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
         train_pids = _spire_train_pids(args.run_name)
         metrics_path = run_dir / "metrics.jsonl"
         stale_s = (time.time() - metrics_path.stat().st_mtime) if metrics_path.exists() else 0.0
-        cur_lr = float(state.get("lr", 2.6e-5))
+        cur_lr = float(state.get("lr", 1.8e-5))
         if not train_pids:
             log(f"Trainer not running; launching with profile={state['profile']} lr={cur_lr:.2e} (--resume)...")
             _launch_trainer(args.run_name, args.run_root, state["profile"], lr=cur_lr)
@@ -783,8 +783,8 @@ def main() -> int:
     ap.add_argument("--stall-timeout-s", type=float, default=900.0)
     ap.add_argument("--eval-every-updates", type=int, default=160)
     ap.add_argument("--eval-interval-s", type=float, default=14400.0)
-    ap.add_argument("--eval-games", type=int, default=12)
-    ap.add_argument("--eval-workers", type=int, default=4)
+    ap.add_argument("--eval-games", type=int, default=24)
+    ap.add_argument("--eval-workers", type=int, default=6)
     ap.add_argument("--auto-upgrade-full", action="store_true", default=True)
     ap.add_argument("--once", action="store_true")
     # Subprocess mode for memory-isolated blind evaluation
