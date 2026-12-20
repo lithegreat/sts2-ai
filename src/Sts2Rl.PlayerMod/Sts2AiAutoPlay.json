@@ -1,8 +1,8 @@
 {
   "id": "Sts2AiAutoPlay",
-  "name": "STS2 Deep RL Auto-Play & AI Advisor",
+  "name": "STS2 AI Helper & Auto-Play",
   "author": "ss_ai",
-  "description": "Zero-dependency deep-learning AI mod supporting Auto-Play (Combat / Full Run) and AI Advisor (action probabilities & value overlay) in Singleplayer and Multiplayer Co-op. Powered by SpireNet / spire-advisor (YuuLuo, MIT License).",
+  "description": "AI helper and auto-play mod for Solo and Multiplayer Co-op: live move suggestions, combat-only auto, or full-run auto-play with a draggable HUD. Uses SpireNet / spire-advisor (YuuLuo, MIT License).",
   "version": "0.1.0",
   "has_pck": false,
   "has_dll": true,
