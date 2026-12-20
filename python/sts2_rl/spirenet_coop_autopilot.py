@@ -242,13 +242,13 @@ def compute_curriculum_stage_and_sampling(
             tot = sum(w for _, w in raw_w) or 1.0
             return [[lu, round(group_budget * (w / tot), 5)] for lu, w in raw_w]
 
-        # Dynamically adapt 2P/3P/4P budgets mildly toward whichever party size lags (clamped for stability).
-        wr2 = wr10_2p if n10_2p >= 12 else 0.25
-        wr3 = wr10_3p if n10_3p >= 12 else 0.45
-        wr4 = wr10_4p if n10_4p >= 12 else 0.60
-        raw_b2 = max(0.25, min(0.50, 0.35 + 0.35 * (1.0 - wr2)))
-        raw_b3 = max(0.20, min(0.30, 0.22 + 0.15 * (1.0 - wr3)))
-        raw_b4 = max(0.25, min(0.45, 0.33 + 0.25 * (1.0 - wr4)))
+        # Dynamically adapt 2P/3P/4P budgets toward whichever party size lags (giving 2P up to 55% while <45% WR).
+        wr2 = wr10_2p if n10_2p >= 12 else 0.15
+        wr3 = wr10_3p if n10_3p >= 12 else 0.35
+        wr4 = wr10_4p if n10_4p >= 12 else 0.62
+        raw_b2 = max(0.25, min(0.55, 0.30 + 0.45 * (1.0 - wr2)))
+        raw_b3 = max(0.18, min(0.28, 0.18 + 0.15 * (1.0 - wr3)))
+        raw_b4 = max(0.22, min(0.45, 0.25 + 0.25 * (1.0 - wr4)))
         b_sum = raw_b2 + raw_b3 + raw_b4
         b2, b3, b4 = raw_b2 / b_sum, raw_b3 / b_sum, raw_b4 / b_sum
 
