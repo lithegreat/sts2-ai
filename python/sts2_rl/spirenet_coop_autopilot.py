@@ -42,6 +42,8 @@ LOC_JSON = REPO_ROOT / "schemas" / "spirenet" / "fair-localization-eng.json"
 MOD_COOP_SNM = REPO_ROOT / "dist" / "Sts2AiAutoPlay" / "models" / "COOP.snm"
 
 ALL_ROLES = ["IRONCLAD", "SILENT", "DEFECT", "REGENT", "NECROBINDER", "FOOL"]
+ALL_15_DISTINCT_2P = ["+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 2)]
+ALL_20_DISTINCT_3P = ["+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 3)]
 ALL_15_DISTINCT_4P = ["+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 4)]
 DUPLICATE_4P = [
     "+".join(sorted(["IRONCLAD", "IRONCLAD", "SILENT", "DEFECT"])),
@@ -52,18 +54,11 @@ DUPLICATE_4P = [
     "+".join(sorted(["FOOL", "FOOL", "IRONCLAD", "NECROBINDER"])),
 ]
 ALL_21_RANDOM_4P = ALL_15_DISTINCT_4P + DUPLICATE_4P
-PAIRS_2P = [
-    "+".join(sorted(["IRONCLAD", "SILENT"])),
-    "+".join(sorted(["DEFECT", "REGENT"])),
-    "+".join(sorted(["NECROBINDER", "FOOL"])),
-    "+".join(sorted(["IRONCLAD", "DEFECT"])),
-    "+".join(sorted(["SILENT", "NECROBINDER"])),
-    "+".join(sorted(["REGENT", "FOOL"])),
-]
+PAIRS_2P = ALL_15_DISTINCT_2P
 
 EVAL_SEED_BASE = 0x8000_0000
-# Only auto-deploy COOP.snm into the player mod folder once 4P A10 blind eval beats solo specialists.
-MIN_MOD_DEPLOY_WR = 0.45
+# Only auto-deploy COOP.snm into the player mod folder once mixed 2P/3P/4P A10 blind eval beats threshold.
+MIN_MOD_DEPLOY_WR = 0.50
 
 
 def _free_ram_gb() -> float:
@@ -190,10 +185,15 @@ def compute_curriculum_stage_and_sampling(
     n5, wr5, fl5 = _stats(by_asc.get(5, []))
     n10, wr10, fl10 = _stats(by_asc.get(10, []))
 
-    a10_4p = [e for e in episodes[-250:] if int(e.get("ascension", 10)) == 10 and len(str(e.get("lineup", "")).split("+")) == 4]
+    a10_recent = [e for e in episodes[-300:] if int(e.get("ascension", 10)) == 10]
+    a10_2p = [e for e in a10_recent if len(str(e.get("lineup", "")).split("+")) == 2]
+    a10_3p = [e for e in a10_recent if len(str(e.get("lineup", "")).split("+")) == 3]
+    a10_4p = [e for e in a10_recent if len(str(e.get("lineup", "")).split("+")) == 4]
+    n10_2p, wr10_2p, fl10_2p = _stats(a10_2p)
+    n10_3p, wr10_3p, fl10_3p = _stats(a10_3p)
     n10_4p, wr10_4p, fl10_4p = _stats(a10_4p)
 
-    # Monotonic progression (with safe hysteresis) toward 100% A10 4P random-role mastery.
+    # Monotonic progression (with safe hysteresis) toward mixed 2P/3P/4P A10 random-role mastery.
     stage = current_stage
     if stage == "bootstrap_a0_a5_a10":
         if (n0 >= 25 and wr0 >= 0.60) or (n5 >= 20 and wr5 >= 0.40) or (n_all >= 40 and fl_all >= 34.0) or best_eval_wr >= 0.30:
@@ -218,29 +218,45 @@ def compute_curriculum_stage_and_sampling(
         lineups += [[lu, round(0.22 / len(DUPLICATE_4P), 5)] for lu in DUPLICATE_4P]
         ascensions = [[10, 1.0]]
     else:
-        # Stage 4: Hard-lineup mining across all 21 4P random-role squads at pure A10
-        # (weights combine inverse win-rate and floor deficit to focus extra reps on weak squads e.g. SILENT).
-        per_lu_wins: dict[str, list[int]] = {}
-        per_lu_floors: dict[str, list[float]] = {}
-        for e in a10_4p:
-            lu = str(e.get("lineup", ""))
-            per_lu_wins.setdefault(lu, []).append(1 if e.get("result") == "win" else 0)
-            per_lu_floors.setdefault(lu, []).append(float(e.get("floor", 0)))
-        raw_weights: list[tuple[str, float]] = []
-        for lu in ALL_21_RANDOM_4P:
-            hist = per_lu_wins.get(lu, [])
-            fl_hist = per_lu_floors.get(lu, [])
-            if len(hist) < 3:
-                wr_lu = 0.25
-                fl_lu = 35.0
-            else:
-                wr_lu = sum(hist) / len(hist)
-                fl_lu = sum(fl_hist) / len(fl_hist)
-            floor_deficit = max(0.0, (46.0 - fl_lu) / 46.0)
-            w = max(0.20, ((1.05 - wr_lu) ** 1.3) * (1.0 + 0.55 * floor_deficit))
-            raw_weights.append((lu, w))
-        total_w = sum(w for _, w in raw_weights) or 1.0
-        lineups = [[lu, round(w / total_w, 5)] for lu, w in raw_weights]
+        # Stage 4: Mixed 2P (40%) + 3P (25%) + 4P (35%) dynamic hard-lineup mining at pure A10 across all 6 roles.
+        # Keeps 4P mastery sharp while rapidly closing the 2P/3P gap with per-squad inverse-WR + floor-deficit weights.
+        def _mine_group(squad_list: list[str], group_eps: list[dict[str, Any]], group_budget: float) -> list[list[Any]]:
+            per_lu_wins: dict[str, list[int]] = {}
+            per_lu_floors: dict[str, list[float]] = {}
+            for e in group_eps:
+                lu = str(e.get("lineup", ""))
+                per_lu_wins.setdefault(lu, []).append(1 if e.get("result") == "win" else 0)
+                per_lu_floors.setdefault(lu, []).append(float(e.get("floor", 0)))
+            raw_w: list[tuple[str, float]] = []
+            for lu in squad_list:
+                hist = per_lu_wins.get(lu, [])
+                fl_hist = per_lu_floors.get(lu, [])
+                if len(hist) < 3:
+                    wr_lu, fl_lu = 0.30, 34.0
+                else:
+                    wr_lu = sum(hist) / len(hist)
+                    fl_lu = sum(fl_hist) / len(fl_hist)
+                floor_deficit = max(0.0, (46.0 - fl_lu) / 46.0)
+                w = max(0.20, ((1.05 - wr_lu) ** 1.3) * (1.0 + 0.55 * floor_deficit))
+                raw_w.append((lu, w))
+            tot = sum(w for _, w in raw_w) or 1.0
+            return [[lu, round(group_budget * (w / tot), 5)] for lu, w in raw_w]
+
+        # Dynamically adapt 2P/3P/4P budgets mildly toward whichever party size lags (clamped for stability).
+        wr2 = wr10_2p if n10_2p >= 12 else 0.25
+        wr3 = wr10_3p if n10_3p >= 12 else 0.45
+        wr4 = wr10_4p if n10_4p >= 12 else 0.60
+        raw_b2 = max(0.25, min(0.50, 0.35 + 0.35 * (1.0 - wr2)))
+        raw_b3 = max(0.20, min(0.30, 0.22 + 0.15 * (1.0 - wr3)))
+        raw_b4 = max(0.25, min(0.45, 0.33 + 0.25 * (1.0 - wr4)))
+        b_sum = raw_b2 + raw_b3 + raw_b4
+        b2, b3, b4 = raw_b2 / b_sum, raw_b3 / b_sum, raw_b4 / b_sum
+
+        lineups = (
+            _mine_group(ALL_15_DISTINCT_2P, a10_2p, b2)
+            + _mine_group(ALL_20_DISTINCT_3P, a10_3p, b3)
+            + _mine_group(ALL_21_RANDOM_4P, a10_4p, b4)
+        )
         ascensions = [[10, 1.0]]
 
     payload = {
@@ -256,6 +272,8 @@ def compute_curriculum_stage_and_sampling(
         "a0": {"n": n0, "wr": round(wr0, 4), "floor": round(fl0, 2)},
         "a5": {"n": n5, "wr": round(wr5, 4), "floor": round(fl5, 2)},
         "a10": {"n": n10, "wr": round(wr10, 4), "floor": round(fl10, 2)},
+        "a10_2p": {"n": n10_2p, "wr": round(wr10_2p, 4), "floor": round(fl10_2p, 2)},
+        "a10_3p": {"n": n10_3p, "wr": round(wr10_3p, 4), "floor": round(fl10_3p, 2)},
         "a10_4p": {"n": n10_4p, "wr": round(wr10_4p, 4), "floor": round(fl10_4p, 2)},
     }
     return stage, payload, diag
@@ -305,11 +323,22 @@ def run_blind_eval_4p_a10(
     rng = random.Random(EVAL_SEED_BASE + seed_offset)
     seed_rng = np.random.default_rng(EVAL_SEED_BASE + seed_offset * 1000)
     jobs: list[EpisodeJob] = []
-    for i in range(games):
-        if i < len(ALL_15_DISTINCT_4P):
-            lineup_str = ALL_15_DISTINCT_4P[i]
-        else:
-            lineup_str = "+".join(sorted(rng.choices(ALL_ROLES, k=4)))
+    # Joint 2P + 3P + 4P blind evaluation (~40% 2P, 25% 3P, 35% 4P) across random all-6-role lineups.
+    n_2p = max(1, int(round(games * 0.40)))
+    n_3p = max(1, int(round(games * 0.25)))
+    n_4p = max(1, games - n_2p - n_3p)
+    pool_2p = list(ALL_15_DISTINCT_2P)
+    pool_3p = list(ALL_20_DISTINCT_3P)
+    pool_4p = list(ALL_15_DISTINCT_4P)
+    rng.shuffle(pool_2p)
+    rng.shuffle(pool_3p)
+    rng.shuffle(pool_4p)
+    chosen_lineups = (
+        [pool_2p[i % len(pool_2p)] for i in range(n_2p)]
+        + [pool_3p[i % len(pool_3p)] for i in range(n_3p)]
+        + [pool_4p[i % len(pool_4p)] for i in range(n_4p)]
+    )
+    for i, lineup_str in enumerate(chosen_lineups[:games]):
         seed_str = random_seed(seed_rng)
         jobs.append(EpisodeJob(parse_lineup(lineup_str, vocab), lineup_str, ascension, seed_str, str(i)))
 
@@ -367,6 +396,17 @@ def run_blind_eval_4p_a10(
     n = len(records)
     mean_floor = sum(float(r.get("floor", 0)) for r in records) / max(1, n)
     mean_steps = sum(float(r.get("decisions", 0)) for r in records) / max(1, n)
+    by_party: dict[str, dict[str, Any]] = {}
+    for p_cnt in (2, 3, 4):
+        sub = [r for r in records if len(str(r.get("lineup", "")).split("+")) == p_cnt]
+        if sub:
+            sw = sum(1 for r in sub if r.get("result") == "win")
+            by_party[f"{p_cnt}p"] = {
+                "games": len(sub),
+                "wins": sw,
+                "win_rate": round(sw / len(sub), 4),
+                "mean_floor": round(sum(float(r.get("floor", 0)) for r in sub) / len(sub), 2),
+            }
     ck_meta = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     counters = ck_meta.get("counters", {})
     return {
@@ -381,6 +421,7 @@ def run_blind_eval_4p_a10(
         "win_rate": round(wins / max(1, n), 4),
         "mean_floor": round(mean_floor, 2),
         "mean_steps": round(mean_steps, 1),
+        "by_party": by_party,
         "elapsed_s": round(time.monotonic() - t0, 1),
         "details": [
             {
@@ -582,17 +623,17 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
         # 3b. Automated regression / policy-destabilization detector & self-healing rollback.
         # Guard against post-restart survivorship bias (early deaths finish first after a fresh launch):
         # only evaluate rollback after >= 360s uptime since last launch AND >= 25 updates since last rollback.
-        a10_4p_80 = [
+        a10_coop_80 = [
             e for e in episodes[-160:]
-            if int(e.get("ascension", 10)) == 10 and len(str(e.get("lineup", "")).split("+")) == 4
+            if int(e.get("ascension", 10)) == 10 and len(str(e.get("lineup", "")).split("+")) >= 2
         ][-80:]
         latest_ckpt = run_dir / "ckpt" / "latest.pt"
         healthy_ckpt = run_dir / "ckpt" / "healthy_best.pt"
         uptime_since_launch = time.time() - float(state.get("last_launch_time", 0.0))
-        if len(a10_4p_80) >= 60 and len(recent_learners) >= 5 and latest_ckpt.exists():
-            roll_floor = sum(float(e.get("floor", 0)) for e in a10_4p_80) / len(a10_4p_80)
-            roll_wr = sum(1 for e in a10_4p_80 if e.get("result") == "win") / len(a10_4p_80)
-            die_act1 = sum(1 for e in a10_4p_80 if int(e.get("floor", 0)) <= 16) / len(a10_4p_80)
+        if len(a10_coop_80) >= 60 and len(recent_learners) >= 5 and latest_ckpt.exists():
+            roll_floor = sum(float(e.get("floor", 0)) for e in a10_coop_80) / len(a10_coop_80)
+            roll_wr = sum(1 for e in a10_coop_80 if e.get("result") == "win") / len(a10_coop_80)
+            die_act1 = sum(1 for e in a10_coop_80 if int(e.get("floor", 0)) <= 16) / len(a10_coop_80)
             last5_kl = sum(float(r.get("approx_kl", 0.0)) for r in recent_learners[-5:]) / 5.0
             last5_comb_ent = sum(float(r.get("entropy_base_combat", 0.0)) for r in recent_learners[-5:]) / 5.0
             best_h_floor = float(state.get("best_healthy_floor", 0.0))
@@ -713,10 +754,15 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
 
                 wr = float(summary["win_rate"])
                 fl = float(summary["mean_floor"])
+                bp = summary.get("by_party") or {}
+                bp_str = " | ".join(
+                    f"{k.upper()}={v['wins']}/{v['games']}({v['win_rate']*100:.0f}%,F{v['mean_floor']:.1f})"
+                    for k, v in sorted(bp.items())
+                )
                 log(
                     f"BLIND EVAL #{state['eval_round']} (u={latest_updates}, s={latest_samples}): "
-                    f"4P A10 Random WR = {summary['wins']}/{summary['games']} ({wr*100:.1f}%), "
-                    f"avg_floor = {fl:.1f}, elapsed = {summary['elapsed_s']}s"
+                    f"2P/3P/4P A10 Random WR = {summary['wins']}/{summary['games']} ({wr*100:.1f}%), "
+                    f"avg_floor = {fl:.1f}, [{bp_str}], elapsed = {summary['elapsed_s']}s"
                 )
 
                 is_new_best = (wr > float(state["best_eval_wr"])) or (
