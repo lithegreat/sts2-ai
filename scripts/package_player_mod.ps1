@@ -3,10 +3,12 @@ param(
     [string]$SpireNetDir = "",
     [string]$SpireNetCheckpoint = "",
     [string]$SpireNetCharacter = "IRONCLAD",
+    [string]$CoopCheckpoint = "",
     [string]$Dtype = "fp16",
     [string]$OutDir = "",
     [string]$WorkshopDir = "",
-    [switch]$IncludeLegacyS2m
+    [switch]$IncludeLegacyS2m,
+    [switch]$SkipCoopModel
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,6 +16,10 @@ $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = Join-Path $RepoRoot "dist\Sts2AiAutoPlay" }
 if ([string]::IsNullOrWhiteSpace($WorkshopDir)) { $WorkshopDir = Join-Path $RepoRoot "dist\Sts2AiAutoPlay_Workshop" }
 $PythonExe = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $PythonExe)) {
+    $fallbackPy = "D:\ss_ai\.venv\Scripts\python.exe"
+    if (Test-Path $fallbackPy) { $PythonExe = $fallbackPy }
+}
 $ModProj = Join-Path $RepoRoot "src\Sts2Rl.PlayerMod\Sts2AiAutoPlay.csproj"
 $WorkshopTemplateDir = Join-Path $RepoRoot "src\Sts2Rl.PlayerMod\workshop"
 
@@ -81,6 +87,24 @@ if (-not [string]::IsNullOrWhiteSpace($SpireNetCheckpoint) -and (Test-Path $Spir
             & $PythonExe -m sts2_rl.export_spirenet --checkpoint $defaultSnmCkpt --output $snmOut --dtype $Dtype --character IRONCLAD
             if ($LASTEXITCODE -ne 0) { throw "SpireNet .snm export failed" }
         }
+    }
+}
+
+# Export trained Multiplayer Co-op model (COOP.snm) so multiplayer runs automatically route to the
+# RL fine-tuned 4P A10 model while singleplayer keeps the 6 dedicated v2.1 per-character specialists.
+if (-not $SkipCoopModel) {
+    if ([string]::IsNullOrWhiteSpace($CoopCheckpoint)) {
+        $defaultCoop = "D:\ss_ai\artifacts\runs\spirenet_coop_a10_all6\ckpt\best_coop_4p_a10.pt"
+        if (Test-Path $defaultCoop) { $CoopCheckpoint = $defaultCoop }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($CoopCheckpoint) -and (Test-Path $CoopCheckpoint)) {
+        New-Item -ItemType Directory -Path $modelsOutDir -Force | Out-Null
+        $coopSnmOut = Join-Path $modelsOutDir "COOP.snm"
+        Write-Host "  Exporting Multiplayer Co-op model -> COOP.snm ($CoopCheckpoint)..." -ForegroundColor Green
+        & $PythonExe -m sts2_rl.export_spirenet --checkpoint $CoopCheckpoint --output $coopSnmOut --dtype $Dtype --character COOP
+        if ($LASTEXITCODE -ne 0) { throw "SpireNet COOP.snm export failed ($CoopCheckpoint)" }
+    } else {
+        Write-Host "  [WARN] No CoopCheckpoint found; multiplayer will fall back to per-character specialist .snm models." -ForegroundColor Yellow
     }
 }
 
@@ -166,7 +190,9 @@ Features:
   and all asset/settings I/O routed through MegaCrit's official ModStorage API.
 - Supports Singleplayer & Multiplayer Co-op (uses official ActionQueueSynchronizer,
   VoteForMapCoordAction, and MerchantSynchronizer; only controls local player).
-- Automatic per-character model loading (models\<CHARACTER>.s2m -> fallback model.s2m).
+- Automatic mode-aware model loading: singleplayer uses dedicated per-character v2.1 specialist
+  models (models\<CHARACTER>.snm); multiplayer co-op automatically switches to the RL fine-tuned
+  4P A10 co-op model (models\COOP.snm) when bundled.
 - Built-in player-side UXGuard (prevents pointless potion discards, prioritizes free
   gold/relic rewards, bans detected non-combat loops), duplicate-action suppression,
   and auto-pause after 5 consecutive execution failures.

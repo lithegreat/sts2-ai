@@ -37,8 +37,8 @@ A plug-and-play AI copilot and auto-play buddy for Slay the Spire 2! Subscribe a
 [*] [b]Built-in Safety Nets[/b]: Avoids wasting potions, grabs free gold and relics first, avoids getting stuck in loops, and automatically pauses if anything goes wrong.
 [/list]
 
-[i]全角色高胜率开箱即用：已内置全部 6 位角色的独立专精 AI（铁甲战士、静默猎手、故障机器人、储君、亡灵契约师、愚者），开局自动按所选角色切换，无需手动选模型！欢迎在评论区提建议或反馈！
-All 6 Characters Ready Out of the Box: Ships with dedicated specialist AI weights for Ironclad, Silent, Defect, Regent, Necrobinder, and Fool — switches automatically when you start a run! Feedback is always welcome![/i]
+[i]单人 & 联机双引擎开箱即用：单人模式内置全部 6 位角色的独立专精 AI（铁甲战士、静默猎手、故障机器人、储君、亡灵契约师、愚者）；多人联机模式自动切换为专为 A10 四人随机阵容强化学习微调的联机模型（COOP.snm，支持跨座位队友配合、营火互奶与联机专属卡牌），全程自动切换无需手动选模型！欢迎在评论区提建议或反馈！
+Solo & Co-op Dual-Engine Ready Out of the Box: Singleplayer automatically uses 6 dedicated per-character v2.1 specialist models (Ironclad, Silent, Defect, Regent, Necrobinder, Fool), while Multiplayer Co-op automatically switches to our RL fine-tuned 4P A10 co-op model (COOP.snm) trained for cross-seat team synergy, campfire MEND, and multiplayer-only cards! Feedback is always welcome![/i]
 
 [hr][/hr]
 [h2]致谢与开源许可 / Credits & Open-Source Attribution[/h2]
