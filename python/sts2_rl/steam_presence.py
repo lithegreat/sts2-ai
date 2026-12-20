@@ -74,7 +74,7 @@ def format_training_presence(
     else:
         mode_tag = custom_tag
     act_entry = _act_entry_for_floor(max_floor)
-    total_floors = max(48, int(max_floor))
+    total_floors = 46
 
     if update <= 0 and max_floor <= 0:
         detail = f"{ascension} · {mode_tag}"
