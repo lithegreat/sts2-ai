@@ -40,9 +40,12 @@ HOST_EXE = SPIRENET_ROOT / "host" / "out" / "bin" / "SpireHost" / "release" / "S
 HOST_VOCAB_DIR = SPIRENET_ROOT / "host" / "vocab"
 LOC_JSON = REPO_ROOT / "schemas" / "spirenet" / "fair-localization-eng.json"
 MOD_COOP_SNM = REPO_ROOT / "dist" / "Sts2AiAutoPlay" / "models" / "COOP.snm"
+MOD_COOP_2P_SNM = REPO_ROOT / "dist" / "Sts2AiAutoPlay" / "models" / "COOP_2P.snm"
 
 ALL_ROLES = ["IRONCLAD", "SILENT", "DEFECT", "REGENT", "NECROBINDER", "FOOL"]
 ALL_15_DISTINCT_2P = ["+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 2)]
+DUPLICATE_2P = [f"{r}+{r}" for r in ALL_ROLES]
+ALL_21_RANDOM_2P = ALL_15_DISTINCT_2P + DUPLICATE_2P
 ALL_20_DISTINCT_3P = ["+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 3)]
 ALL_15_DISTINCT_4P = ["+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 4)]
 DUPLICATE_4P = [
@@ -164,6 +167,7 @@ def compute_curriculum_stage_and_sampling(
     *,
     current_stage: str,
     best_eval_wr: float,
+    party_mode: str = "mixed",
 ) -> tuple[str, dict[str, Any], dict[str, Any]]:
     """Select the live curriculum stage and sampling.json payload from recent episode outcomes."""
     recent = episodes[-120:]
@@ -205,7 +209,31 @@ def compute_curriculum_stage_and_sampling(
         if n10_4p >= 120 or best_eval_wr >= 0.40:
             stage = "hard_lineup_mining_100pct"
 
-    if stage == "bootstrap_a0_a5_a10":
+    if party_mode == "2p":
+        stage = "hard_lineup_mining_100pct"
+        per_lu_wins_2p: dict[str, list[int]] = {}
+        per_lu_floors_2p: dict[str, list[float]] = {}
+        for e in a10_2p:
+            lu = str(e.get("lineup", ""))
+            per_lu_wins_2p.setdefault(lu, []).append(1 if e.get("result") == "win" else 0)
+            per_lu_floors_2p.setdefault(lu, []).append(float(e.get("floor", 0)))
+        raw_w_2p: list[tuple[str, float]] = []
+        for lu in ALL_21_RANDOM_2P:
+            hist = per_lu_wins_2p.get(lu, [])
+            fl_hist = per_lu_floors_2p.get(lu, [])
+            if len(hist) < 3:
+                wr_lu, fl_lu = 0.25, 31.0
+            else:
+                wr_lu = sum(hist) / len(hist)
+                fl_lu = sum(fl_hist) / len(fl_hist)
+            floor_deficit = max(0.0, (46.0 - fl_lu) / 46.0)
+            prior = 1.0 if lu in ALL_15_DISTINCT_2P else 0.55
+            w = prior * max(0.20, ((1.05 - wr_lu) ** 1.3) * (1.0 + 0.55 * floor_deficit))
+            raw_w_2p.append((lu, w))
+        tot2 = sum(w for _, w in raw_w_2p) or 1.0
+        lineups = [[lu, round(w / tot2, 5)] for lu, w in raw_w_2p]
+        ascensions = [[10, 1.0]]
+    elif stage == "bootstrap_a0_a5_a10":
         lineups = [[lu, round(0.70 / len(ALL_15_DISTINCT_4P), 5)] for lu in ALL_15_DISTINCT_4P]
         lineups += [[lu, round(0.30 / len(PAIRS_2P), 5)] for lu in PAIRS_2P]
         ascensions = [[0, 0.50], [5, 0.30], [10, 0.20]]
@@ -286,6 +314,7 @@ def run_blind_eval_4p_a10(
     workers: int,
     seed_offset: int,
     ascension: int = 10,
+    party_mode: str = "mixed",
 ) -> dict[str, Any]:
     """Strict blind greedy EMA evaluation on random 4-player all-6-role lineups (eval seed domain)."""
     if str(SPIRENET_PY) not in sys.path:
@@ -323,21 +352,36 @@ def run_blind_eval_4p_a10(
     rng = random.Random(EVAL_SEED_BASE + seed_offset)
     seed_rng = np.random.default_rng(EVAL_SEED_BASE + seed_offset * 1000)
     jobs: list[EpisodeJob] = []
-    # Joint 2P + 3P + 4P blind evaluation (~40% 2P, 25% 3P, 35% 4P) across random all-6-role lineups.
-    n_2p = max(1, int(round(games * 0.40)))
-    n_3p = max(1, int(round(games * 0.25)))
-    n_4p = max(1, games - n_2p - n_3p)
-    pool_2p = list(ALL_15_DISTINCT_2P)
-    pool_3p = list(ALL_20_DISTINCT_3P)
-    pool_4p = list(ALL_15_DISTINCT_4P)
-    rng.shuffle(pool_2p)
-    rng.shuffle(pool_3p)
-    rng.shuffle(pool_4p)
-    chosen_lineups = (
-        [pool_2p[i % len(pool_2p)] for i in range(n_2p)]
-        + [pool_3p[i % len(pool_3p)] for i in range(n_3p)]
-        + [pool_4p[i % len(pool_4p)] for i in range(n_4p)]
-    )
+    if party_mode == "2p":
+        pool_2p = list(ALL_15_DISTINCT_2P)
+        rng.shuffle(pool_2p)
+        chosen_lineups = [
+            pool_2p[i] if i < len(pool_2p) else "+".join(sorted(rng.choices(ALL_ROLES, k=2)))
+            for i in range(games)
+        ]
+    elif party_mode == "4p":
+        pool_4p = list(ALL_15_DISTINCT_4P)
+        rng.shuffle(pool_4p)
+        chosen_lineups = [
+            pool_4p[i] if i < len(pool_4p) else "+".join(sorted(rng.choices(ALL_ROLES, k=4)))
+            for i in range(games)
+        ]
+    else:
+        # Joint 2P + 3P + 4P blind evaluation (~40% 2P, 25% 3P, 35% 4P) across random all-6-role lineups.
+        n_2p = max(1, int(round(games * 0.40)))
+        n_3p = max(1, int(round(games * 0.25)))
+        n_4p = max(1, games - n_2p - n_3p)
+        pool_2p = list(ALL_15_DISTINCT_2P)
+        pool_3p = list(ALL_20_DISTINCT_3P)
+        pool_4p = list(ALL_15_DISTINCT_4P)
+        rng.shuffle(pool_2p)
+        rng.shuffle(pool_3p)
+        rng.shuffle(pool_4p)
+        chosen_lineups = (
+            [pool_2p[i % len(pool_2p)] for i in range(n_2p)]
+            + [pool_3p[i % len(pool_3p)] for i in range(n_3p)]
+            + [pool_4p[i % len(pool_4p)] for i in range(n_4p)]
+        )
     for i, lineup_str in enumerate(chosen_lineups[:games]):
         seed_str = random_seed(seed_rng)
         jobs.append(EpisodeJob(parse_lineup(lineup_str, vocab), lineup_str, ascension, seed_str, str(i)))
@@ -437,7 +481,7 @@ def run_blind_eval_4p_a10(
 
 
 def _run_blind_eval_subprocess(
-    *, checkpoint_path: Path, games: int, workers: int, seed_offset: int, out_json: Path
+    *, checkpoint_path: Path, games: int, workers: int, seed_offset: int, out_json: Path, party_mode: str = "mixed"
 ) -> dict[str, Any]:
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
@@ -448,6 +492,8 @@ def _run_blind_eval_subprocess(
         "-m",
         "sts2_rl.spirenet_coop_autopilot",
         "--eval-only",
+        "--party-mode",
+        party_mode,
         "--checkpoint",
         str(checkpoint_path),
         "--eval-games",
@@ -693,6 +739,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
             episodes,
             current_stage=state["stage"],
             best_eval_wr=float(state.get("best_eval_wr", 0.0)),
+            party_mode=args.party_mode,
         )
         sampling_path = run_dir / "sampling.json"
         need_write_sampling = (
@@ -720,7 +767,8 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
         if latest_ckpt.exists() and (due_by_updates or due_by_time):
             state["eval_round"] = int(state.get("eval_round", 0)) + 1
             tmp_out = run_dir / "autopilot_eval_tmp.json"
-            log(f"Starting blind eval round #{state['eval_round']} ({args.eval_games} games, 4P A10 random roles, u={latest_updates})...")
+            mode_label = "2P" if args.party_mode == "2p" else ("4P" if args.party_mode == "4p" else "2P/3P/4P")
+            log(f"Starting blind eval round #{state['eval_round']} ({args.eval_games} games, {mode_label} A10 random roles, u={latest_updates})...")
             try:
                 summary = _run_blind_eval_subprocess(
                     checkpoint_path=latest_ckpt,
@@ -728,6 +776,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                     workers=args.eval_workers,
                     seed_offset=state["eval_round"],
                     out_json=tmp_out,
+                    party_mode=args.party_mode,
                 )
                 # Escalate to 30-game then 50-game certification eval as win rate approaches 100%!
                 if summary["win_rate"] >= 0.83 and summary["games"] < 30:
@@ -738,6 +787,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                         workers=args.eval_workers,
                         seed_offset=state["eval_round"] + 500,
                         out_json=tmp_out,
+                        party_mode=args.party_mode,
                     )
                 if summary["win_rate"] >= 0.93 and summary["games"] < 50:
                     log(f"Blind eval hit {summary['win_rate']*100:.1f}%! Running 50-game 100% certification eval...")
@@ -747,6 +797,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                         workers=args.eval_workers,
                         seed_offset=state["eval_round"] + 1000,
                         out_json=tmp_out,
+                        party_mode=args.party_mode,
                     )
 
                 with eval_log_path.open("a", encoding="utf-8") as efh:
@@ -761,7 +812,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 )
                 log(
                     f"BLIND EVAL #{state['eval_round']} (u={latest_updates}, s={latest_samples}): "
-                    f"2P/3P/4P A10 Random WR = {summary['wins']}/{summary['games']} ({wr*100:.1f}%), "
+                    f"{mode_label} A10 Random WR = {summary['wins']}/{summary['games']} ({wr*100:.1f}%), "
                     f"avg_floor = {fl:.1f}, [{bp_str}], elapsed = {summary['elapsed_s']}s"
                 )
 
@@ -771,22 +822,24 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 if is_new_best:
                     state["best_eval_wr"] = wr
                     state["best_eval_floor"] = fl
-                    best_pt = run_dir / "ckpt" / "best_coop_4p_a10.pt"
+                    is_2p_mode = args.party_mode == "2p"
+                    best_pt = run_dir / "ckpt" / ("best_coop_2p_a10.pt" if is_2p_mode else "best_coop_4p_a10.pt")
                     shutil.copy2(latest_ckpt, best_pt)
                     baseline_file = run_dir / "specialist_4p_a10_baseline.json"
-                    deploy_threshold = MIN_MOD_DEPLOY_WR
-                    if baseline_file.exists():
+                    deploy_threshold = 0.45 if is_2p_mode else MIN_MOD_DEPLOY_WR
+                    if not is_2p_mode and baseline_file.exists():
                         try:
                             base_wr = float(json.loads(baseline_file.read_text(encoding="utf-8")).get("win_rate", 0.0))
                             deploy_threshold = max(0.30, base_wr + 0.05)
                         except Exception:
                             pass
-                    export_targets = [run_dir / "best_COOP.snm"]
+                    mod_dst = MOD_COOP_2P_SNM if is_2p_mode else MOD_COOP_SNM
+                    export_targets = [run_dir / ("best_COOP_2P.snm" if is_2p_mode else "best_COOP.snm")]
                     if wr >= deploy_threshold:
-                        export_targets.append(MOD_COOP_SNM)
+                        export_targets.append(mod_dst)
                     _export_best_snm(best_pt, export_targets)
-                    deployed = f" and BEAT specialists (>={deploy_threshold*100:.1f}%) -> updated {MOD_COOP_SNM}" if wr >= deploy_threshold else f" (kept in run dir until WR >= {deploy_threshold*100:.1f}%)"
-                    log(f"NEW BEST 4P A10 MODEL! Saved {best_pt.name}{deployed} (WR={wr*100:.1f}%, floor={fl:.1f})")
+                    deployed = f" and BEAT threshold (>={deploy_threshold*100:.1f}%) -> updated {mod_dst}" if wr >= deploy_threshold else f" (kept in run dir until WR >= {deploy_threshold*100:.1f}%)"
+                    log(f"NEW BEST {mode_label} A10 MODEL! Saved {best_pt.name}{deployed} (WR={wr*100:.1f}%, floor={fl:.1f})")
 
                 _log_eval_tb(run_dir / "tb", summary, float(state["best_eval_wr"]))
                 state["last_eval_updates"] = latest_updates
@@ -825,6 +878,7 @@ def main() -> int:
     ap.add_argument("--run-name", default="spirenet_coop_a10_all6")
     ap.add_argument("--run-root", type=Path, default=Path(r"D:\ss_ai\artifacts\runs"))
     ap.add_argument("--profile", choices=("lite", "full"), default="lite")
+    ap.add_argument("--party-mode", choices=("mixed", "2p", "4p"), default="mixed")
     ap.add_argument("--poll-s", type=float, default=30.0)
     ap.add_argument("--stall-timeout-s", type=float, default=900.0)
     ap.add_argument("--eval-every-updates", type=int, default=240)
@@ -848,6 +902,7 @@ def main() -> int:
             workers=args.eval_workers,
             seed_offset=args.eval_seed_offset,
             ascension=10,
+            party_mode=args.party_mode,
         )
         if args.eval_out is not None:
             _atomic_write_json(args.eval_out, summary)

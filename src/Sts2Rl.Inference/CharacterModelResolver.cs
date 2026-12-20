@@ -21,10 +21,48 @@ public static class CharacterModelResolver
 
     public static (string? RelativePath, string DisplayName) ResolveCoopSnm(
         Func<string, bool> fileExists,
-        string? characterKey)
+        string? characterKey,
+        int playerCount = 0)
     {
         ArgumentNullException.ThrowIfNull(fileExists);
-        // 1. Prefer dedicated multiplayer co-op fine-tuned model (per-character COOP_<CHAR>.snm or universal COOP.snm).
+        // 1. Prefer party-size-specific co-op model when available (e.g., models/COOP_2P.snm for 2-player co-op).
+        if (playerCount is 2 or 3)
+        {
+            string tag = $"{playerCount}P";
+            if (!string.IsNullOrWhiteSpace(characterKey))
+            {
+                foreach (string variant in EnumerateKeyVariants(characterKey))
+                {
+                    string[] perCharSized =
+                    {
+                        $"models/COOP_{tag}_{variant}.snm",
+                        $"models/{variant}_COOP_{tag}.snm",
+                    };
+                    foreach (string candidate in perCharSized)
+                    {
+                        if (fileExists(candidate))
+                        {
+                            return (candidate, ExtractDisplayName(candidate));
+                        }
+                    }
+                }
+            }
+
+            string[] sizedCoop =
+            {
+                $"models/COOP_{tag}.snm",
+                $"coop_{playerCount}p.snm",
+            };
+            foreach (string candidate in sizedCoop)
+            {
+                if (fileExists(candidate))
+                {
+                    return (candidate, ExtractDisplayName(candidate));
+                }
+            }
+        }
+
+        // 2. Prefer universal multiplayer co-op fine-tuned model (per-character COOP_<CHAR>.snm or universal COOP.snm).
         if (!string.IsNullOrWhiteSpace(characterKey))
         {
             foreach (string variant in EnumerateKeyVariants(characterKey))
@@ -57,7 +95,7 @@ public static class CharacterModelResolver
             }
         }
 
-        // 2. Fall back cleanly to standard per-character .snm model.
+        // 3. Fall back cleanly to standard per-character .snm model.
         return ResolveSnm(fileExists, characterKey);
     }
 

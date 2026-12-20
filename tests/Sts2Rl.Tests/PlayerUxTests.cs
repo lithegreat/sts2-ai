@@ -318,6 +318,23 @@ internal static partial class Program
         var (coopFallbackPath, _) = CharacterModelResolver.ResolveCoopSnm(soloOnlyFiles.Contains, "IRONCLAD");
         Assert(string.Equals(coopFallbackPath, "models/IRONCLAD.snm", StringComparison.OrdinalIgnoreCase),
             "Multiplayer must fall back to solo character .snm when COOP.snm is absent.");
+
+        // Party-size-specific COOP_2P.snm routing (2P -> COOP_2P.snm, 3P/4P -> COOP.snm).
+        var sizedCoopFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "models/COOP_2P.snm",
+            "models/COOP.snm",
+            "models/IRONCLAD.snm"
+        };
+        var (p2Path, p2Tag) = CharacterModelResolver.ResolveCoopSnm(sizedCoopFiles.Contains, "IRONCLAD", playerCount: 2);
+        Assert(string.Equals(p2Path, "models/COOP_2P.snm", StringComparison.OrdinalIgnoreCase) && p2Tag == "COOP_2P.snm",
+            "2-player co-op must prefer dedicated COOP_2P.snm when present.");
+        var (p3Path, _) = CharacterModelResolver.ResolveCoopSnm(sizedCoopFiles.Contains, "IRONCLAD", playerCount: 3);
+        Assert(string.Equals(p3Path, "models/COOP.snm", StringComparison.OrdinalIgnoreCase),
+            "3-player co-op must fall back cleanly to universal COOP.snm when COOP_3P.snm is absent.");
+        var (p4Path, _) = CharacterModelResolver.ResolveCoopSnm(sizedCoopFiles.Contains, "IRONCLAD", playerCount: 4);
+        Assert(string.Equals(p4Path, "models/COOP.snm", StringComparison.OrdinalIgnoreCase),
+            "4-player co-op must use universal COOP.snm even when COOP_2P.snm is present.");
     }
 
     private static void HudGeometryAndPreferencesTest()

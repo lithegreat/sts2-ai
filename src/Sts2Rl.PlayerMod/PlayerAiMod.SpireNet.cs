@@ -109,7 +109,7 @@ public static partial class PlayerAiMod
         return false;
     }
 
-    private static bool TrySwitchSpireNetModel(string? characterKey, bool isMultiplayer = false)
+    private static bool TrySwitchSpireNetModel(string? characterKey, bool isMultiplayer = false, int playerCount = 1)
     {
         if (_storage == null)
         {
@@ -118,13 +118,13 @@ public static partial class PlayerAiMod
 
         ModStorage storage = _storage;
         (string? relPath, string displayName) = isMultiplayer
-            ? CharacterModelResolver.ResolveCoopSnm(name => storage.Exists(name), characterKey)
+            ? CharacterModelResolver.ResolveCoopSnm(name => storage.Exists(name), characterKey, playerCount)
             : CharacterModelResolver.ResolveSnm(name => storage.Exists(name), characterKey);
         bool fromUserData = relPath != null;
         if (relPath == null)
         {
             (relPath, displayName) = isMultiplayer
-                ? CharacterModelResolver.ResolveCoopSnm(name => storage.ModFolderFileExists(name), characterKey)
+                ? CharacterModelResolver.ResolveCoopSnm(name => storage.ModFolderFileExists(name), characterKey, playerCount)
                 : CharacterModelResolver.ResolveSnm(name => storage.ModFolderFileExists(name), characterKey);
         }
 
@@ -368,12 +368,13 @@ public static partial class PlayerAiMod
             return false;
         }
 
-        bool isMultiplayer = run.Players.Count > 1;
+        int playerCount = run.Players.Count;
+        bool isMultiplayer = playerCount > 1;
         string charKey = localPlayer.Character.Id.Entry;
-        string routeKey = isMultiplayer ? $"COOP:{charKey}" : charKey;
+        string routeKey = isMultiplayer ? $"COOP{playerCount}:{charKey}" : charKey;
         if (!string.Equals(_activeCharacterKey, routeKey, StringComparison.OrdinalIgnoreCase) || _activeSnm == null)
         {
-            if (!TrySwitchSpireNetModel(charKey, isMultiplayer))
+            if (!TrySwitchSpireNetModel(charKey, isMultiplayer, playerCount))
             {
                 return false;
             }

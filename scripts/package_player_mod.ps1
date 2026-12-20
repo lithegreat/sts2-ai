@@ -90,8 +90,8 @@ if (-not [string]::IsNullOrWhiteSpace($SpireNetCheckpoint) -and (Test-Path $Spir
     }
 }
 
-# Export trained Multiplayer Co-op model (COOP.snm) so multiplayer runs automatically route to the
-# RL fine-tuned 4P A10 model while singleplayer keeps the 6 dedicated v2.1 per-character specialists.
+# Export trained Multiplayer Co-op models (COOP.snm for 3P/4P and COOP_2P.snm for 2P) so multiplayer
+# automatically routes to dedicated RL fine-tuned models while singleplayer keeps the 6 v2.1 specialists.
 if (-not $SkipCoopModel) {
     if ([string]::IsNullOrWhiteSpace($CoopCheckpoint)) {
         $defaultCoop = "D:\ss_ai\artifacts\runs\spirenet_coop_a10_all6\ckpt\best_coop_4p_a10.pt"
@@ -105,6 +105,15 @@ if (-not $SkipCoopModel) {
         if ($LASTEXITCODE -ne 0) { throw "SpireNet COOP.snm export failed ($CoopCheckpoint)" }
     } else {
         Write-Host "  [WARN] No CoopCheckpoint found; multiplayer will fall back to per-character specialist .snm models." -ForegroundColor Yellow
+    }
+
+    $defaultCoop2p = "D:\ss_ai\artifacts\runs\spirenet_coop_2p_a10_all6\ckpt\best_coop_2p_a10.pt"
+    if (Test-Path $defaultCoop2p) {
+        New-Item -ItemType Directory -Path $modelsOutDir -Force | Out-Null
+        $coop2pSnmOut = Join-Path $modelsOutDir "COOP_2P.snm"
+        Write-Host "  Exporting Dedicated 2P Co-op model -> COOP_2P.snm ($defaultCoop2p)..." -ForegroundColor Green
+        & $PythonExe -m sts2_rl.export_spirenet --checkpoint $defaultCoop2p --output $coop2pSnmOut --dtype $Dtype --character COOP_2P
+        if ($LASTEXITCODE -ne 0) { throw "SpireNet COOP_2P.snm export failed ($defaultCoop2p)" }
     }
 }
 
