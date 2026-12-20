@@ -108,20 +108,21 @@ PROFILES: dict[str, dict[str, Any]] = {
         "learner_gpu_priority": "",
         "checkpoint_interval_s": 300.0,
     },
-    # Dedicated pure-2P A10 high-speed profile: shorter 2P frames (~14 CUDA graphs, ~8.5 GB VRAM)
-    # allow 72 Named Pipe workers & micro_tokens=12288, with warmer exploration (T=1.05, ent=4e-5)
-    # and lighter hard_case replay (p_hard=0.10) to accelerate 2P breakthrough from ~15% -> 70%+.
+    # Dedicated pure-2P A10 high-speed profile: shorter 2P frames (~14 CUDA graphs, ~8.3 GB VRAM)
+    # hit the Windows WDDM sweet spot at 64 Named Pipe workers & micro_tokens=10240 (~1100+ samples/s),
+    # with immediate win-focused reward (shaping_fade_updates=1 -> 0.10x), warmer exploration (T=1.05,
+    # ent=4e-5), and lighter hard_case replay (p_hard=0.10) to drive 2P win rate rapidly to 70%+.
     "full_2p": {
         "topology": "threads",
         "actors": 1,
-        "envs_per_actor": 72,
-        "max_batch": 72,
-        "min_group": 28,
+        "envs_per_actor": 64,
+        "max_batch": 64,
+        "min_group": 24,
         "max_wait_ms": 8.0,
         "iteration_samples": 16384,
         "minibatch": 4096,
         "micro_batch": 512,
-        "micro_tokens": 12288,
+        "micro_tokens": 10240,
         "ring_capacity_samples": 98304,
         "shm_mb": 128,
         "transport": "pipe",
@@ -140,6 +141,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "exploration_by_kind": [[8, 0.030], [5, 0.030], [7, 0.012], [1, 0.030], [6, 0.006]],
         "p_hard": 0.10,
         "max_replays": 2,
+        "shaping_fade_updates": 1,
     },
 }
 
@@ -260,7 +262,7 @@ def build_coop_config(
             },
             "seed": 0,
             "shaping_end_scale": 0.10,
-            "shaping_fade_updates": 300,
+            "shaping_fade_updates": prof.get("shaping_fade_updates", 300),
         },
         "rewards": {
             "floor": 0.01,
