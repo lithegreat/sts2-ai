@@ -34,8 +34,18 @@ public static class CombatDecision
     private static readonly HookCache s_hooks = new HookCache();
 
     /// <summary>SpireHost.Driver.Combat/CombatHandler.cs Enumerate (singleplayer &amp; multiplayer co-op local seat): Ready, or the engine-wide reason.</summary>
-    public static NotReady Enumerate(CombatManager cm, RunManager rm, RunState run, Player localPlayer, int localSeat, CombatContext info, Decision d)
+    public static NotReady Enumerate(
+        CombatManager cm,
+        RunManager rm,
+        RunState run,
+        Player localPlayer,
+        int localSeat,
+        CombatContext info,
+        Decision d,
+        bool includeTeammateActions,
+        out bool hasTeammateActions)
     {
+        hasTeammateActions = false;
         NotReady engine = CombatReadiness.Engine(cm, rm, out CombatState? state);
         if (engine != NotReady.Ready)
         {
@@ -67,6 +77,9 @@ public static class CombatDecision
             // Populate SeatSlot for every seat in the run so ObsEncoder has valid CombatSeatInfo for teammates.
             int nSeats = run.Players.Count;
             CombatSeatInfo? mySeat = null;
+            List<CombatSeatInfo>? activeTeammates = includeTeammateActions && nSeats > 1
+                ? new List<CombatSeatInfo>(nSeats - 1)
+                : null;
             for (int s = 0; s < nSeats; s++)
             {
                 Player p = run.Players[s];
@@ -77,6 +90,10 @@ public static class CombatDecision
                 if (s == localSeat)
                 {
                     mySeat = slot;
+                }
+                else if (activeTeammates != null && seatWhy == NotReady.Ready && p.Creature.IsAlive)
+                {
+                    activeTeammates.Add(slot);
                 }
             }
             if (mySeat == null)
@@ -90,7 +107,23 @@ public static class CombatDecision
             {
                 return mySeat.State;
             }
-            EnumerateSeat(rm, info, mySeat, d);
+            EnumerateSeat(rm, info, mySeat, d, includeDiscardAndEndTurn: true);
+
+            // Read-only enumeration of active teammates' playable cards and potions so the co-op policy
+            // can evaluate whether an ally should play a buff/debuff/support card first (Co-op Yield).
+            if (activeTeammates != null)
+            {
+                int beforeCount = d.Actions.Count;
+                for (int t = 0; t < activeTeammates.Count; t++)
+                {
+                    EnumerateSeat(rm, info, activeTeammates[t], d, includeDiscardAndEndTurn: false);
+                }
+                if (d.Actions.Count > beforeCount)
+                {
+                    hasTeammateActions = true;
+                    d.ActingSeat = -1;
+                }
+            }
         }
         finally
         {
@@ -99,7 +132,7 @@ public static class CombatDecision
         return NotReady.Ready;
     }
 
-    private static void EnumerateSeat(RunManager rm, CombatContext info, CombatSeatInfo seat, Decision d)
+    private static void EnumerateSeat(RunManager rm, CombatContext info, CombatSeatInfo seat, Decision d, bool includeDiscardAndEndTurn)
     {
         int s = seat.Seat;
         Player player = seat.Player;
@@ -160,7 +193,10 @@ public static class CombatDecision
             {
                 discardable = true;
                 GameRef slot = GameRef.OfPotionSlot(player, i);
-                d.Add(Verb.DiscardPotion, s, slot);
+                if (includeDiscardAndEndTurn)
+                {
+                    d.Add(Verb.DiscardPotion, s, slot);
+                }
                 PotionUsage usage = potion.Usage;
                 if ((usage == PotionUsage.CombatOnly || usage == PotionUsage.AnyTime) && potion.PassesCustomUsabilityCheck)
                 {
@@ -172,7 +208,10 @@ public static class CombatDecision
             seat.PotionUsable.Add(usable);
             seat.PotionDiscardable.Add(discardable);
         }
-        d.Add(Verb.EndTurn, s);
+        if (includeDiscardAndEndTurn)
+        {
+            d.Add(Verb.EndTurn, s);
+        }
     }
 
     private static void AddPotionUses(CombatContext info, Decision d, int s, Player player, PotionModel potion, GameRef slot)

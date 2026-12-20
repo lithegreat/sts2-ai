@@ -1,0 +1,568 @@
+"""Prepare and launch SpireNet 19M Multiplayer Co-op PPO fine-tuning (2P / 3P / 4P, all 6 roles, A10).
+
+Reuses the battle-tested ``third_party/spirenet`` asynchronous PPO stack (``spire.train``),
+losslessly migrates any v2.1 EMA checkpoint to the local v0.115.0 SpireHost vocab/catalog,
+builds a full trainable checkpoint (``model`` + ``ema`` + fresh AdamW ``optimizer``), and
+optionally launches ``spire.train`` alongside ``sts2_rl.spirenet_tb_bridge`` for live TensorBoard.
+
+Usage (from D:\\ss_ai-spirenet\\python):
+    python -m sts2_rl.spirenet_coop_finetune --prepare-only
+    python -m sts2_rl.spirenet_coop_finetune --profile lite --run-name spirenet_coop_a10_all6
+    python -m sts2_rl.spirenet_coop_finetune --profile full --run-name spirenet_coop_a10_all6
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SPIRENET_ROOT = REPO_ROOT / "third_party" / "spirenet"
+SPIRENET_PY = SPIRENET_ROOT / "py"
+HOST_VOCAB_DIR = SPIRENET_ROOT / "host" / "vocab"
+DEFAULT_RUN_ROOT = Path(r"D:\ss_ai\artifacts\runs")
+DEFAULT_INIT_CKPT = REPO_ROOT / ".tools" / "spirenet-weights" / "v2.1" / "FOOL-S44f-v186154-ema.pt"
+DEFAULT_LOC_JSON = REPO_ROOT / "schemas" / "spirenet" / "fair-localization-eng.json"
+DEFAULT_REMOVAL_RATINGS = SPIRENET_PY / "configs" / "removal-ratings.json"
+
+
+# Balanced 2P (50%) + 3P (25%) + 4P (25%) A10 co-op lineup curriculum across all 6 roles.
+COOP_2P_4P_ALL6_LINEUPS: list[list[Any]] = [
+    # 2P pairs (total weight = 0.50, every role covered symmetrically)
+    ["IRONCLAD+SILENT", 0.08],
+    ["DEFECT+REGENT", 0.07],
+    ["NECROBINDER+FOOL", 0.06],
+    ["IRONCLAD+DEFECT", 0.06],
+    ["SILENT+REGENT", 0.06],
+    ["IRONCLAD+NECROBINDER", 0.05],
+    ["DEFECT+FOOL", 0.04],
+    ["SILENT+NECROBINDER", 0.04],
+    ["REGENT+FOOL", 0.04],
+    # 3P trios (total weight = 0.25)
+    ["IRONCLAD+SILENT+DEFECT", 0.05],
+    ["REGENT+NECROBINDER+FOOL", 0.04],
+    ["IRONCLAD+DEFECT+REGENT", 0.04],
+    ["SILENT+NECROBINDER+FOOL", 0.04],
+    ["IRONCLAD+SILENT+REGENT", 0.04],
+    ["DEFECT+NECROBINDER+FOOL", 0.04],
+    # 4P squads (total weight = 0.25)
+    ["IRONCLAD+SILENT+DEFECT+REGENT", 0.08],
+    ["IRONCLAD+SILENT+NECROBINDER+FOOL", 0.06],
+    ["DEFECT+REGENT+NECROBINDER+FOOL", 0.06],
+    ["IRONCLAD+DEFECT+NECROBINDER+FOOL", 0.05],
+]
+
+PROFILES: dict[str, dict[str, Any]] = {
+    # Coexists safely alongside an existing background training run on 12 GB VRAM / 32 GB RAM.
+    "lite": {
+        "topology": "threads",
+        "actors": 1,
+        "envs_per_actor": 16,
+        "max_batch": 32,
+        "min_group": 10,
+        "max_wait_ms": 2.0,
+        "iteration_samples": 12288,
+        "minibatch": 1536,
+        "micro_batch": 384,
+        "micro_tokens": 8192,
+        "ring_capacity_samples": 49152,
+        "shm_mb": 64,
+        "use_graphs": True,
+        "cuda_graphs": False,
+        "compile": False,
+        "pipeline_prepare": False,
+        "checkpoint_interval_s": 180.0,
+    },
+    # Dedicated single-RTX-5070 12 GB / 32 GB RAM workstation run:
+    # Single-process shared CUDA context (eliminates Windows WDDM cross-process preemption stalls),
+    # 40 Windows Named Pipe hosts (large batch_mean ~18-20), 6 golden token buckets,
+    # dual Actor+Learner CUDA graphs, and wide micro_tokens=16384.
+    "full": {
+        "topology": "threads",
+        "actors": 1,
+        "envs_per_actor": 50,
+        "max_batch": 64,
+        "min_group": 24,
+        "max_wait_ms": 8.0,
+        "iteration_samples": 16384,
+        "minibatch": 4096,
+        "micro_batch": 512,
+        "micro_tokens": 10240,
+        "ring_capacity_samples": 98304,
+        "shm_mb": 128,
+        "transport": "pipe",
+        "use_graphs": True,
+        "cuda_graphs": True,
+        "actor_compile": False,
+        "compile": False,
+        "pipeline_prepare": False,
+        "blocking_sync": False,
+        "actor_priority": "",
+        "actor_gpu_priority": "",
+        "learner_gpu_priority": "",
+        "checkpoint_interval_s": 300.0,
+    },
+}
+
+
+def build_coop_config(
+    *,
+    run_name: str,
+    run_root: Path,
+    ascension: int,
+    profile_name: str,
+    lr: float,
+    max_updates: int | None,
+    duration_s: float | None,
+    use_fool_mech: bool,
+    plan_slots: int,
+    structured_obs: bool,
+    public_inputs_v2: bool,
+    reset_flags: int,
+    seed: int,
+) -> dict[str, Any]:
+    prof = PROFILES[profile_name]
+    return {
+        "run_name": run_name,
+        "run_root": str(run_root),
+        "topology": prof["topology"],
+        "seed": seed,
+        "duration_s": duration_s,
+        "max_updates": max_updates,
+        "vocab": "host",
+        "catalog": "host",
+        "tokenizer": {
+            "pool_children": True,
+            "token_buckets": [64, 128, 192, 256, 384, 512],
+            "action_align": 8,
+            "child_align": 64,
+            "public_history": False,
+            "cycle_ban": True,
+            "mend_target": True,
+            "coop_features": True,
+            "commit_select": True,
+            "forecast": True,
+            "calc": True,
+            "removal_rule": False,
+            "removal_ratings": "",
+            "map_tokens": "no_combat",
+            "route_summary": True,
+            "second_boss_table": True,
+            "rules_mode": "mask",
+            "mask_dominated_potion_discard": True,
+            "mask_reward_relic_before_card": True,
+            "known_draw_positions": True,
+            "structured_obs": structured_obs,
+            "public_inputs_v2": public_inputs_v2,
+        },
+        "model": {
+            "preset": "19m",
+            "override": None,
+            "seat_symmetry": True,
+            "value_bins": 51,
+            "value_vmin": -0.5,
+            "value_vmax": 2.5,
+            "value_sigma": 0.05,
+            "relic_mech": True,
+            "class_mech": True,
+            "tactical_mech": True,
+            "plan_slots": plan_slots,
+            "structured_obs": structured_obs,
+            "public_inputs_v2": public_inputs_v2,
+            "fool_mech": use_fool_mech,
+        },
+        "ppo": {
+            "epochs": 1,
+            "minibatch": prof["minibatch"],
+            "micro_batch": prof["micro_batch"],
+            "micro_tokens": prof["micro_tokens"],
+            "clip": 0.2,
+            "adv_norm": True,
+            "ent_coef": 0.000015,
+            "ent_coef_by_kind": [[8, 0.004], [5, 0.004], [7, 0.002]],
+            "ent_coef_seat_scaled": False,
+            "exploration_by_kind": [[8, 0.012], [5, 0.010], [7, 0.005], [1, 0.005], [6, 0.004]],
+            "exploration_choice_uniform": True,
+            "exclude_discard_potion_uniform": True,
+            "uniform_kl_by_kind": [[8, 0.0008], [5, 0.0006], [7, 0.0002], [1, 0.0003], [3, 0.0001], [6, 0.0002]],
+            "ent_normalize": False,
+            "vf_coef": 0.5,
+            "value_clip": None,
+            "normalize_returns": False,
+            "aux_win": 0.30,
+            "aux_floors": 0.1,
+            "aux_hp": 0.1,
+            "floors_scale": 50.0,
+            "lr": lr,
+            "lr_schedule": "constant",
+            "warmup_updates": 0,
+            "total_updates": 0,
+            "min_lr_frac": 0.25,
+            "weight_decay": 0.0001,
+            "betas": [0.9, 0.999],
+            "adam_eps": 1e-05,
+            "grad_clip": 1.0,
+            "target_kl": 0.02,
+            "kl_lr_target": 0.0055,
+            "ema_decay": 0.95,
+            "bf16": True,
+            "recompute_values": False,
+            "decoupled_clip_anchor": False,
+            "advice": [],
+            "rules": {"coef_removal": 0.0, "fade_updates": 1000, "floor_removal": 0.0},
+            "combat_temperature": 0.88,
+            "gae": {
+                "gamma": 1.0,
+                "lam": 0.99,
+                "macro_micro": True,
+                "lam_macro": 0.99,
+                "lam_micro": 0.99,
+                "stitch_segments": True,
+            },
+            "seed": 0,
+            "shaping_end_scale": 0.10,
+            "shaping_fade_updates": 300,
+        },
+        "rewards": {
+            "floor": 0.01,
+            "elite": 0.035,
+            "boss": 0.1,
+            "win": 1.0,
+            "death": -0.25,
+            "hp_coef": 0.1,
+            "gamma": 1.0,
+            "kills": "counters",
+            "caps_as_failure": True,
+        },
+        "rollout": {
+            "segment_len": 256,
+            "max_pending_steps": 1024,
+            "keep_bootstrap_sample": True,
+        },
+        "episodes": {
+            "lineups": COOP_2P_4P_ALL6_LINEUPS,
+            "ascensions": [[ascension, 1.0]],
+            "seeds": "rng",
+            "lineup_ascensions": [],
+        },
+        "hard_case": {
+            "mode": "seed_replay",
+            "p_hard": 0.30,
+            "pool_size": 512,
+            "max_replays": 3,
+            "max_age_updates": 200,
+        },
+        "actor": {
+            "actors": prof["actors"],
+            "device": "cuda:0",
+            "devices": ["cuda:0"],
+            "use_graphs": prof["use_graphs"],
+            "temperature": 1.0,
+            "max_batch": prof["max_batch"],
+            "max_wait_ms": prof["max_wait_ms"],
+            "min_group": prof["min_group"],
+            "max_inflight": 2,
+            "report_interval": 15.0,
+            "weight_poll_interval": 2.0,
+            "reset_flags": reset_flags,
+            "max_episode_decisions": 12000,
+            "pile_cap": 600,
+            "priority": prof.get("actor_priority", ""),
+            "cpus": "",
+            "gpu_priority": prof.get("actor_gpu_priority", ""),
+            "switch_interval_ms": 5.0 if prof["topology"] == "threads" else 0.0,
+            "compile": prof.get("actor_compile", False),
+        },
+        "hosts": {
+            "command": [],
+            "real": True,
+            "real_config": str(SPIRENET_PY / "configs" / "hosts" / "windows.toml"),
+            "extra_args": [],
+            "envs_per_actor": prof["envs_per_actor"],
+            "start_timeout": 180.0,
+            "reset_timeout": 90.0,
+            "step_timeout": 90.0,
+            "max_restarts": 5,
+            "restart_window": 600.0,
+            "transport": prof.get("transport", "stdio"),
+            "priority": "",
+            "cpus": "",
+        },
+        "learner": {
+            "device": "cuda:0",
+            "allow_ppo_config_change": True,
+            "iteration_samples": prof["iteration_samples"],
+            "ring_capacity_samples": prof["ring_capacity_samples"],
+            "max_staleness": 32,
+            "checkpoint_interval_s": prof["checkpoint_interval_s"],
+            "milestone_every_updates": 25,
+            "micro_tokens": prof["micro_tokens"],
+            "priority": "",
+            "cpus": "",
+            "gpu_priority": prof.get("learner_gpu_priority", ""),
+            "blocking_sync": prof.get("blocking_sync", False),
+            "fast": True,
+            "cuda_graphs": prof["cuda_graphs"],
+            "compile": prof["compile"],
+            "bag_atomic": True,
+            "backpressure": "throttle",
+            "backlog_high_iterations": 1.75,
+            "backlog_low_iterations": 1.25,
+            "heartbeat_s": 1800.0,
+            "pipeline_prepare": prof["pipeline_prepare"],
+            "replica_device": "",
+            "acting_weights": "ema",
+            "confident_keep": 0.12,
+            "confident_tau": 0.90,
+            "confident_exempt_kinds": [1, 5, 6, 7, 8],
+        },
+        "shm_mb": prof["shm_mb"],
+        "metrics_interval_s": 15.0,
+        "gpu_interval_s": 30.0,
+        "outcome_window": 500,
+        "heartbeat_timeout_s": 1800.0,
+        "max_actor_restarts": 20,
+        "eval": {"enabled": False},
+        "sampling_file": "sampling.json",
+        "sampling_poll_s": 30.0,
+        "dashboard_interval_s": 120.0,
+    }
+
+
+def prepare_seed_checkpoint_and_config(
+    *,
+    init_checkpoint: Path,
+    run_name: str,
+    run_root: Path,
+    ascension: int,
+    profile_name: str,
+    lr: float,
+    max_updates: int | None,
+    duration_s: float | None,
+    seed: int,
+) -> tuple[Path, Path]:
+    run_dir = run_root / run_name
+    run_dir.mkdir(parents=True, exist_ok=True)
+    cfg_path = run_dir / "coop_train_config.json"
+    seed_ckpt_path = run_dir / "ckpt" / "seed_init.pt"
+
+    # Zero-PyTorch fast path on resume: reuse existing model architecture flags from saved config
+    # so the launcher wrapper consumes ~25 MB RAM instead of ~540 MB.
+    prev_cfg_file = (run_dir / "config.json") if (run_dir / "config.json").exists() else cfg_path
+    if seed_ckpt_path.exists() and prev_cfg_file.exists():
+        prev = json.loads(prev_cfg_file.read_text(encoding="utf-8"))
+        prev_m = prev.get("model", {})
+        prev_a = prev.get("actor", {})
+        cfg_dict = build_coop_config(
+            run_name=run_name,
+            run_root=run_root,
+            ascension=ascension,
+            profile_name=profile_name,
+            lr=lr,
+            max_updates=max_updates,
+            duration_s=duration_s,
+            use_fool_mech=bool(prev_m.get("fool_mech", True)),
+            plan_slots=int(prev_m.get("plan_slots", 1)),
+            structured_obs=bool(prev_m.get("structured_obs", True)),
+            public_inputs_v2=bool(prev_m.get("public_inputs_v2", True)),
+            reset_flags=int(prev_a.get("reset_flags", 15131)),
+            seed=seed,
+        )
+        cfg_path.write_text(json.dumps(cfg_dict, indent=2), encoding="utf-8")
+        print(f"Reusing existing seed checkpoint (zero-torch fast path) -> {seed_ckpt_path}")
+        return cfg_path, seed_ckpt_path
+
+    if str(SPIRENET_PY) not in sys.path:
+        sys.path.insert(0, str(SPIRENET_PY))
+    os.environ["SPIREHOST_LOCALIZATION"] = str(DEFAULT_LOC_JSON)
+
+    import torch
+    from spire.learner import Learner, PPOConfig
+    from spire.model import ModelConfig, SpireNet, model_config_dict
+    from spire.schema import reset_flags_for
+    from spire.tokenize import Tokenizer, TokenizerConfig
+    from spire.train import build
+    from spire.vocab import Catalog, Vocab
+
+    src_ck = torch.load(init_checkpoint, map_location="cpu", weights_only=False)
+    src_extra = src_ck.get("extra", {})
+    src_mc = dict(src_extra["model_config"])
+    src_sd = src_ck.get("ema") or src_ck.get("model")
+    if src_sd is None:
+        raise ValueError(f"Checkpoint {init_checkpoint} has neither 'ema' nor 'model' weights.")
+
+    use_fool_mech = bool(src_mc.get("fool_mech", False))
+    plan_slots = int(src_mc.get("plan_slots", 0))
+    structured_obs = bool(src_mc.get("structured_obs", True))
+    public_inputs_v2 = bool(src_mc.get("public_inputs_v2", True))
+    rf = int(
+        reset_flags_for(
+            True,
+            calc=True,
+            map_in_combat=True,
+            known_draw_positions=True,
+            structured_obs=structured_obs,
+            public_inputs_v2=public_inputs_v2,
+        )
+    )
+
+    cfg_dict = build_coop_config(
+        run_name=run_name,
+        run_root=run_root,
+        ascension=ascension,
+        profile_name=profile_name,
+        lr=lr,
+        max_updates=max_updates,
+        duration_s=duration_s,
+        use_fool_mech=use_fool_mech,
+        plan_slots=plan_slots,
+        structured_obs=structured_obs,
+        public_inputs_v2=public_inputs_v2,
+        reset_flags=rf,
+        seed=seed,
+    )
+
+    cfg_path.write_text(json.dumps(cfg_dict, indent=2), encoding="utf-8")
+    if not seed_ckpt_path.exists():
+        vocab = Vocab.load(HOST_VOCAB_DIR / "vocab.json")
+        catalog = Catalog.load(HOST_VOCAB_DIR / "catalog.json", vocab)
+        tc = build(TokenizerConfig, cfg_dict["tokenizer"])
+        tok = Tokenizer(vocab, tc, native=False)
+        mc = ModelConfig(
+            d_model=int(src_mc["d_model"]),
+            n_layers=int(src_mc["n_layers"]),
+            n_heads=int(src_mc["n_heads"]),
+            d_ff=int(src_mc["d_ff"]),
+            d_id=int(src_mc["d_id"]),
+            d_cond=int(src_mc["d_cond"]),
+            d_static=int(src_mc.get("d_static", 128)),
+            seat_symmetry=True,
+            value_bins=int(src_mc.get("value_bins", 51)),
+            value_vmin=float(src_mc.get("value_vmin", -0.5)),
+            value_vmax=float(src_mc.get("value_vmax", 2.5)),
+            value_sigma=float(src_mc.get("value_sigma", 0.05)),
+            relic_mech=True,
+            class_mech=True,
+            tactical_mech=True,
+            plan_slots=plan_slots,
+            structured_obs=structured_obs,
+            public_inputs_v2=public_inputs_v2,
+            fool_mech=use_fool_mech,
+        )
+        net = SpireNet(tok.layout, mc, catalog)
+        net.load_state_dict(src_sd, strict=True)
+
+        ppo_cfg = build(PPOConfig, cfg_dict["ppo"])
+        # Build Learner on CPU just to construct matching AdamW param_groups & checkpoint envelope.
+        learner = Learner(
+            net,
+            tok,
+            ppo_cfg,
+            device="cpu",
+            fast=False,
+            acting_weights="ema",
+            confident_keep=cfg_dict["learner"]["confident_keep"],
+            confident_tau=cfg_dict["learner"]["confident_tau"],
+            confident_exempt_kinds=tuple(cfg_dict["learner"]["confident_exempt_kinds"]),
+        )
+        learner.rules_mode = "mask"
+        learner.ema.load_state_dict(copy.deepcopy(src_sd), strict=True)
+        learner.version = 0
+        learner.updates = 0
+        learner.samples_seen = 0
+        learner.ema_steps = 0
+
+        extra = {
+            "model_config": model_config_dict(mc),
+            "tokenizer": cfg_dict["tokenizer"],
+            "vocab": str(HOST_VOCAB_DIR / "vocab.json"),
+            "catalog": str(HOST_VOCAB_DIR / "catalog.json"),
+            "vocab_hash": int(vocab.hash),
+            "catalog_hash": int(catalog.hash),
+            "vocab_version": int(vocab.vocab_version),
+            "game_version": vocab.game_version,
+            "run": run_name,
+            "init_from": init_checkpoint.name,
+            "actor_reset_flags": rf,
+        }
+        learner.save(seed_ckpt_path, extra=extra)
+        print(f"Prepared trainable co-op seed checkpoint -> {seed_ckpt_path} (from {init_checkpoint.name}, rf={rf})")
+    else:
+        print(f"Reusing existing seed checkpoint -> {seed_ckpt_path}")
+
+    return cfg_path, seed_ckpt_path
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="SpireNet 19M Multiplayer Co-op PPO Fine-Tuning launcher.")
+    ap.add_argument("--init-checkpoint", type=Path, default=DEFAULT_INIT_CKPT)
+    ap.add_argument("--run-name", default="spirenet_coop_a10_all6")
+    ap.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
+    ap.add_argument("--ascension", type=int, default=10)
+    ap.add_argument("--profile", choices=tuple(PROFILES.keys()), default="lite")
+    ap.add_argument("--lr", type=float, default=2.6e-5)
+    ap.add_argument("--max-updates", type=int, default=None)
+    ap.add_argument("--duration", type=float, default=None)
+    ap.add_argument("--seed", type=int, default=20269001)
+    ap.add_argument("--prepare-only", action="store_true")
+    ap.add_argument("--no-tb-bridge", action="store_true")
+    args = ap.parse_args()
+
+    cfg_path, seed_ckpt = prepare_seed_checkpoint_and_config(
+        init_checkpoint=args.init_checkpoint,
+        run_name=args.run_name,
+        run_root=args.run_root,
+        ascension=args.ascension,
+        profile_name=args.profile,
+        lr=args.lr,
+        max_updates=args.max_updates,
+        duration_s=args.duration,
+        seed=args.seed,
+    )
+    print(f"Config written -> {cfg_path}")
+    if args.prepare_only:
+        return 0
+
+    run_dir = args.run_root / args.run_name
+    latest_ckpt = run_dir / "ckpt" / "latest.pt"
+
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["SPIREHOST_LOCALIZATION"] = str(DEFAULT_LOC_JSON)
+    env["PYTHONPATH"] = str(SPIRENET_PY) + os.pathsep + env.get("PYTHONPATH", "")
+
+    tb_proc: subprocess.Popen[bytes] | None = None
+    if not args.no_tb_bridge:
+        tb_env = dict(os.environ)
+        tb_env["PYTHONPATH"] = str(REPO_ROOT / "python")
+        tb_proc = subprocess.Popen(
+            [sys.executable, "-m", "sts2_rl.spirenet_tb_bridge", "--run-dir", str(run_dir)],
+            env=tb_env,
+        )
+        print(f"Started TensorBoard bridge -> {run_dir / 'tb'} (pid={tb_proc.pid})")
+
+    cmd = [sys.executable, "-B", "-m", "spire.train", "--config", str(cfg_path), "--resume"]
+    if not latest_ckpt.exists():
+        cmd.extend(["--resume-from", str(seed_ckpt)])
+
+    print("Launching:", " ".join(cmd), flush=True)
+    try:
+        return subprocess.call(cmd, cwd=str(SPIRENET_PY), env=env)
+    finally:
+        if tb_proc is not None and tb_proc.poll() is None:
+            tb_proc.terminate()
+            try:
+                tb_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                tb_proc.kill()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

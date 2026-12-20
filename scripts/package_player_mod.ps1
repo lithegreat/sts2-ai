@@ -3,9 +3,12 @@ param(
     [string]$SpireNetDir = "",
     [string]$SpireNetCheckpoint = "",
     [string]$SpireNetCharacter = "IRONCLAD",
+    [string]$CoopCheckpoint = "",
     [string]$Dtype = "fp16",
     [string]$OutDir = "",
-    [string]$WorkshopDir = ""
+    [string]$WorkshopDir = "",
+    [switch]$IncludeLegacyS2m,
+    [switch]$SkipCoopModel
 )
 
 $ErrorActionPreference = "Stop"
@@ -13,6 +16,10 @@ $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = Join-Path $RepoRoot "dist\Sts2AiAutoPlay" }
 if ([string]::IsNullOrWhiteSpace($WorkshopDir)) { $WorkshopDir = Join-Path $RepoRoot "dist\Sts2AiAutoPlay_Workshop" }
 $PythonExe = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $PythonExe)) {
+    $fallbackPy = "D:\ss_ai\.venv\Scripts\python.exe"
+    if (Test-Path $fallbackPy) { $PythonExe = $fallbackPy }
+}
 $ModProj = Join-Path $RepoRoot "src\Sts2Rl.PlayerMod\Sts2AiAutoPlay.csproj"
 $WorkshopTemplateDir = Join-Path $RepoRoot "src\Sts2Rl.PlayerMod\workshop"
 
@@ -29,18 +36,25 @@ Get-ChildItem $OutDir -Filter "*.deps.json" -ErrorAction SilentlyContinue | Remo
 Write-Host "[2/5] Exporting models ($Dtype)..." -ForegroundColor Cyan
 $env:PYTHONPATH = Join-Path $RepoRoot "python"
 $ModelOut = Join-Path $OutDir "model.s2m"
-if ([string]::IsNullOrWhiteSpace($CheckpointPath)) {
-    & $PythonExe -m sts2_rl.export_model --dtype $Dtype --output $ModelOut
-} else {
-    & $PythonExe -m sts2_rl.export_model --checkpoint $CheckpointPath --dtype $Dtype --output $ModelOut
+if ($IncludeLegacyS2m) {
+    if ([string]::IsNullOrWhiteSpace($CheckpointPath)) {
+        & $PythonExe -m sts2_rl.export_model --dtype $Dtype --output $ModelOut
+    } else {
+        & $PythonExe -m sts2_rl.export_model --checkpoint $CheckpointPath --dtype $Dtype --output $ModelOut
+    }
+    if ($LASTEXITCODE -ne 0) { throw "model.s2m export failed" }
+} elseif (Test-Path $ModelOut) {
+    Remove-Item $ModelOut -Force
 }
-if ($LASTEXITCODE -ne 0) { throw "model.s2m export failed" }
 
-# Export SpireNet .snm models:
+# Export SpireNet .snm models (clean models/ first so no stale COOP.snm / .s2m leftovers ship):
 # 1) Explicit single checkpoint (-SpireNetCheckpoint)
 # 2) Directory of per-character v2.1 checkpoints (-SpireNetDir, defaulting to .tools\spirenet-weights\v2.1)
 # 3) Fallback to single v2.0 ironclad-4m-ema.pt if v2.1 dir is absent.
 $modelsOutDir = Join-Path $OutDir "models"
+if (Test-Path $modelsOutDir) {
+    Get-ChildItem $modelsOutDir -File -ErrorAction SilentlyContinue | Remove-Item -Force
+}
 if (-not [string]::IsNullOrWhiteSpace($SpireNetCheckpoint) -and (Test-Path $SpireNetCheckpoint)) {
     New-Item -ItemType Directory -Path $modelsOutDir -Force | Out-Null
     $snmOut = Join-Path $modelsOutDir "$($SpireNetCharacter.ToUpperInvariant()).snm"
@@ -73,6 +87,24 @@ if (-not [string]::IsNullOrWhiteSpace($SpireNetCheckpoint) -and (Test-Path $Spir
             & $PythonExe -m sts2_rl.export_spirenet --checkpoint $defaultSnmCkpt --output $snmOut --dtype $Dtype --character IRONCLAD
             if ($LASTEXITCODE -ne 0) { throw "SpireNet .snm export failed" }
         }
+    }
+}
+
+# Export trained Multiplayer Co-op model (COOP.snm) so multiplayer runs automatically route to the
+# RL fine-tuned 4P A10 model while singleplayer keeps the 6 dedicated v2.1 per-character specialists.
+if (-not $SkipCoopModel) {
+    if ([string]::IsNullOrWhiteSpace($CoopCheckpoint)) {
+        $defaultCoop = "D:\ss_ai\artifacts\runs\spirenet_coop_a10_all6\ckpt\best_coop_4p_a10.pt"
+        if (Test-Path $defaultCoop) { $CoopCheckpoint = $defaultCoop }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($CoopCheckpoint) -and (Test-Path $CoopCheckpoint)) {
+        New-Item -ItemType Directory -Path $modelsOutDir -Force | Out-Null
+        $coopSnmOut = Join-Path $modelsOutDir "COOP.snm"
+        Write-Host "  Exporting Multiplayer Co-op model -> COOP.snm ($CoopCheckpoint)..." -ForegroundColor Green
+        & $PythonExe -m sts2_rl.export_spirenet --checkpoint $CoopCheckpoint --output $coopSnmOut --dtype $Dtype --character COOP
+        if ($LASTEXITCODE -ne 0) { throw "SpireNet COOP.snm export failed ($CoopCheckpoint)" }
+    } else {
+        Write-Host "  [WARN] No CoopCheckpoint found; multiplayer will fall back to per-character specialist .snm models." -ForegroundColor Yellow
     }
 }
 
@@ -158,7 +190,9 @@ Features:
   and all asset/settings I/O routed through MegaCrit's official ModStorage API.
 - Supports Singleplayer & Multiplayer Co-op (uses official ActionQueueSynchronizer,
   VoteForMapCoordAction, and MerchantSynchronizer; only controls local player).
-- Automatic per-character model loading (models\<CHARACTER>.s2m -> fallback model.s2m).
+- Automatic mode-aware model loading: singleplayer uses dedicated per-character v2.1 specialist
+  models (models\<CHARACTER>.snm); multiplayer co-op automatically switches to the RL fine-tuned
+  4P A10 co-op model (models\COOP.snm) when bundled.
 - Built-in player-side UXGuard (prevents pointless potion discards, prioritizes free
   gold/relic rewards, bans detected non-combat loops), duplicate-action suppression,
   and auto-pause after 5 consecutive execution failures.
@@ -174,6 +208,12 @@ Features:
 
 One-Click Installation:
   Run Install_Sts2AiAutoPlay.bat (or copy this folder into <Slay the Spire 2>\mods\Sts2AiAutoPlay\).
+
+Credits & Open-Source Attribution:
+  Built-in 6-character specialist AI weights (v2.1 19M) and fair-play observation encoding are
+  derived from SpireNet (https://github.com/YuuLuo/spirenet) and spire-advisor
+  (https://github.com/YuuLuo/spire-advisor) by YuuLuo, used under the MIT License.
+  See THIRD_PARTY_NOTICES.md for the full license text.
 '@
 Set-Content -Path (Join-Path $OutDir "README.txt") -Value $Readme -Encoding UTF8
 
@@ -193,9 +233,11 @@ $CoreFiles = @(
     "Sts2Rl.GameCore.dll",
     "Sts2Rl.Inference.dll",
     "Sts2Rl.SpireObs.dll",
-    "THIRD_PARTY_NOTICES.md",
-    "model.s2m"
+    "THIRD_PARTY_NOTICES.md"
 )
+if ($IncludeLegacyS2m) {
+    $CoreFiles += "model.s2m"
+}
 foreach ($file in $CoreFiles) {
     $src = Join-Path $OutDir $file
     if (-not (Test-Path $src)) { throw "Missing required mod artifact: $src" }

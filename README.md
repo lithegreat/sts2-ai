@@ -7,7 +7,8 @@
 - **严格 POMDP 公平观测**：只提取玩家 UI 可见的白名单状态，Actor 与 Critic 共享完全一致的观测张量；不读取 RNG、抽牌顺序、未揭示事件或未来掉落。
 - **跨语言二进制线协议与零拷贝特征流**：C#（.NET 9）与 Python（3.12）共享版本化 Schema（`schemas/observation_v4.json`，含当前幕 Boss 遭遇 ID、敌人多意图位掩码、公开怪物行动模式预测 `FORECAST`、事件选项语义、被动致死与目标预览特征）与紧凑二进制帧协议，支持由 `Sts2Rl.HeadlessHost` / `Sts2Rl.Bridge` 通过共享的 `NativeFeaturePayload` 直接流式传输原生 C# **100 维公平 CALC/DAG/FORECAST 特征张量**（可选 `--headless-stdio` 零 TCP 管道），消除 Python GIL 瓶颈。
 - **Entity-Token Transformer v3 + HL-Gauss Critic + SpireNet 配方 PPO**：采用 SpireNet 风格 v3 模型（`--model-preset 4m/5m/12m/19m`）与标量/HL-Gauss 51-bin 分布式 Critic（支持 `--migrate-hlgauss` 标量到 51-bin 无损热迁移）；支持 `--recipe spirenet` 一键启用无偏势能奖励（`--reward-preset unbiased`，线性 `[-0.5, 2.5]`，`shaping_min_scale=1.0`，`hard_seed_prob=0.0`）、EMA 行为权重采样（`--acting-weights ema`）、分离式 `gae_gamma=1.0 / lam=0.99`、整局门控跨段 GAE 拼接（`EpisodeGatedRolloutBuffer`）、`uniform_kl_by_screen` 防坍塌势垒、无偏大逻辑 Minibatch + 长度齐整 Micro-batch 梯度累积（零拷贝 `GpuSampleBlock` 直传与可选 `--learner-cuda-graphs` 训练期分桶 CUDA Graph）与战斗态序列瘦身（战斗中省略冗余 `MasterDeck` 与非当前 `MapNode` token）；内置动作掩码、Macro/Micro 双流 GAE、EMA、PopArt、多任务辅助头（`P(win)` / 战后血量 / 剩余层数）、结构化实体先验（`schemas/entity_priors_v1.json`）、自动进阶课程学习（`curriculum.py`）、Kickstart 蒸馏（`kickstart.py`）、困难训练种子回放、配对评估（`eval.py --compare` / `--panel dev|blind`）与 `A0→A20` 自动进阶爬梯。
-- **零外部依赖玩家 Mod（`Sts2AiAutoPlay`）**：将训练好的模型导出为 `.s2m`（v2 FP16，兼容 v1），在纯 .NET 9 SIMD 引擎中本地推理（无需 Python / PyTorch / CUDA），提供可自由拖动、自动记忆位置与透明度的现代化 HUD（分段模式直达切换、KPI 卡片展示 `Win %` / `V` / `Est.HP` / `+Floors`、带概率进度条且可点击执行的 Top-5 推荐列表与分级悬浮角标），支持单人与多人联机协作。
+- **零外部依赖玩家 Mod（`Sts2AiAutoPlay`）**：将训练好的模型导出为 `.s2m`（v2 FP16，兼容 v1）或纯 .NET SIMD 推理的 SpireNet `.snm` 权重（单人自动加载 6 角色专精模型，多人自动切换训练后的 `COOP.snm`），在纯 .NET 9 SIMD 引擎中本地推理（无需 Python / PyTorch / CUDA），提供可自由拖动、自动记忆位置与透明度的现代化 HUD（分段模式直达切换、KPI 卡片展示 `Win %` / `V` / `Est.HP` / `+Floors`、带概率进度条且可点击执行的 Top-5 推荐列表、战斗内 `CardSelect` 自动出牌与分级悬浮角标），内置单人/多人 Save & Load 重载韧性（`SaveLoadGuard`）与联机协同让先（`CoopYieldGuard`），支持单人与多人联机协作。
+- **SpireNet 19M 多人合作微调与自动驾驶管线**：复用 `third_party/spirenet` 异步 PPO 栈（`spirenet_coop_finetune.py`），支持 2P/3P/4P 全 6 角色 A10 微调、Named Pipe 高吞吐与双 CUDA Graphs；配套 `spirenet_coop_autopilot.py`（4 阶段动态课程热更新、子进程隔离盲测与 `COOP.snm` 门控部署）、`eval_coop_vs_specialists.py`（6 专精配对盲测基线）与 `spirenet_tb_bridge.py`（轻量 TensorBoard 桥接）。详见 [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md)。
 
 ## 目录结构
 
@@ -31,7 +32,8 @@
 ├── scripts/
 │   └── package_player_mod.ps1 # 一键构建 Mod、导出 model.s2m 并生成安装包
 └── docs/
-    └── GUIDE.md               # 项目介绍、上手教学与训练/评估指南
+    ├── GUIDE.md               # 项目介绍、上手教学与训练/评估指南
+    └── SPIRENET_COOP.md       # SpireNet 19M 多人合作微调、自动驾驶与基准评估指南
 ```
 
 ## 环境要求
@@ -88,7 +90,12 @@ dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Re
 - `F10`：折叠 / 展开 AI HUD 面板（拖动标题栏可自由移动并经由官方 `ModStorage` 自动保存位置与偏好，双击标题栏复位至右上角；支持透明度切换与 `Guard` / `Tags` 悬浮角标开关）
 - 按角色自动切换模型：单人与多人联机模式均优先加载 `models\<CHARACTER>.snm`（原生纯 .NET 9 SIMD 推理的 MIT SpireNet `v2.1` 全 6 角色 19M 权重：铁甲 87.6% / 静默 89.9% / 机器人 90.4% / 储君 86.8% / 亡灵 81.7% / 愚者 72.6% A10 胜率；联机时以 `TEAM` 视角编码队友可见手牌/牌堆并仅控制本地玩家席位），未命中时自动回退至 `models\<CHARACTER>.s2m` / `model.s2m`
 
+## 致谢与开源署名 / Credits
+
+- **SpireNet & spire-advisor (`YuuLuo`, MIT License)**：本仓库纯 .NET 9 推理引擎所支持的 `.snm` 模型架构、6 角色 v2.1 专精预训练权重、`Sts2Rl.SpireObs` 公平观测编码层及 `Sts2Rl.HeadlessHost` 无头宿主衍生自 [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet) 与 [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor)（MIT License, Copyright (c) 2026 YuuLuo）。完整开源声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
+
 ## 延伸文档
 
 - 面向人类的介绍与上手教学：[docs/GUIDE.md](./docs/GUIDE.md)
+- SpireNet 19M 多人合作微调、自动驾驶与基准评估：[docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md)
 - AI 编程代理指引：[AGENTS.md](./AGENTS.md)

@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.RestSite;
 using MegaCrit.Sts2.Core.Nodes.Rewards;
@@ -16,6 +18,7 @@ using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
+using SpireAdvisor.Decisions;
 using SpireAdvisor.Game;
 using SpireHost.Driver;
 
@@ -36,9 +39,21 @@ public static class SpireUiAnchors
         for (int i = 0; i < n; i++)
         {
             float p = probabilities[i];
-            if (p < 0.01f) continue;
+            LegalAction act = d.Actions[i];
+            bool alwaysShow = i == bestAction
+                || act.Verb is Verb.EndTurn or Verb.Proceed or Verb.Skip or Verb.ConfirmSelection
+                || act.Source.Kind == RefKind.CardRewardAlt;
+            if (p < 0.01f && !alwaysShow) continue;
 
-            Control? ctrl = FindControlForAction(d, d.Actions[i]);
+            Control? ctrl;
+            try
+            {
+                ctrl = FindControlForAction(d, act);
+            }
+            catch
+            {
+                continue;
+            }
             if (ctrl == null || !GodotObject.IsInstanceValid(ctrl) || !ctrl.IsVisibleInTree())
             {
                 continue;
@@ -69,7 +84,7 @@ public static class SpireUiAnchors
         {
             case DecisionKind.Combat:
             {
-                if (a.Verb == Verb.PlayCard && a.Source.Card is CardModel card)
+                if (a.Verb == Verb.PlayCard && a.Source.Object is CardModel card)
                 {
                     NPlayerHand? hand = NPlayerHand.Instance;
                     if (hand != null && GodotObject.IsInstanceValid(hand))
@@ -91,7 +106,7 @@ public static class SpireUiAnchors
             }
             case DecisionKind.Map:
             {
-                if (a.Source.MapPoint is MapPoint mp && NMapScreen.Instance is NMapScreen ms && GodotObject.IsInstanceValid(ms))
+                if (a.Source.Object is MapPoint mp && NMapScreen.Instance is NMapScreen ms && GodotObject.IsInstanceValid(ms))
                 {
                     return Assist.FindAll<NMapPoint>(ms)
                         .FirstOrDefault(p => GodotObject.IsInstanceValid(p) && p.Point?.coord == mp.coord);
@@ -117,11 +132,110 @@ public static class SpireUiAnchors
                 IOverlayScreen? top = NOverlayStack.Instance?.Peek();
                 if (top is NCardRewardSelectionScreen crs && GodotObject.IsInstanceValid(crs))
                 {
-                    if (a.Source.Card is CardModel card)
+                    if (a.Source.Object is CardModel card)
                     {
                         return Assist.FindAll<NCardHolder>(crs)
                             .FirstOrDefault(h => GodotObject.IsInstanceValid(h) && h.CardModel == card)
                             ?.Hitbox;
+                    }
+                    if (a.Source.Object is CardRewardAlternative alt && crs._extraOptions != null)
+                    {
+                        int k = -1;
+                        for (int i = 0; i < crs._extraOptions.Count; i++)
+                        {
+                            if (ReferenceEquals(crs._extraOptions[i], alt))
+                            {
+                                k = i;
+                                break;
+                            }
+                        }
+                        if (k >= 0 && crs._rewardAlternativesContainer != null && GodotObject.IsInstanceValid(crs._rewardAlternativesContainer))
+                        {
+                            var btns = Assist.FindAll<NCardRewardAlternativeButton>(crs._rewardAlternativesContainer)
+                                .Where(b => GodotObject.IsInstanceValid(b) && !b.IsQueuedForDeletion())
+                                .ToList();
+                            if (k < btns.Count)
+                            {
+                                return btns[k];
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+            case DecisionKind.CardSelect:
+            {
+                CardSelectContext? sel = d.Context as CardSelectContext;
+                bool handMode = sel != null && sel.Kind is CardSelectKind.Hand or CardSelectKind.HandDiscard or CardSelectKind.HandUpgrade;
+                if (a.Verb == Verb.SelectCard)
+                {
+                    var instances = new List<CardModel>();
+                    CardSelectBuilder? b = Assist.CurrentSelection;
+                    if (b != null && sel != null)
+                    {
+                        foreach (CardModel c in b.Raw)
+                        {
+                            if (b.OrdinalOf(c) == a.Source.Index && !sel.Picked.Contains(c))
+                            {
+                                instances.Add(c);
+                            }
+                        }
+                    }
+                    else if (a.Source.Object is CardModel directCard)
+                    {
+                        instances.Add(directCard);
+                    }
+
+                    if (instances.Count == 0)
+                    {
+                        break;
+                    }
+
+                    if (handMode)
+                    {
+                        NPlayerHand? hand = NPlayerHand.Instance;
+                        if (hand != null && GodotObject.IsInstanceValid(hand))
+                        {
+                            return hand.ActiveHolders
+                                .FirstOrDefault(h => GodotObject.IsInstanceValid(h)
+                                    && h.CardNode?.Model is CardModel cm
+                                    && instances.Contains(cm))
+                                ?.Hitbox;
+                        }
+                        break;
+                    }
+
+                    IOverlayScreen? top = NOverlayStack.Instance?.Peek();
+                    if (top is Node screen && GodotObject.IsInstanceValid(screen))
+                    {
+                        return Assist.FindAll<NCardHolder>(screen)
+                            .FirstOrDefault(h => GodotObject.IsInstanceValid(h)
+                                && h.CardModel != null
+                                && instances.Contains(h.CardModel)
+                                && h.IsVisibleInTree())
+                            ?.Hitbox;
+                    }
+                }
+                else if (a.Verb is Verb.ConfirmSelection or Verb.Skip)
+                {
+                    if (handMode)
+                    {
+                        NPlayerHand? hand = NPlayerHand.Instance;
+                        if (hand != null && GodotObject.IsInstanceValid(hand))
+                        {
+                            return hand._selectModeConfirmButton;
+                        }
+                        break;
+                    }
+                    IOverlayScreen? top = NOverlayStack.Instance?.Peek();
+                    if (top is NChooseACardSelectionScreen choose && GodotObject.IsInstanceValid(choose) && a.Verb == Verb.Skip)
+                    {
+                        return choose._skipButton;
+                    }
+                    if (top is Node screen && GodotObject.IsInstanceValid(screen))
+                    {
+                        return Assist.FindAll<NConfirmButton>(screen)
+                            .FirstOrDefault(btn => GodotObject.IsInstanceValid(btn) && btn.IsVisibleInTree());
                     }
                 }
                 break;
@@ -135,7 +249,7 @@ public static class SpireUiAnchors
                 {
                     return ev.Layout.OptionButtons
                         .FirstOrDefault(b => GodotObject.IsInstanceValid(b)
-                            && (a.Verb == Verb.Proceed ? b.IsVisibleInTree() : ReferenceEquals(b.Option, a.Source.EventOption)));
+                            && (a.Verb == Verb.Proceed ? b.IsVisibleInTree() : a.Source.Object != null && ReferenceEquals(b.Option, a.Source.Object)));
                 }
                 break;
             }
@@ -165,6 +279,43 @@ public static class SpireUiAnchors
                             ?.Hitbox;
                     }
                     return mr.MerchantButton;
+                }
+                break;
+            }
+            case DecisionKind.Treasure:
+            {
+                NTreasureRoom? tr = NRun.Instance != null && GodotObject.IsInstanceValid(NRun.Instance)
+                    ? NRun.Instance.TreasureRoom
+                    : null;
+                if (tr != null && GodotObject.IsInstanceValid(tr))
+                {
+                    if (a.Verb == Verb.OpenChest) return tr._chestButton;
+                    if (a.Verb is Verb.Proceed or Verb.Skip) return tr.ProceedButton;
+                    if (a.Verb == Verb.ChooseOption)
+                    {
+                        var holders = tr._relicCollection?.HoldersInUse;
+                        if (holders != null && a.Source.Index >= 0 && a.Source.Index < holders.Count)
+                        {
+                            return holders[a.Source.Index];
+                        }
+                    }
+                }
+                break;
+            }
+            case DecisionKind.Bundle:
+            {
+                IOverlayScreen? top = NOverlayStack.Instance?.Peek();
+                if (top is NChooseABundleSelectionScreen bs && GodotObject.IsInstanceValid(bs))
+                {
+                    if (a.Verb == Verb.Skip) return bs._skipButton;
+                    if (a.Verb == Verb.ChooseOption && bs._bundleRow != null && GodotObject.IsInstanceValid(bs._bundleRow))
+                    {
+                        int idx = a.Source.Index;
+                        if (idx >= 0 && idx < bs._bundleRow.GetChildCount() && bs._bundleRow.GetChild(idx) is Control c)
+                        {
+                            return c;
+                        }
+                    }
                 }
                 break;
             }

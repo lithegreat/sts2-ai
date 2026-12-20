@@ -128,6 +128,15 @@ def export_spirenet_checkpoint(
     from spire.tokenize import AHEAD_TYPES, Ent, TokenLayout, Tokenizer, TokenizerConfig
     from spire.vocab import Catalog, Vocab
 
+    if vocab_dir is None:
+        # Auto-select v0.115.0 host/vocab when checkpoint was fine-tuned on v0.115.0, else v0.114.0 advisor vocab.
+        ckpt_peek = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+        peek_vh = int(ckpt_peek.get("extra", {}).get("vocab_hash", 0))
+        host_vocab = Path(__file__).resolve().parents[2] / "third_party" / "spirenet" / "host" / "vocab"
+        if host_vocab.exists() and (host_vocab / "vocab.json").exists():
+            hv = Vocab.load(host_vocab / "vocab.json")
+            if peek_vh == hv.hash:
+                vocab_dir = str(host_vocab)
     vdir = _find_vocab_dir(vocab_dir, server_dir)
     vocab = Vocab.load(vdir / "vocab.json")
     catalog = Catalog.load(vdir / "catalog.json", vocab)

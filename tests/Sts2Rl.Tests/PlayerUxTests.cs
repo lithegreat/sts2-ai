@@ -300,6 +300,24 @@ internal static partial class Program
         var (snmFbPath, snmFbTag) = CharacterModelResolver.ResolveSnm(snmFiles.Contains, "SILENT");
         Assert(string.Equals(snmFbPath, "spirenet.snm", StringComparison.OrdinalIgnoreCase) && snmFbTag == "spirenet.snm",
             "Missing per-character .snm must fall back to spirenet.snm.");
+
+        // Co-op .snm priority: COOP_<CHAR>.snm -> COOP.snm -> standard solo <CHAR>.snm.
+        var coopFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "models/COOP.snm",
+            "models/COOP_SILENT.snm",
+            "models/IRONCLAD.snm"
+        };
+        var (coopSiPath, _) = CharacterModelResolver.ResolveCoopSnm(coopFiles.Contains, "SILENT");
+        Assert(string.Equals(coopSiPath, "models/COOP_SILENT.snm", StringComparison.OrdinalIgnoreCase),
+            "Per-character COOP_<CHAR>.snm must take top priority in multiplayer.");
+        var (coopIcPath, _) = CharacterModelResolver.ResolveCoopSnm(coopFiles.Contains, "IRONCLAD");
+        Assert(string.Equals(coopIcPath, "models/COOP.snm", StringComparison.OrdinalIgnoreCase),
+            "Universal COOP.snm must take priority over solo IRONCLAD.snm in multiplayer.");
+        var soloOnlyFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "models/IRONCLAD.snm" };
+        var (coopFallbackPath, _) = CharacterModelResolver.ResolveCoopSnm(soloOnlyFiles.Contains, "IRONCLAD");
+        Assert(string.Equals(coopFallbackPath, "models/IRONCLAD.snm", StringComparison.OrdinalIgnoreCase),
+            "Multiplayer must fall back to solo character .snm when COOP.snm is absent.");
     }
 
     private static void HudGeometryAndPreferencesTest()
@@ -357,6 +375,119 @@ internal static partial class Program
             && fallback.OpacityLevel == 0
             && fallback.DelayPresetIndex == HudPreferences.DefaultDelayPresetIndex,
             "Corrupted HUD preferences JSON must fall back safely to defaults.");
+    }
+
+    private static void SaveLoadAndMultiplayerResyncTest()
+    {
+        var guard = new SaveLoadGuard();
+        object run1 = new();
+        object run2 = new();
+        object combat1 = new();
+        object combat2 = new();
+        object room1 = new();
+        object room2 = new();
+
+        // 1. Initial steady co-op frame produces no SL event.
+        var s0 = new SaveLoadSnapshot(run1, 1, combat1, 3, room1, TotalFloor: 12, PlayerCount: 4, LocalNetId: 1001,
+            IsRealMultiplayer: true, IsNetConnected: true, IsNetGameLoading: false, IsCleaningUp: false);
+        Assert(guard.Observe(s0, nowMs: 1000) == SaveLoadEvent.None, "Initial frame must not trigger SL event.");
+        Assert(!guard.IsInSettleGrace(1000), "Initial steady frame must not be in settle grace.");
+
+        // 2. Teammate initiates SL: net enters IsGameLoading -> TransitionWait, then reloads new RunState.
+        var sLoading = s0 with { IsNetGameLoading = true };
+        Assert(guard.Observe(sLoading, nowMs: 2000) == SaveLoadEvent.TransitionWait,
+            "Co-op IsGameLoading=true must trigger TransitionWait.");
+        var sReloaded = s0 with { RunToken = run2, Episode = 2, CombatToken = combat2, CombatRound = 1, RoomToken = room2 };
+        Assert(guard.Observe(sReloaded, nowMs: 3000) == SaveLoadEvent.RunReloaded,
+            "Returning from co-op loading with new RunState must trigger RunReloaded.");
+        Assert(guard.IsInSettleGrace(3500) && !guard.IsInSettleGrace(4300),
+            "RunReloaded must activate post-SL settle grace window (~1200ms).");
+
+        // 3. Atomic RunState swap without passing through menu/loading frame, followed by caller bumping Episode + SyncSnapshot.
+        object run3 = new();
+        Assert(guard.Observe(sReloaded with { RunToken = run3, Episode = 3 }, nowMs: 5000) == SaveLoadEvent.RunReloaded,
+            "Atomic RunState replacement must trigger RunReloaded.");
+        var sAfterReset = sReloaded with { RunToken = run3, Episode = 4 };
+        guard.SyncSnapshot(sAfterReset);
+        Assert(guard.Observe(sAfterReset, nowMs: 5016) == SaveLoadEvent.None,
+            "SyncSnapshot after caller Episode bump must prevent self-triggering RunReloaded loop.");
+
+        // 4. In-place combat restart (same RunState & floor, new CombatState or rewound RoundNumber).
+        var sInCombat = sAfterReset with { CombatToken = combat2, CombatRound = 4 };
+        Assert(guard.Observe(sInCombat, nowMs: 7000) == SaveLoadEvent.None, "Advancing round in same combat is normal.");
+        Assert(guard.Observe(sInCombat with { CombatRound = 1 }, nowMs: 8000) == SaveLoadEvent.CombatReloaded,
+            "Rewinding CombatRound must trigger CombatReloaded.");
+        object combat3 = new();
+        Assert(guard.Observe(sInCombat with { CombatToken = combat3, CombatRound = 1 }, nowMs: 9500) == SaveLoadEvent.CombatReloaded,
+            "Replacing CombatState instance in-place must trigger CombatReloaded.");
+
+        // 5. Floor rewind on same RunState.
+        Assert(guard.Observe(sInCombat with { CombatToken = combat3, CombatRound = 1, TotalFloor = 10 }, nowMs: 11000) == SaveLoadEvent.FloorRewound,
+            "Decreasing TotalFloor must trigger FloorRewound.");
+
+        // 6. Auto-mode restore on SL after transient failure circuit-breaker pause (and cleared on manual mode switch).
+        guard.RecordAutoPause(previousAutoMode: 3); // AutoFullRun
+        Assert(guard.TryConsumeAutoRestore(currentMode: 1, advisorMode: 1, out int restored) && restored == 3,
+            "SL reload must auto-restore auto mode that was transiently paused by circuit breaker.");
+        Assert(!guard.TryConsumeAutoRestore(currentMode: 1, advisorMode: 1, out _),
+            "Auto-restore must only fire once per circuit-breaker pause.");
+        guard.RecordAutoPause(previousAutoMode: 2); // AutoCombat
+        guard.ClearSavedAutoPause(); // User manually switched mode
+        Assert(!guard.TryConsumeAutoRestore(currentMode: 1, advisorMode: 1, out _),
+            "Manual mode change must clear saved auto-restore so user choice is never overridden.");
+
+        // 7. Strict async-inference generation check.
+        Assert(SaveLoadGuard.IsStateGenerationUnchanged(run3, run3, 3, 3, combat3, combat3, room2, room2, 10, 10),
+            "Identical generation must pass check.");
+        Assert(!SaveLoadGuard.IsStateGenerationUnchanged(run3, run2, 3, 3, combat3, combat3, room2, room2, 10, 10),
+            "Changed RunState during async inference must fail generation check.");
+        Assert(!SaveLoadGuard.IsStateGenerationUnchanged(run3, run3, 3, 3, combat3, combat1, room2, room2, 10, 10),
+            "Changed CombatState during async inference must fail generation check.");
+    }
+
+    private static void CoopYieldGuardTest()
+    {
+        var guard = new CoopYieldGuard(minTeammateProb: 0.20f, endTurnYieldMinProb: 0.25f, leadRatio: 1.15f, timeoutMs: 6500);
+
+        // Actions: [0]=Local Strike (seat 0), [1]=Local EndTurn (seat 0), [2]=Ally Bash/Vulnerable (seat 1)
+        int[] seats = { 0, 0, 1 };
+        bool[] isEndTurn = { false, true, false };
+        bool[] isYieldable = { false, false, true };
+
+        // 1. Model strongly prefers Ally Bash (0.62) over Local Strike (0.30) -> yield & renormalize local probs.
+        float[] probsYield = { 0.30f, 0.08f, 0.62f };
+        CoopYieldDecision r1 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xAAA1UL, turnKey: 1, nowMs: 1000);
+        Assert(r1.ShouldYield && r1.TeammateActionIndex == 2 && r1.TeammateSeat == 1,
+            "Strong ally lead must trigger Co-op Yield.");
+        Assert(r1.LocalBestAction == 0 && r1.LocalProbabilities[2] == 0f && MathF.Abs(r1.LocalProbabilities[0] + r1.LocalProbabilities[1] - 1f) < 1e-4f,
+            "Local recommendation probabilities must exclude ally actions and sum to 1.");
+
+        // 2. Still waiting at +3000ms (remaining 3500ms).
+        CoopYieldDecision r2 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xAAA1UL, turnKey: 1, nowMs: 4000);
+        Assert(r2.ShouldYield && r2.RemainingWaitMs == 3500, "Must keep waiting until timeout expires.");
+
+        // 3. Timeout expires at +6500ms -> release AI to play local card and remember timed-out state hash.
+        CoopYieldDecision r3 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xAAA1UL, turnKey: 1, nowMs: 7500);
+        Assert(!r3.ShouldYield && r3.TimedOut && r3.LocalBestAction == 0,
+            "Must release auto-play after timeout so AFK teammate never deadlocks.");
+        CoopYieldDecision r4 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xAAA1UL, turnKey: 1, nowMs: 7800);
+        Assert(!r4.ShouldYield && r4.TimedOut, "Must not re-enter yield loop for an already timed-out state.");
+
+        // 4. Premature EndTurn guard: local best is EndTurn (0.45), active ally has playable card (0.35) -> yield!
+        float[] probsEndTurn = { 0.20f, 0.45f, 0.35f };
+        CoopYieldDecision r5 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsEndTurn, stateHash: 0xBBB2UL, turnKey: 1, nowMs: 9000);
+        Assert(r5.ShouldYield && r5.LocalBestAction == 1 && r5.TeammateActionIndex == 2,
+            "Must yield before local EndTurn when an active ally still has high-priority playable buff/support.");
+
+        // 5. Local best leads cleanly (0.70 vs ally 0.25) -> do NOT yield, play immediately.
+        float[] probsLocalLead = { 0.70f, 0.05f, 0.25f };
+        CoopYieldDecision r6 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsLocalLead, stateHash: 0xCCC3UL, turnKey: 1, nowMs: 10000);
+        Assert(!r6.ShouldYield && r6.LocalBestAction == 0, "Must play immediately when local card leads.");
+
+        // 6. Disabling yield via Guard toggle immediately bypasses yield while still filtering local actions.
+        CoopYieldDecision r7 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xDDD4UL, turnKey: 2, nowMs: 11000, yieldEnabled: false);
+        Assert(!r7.ShouldYield && r7.LocalBestAction == 0 && r7.LocalProbabilities[2] == 0f,
+            "Disabling yield must never pause auto-play while still keeping actions local-only.");
     }
 
     private static MapNodeToken Node(byte col, byte row, MapNodeKind kind, byte visited) => new()

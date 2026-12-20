@@ -778,7 +778,8 @@ public sealed class AiModOverlay
         double inferMs,
         string modelTag,
         string alertBanner,
-        bool showFloatingBadges)
+        bool showFloatingBadges,
+        bool alertIsError = true)
     {
         if (!IsValid) return;
 
@@ -793,7 +794,7 @@ public sealed class AiModOverlay
 
         if (!string.IsNullOrEmpty(alertBanner))
         {
-            ShowBanner(alertBanner, isError: true);
+            ShowBanner(alertBanner, isError: alertIsError);
         }
         else
         {

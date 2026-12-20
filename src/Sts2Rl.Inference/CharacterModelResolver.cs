@@ -19,6 +19,48 @@ public static class CharacterModelResolver
         string? characterKey)
         => ResolveByExtension(fileExists, characterKey, ".snm", "spirenet");
 
+    public static (string? RelativePath, string DisplayName) ResolveCoopSnm(
+        Func<string, bool> fileExists,
+        string? characterKey)
+    {
+        ArgumentNullException.ThrowIfNull(fileExists);
+        // 1. Prefer dedicated multiplayer co-op fine-tuned model (per-character COOP_<CHAR>.snm or universal COOP.snm).
+        if (!string.IsNullOrWhiteSpace(characterKey))
+        {
+            foreach (string variant in EnumerateKeyVariants(characterKey))
+            {
+                string[] perCharCoop =
+                {
+                    $"models/COOP_{variant}.snm",
+                    $"models/{variant}_COOP.snm",
+                };
+                foreach (string candidate in perCharCoop)
+                {
+                    if (fileExists(candidate))
+                    {
+                        return (candidate, ExtractDisplayName(candidate));
+                    }
+                }
+            }
+        }
+
+        string[] universalCoop =
+        {
+            "models/COOP.snm",
+            "coop.snm",
+        };
+        foreach (string candidate in universalCoop)
+        {
+            if (fileExists(candidate))
+            {
+                return (candidate, ExtractDisplayName(candidate));
+            }
+        }
+
+        // 2. Fall back cleanly to standard per-character .snm model.
+        return ResolveSnm(fileExists, characterKey);
+    }
+
     private static (string? RelativePath, string DisplayName) ResolveByExtension(
         Func<string, bool> fileExists,
         string? characterKey,

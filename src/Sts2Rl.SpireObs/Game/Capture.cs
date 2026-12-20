@@ -552,6 +552,13 @@ public static class IntentTracker
         _acted.Add(__instance);
     }
 
+    public static void Clear()
+    {
+        _acted.Clear();
+        _state = null;
+        _round = -1;
+    }
+
     public static bool IntentPerformed(Creature creature)
     {
         if (_state == null || !ReferenceEquals(creature.CombatState, _state) || _state.CurrentSide != CombatSide.Enemy || _state.RoundNumber != _round)

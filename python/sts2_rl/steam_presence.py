@@ -66,19 +66,26 @@ def format_training_presence(
     custom_tag: str = "AI训练中",
 ) -> tuple[str, str, str]:
     """Return concise, human-friendly (act_entry, ascension_detail, status_line) for Steam Friends."""
-    mode_tag = f"{coop_players}人联机{custom_tag}" if coop_players > 1 else custom_tag
+    if coop_players > 1:
+        if ("多人" in custom_tag) or ("联机" in custom_tag) or ("角色" in custom_tag):
+            mode_tag = custom_tag
+        else:
+            mode_tag = f"{coop_players}人{custom_tag}"
+    else:
+        mode_tag = custom_tag
     act_entry = _act_entry_for_floor(max_floor)
+    total_floors = 46
 
     if update <= 0 and max_floor <= 0:
         detail = f"{ascension} · {mode_tag}"
-        status_line = f"{mode_tag} · A{ascension} 准备中"
+        status_line = f"{mode_tag} · A{ascension}"
     elif win_rate > 0.0:
         wr_pct = int(round(win_rate * 100.0))
-        detail = f"{ascension} · {mode_tag} · 胜率{wr_pct}% · 最高{max_floor}层"
-        status_line = f"{mode_tag} · A{ascension} · 胜率{wr_pct}% · 均{mean_floor:.0f}/最高{max_floor}层"
+        detail = f"{ascension} · {mode_tag} · 胜{wr_pct}% · 均{mean_floor:.0f}/{total_floors}层"
+        status_line = f"{mode_tag} · A{ascension} · 胜{wr_pct}% · 均{mean_floor:.0f}/{total_floors}层"
     else:
-        detail = f"{ascension} · {mode_tag} · 最高{max_floor}层(均{mean_floor:.0f}层)"
-        status_line = f"{mode_tag} · A{ascension} · 均{mean_floor:.0f}/最高{max_floor}层"
+        detail = f"{ascension} · {mode_tag} · 均{mean_floor:.0f}/{total_floors}层"
+        status_line = f"{mode_tag} · A{ascension} · 均{mean_floor:.0f}/{total_floors}层"
 
     return act_entry, detail, status_line
 
@@ -223,15 +230,58 @@ def _read_latest_metrics(metrics_path: Path) -> dict[str, object] | None:
         with metrics_path.open("rb") as fh:
             fh.seek(0, os.SEEK_END)
             size = fh.tell()
-            fh.seek(max(0, size - 8192))
+            fh.seek(max(0, size - 65536))
             chunk = fh.read().decode("utf-8", "replace")
+        spirenet_update = 0
         for line in reversed(chunk.splitlines()):
             line = line.strip()
             if not line:
                 continue
-            obj = json.loads(line)
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
             if "update" in obj and obj.get("event") != "eval":
                 return obj
+            if spirenet_update == 0 and obj.get("kind") == "learner" and "updates" in obj:
+                spirenet_update = int(obj["updates"])
+                break
+
+        # SpireNet run fallback: derive rolling 100-episode stats from episodes.jsonl.
+        episodes_path = metrics_path.parent / "episodes.jsonl"
+        if episodes_path.exists():
+            with episodes_path.open("rb") as efh:
+                efh.seek(0, os.SEEK_END)
+                esize = efh.tell()
+                efh.seek(max(0, esize - 131072))
+                echunk = efh.read().decode("utf-8", "replace")
+            recent: list[dict[str, object]] = []
+            for line in reversed(echunk.splitlines()):
+                s = line.strip()
+                if not s:
+                    continue
+                try:
+                    ep = json.loads(s)
+                except json.JSONDecodeError:
+                    continue
+                if "floor" in ep and "result" in ep:
+                    src = str(ep.get("ep_source", "normal"))
+                    if src != "normal":
+                        continue
+                    recent.append(ep)
+                    if len(recent) >= 100:
+                        break
+            if recent:
+                floors = [int(e.get("floor", 0)) for e in recent]
+                wins = sum(1 for e in recent if str(e.get("result", "")).lower() == "win")
+                return {
+                    "update": spirenet_update or len(recent),
+                    "mean_floor_100": sum(floors) / len(floors),
+                    "max_floor_100": max(floors),
+                    "win_rate_100": wins / len(recent),
+                }
+        if spirenet_update > 0:
+            return {"update": spirenet_update, "mean_floor_100": 0.0, "max_floor_100": 0, "win_rate_100": 0.0}
     except Exception:
         return None
     return None
