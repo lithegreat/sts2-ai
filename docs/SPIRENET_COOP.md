@@ -22,11 +22,11 @@
 
 ## 二、微调启动（`spirenet_coop_finetune.py`）
 
-在 `D:\ss_ai-spirenet\python` 下运行：
+在 `D:\ss_ai\python` 下运行：
 
 ```powershell
 $env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
-$env:PYTHONPATH = 'D:\ss_ai-spirenet\python'
+$env:PYTHONPATH = 'D:\ss_ai\python'
 
 # 1. 仅生成配置与迁移后的可训练种子 checkpoint
 python -m sts2_rl.spirenet_coop_finetune --prepare-only
@@ -139,4 +139,4 @@ python -m sts2_rl.spirenet_tb_bridge --run-dir D:\ss_ai\artifacts\runs\spirenet_
   - `SpireUiAnchors.Collect(..., localSeat)` 过滤为仅渲染本地席位动作的悬浮概率角标，确保联机同时保留队友动作用于 Co-op Yield 判断时界面角标依然准确。
 - **Co-op Yield（`CoopYieldGuard.cs`）**：默认触发阈值为队友动作概率 `>= 0.20`（结束回合让先 `>= 0.25`）、领先比例 `>= 1.15`、超时上限 `6500ms`（避免 AFK 或分歧队友导致死锁）。
 - **Save & Load 韧性（`SaveLoadGuard.cs`）**：整局重载默认宽限期 `1200ms`，战斗重载默认宽限期 `800ms`，防止半同步帧期间误操作。
-- **发布策略**：Steam Workshop 默认可见性为 `friends_only`，打包产物随包分发 6 个 SpireNet v2.1 专精 `.snm` 权重；`COOP.snm` / `COOP_2P.snm` 需通过对应盲测胜率门控后才会自动部署。
+- **发布策略**：Steam Workshop 默认可见性为 `friends_only`，打包产物随包分发 6 个 SpireNet 专精 `.snm` 权重；`COOP.snm` / `COOP_2P.snm` 需通过对应盲测胜率门控后才会自动部署。每周可通过 `scripts/check_spirenet_and_release.ps1`（配合 `schemas/spirenet/upstream_release.json`）检查上游 SpireNet 新版本并自动打包发布达标多人模型。
