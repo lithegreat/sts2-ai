@@ -4,8 +4,8 @@ param(
     [string]$ChangeNote = "",
     [switch]$Push,
     [switch]$PackageAndUpload = $true,
-    [switch]$UploadWorkshop,
-    [switch]$SyncWorkshopI18n,
+    [switch]$UploadWorkshop = $true,
+    [switch]$SyncWorkshopI18n = $true,
     [string]$ModUploaderPath = "",
     [switch]$DryRun,
     [switch]$AllowDirty,
@@ -166,6 +166,7 @@ try {
                 $resolvedUploader = $cmd.Source
             } else {
                 foreach ($cand in @(
+                    (Join-Path $RepoRoot ".tools\sts2-mod-uploader\ModUploader.exe"),
                     (Join-Path $RepoRoot ".tools\ModUploader.exe"),
                     (Join-Path $RepoRoot "runtime\tools\ModUploader.exe")
                 )) {

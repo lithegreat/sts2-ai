@@ -100,12 +100,9 @@ dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Re
 # 预览版本变更（不改文件、不推送）
 .\scripts\release.ps1 -Version 0.2.0 -DryRun
 
-# 一键更新版本号、同步工坊 changeNote、打 tag、推送触发 GitHub Release，并默认本地打包上传完整 Mod ZIP（可加 -PackageAndUpload:$false 跳过）
+# 一键更新版本号、同步工坊 changeNote、打 tag、推送触发 GitHub Release，并默认执行本地打包上传完整 Mod ZIP、上传创意工坊与同步 10 国语言文案（可用 -PackageAndUpload:$false / -UploadWorkshop:$false / -SyncWorkshopI18n:$false 按需跳过）
 .\scripts\release.ps1 -Version 0.2.0 -ChangeNote "中文摘要 / English summary" -Push
-
-# 额外同时上传创意工坊并同步 10 国语言文案
-.\scripts\release.ps1 -Version 0.2.0 -ChangeNote "中文摘要 / English summary" -Push -UploadWorkshop -SyncWorkshopI18n
-# 若 ModUploader.exe 不在 PATH 中，可额外指定：-ModUploaderPath <path\to\ModUploader.exe>
+# 自动从 PATH 或 .tools\sts2-mod-uploader\ 查找 ModUploader.exe，也可手动指定 -ModUploaderPath
 ```
 
 > 说明：因 `sts2.dll`、`GodotSharp.dll` 与本地模型权重不纳入 Git 仓库，GitHub Actions 托管 runner（[ci.yml](./.github/workflows/ci.yml) / [release.yml](./.github/workflows/release.yml)）负责纯 .NET 9 推理测试、种子域测试、清单校验与 Release 说明发布；完整可安装 ZIP 通过本地 `-PackageAndUpload` 上传。

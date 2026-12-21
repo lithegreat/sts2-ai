@@ -100,12 +100,9 @@ The repository uses a dual-track tag convention:
 # Preview version bump without modifying files or pushing
 .\scripts\release.ps1 -Version 0.2.0 -DryRun
 
-# Bump version, sync Workshop changeNote, tag, push (triggers GitHub Release CI), and package/upload the full Mod ZIP by default (pass -PackageAndUpload:$false to skip)
+# Bump version, sync Workshop changeNote, tag, push (triggers GitHub Release CI), package/upload the full Mod ZIP, upload to Steam Workshop, and sync 10-language descriptions (all enabled by default; pass -PackageAndUpload:$false / -UploadWorkshop:$false / -SyncWorkshopI18n:$false to skip)
 .\scripts\release.ps1 -Version 0.2.0 -ChangeNote "中文摘要 / English summary" -Push
-
-# Also upload to Steam Workshop and sync 10-language descriptions
-.\scripts\release.ps1 -Version 0.2.0 -ChangeNote "中文摘要 / English summary" -Push -UploadWorkshop -SyncWorkshopI18n
-# If ModUploader.exe is not in PATH, pass: -ModUploaderPath <path\to\ModUploader.exe>
+# ModUploader.exe is auto-detected from PATH or .tools\sts2-mod-uploader\; override with -ModUploaderPath if needed
 ```
 
 > Note: Because `sts2.dll`, `GodotSharp.dll`, and local model weights are not committed to Git, GitHub-hosted runners ([ci.yml](./.github/workflows/ci.yml) / [release.yml](./.github/workflows/release.yml)) run pure .NET 9 inference tests, seed-domain tests, manifest checks, and release note publishing. The complete installable Mod ZIP is uploaded locally via `-PackageAndUpload`.
