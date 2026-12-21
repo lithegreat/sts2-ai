@@ -65,6 +65,86 @@ PAIRS_2P = ALL_15_DISTINCT_2P
 # Only auto-deploy COOP.snm into the player mod folder once mixed 2P/3P/4P A10 blind eval beats threshold.
 MIN_MOD_DEPLOY_WR = 0.50
 
+# Periodic evals replay one fixed seed/lineup panel so checkpoints are compared on identical games.
+EVAL_PANEL_SEED_OFFSET = 1
+
+# v2: health statistics come from normal episodes only.
+HEALTH_METRIC_VERSION = 2
+HEALTHY_MAX_AGE_UPDATES = 240
+
+
+def _normal_episodes(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop hard-case replays/forks: they start from known losses or mid-run snapshots and bias WR/floor stats."""
+    return [e for e in episodes if e.get("ep_source") in (None, "normal")]
+
+
+def assess_training_health(
+    episodes: list[dict[str, Any]],
+    recent_learners: list[dict[str, Any]],
+    state: dict[str, Any],
+    *,
+    latest_updates: int,
+    uptime_s: float,
+    healthy_exists: bool,
+) -> dict[str, Any] | None:
+    """Decide whether to snapshot or roll back; ``None`` while the window is too small to judge."""
+    window = [
+        e for e in _normal_episodes(episodes)
+        if int(e.get("ascension", 10)) == 10
+        and len(str(e.get("lineup", "")).split("+")) >= 2
+        and e.get("result") in ("win", "loss")
+    ][-80:]
+    if len(window) < 60 or len(recent_learners) < 5:
+        return None
+
+    roll_floor = sum(float(e.get("floor", 0)) for e in window) / len(window)
+    roll_wr = sum(1 for e in window if e.get("result") == "win") / len(window)
+    die_act1 = sum(1 for e in window if int(e.get("floor", 0)) <= 16) / len(window)
+    last5_kl = sum(float(r.get("approx_kl", 0.0)) for r in recent_learners[-5:]) / 5.0
+    last5_comb_ent = sum(float(r.get("entropy_base_combat", 0.0)) for r in recent_learners[-5:]) / 5.0
+    best_floor = float(state.get("best_healthy_floor", 0.0))
+    best_wr = float(state.get("best_healthy_wr", 0.0))
+
+    # A stale snapshot is refreshed under looser bars, so one lucky window cannot pin rollback far in the past.
+    stale = latest_updates - int(state.get("last_healthy_save_u", -999)) >= HEALTHY_MAX_AGE_UPDATES
+    near_peak = roll_wr >= max(0.15, best_wr - 0.04) and roll_floor >= best_floor - 1.0
+    stale_refresh = stale and roll_wr >= 0.15 and roll_floor >= best_floor - 2.0
+    snapshot = (
+        die_act1 <= 0.22
+        and last5_kl <= 0.009
+        and uptime_s >= 240.0
+        and (roll_wr >= best_wr or near_peak or stale_refresh or not healthy_exists)
+    )
+
+    # Only roll back on true catastrophic collapse (never on healthy high-WR or post-restart variance).
+    floor_collapsed = best_floor >= 35.0 and roll_floor <= 28.5 and roll_wr < 0.05 and die_act1 >= 0.25
+    kl_runaway = last5_kl >= 0.018 and last5_comb_ent >= 1.68
+    rollback = (
+        (floor_collapsed or kl_runaway)
+        and uptime_s >= 360.0
+        and healthy_exists
+        and latest_updates - int(state.get("last_rollback_updates", -999)) >= 25
+    )
+    return {
+        "roll_wr": roll_wr,
+        "roll_floor": roll_floor,
+        "die_act1": die_act1,
+        "kl5": last5_kl,
+        "comb_ent5": last5_comb_ent,
+        "snapshot": snapshot,
+        "stale_refresh": snapshot and stale_refresh and not (roll_wr >= best_wr or near_peak),
+        "rollback": rollback,
+    }
+
+
+def _eval_panel_id(party_mode: str, games: int) -> str:
+    return f"fixed{EVAL_PANEL_SEED_OFFSET}:{party_mode}:{games}"
+
+
+def _write_checkpoint_eval(checkpoint: Path, summary: dict[str, Any]) -> None:
+    """Sidecar read by ``sts2_rl.coop_gate`` to rank checkpoints for packaging."""
+    _atomic_write_json(checkpoint.with_suffix(".eval.json"), {k: v for k, v in summary.items() if k != "details"})
+
 
 def _free_ram_gb() -> float:
     if sys.platform != "win32":
@@ -254,6 +334,7 @@ def compute_curriculum_stage_and_sampling(
     party_mode: str = "mixed",
 ) -> tuple[str, dict[str, Any], dict[str, Any]]:
     """Select the live curriculum stage and sampling.json payload from recent episode outcomes."""
+    episodes = _normal_episodes(episodes)
     recent = episodes[-120:]
     by_asc: dict[int, list[dict[str, Any]]] = {}
     for e in recent:
@@ -642,7 +723,7 @@ def _run_blind_eval_subprocess(
         "--eval-out",
         str(out_json),
     ]
-    timeout_s = 3600 if eval_device == "cpu" else 1200
+    timeout_s = max(3600, games * 150) if eval_device == "cpu" else max(1200, games * 40)
     subprocess.run(cmd, env=env, check=True, timeout=timeout_s, **_subproc_quiet_kwargs())
     return json.loads(out_json.read_text(encoding="utf-8"))
 
@@ -801,7 +882,8 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 time.sleep(25)
 
         # 3. Read recent episodes & learner updates, hot-update sampling.json curriculum.
-        episodes = _read_jsonl(run_dir / "episodes.jsonl", max_tail=900)
+        # Tail is wide enough to keep ~900 normal episodes after replays/forks are filtered out.
+        episodes = _read_jsonl(run_dir / "episodes.jsonl", max_tail=1800)
         metrics_tail = _read_jsonl(metrics_path, max_tail=160)
         recent_learners = [row for row in metrics_tail if row.get("kind") == "learner"]
         latest_updates = int(recent_learners[-1].get("updates", 0)) if recent_learners else 0
@@ -810,36 +892,34 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
         # 3b. Automated regression / policy-destabilization detector & self-healing rollback.
         # Guard against post-restart survivorship bias (early deaths finish first after a fresh launch):
         # only evaluate rollback after >= 360s uptime since last launch AND >= 25 updates since last rollback.
-        a10_coop_80 = [
-            e for e in episodes[-160:]
-            if int(e.get("ascension", 10)) == 10
-            and len(str(e.get("lineup", "")).split("+")) >= 2
-            and e.get("result") in ("win", "loss")
-        ][-80:]
         latest_ckpt = run_dir / "ckpt" / "latest.pt"
         healthy_ckpt = run_dir / "ckpt" / "healthy_best.pt"
         uptime_since_launch = time.time() - float(state.get("last_launch_time", 0.0))
-        if len(a10_coop_80) >= 60 and len(recent_learners) >= 5 and latest_ckpt.exists():
-            roll_floor = sum(float(e.get("floor", 0)) for e in a10_coop_80) / len(a10_coop_80)
-            roll_wr = sum(1 for e in a10_coop_80 if e.get("result") == "win") / len(a10_coop_80)
-            die_act1 = sum(1 for e in a10_coop_80 if int(e.get("floor", 0)) <= 16) / len(a10_coop_80)
-            last5_kl = sum(float(r.get("approx_kl", 0.0)) for r in recent_learners[-5:]) / 5.0
-            last5_comb_ent = sum(float(r.get("entropy_base_combat", 0.0)) for r in recent_learners[-5:]) / 5.0
-            best_h_floor = float(state.get("best_healthy_floor", 0.0))
-            best_h_wr = float(state.get("best_healthy_wr", 0.0))
-            last_rollback_u = int(state.get("last_rollback_updates", -999))
-
-            # Snapshot a verified healthy checkpoint whenever win-rate or floor is strong and KL is calm.
-            is_healthy = die_act1 <= 0.14 and last5_kl <= 0.009 and uptime_since_launch >= 240.0
-            improved_or_fresh = (
-                (roll_wr >= best_h_wr)
-                or (roll_floor >= best_h_floor - 1.5)
-                or (not healthy_ckpt.exists())
+        if state.get("health_metric_version") != HEALTH_METRIC_VERSION:
+            # Older baselines mixed in replays/forks and are not comparable; keep the old snapshot aside.
+            if healthy_ckpt.exists():
+                shutil.copy2(healthy_ckpt, healthy_ckpt.with_name("healthy_best.pre_v2.pt"))
+            state["best_healthy_floor"] = 0.0
+            state["best_healthy_wr"] = 0.0
+            state["health_metric_version"] = HEALTH_METRIC_VERSION
+        health = None
+        if latest_ckpt.exists():
+            health = assess_training_health(
+                episodes,
+                recent_learners,
+                state,
+                latest_updates=latest_updates,
+                uptime_s=uptime_since_launch,
+                healthy_exists=healthy_ckpt.exists(),
             )
-            if is_healthy and improved_or_fresh:
-                if roll_floor > best_h_floor:
+        if health is not None:
+            roll_wr, roll_floor, die_act1 = health["roll_wr"], health["roll_floor"], health["die_act1"]
+            last5_kl = health["kl5"]
+            if health["snapshot"]:
+                # A stale refresh lowers the bar to what the new snapshot actually achieved.
+                if health["stale_refresh"] or roll_floor > float(state.get("best_healthy_floor", 0.0)):
                     state["best_healthy_floor"] = round(roll_floor, 2)
-                if roll_wr > best_h_wr:
+                if health["stale_refresh"] or roll_wr > float(state.get("best_healthy_wr", 0.0)):
                     state["best_healthy_wr"] = round(roll_wr, 4)
                 if latest_updates - int(state.get("last_healthy_save_u", -999)) >= 15 or not healthy_ckpt.exists():
                     shutil.copy2(latest_ckpt, healthy_ckpt)
@@ -849,24 +929,11 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                         f"(u={latest_updates}, wr80={roll_wr*100:.1f}%, floor80={roll_floor:.1f}, die_Act1={die_act1*100:.1f}%, kl5={last5_kl:.4f})"
                     )
 
-            # Only trigger rollback on true catastrophic collapse (never on healthy high-WR or post-restart variance).
-            floor_collapsed = (
-                best_h_floor >= 35.0
-                and roll_floor <= 28.5
-                and roll_wr < 0.05
-                and die_act1 >= 0.25
-            )
-            kl_runaway = last5_kl >= 0.018 and last5_comb_ent >= 1.68
-            if (
-                (floor_collapsed or kl_runaway)
-                and uptime_since_launch >= 360.0
-                and healthy_ckpt.exists()
-                and (latest_updates - last_rollback_u) >= 25
-            ):
+            if health["rollback"]:
                 new_lr = max(1e-5, round(cur_lr * 0.75, 7))
                 log(
-                    f"REGRESSION DETECTED (wr80={roll_wr*100:.1f}%, floor80={roll_floor:.1f} vs best={best_h_floor:.1f}, "
-                    f"die_Act1={die_act1*100:.1f}%, kl5={last5_kl:.4f}, comb_ent5={last5_comb_ent:.3f})! "
+                    f"REGRESSION DETECTED (wr80={roll_wr*100:.1f}%, floor80={roll_floor:.1f} vs best={float(state.get('best_healthy_floor', 0.0)):.1f}, "
+                    f"die_Act1={die_act1*100:.1f}%, kl5={last5_kl:.4f}, comb_ent5={health['comb_ent5']:.3f})! "
                     f"Rolling back to {healthy_ckpt.name} and lowering lr {cur_lr:.2e} -> {new_lr:.2e}."
                 )
                 state["lr"] = new_lr
@@ -994,37 +1061,43 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 paused_for_eval = True
             log(f"Starting blind eval round #{state['eval_round']} ({args.eval_games} games, {mode_label} A10 random roles, u={latest_updates}, device={args.eval_device}, workers={args.eval_workers})...")
             try:
+                is_2p_mode = args.party_mode == "2p"
+                best_pt = run_dir / "ckpt" / ("best_coop_2p_a10.pt" if is_2p_mode else "best_coop_4p_a10.pt")
+                eval_kwargs = {
+                    "workers": args.eval_workers,
+                    "out_json": tmp_out,
+                    "party_mode": args.party_mode,
+                    "eval_device": args.eval_device,
+                }
+                panel = _eval_panel_id(args.party_mode, args.eval_games)
+                if state.get("eval_panel") != panel:
+                    # Re-score the incumbent on the new panel so "new best" is a like-for-like comparison.
+                    if best_pt.exists():
+                        base = _run_blind_eval_subprocess(
+                            checkpoint_path=best_pt, games=args.eval_games, seed_offset=EVAL_PANEL_SEED_OFFSET, **eval_kwargs
+                        )
+                        _write_checkpoint_eval(best_pt, base)
+                        state["best_eval_wr"] = float(base["win_rate"])
+                        state["best_eval_floor"] = float(base["mean_floor"])
+                        log(f"PANEL BASELINE ({panel}): {best_pt.name} = {base['wins']}/{base['games']}, avg_floor = {base['mean_floor']:.1f}")
+                    else:
+                        state["best_eval_wr"], state["best_eval_floor"] = -1.0, 0.0
+                    state["eval_panel"] = panel
+
                 summary = _run_blind_eval_subprocess(
-                    checkpoint_path=latest_ckpt,
-                    games=args.eval_games,
-                    workers=args.eval_workers,
-                    seed_offset=state["eval_round"],
-                    out_json=tmp_out,
-                    party_mode=args.party_mode,
-                    eval_device=args.eval_device,
+                    checkpoint_path=latest_ckpt, games=args.eval_games, seed_offset=EVAL_PANEL_SEED_OFFSET, **eval_kwargs
                 )
-                # Escalate to 30-game then 50-game certification eval as win rate approaches 100%!
+                panel_summary = summary
+                # Escalate to 30-game then 50-game certification eval (fresh seeds) as win rate approaches 100%!
                 if summary["win_rate"] >= 0.83 and summary["games"] < 30:
                     log(f"Blind eval hit {summary['win_rate']*100:.1f}%! Escalating to 30-game blind eval...")
                     summary = _run_blind_eval_subprocess(
-                        checkpoint_path=latest_ckpt,
-                        games=30,
-                        workers=args.eval_workers,
-                        seed_offset=state["eval_round"] + 500,
-                        out_json=tmp_out,
-                        party_mode=args.party_mode,
-                        eval_device=args.eval_device,
+                        checkpoint_path=latest_ckpt, games=30, seed_offset=state["eval_round"] + 500, **eval_kwargs
                     )
                 if summary["win_rate"] >= 0.93 and summary["games"] < 50:
                     log(f"Blind eval hit {summary['win_rate']*100:.1f}%! Running 50-game 100% certification eval...")
                     summary = _run_blind_eval_subprocess(
-                        checkpoint_path=latest_ckpt,
-                        games=50,
-                        workers=args.eval_workers,
-                        seed_offset=state["eval_round"] + 1000,
-                        out_json=tmp_out,
-                        party_mode=args.party_mode,
-                        eval_device=args.eval_device,
+                        checkpoint_path=latest_ckpt, games=50, seed_offset=state["eval_round"] + 1000, **eval_kwargs
                     )
 
                 with eval_log_path.open("a", encoding="utf-8") as efh:
@@ -1043,15 +1116,16 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                     f"avg_floor = {fl:.1f}, [{bp_str}], elapsed = {summary['elapsed_s']}s"
                 )
 
+                wr = float(panel_summary["win_rate"])
+                fl = float(panel_summary["mean_floor"])
                 is_new_best = (wr > float(state["best_eval_wr"])) or (
                     math.isclose(wr, float(state["best_eval_wr"])) and fl > float(state["best_eval_floor"])
                 )
                 if is_new_best:
                     state["best_eval_wr"] = wr
                     state["best_eval_floor"] = fl
-                    is_2p_mode = args.party_mode == "2p"
-                    best_pt = run_dir / "ckpt" / ("best_coop_2p_a10.pt" if is_2p_mode else "best_coop_4p_a10.pt")
                     shutil.copy2(latest_ckpt, best_pt)
+                    _write_checkpoint_eval(best_pt, panel_summary)
                     baseline_file = run_dir / "specialist_4p_a10_baseline.json"
                     deploy_threshold = 0.45 if is_2p_mode else MIN_MOD_DEPLOY_WR
                     if not is_2p_mode and baseline_file.exists():
@@ -1116,7 +1190,7 @@ def main() -> int:
     ap.add_argument("--stall-timeout-s", type=float, default=900.0)
     ap.add_argument("--eval-every-updates", type=int, default=240)
     ap.add_argument("--eval-interval-s", type=float, default=14400.0)
-    ap.add_argument("--eval-games", type=int, default=24)
+    ap.add_argument("--eval-games", type=int, default=48)
     ap.add_argument("--eval-workers", type=int, default=4)
     ap.add_argument("--eval-device", choices=("auto", "cpu", "cuda"), default="auto", help="Device for blind eval subprocess (use 'cuda' with --eval-pause-trainer for fast zero-contention eval).")
     ap.add_argument("--eval-pause-trainer", action="store_true", help="Temporarily pause trainer during periodic blind eval so GPU/CPU are 100% exclusive (prevents WDDM VRAM contention & CPU timeouts), then auto-resume.")

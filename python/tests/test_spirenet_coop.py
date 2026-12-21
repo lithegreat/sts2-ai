@@ -15,7 +15,7 @@ from sts2_rl.spirenet_common import (
     ALL_ROLES,
     EVAL_SEED_BASE,
 )
-from sts2_rl.spirenet_coop_autopilot import compute_curriculum_stage_and_sampling
+from sts2_rl.spirenet_coop_autopilot import assess_training_health, compute_curriculum_stage_and_sampling
 from sts2_rl.spirenet_coop_finetune import (
     COOP_2P_4P_ALL6_LINEUPS,
     PROFILES,
@@ -82,6 +82,39 @@ def test_curriculum_sampling_weights_normalized(party_mode: str) -> None:
     assert sum(w for _, w in sampling["ascensions"]) == pytest.approx(1.0, abs=1e-3)
     if party_mode == "2p":
         assert all(len(lu.split("+")) == 2 for lu, _ in sampling["lineups"])
+
+
+def test_health_window_ignores_replays_and_forks() -> None:
+    def ep(source: str, result: str, floor: int) -> dict[str, object]:
+        return {"ep_source": source, "ascension": 10, "lineup": "IRONCLAD+SILENT", "result": result, "floor": floor}
+
+    episodes = [ep("normal", "loss", 10)] * 20 + [ep("normal", "win", 48)] * 60 + [ep("hard_fork", "loss", 40)] * 200
+    health = assess_training_health(
+        episodes,
+        [{"approx_kl": 0.005}] * 5,
+        {},
+        latest_updates=100,
+        uptime_s=600.0,
+        healthy_exists=True,
+    )
+    assert health is not None
+    assert health["roll_wr"] == pytest.approx(0.75)
+    assert health["die_act1"] == pytest.approx(0.25)
+    assert health["snapshot"] is False  # forks would have diluted Act-1 deaths below the bar
+
+
+def test_stale_healthy_snapshot_is_refreshed_below_peak() -> None:
+    episodes = [
+        {"ascension": 10, "lineup": "IRONCLAD+SILENT", "result": "win" if i % 5 == 0 else "loss", "floor": 39}
+        for i in range(80)
+    ]
+    state = {"best_healthy_wr": 0.34, "best_healthy_floor": 40.0, "last_healthy_save_u": 1000}
+    kwargs = {"uptime_s": 600.0, "healthy_exists": True}
+    learners = [{"approx_kl": 0.005}] * 5
+    fresh = assess_training_health(episodes, learners, state, latest_updates=1100, **kwargs)
+    stale = assess_training_health(episodes, learners, state, latest_updates=1240, **kwargs)
+    assert fresh is not None and fresh["snapshot"] is False
+    assert stale is not None and stale["snapshot"] is True and stale["stale_refresh"] is True
 
 
 def test_2p_curriculum_ramps_a5_a10_before_graduating() -> None:
