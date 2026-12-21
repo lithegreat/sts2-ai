@@ -34,21 +34,32 @@ python -m sts2_rl.spirenet_coop_finetune --prepare-only
 # 2. 轻量档位（与其他后台 GPU 训练共存）
 python -m sts2_rl.spirenet_coop_finetune --profile lite --run-name spirenet_coop_a10_all6
 
-# 3. 独占工作站全速档位（单进程共享 CUDA 上下文 + Named Pipe + 双 CUDA Graphs）
+# 3. 独占工作站全速档位（混合 2P/3P/4P，单进程共享 CUDA 上下文 + Named Pipe + 双 CUDA Graphs）
 python -m sts2_rl.spirenet_coop_finetune --profile full --run-name spirenet_coop_a10_all6
+
+# 4. 纯 2P A10 专用高速档位（64 Named Pipe workers / micro_tokens=10240 / 立即 win-focused 奖励）
+python -m sts2_rl.spirenet_coop_finetune --profile full_2p --run-name spirenet_coop_2p_a10_all6
 ```
 
 ### 预设档位对比
 
-| 参数 | `lite`（共存） | `full`（独占 12 GB VRAM） |
-|---|---|---|
-| `topology` / `actors` | `threads` / `1` | `threads` / `1`（避免 WDDM 跨进程抢占） |
-| `envs_per_actor` | `16` | `50`（Windows Named Pipe `transport="pipe"`） |
-| `max_batch` / `min_group` / `max_wait_ms` | `32` / `10` / `2.0` | `64` / `24` / `8.0` |
-| `iteration_samples` / `minibatch` / `micro_batch` | `12288` / `1536` / `384` | `16384` / `4096` / `512` |
-| `micro_tokens` | `8192` | `10240` |
-| `use_graphs` / `cuda_graphs` | `True` / `False` | `True` / `True`（Actor + Learner 双图） |
-| `token_buckets` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` |
+| 参数 | `lite`（共存） | `full`（独占 12 GB VRAM） | `full_2p`（纯 2P 独占 12 GB VRAM） |
+|---|---|---|---|
+| `topology` / `actors` | `threads` / `1` | `threads` / `1`（避免 WDDM 跨进程抢占） | `threads` / `1` |
+| `envs_per_actor` | `16` | `58`（Windows Named Pipe `transport="pipe"`） | `64`（Named Pipe，避开 >10.5 GB WDDM 降速） |
+| `max_batch` / `min_group` / `max_wait_ms` | `32` / `10` / `2.0` | `64` / `24` / `8.0` | `64` / `24` / `8.0` |
+| `iteration_samples` / `minibatch` / `micro_batch` | `12288` / `1536` / `384` | `16384` / `4096` / `512` | `16384` / `4096` / `512` |
+| `micro_tokens` | `8192` | `10240` | `10240`（约 7.6 GB VRAM / ~1,100 samples/s） |
+| `use_graphs` / `cuda_graphs` | `True` / `False` | `True` / `True`（Actor + Learner 双图） | `True` / `True`（约 14–16 张图） |
+| `combat_temperature` / `ent_coef` | `0.96` / `1.5e-5` | `0.96` / `1.5e-5` | `0.94` / `1.5e-5`（抑制 online/EMA 震荡） |
+| `shaping_fade_updates` | `300` | `300` | `1`（立即降至 `0.10x`，聚焦胜负 +1.0/-0.25） |
+| `hard_case`（`p_hard` / `max_replays`） | `0.30` / `3` | `0.30` / `3` | `0.10` / `2`（提高新局多样性） |
+| `token_buckets` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` |
+
+公共默认调优：
+- `kl_lr_target = 0.0065`、`confident_tau = 0.95`、`confident_keep = 0.20`（减少高置信度样本丢弃，提升有效吞吐）。
+- `ent_coef_by_kind = [[8, 0.006], [5, 0.006], [7, 0.003], [1, 0.003]]`。
+- `exploration_by_kind`：默认 `[[8, 0.025], [5, 0.025], [7, 0.012], [1, 0.025], [6, 0.006]]`；`full_2p` 将 REST/CARD_REWARD 退火至 `0.020` 并上调 SHOP 至 `0.018`（配合 `uniform_kl_by_kind` 的 SHOP `0.0006`）以缓解囤金币。
 
 常用 CLI 参数：
 - `--init-checkpoint <path>`：初始 v2.1 EMA 权重（默认 `FOOL-S44f-v186154-ema.pt`）。
@@ -65,11 +76,14 @@ python -m sts2_rl.spirenet_coop_finetune --profile full --run-name spirenet_coop
 ## 三、无人值守自动驾驶（`spirenet_coop_autopilot.py`）
 
 ```powershell
-# 启动自动驾驶监督循环（默认 lite，空闲且可用内存 >= 13 GB 连续 3 分钟后自动升至 full）
+# 启动混合 2P/3P/4P 自动驾驶监督循环（默认 --party-mode mixed；默认 lite，空闲且可用内存 >= 13 GB 连续 3 分钟后自动升至 full）
 python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_a10_all6 --profile full
 
-# 单次独立盲测子进程（严格评估种子域 >= 0x80000000）
-python -m sts2_rl.spirenet_coop_autopilot --eval-only --checkpoint <path\to\latest.pt> --eval-games 24 --eval-workers 4
+# 启动纯 2P A10 专用自动驾驶（输出 best_coop_2p_a10.pt 与 COOP_2P.snm）
+python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 --profile full_2p --party-mode 2p
+
+# 单次独立盲测子进程（严格评估种子域 >= 0x80000000，支持 --party-mode {mixed,2p,4p}）
+python -m sts2_rl.spirenet_coop_autopilot --eval-only --party-mode mixed --checkpoint <path\to\latest.pt> --eval-games 24 --eval-workers 4
 ```
 
 核心行为：
@@ -77,13 +91,18 @@ python -m sts2_rl.spirenet_coop_autopilot --eval-only --checkpoint <path\to\late
    - `bootstrap_a0_a5_a10`：A0/A5/A10 混合与全 6 角色高密度胜负信号冷启动。
    - `ramp_a5_a10_4p`：100% 4P 阵容（15 组互异 + 6 组重复角色），A5/A10 混合。
    - `master_a10_4p_random`：100% A10、100% 4P 随机阵容。
-   - `hard_lineup_mining_100pct`：基于逆胜率动态加权挖掘薄弱 4P A10 阵容。
-2. **显存隔离盲测与认证**：
-   - 每 `--eval-every-updates`（默认 `240`）或 `--eval-interval-s`（默认 `14400s`）拉起短生命周期子进程执行贪心 EMA 盲测（默认 `24` 局），完成后立即释放显存。
-   - 当 24 局盲测胜率达到 `>= 93%` 时自动升级为 50 局认证测试；达成 50/50（100%）后写入 `GOAL_ACHIEVED.json` 并优雅停止训练。
-3. **`COOP.snm` 门控部署**：
-   - 每次刷新最佳模型均导出 `best_COOP.snm` 至运行目录。
-   - 仅当盲测胜率达到部署门槛（默认 `MIN_MOD_DEPLOY_WR = 0.45`，若存在 `specialist_4p_a10_baseline.json` 则为 `max(0.30, baseline_wr + 0.05)`）时，才同步部署到 `dist/Sts2AiAutoPlay/models/COOP.snm`。
+   - `hard_lineup_mining_100pct`：
+     - `--party-mode mixed`（默认）：混合 **2P**（15 组互异组合）、**3P**（20 组互异组合）与 **4P**（21 组阵容）全 A10 随机角色，按各人数段实时胜率自适应分配预算（2P 滞后时最高可升至 55%），并在组内按逆胜率与楼层亏空动态加权。
+     - `--party-mode 2p`：直接进入纯 A10 2P 阶段，覆盖全部 21 组阵容（15 组互异 + 6 组镜像双人）。
+2. **显存隔离盲测、认证与回归回滚**：
+   - 每 `--eval-every-updates`（默认 `240`）或 `--eval-interval-s`（默认 `14400s`）拉起短生命周期子进程执行贪心 EMA 盲测（默认 `24` 局），完成后立即释放显存：
+     - `mixed` 模式按 ~40% 2P / 25% 3P / 35% 4P 联合盲测，并在 `autopilot_eval.jsonl` 中额外记录 `by_party` 分人数段胜率与均层。
+     - `2p` / `4p` 模式分别执行纯 2P / 纯 4P 随机阵容盲测。
+   - 盲测胜率达到 `>= 83%` 时自动升级至 30 局评估，达到 `>= 93%` 时自动升级为 50 局认证测试；达成 50/50（100%）后写入 `GOAL_ACHIEVED.json` 并优雅停止训练。
+   - 自动化退化检测监控范围已扩展至全部 A10 合作对局（2P/3P/4P）。
+3. **合作模型门控部署（`COOP.snm` / `COOP_2P.snm`）**：
+   - `mixed` / `4p` 模式：每次刷新最佳模型保存 `best_coop_4p_a10.pt` 并导出 `best_COOP.snm` 至运行目录；仅当盲测胜率达到门槛（默认 `MIN_MOD_DEPLOY_WR = 0.50`，若存在 `specialist_4p_a10_baseline.json` 则为 `max(0.30, baseline_wr + 0.05)`）时，才同步部署到 `dist/Sts2AiAutoPlay/models/COOP.snm`。
+   - `2p` 模式：每次刷新最佳模型保存 `best_coop_2p_a10.pt` 并导出 `best_COOP_2P.snm`；达到 `0.45` 门槛后同步部署到 `dist/Sts2AiAutoPlay/models/COOP_2P.snm`。
 
 ---
 
@@ -111,8 +130,13 @@ python -m sts2_rl.spirenet_tb_bridge --run-dir D:\ss_ai\artifacts\runs\spirenet_
 
 ---
 
-## 六、玩家端协同与容错护栏
+## 六、玩家端协同、模型路由与容错护栏
 
+- **按人数合作模型路由（`CharacterModelResolver.ResolveCoopSnm`）**：联机时按 `playerCount` 依次查找 `models/COOP_{2P,3P}_<CHAR>.snm` / `models/<CHAR>_COOP_{2P,3P}.snm` → `models/COOP_{2P,3P}.snm` → `models/COOP_<CHAR>.snm` → `models/COOP.snm` → 单人专精 `models/<CHAR>.snm`（例如 2P 优先使用 `COOP_2P.snm`，3P/4P 使用 `COOP.snm`）。`scripts/package_player_mod.ps1` 会在检测到 `artifacts\runs\spirenet_coop_2p_a10_all6\ckpt\best_coop_2p_a10.pt` 时自动导出 `COOP_2P.snm`。
+- **联机公平观测与悬浮角标修复（`Sts2Rl.SpireObs`）**：
+  - `RunContext.SeatScreen` / `SeatStatusBits` 通过公开 UI 可见同步器（`PeerInputSynchronizer`、`CombatManager`、`MapSelectionSynchronizer`、`EventSynchronizer`、`TreasureRoomRelicSynchronizer`、`RestSiteChoices`）补全多人各席位状态，消除原单人桩抛出的异常。
+  - `RoomDecisions` 填充多人地图、共享事件与宝箱遗物的 `SeatVotes`（并在联机宝箱房跳过 `Skip` 动作）。
+  - `SpireUiAnchors.Collect(..., localSeat)` 过滤为仅渲染本地席位动作的悬浮概率角标，确保联机同时保留队友动作用于 Co-op Yield 判断时界面角标依然准确。
 - **Co-op Yield（`CoopYieldGuard.cs`）**：默认触发阈值为队友动作概率 `>= 0.20`（结束回合让先 `>= 0.25`）、领先比例 `>= 1.15`、超时上限 `6500ms`（避免 AFK 或分歧队友导致死锁）。
 - **Save & Load 韧性（`SaveLoadGuard.cs`）**：整局重载默认宽限期 `1200ms`，战斗重载默认宽限期 `800ms`，防止半同步帧期间误操作。
-- **发布策略**：Steam Workshop 默认可见性为 `friends_only`，打包产物随包分发 6 个 SpireNet v2.1 专精 `.snm` 权重；`COOP.snm` 需通过盲测胜率门控后才会自动部署。
+- **发布策略**：Steam Workshop 默认可见性为 `friends_only`，打包产物随包分发 6 个 SpireNet v2.1 专精 `.snm` 权重；`COOP.snm` / `COOP_2P.snm` 需通过对应盲测胜率门控后才会自动部署。

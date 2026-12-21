@@ -84,7 +84,7 @@
 > - **可拖动现代化 HUD**：按住面板顶部标题栏可自由拖动到屏幕任意位置（自动钳制在窗口内并通过游戏官方 `ModStorage` API 持久化保存位置、折叠态、透明度与悬浮角标偏好，零全局文件系统访问），双击标题栏可一键复位回右上角；悬停在半透明面板上时会自动恢复清晰显示。
 > - 新手推荐先用 **ADVISOR** 模式配合 `F7` 单步执行，或直接点击 HUD 推荐列表中的任意一条建议（带概率进度条）立即执行对应操作；同时支持通过顶部 `OFF / ADV / CMBT / FULL` 分段按钮一键直达任意模式，并用 `Tags` 按钮按需显隐卡牌与地图节点上的悬浮角标。
 > - 玩家端默认启用可开关的轻量 **UXGuard** 护栏（防止无收益丢弃药水、优先领取免费金币/遗物、屏蔽非战斗死循环），内置动作防连点去重、连续 5 次执行失败自动切回 `ADVISOR` 暂停保护、**Save & Load（SL）重载韧性护栏**（`SaveLoadGuard`，兼容单人及联机队友重载并提供宽限期）、**联机协同让先**（`CoopYieldGuard`，当队友有高优先增益/减益/支援牌待打时短暂等待，含超时防死锁），以及 `AUTO COMBAT` 下战斗内 `CardSelect` 自动出牌与 `CardSelect`/`Treasure`/`Bundle`/`Skip`/`EndTurn` 悬浮概率角标。
-> - 如需按角色使用不同专精权重，支持在 Mod 目录或官方 `ModStorage` 数据目录放入 `models\<CHARACTER>.snm`（由 `export_spirenet.py` 导出的 MIT SpireNet `v2.1` 全 6 角色纯 .NET 权重，单人与多人联机均优先按本地玩家角色自动切换，联机仅控制本地席位；合作模型 `COOP.snm` 仅在盲测胜率达到门控阈值后自动部署）或 `models\<CHARACTER>.s2m`，未命中时自动回退至默认 `model.s2m`。
+> - 如需按角色使用不同专精权重，支持在 Mod 目录或官方 `ModStorage` 数据目录放入 `models\<CHARACTER>.snm`（由 `export_spirenet.py` 导出的 MIT SpireNet `v2.1` 全 6 角色纯 .NET 权重，单人按角色自动切换；联机优先按人数路由 `models\COOP_2P.snm` → 通用 `models\COOP.snm` → 单人专精模型，且仅控制本地席位并过滤本地悬浮角标，合作权重仅在盲测胜率达到门控阈值后自动部署）或 `models\<CHARACTER>.s2m`，未命中时自动回退至默认 `model.s2m`。
 
 ---
 
@@ -195,14 +195,16 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 然后重新运行 `dist\Sts2AiAutoPlay\Install_Sts2AiAutoPlay.bat` 即可把新大脑装进游戏。
 
 #### 第 6 步（可选）：SpireNet 19M 多人合作微调与基准评估
-如需基于 MIT SpireNet `v2.1` 权重进行 2P/3P/4P 全 6 角色 A10 合作微调、启动无人值守自动驾驶（含 4 阶段动态课程、子进程隔离盲测与 `COOP.snm` 门控部署）或跑 6 专精配对盲测基线，请参阅独立专题文档 [SPIRENET_COOP.md](./SPIRENET_COOP.md)：
+如需基于 MIT SpireNet `v2.1` 权重进行 2P/3P/4P 全 6 角色 A10 合作微调、启动无人值守自动驾驶（含混合 2P/3P/4P 动态课程、子进程隔离盲测与 `COOP.snm` / `COOP_2P.snm` 门控部署）或跑 6 专精配对盲测基线，请参阅独立专题文档 [SPIRENET_COOP.md](./SPIRENET_COOP.md)：
 
 ```powershell
 $env:PYTHONPATH = 'D:\ss_ai-spirenet\python'
 # 启动独占全速档微调（自动联动 spirenet_tb_bridge）
 python -m sts2_rl.spirenet_coop_finetune --profile full --run-name spirenet_coop_a10_all6
-# 启动无人值守自动驾驶监督器
+# 启动混合 2P/3P/4P 无人值守自动驾驶监督器
 python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_a10_all6 --profile full
+# 启动纯 2P A10 专用自动驾驶监督器（导出 COOP_2P.snm）
+python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 --profile full_2p --party-mode 2p
 # 6 专精 4P A10 随机阵容配对盲测基线
 python -m sts2_rl.eval_coop_vs_specialists --games 12 --workers 4
 ```

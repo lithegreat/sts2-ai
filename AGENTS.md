@@ -24,6 +24,7 @@
    - 严禁向游戏原始安装目录或用户个人 Steam 存档写入任何测试/训练文件；无头 Worker 必须使用隔离目录并具备防孤儿机制。
 5. **文档与代码同步**
    - 凡新增模块、改动架构/协议/特征维度、增删 CLI 参数或变更用户可见行为，必须在同一任务中及时更新 `README.md`、`docs/GUIDE.md` 与 `AGENTS.md`（保持 `AGENTS.md` 渐进式披露的精简结构）；引入独立新子系统时应补充相应文档并在 `README.md` 建立索引。
+   - 凡玩家端 Mod（`Sts2Rl.PlayerMod` / `Sts2Rl.Inference` / `Sts2Rl.SpireObs` 或内置模型胜率）有功能或表现改变，必须在同一任务中同步更新创意工坊描述（`src/Sts2Rl.PlayerMod/workshop/description.txt` 与 `src/Sts2Rl.PlayerMod/workshop/i18n/` 下全部语言文件），并在需要时通过 `scripts/sync_workshop_i18n.ps1` 校验/同步。
 6. **原子化 Git 提交**
    - 每次提交只包含一个逻辑完整、可独立回滚的变更（例如功能实现、缺陷修复、文档更新各自独立提交），严禁把不相关的改动或未完成的实验性修改混入同一提交；提交前确认 `git status` 与 `git diff` 干净准确。
 
