@@ -14,13 +14,17 @@
 
 **中文**
 - 首个正式版本发布：支持单人与多人联机模式的 AI 提示与自动打牌（`F7` 单步 / `F8` 切换模式 / `F9` 调节速度 / `F10` 折叠面板）。
-- 修复多人联机提示 `single-seat` 报错及不显示悬浮角标的问题，补全队友状态、地图/事件/宝箱投票与本地角标过滤。
-- 内置 6 角色单人专精模型与多人合作模型，纯 .NET 9 运行，无需安装 Python 或 CUDA。
+- **单人内置 SpireNet v2.2 全 6 角色专精模型**（A10 均胜率 **91.83%**：机器人 95.6% / 静默 94.3% / 储君 93.4% / 亡灵 92.1% / 铁甲 91.9% / 愚者 83.7%）。
+- **多人联机自动切换至最佳合作强化学习模型**：`COOP.snm`（4P/混合 A10 盲测 **66.7%**）与 `COOP_2P.snm`（2P A10 盲测 **37.5%**），补全队友状态、地图/事件/宝箱投票与本地席位角标过滤。
+- 纯 .NET 9 本地推理，零外部依赖，无需安装 Python 或 CUDA。
 
 **English**
 - Initial release: AI advisor & auto-play for Solo and Multiplayer Co-op (`F7` Step / `F8` Mode / `F9` Speed / `F10` Collapse).
-- Fixed multiplayer `single-seat` error and missing floating badges; added teammate status, map/event/treasure votes, and local-seat badge filtering.
-- Bundled 6 solo specialist models and co-op models running in pure .NET 9 (no Python or CUDA required).
+- **Solo bundles SpireNet v2.2 specialists for all 6 characters** (**91.83%** aggregate A10: Defect 95.6% / Silent 94.3% / Regent 93.4% / Necrobinder 92.1% / Ironclad 91.9% / Fool 83.7%).
+- **Multiplayer auto-routes to the best co-op RL checkpoints**: `COOP.snm` (4P/mixed A10 blind **66.7%**) and `COOP_2P.snm` (2P A10 blind **37.5%**), with teammate status, map/event/treasure votes, and local-seat badge filtering.
+- Pure .NET 9 local inference with zero external dependencies (no Python or CUDA required).
 
 ### 开发者变更
+- 完成 SpireNet `v2.2` 纯 .NET 9 全 6 角色移植与数值对齐（`reset_flags=134216475`），并向后兼容 `v2.1` 多人权重（`reset_flags=15131`）。
 - 建立基于 `v*` tag 的版本管理、GitHub Actions CI/CD（[ci.yml](.github/workflows/ci.yml)、[release.yml](.github/workflows/release.yml)）与本地发布辅助脚本（[release.ps1](scripts/release.ps1)）。
+- 修复 Windows 下 `spirenet_coop_autopilot` / `spirenet_coop_finetune` 启动子进程弹出 `python.exe` 终端窗口的问题。
