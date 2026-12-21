@@ -126,6 +126,7 @@ public sealed partial class SpireNetModel
     private readonly OrbControlV1Data? _orbControlV1;
     private readonly DefectDetailV1Data? _defectDetailV1;
     private readonly FoolControlV1Data? _foolControlV1;
+    private readonly RegentControlV1Data? _regentControlV1;
     private readonly CrystalMechData? _crystalMech;
     private readonly CrystalMechV2Data? _crystalMechV2;
     private readonly PileForecastV1Data? _pileForecastV1;
@@ -239,6 +240,7 @@ public sealed partial class SpireNetModel
             if (mechEl.TryGetProperty("orb_control_v1", out var oc1El)) _orbControlV1 = LoadOrbControlV1(oc1El, decU8, tensors);
             if (mechEl.TryGetProperty("defect_detail_v1", out var dd1El)) _defectDetailV1 = LoadDefectDetailV1(dd1El, decF32, tensors);
             if (mechEl.TryGetProperty("fool_control_v1", out var fc1El)) _foolControlV1 = LoadFoolControlV1(fc1El, decF32, tensors);
+            if (mechEl.TryGetProperty("regent_control_v1", out var rc1El)) _regentControlV1 = LoadRegentControlV1(rc1El, decF32, decU8, tensors);
             if (mechEl.TryGetProperty("crystal_mech", out var cm1El)) _crystalMech = LoadCrystalMech(cm1El, tensors);
             if (mechEl.TryGetProperty("crystal_mech_v2", out var cm2El)) _crystalMechV2 = LoadCrystalMechV2(cm2El, tensors);
             if (mechEl.TryGetProperty("pile_forecast_v1", out var pf1El)) _pileForecastV1 = LoadPileForecastV1(pf1El, decF32, tensors);

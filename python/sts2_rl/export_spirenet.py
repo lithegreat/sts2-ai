@@ -48,7 +48,6 @@ SUPPORTED_DISABLED_MODULES = (
     "ironclad_control_v2",
     "silent_control_v1",
     "silent_control_v2",
-    "regent_control_v1",
     "regent_control_v2",
     "necro_control_v1",
     "necro_control_v2",
@@ -497,6 +496,30 @@ def export_spirenet_checkpoint(
         }
         add_dec_buf("fc1.card_tbl", fc1._card_tbl)
 
+    if getattr(net, "regent_control_v1", None) is not None:
+        rc1 = net.regent_control_v1
+        mech_meta["regent_control_v1"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in rc1.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        for bname, buf in (
+            ("rc1.card_star_gain", rc1._card_star_gain),
+            ("rc1.card_forge_amt", rc1._card_forge_amt),
+            ("rc1.card_creates_cnt", rc1._card_creates_cnt),
+            ("rc1.card_energy_gain", rc1._card_energy_gain),
+            ("rc1.card_is_skill", rc1._card_is_skill),
+            ("rc1.card_is_status", rc1._card_is_status),
+            ("rc1.card_is_curse", rc1._card_is_curse),
+            ("rc1.card_is_basic", rc1._card_is_basic),
+            ("rc1.card_is_single_tgt_atk", rc1._card_is_single_tgt_atk),
+            ("rc1.card_is_draw", rc1._card_is_draw),
+            ("rc1.card_is_energy_relief", rc1._card_is_energy_relief),
+            ("rc1.card_is_future_star", rc1._card_is_future_star),
+            ("rc1.prompt_polarity", rc1._prompt_polarity),
+        ):
+            add_dec_buf(bname, buf)
+
     if getattr(net, "crystal_mech", None) is not None:
         cm1 = net.crystal_mech
         mech_meta["crystal_mech"] = {
@@ -613,6 +636,7 @@ def export_spirenet_checkpoint(
             "orb_control_v1": bool(getattr(mc, "orb_control_v1", False)),
             "defect_detail_v1": bool(getattr(mc, "defect_detail_v1", False)),
             "fool_control_v1": bool(getattr(mc, "fool_control_v1", False)),
+            "regent_control_v1": bool(getattr(mc, "regent_control_v1", False)),
             "crystal_mech": bool(getattr(mc, "crystal_mech", False)),
             "crystal_mech_v2": bool(getattr(mc, "crystal_mech_v2", False)),
             "pile_forecast_v1": bool(getattr(mc, "pile_forecast_v1", False)),
