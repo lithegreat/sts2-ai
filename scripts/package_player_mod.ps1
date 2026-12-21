@@ -102,8 +102,10 @@ if (-not $SkipCoopModel) {
     }
 
     if ([string]::IsNullOrWhiteSpace($Coop2pCheckpoint)) {
+        $v22Coop2p = "D:\ss_ai\artifacts\runs\spirenet_coop_2p_v22_a10_all6\ckpt\best_coop_2p_a10.pt"
         $defaultCoop2p = "D:\ss_ai\artifacts\runs\spirenet_coop_2p_a10_all6\ckpt\best_coop_2p_a10.pt"
-        if (Test-Path $defaultCoop2p) { $Coop2pCheckpoint = $defaultCoop2p }
+        if (Test-Path $v22Coop2p) { $Coop2pCheckpoint = $v22Coop2p }
+        elseif (Test-Path $defaultCoop2p) { $Coop2pCheckpoint = $defaultCoop2p }
     }
     if (-not [string]::IsNullOrWhiteSpace($Coop2pCheckpoint) -and (Test-Path $Coop2pCheckpoint)) {
         New-Item -ItemType Directory -Path $modelsOutDir -Force | Out-Null

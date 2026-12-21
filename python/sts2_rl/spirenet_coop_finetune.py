@@ -152,6 +152,19 @@ PROFILES: dict[str, dict[str, Any]] = {
 }
 
 
+V22_SHARED_MODULES: tuple[str, ...] = (
+    "crystal_mech",
+    "crystal_mech_v2",
+    "class_deck_mech",
+    "combat_tactical_v2",
+    "pile_forecast_v1",
+    "calc5_inputs",
+    "calc6_inputs",
+    "macro_obs_v1",
+)
+V22_RESET_FLAGS: int = 134216475  # Calc3/4/5/6 + StructuredRefs + PublicInputsV2 + Forecast + Calc + MapInCombat
+
+
 def resolve_default_init_checkpoint(profile_name: str, explicit_ckpt: Path | None = None) -> Path:
     """Resolve init checkpoint: respect explicit override; for full_2p prefer best_coop_4p_a10.pt when available."""
     if explicit_ckpt is not None:
@@ -176,18 +189,10 @@ def build_coop_config(
     public_inputs_v2: bool,
     reset_flags: int,
     seed: int,
+    v22_shared: bool = False,
 ) -> dict[str, Any]:
     prof = PROFILES[profile_name]
-    return {
-        "run_name": run_name,
-        "run_root": str(run_root),
-        "topology": prof["topology"],
-        "seed": seed,
-        "duration_s": duration_s,
-        "max_updates": max_updates,
-        "vocab": "host",
-        "catalog": "host",
-        "tokenizer": {
+    tok_cfg: dict[str, Any] = {
             "pool_children": True,
             "token_buckets": [64, 128, 192, 256, 384, 512],
             "action_align": 8,
@@ -210,8 +215,10 @@ def build_coop_config(
             "known_draw_positions": True,
             "structured_obs": structured_obs,
             "public_inputs_v2": public_inputs_v2,
-        },
-        "model": {
+            "calc5_inputs": v22_shared,
+            "calc6_inputs": v22_shared,
+        }
+    model_cfg: dict[str, Any] = {
             "preset": "19m",
             "override": None,
             "seat_symmetry": True,
@@ -226,7 +233,21 @@ def build_coop_config(
             "structured_obs": structured_obs,
             "public_inputs_v2": public_inputs_v2,
             "fool_mech": use_fool_mech,
-        },
+        }
+    if v22_shared:
+        for mod_name in V22_SHARED_MODULES:
+            model_cfg[mod_name] = True
+    return {
+        "run_name": run_name,
+        "run_root": str(run_root),
+        "topology": prof["topology"],
+        "seed": seed,
+        "duration_s": duration_s,
+        "max_updates": max_updates,
+        "vocab": "host",
+        "catalog": "host",
+        "tokenizer": tok_cfg,
+        "model": model_cfg,
         "ppo": {
             "epochs": 1,
             "minibatch": prof["minibatch"],
@@ -396,6 +417,7 @@ def prepare_seed_checkpoint_and_config(
     max_updates: int | None,
     duration_s: float | None,
     seed: int,
+    v22_graft: bool = False,
 ) -> tuple[Path, Path]:
     run_dir = run_root / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -409,6 +431,7 @@ def prepare_seed_checkpoint_and_config(
         prev = json.loads(prev_cfg_file.read_text(encoding="utf-8"))
         prev_m = prev.get("model", {})
         prev_a = prev.get("actor", {})
+        prev_v22 = bool(prev_m.get("calc6_inputs", False)) or v22_graft
         cfg_dict = build_coop_config(
             run_name=run_name,
             run_root=run_root,
@@ -421,11 +444,12 @@ def prepare_seed_checkpoint_and_config(
             plan_slots=int(prev_m.get("plan_slots", 1)),
             structured_obs=bool(prev_m.get("structured_obs", True)),
             public_inputs_v2=bool(prev_m.get("public_inputs_v2", True)),
-            reset_flags=int(prev_a.get("reset_flags", 15131)),
+            reset_flags=int(prev_a.get("reset_flags", V22_RESET_FLAGS if prev_v22 else 15131)),
             seed=seed,
+            v22_shared=prev_v22,
         )
         cfg_path.write_text(json.dumps(cfg_dict, indent=2), encoding="utf-8")
-        print(f"Reusing existing seed checkpoint (zero-torch fast path) -> {seed_ckpt_path}")
+        print(f"Reusing existing seed checkpoint (zero-torch fast path, v22={prev_v22}) -> {seed_ckpt_path}")
         return cfg_path, seed_ckpt_path
 
     if str(SPIRENET_PY) not in sys.path:
@@ -451,16 +475,20 @@ def prepare_seed_checkpoint_and_config(
     plan_slots = int(src_mc.get("plan_slots", 0))
     structured_obs = bool(src_mc.get("structured_obs", True))
     public_inputs_v2 = bool(src_mc.get("public_inputs_v2", True))
-    rf = int(
-        reset_flags_for(
-            True,
-            calc=True,
-            map_in_combat=True,
-            known_draw_positions=True,
-            structured_obs=structured_obs,
-            public_inputs_v2=public_inputs_v2,
+    use_v22 = v22_graft or bool(src_mc.get("calc6_inputs", False))
+    if use_v22:
+        rf = V22_RESET_FLAGS
+    else:
+        rf = int(
+            reset_flags_for(
+                True,
+                calc=True,
+                map_in_combat=True,
+                known_draw_positions=True,
+                structured_obs=structured_obs,
+                public_inputs_v2=public_inputs_v2,
+            )
         )
-    )
 
     cfg_dict = build_coop_config(
         run_name=run_name,
@@ -476,6 +504,7 @@ def prepare_seed_checkpoint_and_config(
         public_inputs_v2=public_inputs_v2,
         reset_flags=rf,
         seed=seed,
+        v22_shared=use_v22,
     )
 
     cfg_path.write_text(json.dumps(cfg_dict, indent=2), encoding="utf-8")
@@ -484,29 +513,44 @@ def prepare_seed_checkpoint_and_config(
         catalog = Catalog.load(HOST_VOCAB_DIR / "catalog.json", vocab)
         tc = build(TokenizerConfig, cfg_dict["tokenizer"])
         tok = Tokenizer(vocab, tc, native=False)
-        mc = ModelConfig(
-            d_model=int(src_mc["d_model"]),
-            n_layers=int(src_mc["n_layers"]),
-            n_heads=int(src_mc["n_heads"]),
-            d_ff=int(src_mc["d_ff"]),
-            d_id=int(src_mc["d_id"]),
-            d_cond=int(src_mc["d_cond"]),
-            d_static=int(src_mc.get("d_static", 128)),
-            seat_symmetry=True,
-            value_bins=int(src_mc.get("value_bins", 51)),
-            value_vmin=float(src_mc.get("value_vmin", -0.5)),
-            value_vmax=float(src_mc.get("value_vmax", 2.5)),
-            value_sigma=float(src_mc.get("value_sigma", 0.05)),
-            relic_mech=True,
-            class_mech=True,
-            tactical_mech=True,
-            plan_slots=plan_slots,
-            structured_obs=structured_obs,
-            public_inputs_v2=public_inputs_v2,
-            fool_mech=use_fool_mech,
-        )
+        mc_kwargs: dict[str, Any] = {
+            "d_model": int(src_mc["d_model"]),
+            "n_layers": int(src_mc["n_layers"]),
+            "n_heads": int(src_mc["n_heads"]),
+            "d_ff": int(src_mc["d_ff"]),
+            "d_id": int(src_mc["d_id"]),
+            "d_cond": int(src_mc["d_cond"]),
+            "d_static": int(src_mc.get("d_static", 128)),
+            "seat_symmetry": True,
+            "value_bins": int(src_mc.get("value_bins", 51)),
+            "value_vmin": float(src_mc.get("value_vmin", -0.5)),
+            "value_vmax": float(src_mc.get("value_vmax", 2.5)),
+            "value_sigma": float(src_mc.get("value_sigma", 0.05)),
+            "relic_mech": True,
+            "class_mech": True,
+            "tactical_mech": True,
+            "plan_slots": plan_slots,
+            "structured_obs": structured_obs,
+            "public_inputs_v2": public_inputs_v2,
+            "fool_mech": use_fool_mech,
+        }
+        if use_v22:
+            for mod_name in V22_SHARED_MODULES:
+                mc_kwargs[mod_name] = True
+        mc = ModelConfig(**mc_kwargs)
         net = SpireNet(tok.layout, mc, catalog)
-        net.load_state_dict(src_sd, strict=True)
+        if use_v22 and not bool(src_mc.get("calc6_inputs", False)):
+            missing, unexpected = net.load_state_dict(src_sd, strict=False)
+            if unexpected:
+                raise RuntimeError(f"v2.2 graft found unexpected source keys: {unexpected}")
+            grafted_sd = copy.deepcopy(net.state_dict())
+            print(
+                f"Route B-Full surgical graft: preserved {len(src_sd)}/{len(src_sd)} backbone tensors, "
+                f"mounted {len(missing)} zero-init v2.2 shared tensors (rf={rf})"
+            )
+        else:
+            net.load_state_dict(src_sd, strict=True)
+            grafted_sd = copy.deepcopy(src_sd)
 
         ppo_cfg = build(PPOConfig, cfg_dict["ppo"])
         # Build Learner on CPU just to construct matching AdamW param_groups & checkpoint envelope.
@@ -522,7 +566,7 @@ def prepare_seed_checkpoint_and_config(
             confident_exempt_kinds=tuple(cfg_dict["learner"]["confident_exempt_kinds"]),
         )
         learner.rules_mode = "mask"
-        learner.ema.load_state_dict(copy.deepcopy(src_sd), strict=True)
+        learner.ema.load_state_dict(grafted_sd, strict=True)
         learner.version = 0
         learner.updates = 0
         learner.samples_seen = 0
@@ -539,6 +583,7 @@ def prepare_seed_checkpoint_and_config(
             "game_version": vocab.game_version,
             "run": run_name,
             "init_from": init_checkpoint.name,
+            "v22_graft": bool(use_v22),
             "actor_reset_flags": rf,
         }
         learner.save(seed_ckpt_path, extra=extra)
@@ -560,6 +605,7 @@ def main() -> int:
     ap.add_argument("--max-updates", type=int, default=None)
     ap.add_argument("--duration", type=float, default=None)
     ap.add_argument("--seed", type=int, default=20269001)
+    ap.add_argument("--v22-graft", action="store_true", help="Surgically graft all 8 shared v2.2 modules (zero-init, rf=134216475) onto a v2.1 co-op backbone.")
     ap.add_argument("--prepare-only", action="store_true")
     ap.add_argument("--no-tb-bridge", action="store_true")
     args = ap.parse_args()
@@ -577,6 +623,7 @@ def main() -> int:
         max_updates=args.max_updates,
         duration_s=args.duration,
         seed=args.seed,
+        v22_graft=bool(args.v22_graft),
     )
     print(f"Config written -> {cfg_path}")
     if args.prepare_only:

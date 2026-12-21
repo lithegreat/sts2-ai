@@ -19,7 +19,10 @@ from sts2_rl.spirenet_coop_autopilot import compute_curriculum_stage_and_samplin
 from sts2_rl.spirenet_coop_finetune import (
     COOP_2P_4P_ALL6_LINEUPS,
     PROFILES,
+    V22_RESET_FLAGS,
+    V22_SHARED_MODULES,
     build_coop_config,
+    prepare_seed_checkpoint_and_config,
     resolve_default_init_checkpoint,
 )
 from sts2_rl.steam_presence import format_training_presence
@@ -141,3 +144,51 @@ def test_steam_presence_formats_coop_and_solo() -> None:
     assert act == "GLORY"
     assert "4人" in detail
     assert "46" in detail or "46" in line
+
+
+def test_v22_graft_config_enables_all_shared_modules_and_reset_flags(tmp_path: Path) -> None:
+    cfg = build_coop_config(
+        run_name="test_2p_v22",
+        run_root=tmp_path,
+        ascension=10,
+        profile_name="full_2p",
+        lr=3.0e-5,
+        max_updates=100,
+        duration_s=None,
+        use_fool_mech=True,
+        plan_slots=1,
+        structured_obs=True,
+        public_inputs_v2=True,
+        reset_flags=V22_RESET_FLAGS,
+        seed=42,
+        v22_shared=True,
+    )
+    assert cfg["actor"]["reset_flags"] == 134216475
+    assert cfg["tokenizer"]["calc5_inputs"] is True
+    assert cfg["tokenizer"]["calc6_inputs"] is True
+    for mod in V22_SHARED_MODULES:
+        assert cfg["model"][mod] is True, f"missing v2.2 shared module {mod}"
+
+
+def test_v22_graft_prepare_and_export_snm(tmp_path: Path) -> None:
+    src = Path(r"D:\ss_ai\artifacts\runs\spirenet_coop_2p_a10_all6\ckpt\best_coop_2p_a10.pt")
+    if not src.exists():
+        pytest.skip("best_coop_2p_a10.pt not present")
+    from sts2_rl.export_spirenet import export_spirenet_checkpoint
+
+    cfg_path, seed_ckpt = prepare_seed_checkpoint_and_config(
+        init_checkpoint=src,
+        run_name="smoke_v22_graft",
+        run_root=tmp_path,
+        ascension=10,
+        profile_name="full_2p",
+        lr=3.0e-5,
+        max_updates=10,
+        duration_s=None,
+        seed=42,
+        v22_graft=True,
+    )
+    assert cfg_path.exists() and seed_ckpt.exists()
+    snm = tmp_path / "COOP_2P_v22.snm"
+    export_spirenet_checkpoint(seed_ckpt, snm, dtype="fp16", character="COOP_2P")
+    assert snm.exists() and snm.stat().st_size > 35 * 1024 * 1024
