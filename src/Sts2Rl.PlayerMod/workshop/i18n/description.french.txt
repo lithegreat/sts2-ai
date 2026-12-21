@@ -1,0 +1,46 @@
+[h1]Assistant IA & Auto-Play[/h1]
+
+Ajoute un assistant IA offrant des suggestions et un mode de jeu automatique à Slay the Spire 2. Abonnez-vous et jouez — aucun logiciel externe requis.
+
+[hr][/hr]
+[h2]Fonctionnalités — Solo[/h2]
+[list]
+[*] [b]Jeu équitable uniquement[/b] : l'IA ne voit que ce qui est affiché à l'écran (main, PV, intentions ennemies et carte). Aucune lecture de l'ordre de pioche ni des événements cachés.
+[*] [b]6 modèles spécialisés[/b] : modèle dédié pour Ironclad, Silent, Defect, Regent, Necrobinder et Fool.
+[*] [b]4 modes à tout moment[/b] :
+  — [b]OFF[/b] : jouer entièrement manuellement
+  — [b]ADV[/b] : suggestions et probabilités uniquement
+  — [b]CMBT[/b] : combats automatiques uniquement
+  — [b]FULL[/b] : partie complète automatique (combats, récompenses, carte, boutiques, feux de camp et événements)
+[*] [b]Clair et sécurisé[/b] : taux de victoire estimé, PV après combat, pourcentages sur cartes/boutons et [b]clic pour jouer immédiatement[/b] ; panneau déplaçable/repliable ; protections anti-erreur et pause auto en cas de blocage.
+[/list]
+
+[h2]Fonctionnalités — Coop / Multijoueur[/h2]
+[list]
+[*] [b]Sélection auto du modèle coop[/b] : charge automatiquement le modèle coopératif en multijoueur (modèle 2P dédié si disponible, sinon modèle COOP universel).
+[*] [b]Siège local uniquement & vision d'équipe[/b] : lit les mains visibles, statuts et votes (carte / événement / trésor) des alliés, tout en ne contrôlant que votre siège et en filtrant les badges sur vos propres cartes/boutons.
+[*] [b]Attente de soutien & feux de camp[/b] : gère les soins au feu de camp et attend les cartes de soutien des alliés (délai de 6,5 s ou F7 pour passer).
+[*] [b]Résilience Save & Load[/b] : reprend proprement après une sauvegarde/rechargement en solo comme en multijoueur.
+[/list]
+
+[h2]Taux de victoire en évaluation à l'aveugle A10[/h2]
+[list]
+[*] [b]Solo (A10, SpireNet v2.1)[/b] : Ironclad [b]87.6%[/b] | Silent [b]89.9%[/b] | Defect [b]90.4%[/b] | Regent [b]86.8%[/b] | Necrobinder [b]81.7%[/b] | Fool [b]72.6%[/b]
+[*] [b]Multijoueur (A10, COOP.snm)[/b] : [b]2P[/b] 10.0% (1/10 ; modèle 2P en entraînement : 12.5%, 3/24) | [b]3P[/b] 33.3% (2/6) | [b]4P[/b] 87.5% (7/8 ; meilleur sur 24 parties 66.7%, 16/24)
+[/list]
+
+[h2]Raccourcis[/h2]
+[list]
+[*] [b]F7[/b] : exécuter 1 action maintenant
+[*] [b]F8[/b] : changer de mode (OFF / ADV / CMBT / FULL)
+[*] [b]F9[/b] : changer la vitesse (6 paliers, 0,10–2,50 s ; clic gauche/droit)
+[*] [b]F10[/b] : replier / déplier le panneau
+[/list]
+
+Vos retours et signalements de bugs sont les bienvenus en commentaire ! Code source & mises à jour : [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
+
+[hr][/hr]
+[h2]Crédits[/h2]
+[list]
+[*] Les poids de modèles et le code d'observation inclus sont dérivés de [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] et [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] par YuuLuo (licence MIT, Copyright (c) 2026 YuuLuo). Consultez [code]THIRD_PARTY_NOTICES.md[/code] dans le dossier du mod pour le texte complet.
+[/list]

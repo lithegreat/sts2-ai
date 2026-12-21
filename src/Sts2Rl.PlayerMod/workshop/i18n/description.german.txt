@@ -1,0 +1,46 @@
+[h1]KI-Helfer & Auto-Play[/h1]
+
+Ein KI-Assistent mit Zugvorschlägen und Auto-Play für Slay the Spire 2. Einfach abonnieren und spielen — keine zusätzliche Software nötig.
+
+[hr][/hr]
+[h2]Funktionen — Solo[/h2]
+[list]
+[*] [b]Nur faires Spiel[/b]: Die KI sieht nur, was auf dem Bildschirm sichtbar ist (Hand, LP, gegnerische Absichten und Karte). Kein Auslesen der Zugreihenfolge oder versteckter Ereignisse.
+[*] [b]6 Charakter-Spezialisten[/b]: Eigenes Modell für Ironclad, Silent, Defect, Regent, Necrobinder und Fool.
+[*] [b]4 Modi jederzeit[/b]:
+  — [b]OFF[/b]: Vollständig manuell spielen
+  — [b]ADV[/b]: Nur Empfehlungen und Wahrscheinlichkeiten
+  — [b]CMBT[/b]: Nur Kämpfe automatisch spielen
+  — [b]FULL[/b]: Kompletter Lauf automatisch (Kämpfe, Belohnungen, Karte, Läden, Lagerfeuer und Ereignisse)
+[*] [b]Klar & sicher[/b]: Geschätzte Siegquote, LP nach dem Kampf, Prozent-Badges und [b]Klick zum sofortigen Ausführen[/b]; verschieb-/einklappbares Panel; Schutz vor Trank-Fehlern und Auto-Pause bei Problemen.
+[/list]
+
+[h2]Funktionen — Koop / Mehrspieler[/h2]
+[list]
+[*] [b]Automatische Koop-Modellwahl[/b]: Wechselt im Mehrspielermodus automatisch zum Koop-Modell (bevorzugt 2P-Spezialmodell falls vorhanden, sonst universelles COOP-Modell).
+[*] [b]Nur eigener Platz & Team-Übersicht[/b]: Liest sichtbare Handkarten, Status und Abstimmungen (Karte / Ereignis / Schatz) der Mitspieler, steuert aber nur deinen Platz und zeigt Badges nur auf deinen Karten und Buttons.
+[*] [b]Koop-Warten & Lagerfeuer[/b]: Unterstützt gegenseitiges Heilen am Lagerfeuer und wartet kurz auf Support-Karten von Teammitgliedern (6,5 s Timeout oder F7 zum Überspringen).
+[*] [b]Save-&-Load-Schutz[/b]: Erholt sich sauber nach Speichern & Laden im Solo- und Koop-Modus.
+[/list]
+
+[h2]A10-Blindtest-Siegquoten[/h2]
+[list]
+[*] [b]Solo (A10, SpireNet v2.1)[/b]: Ironclad [b]87.6%[/b] | Silent [b]89.9%[/b] | Defect [b]90.4%[/b] | Regent [b]86.8%[/b] | Necrobinder [b]81.7%[/b] | Fool [b]72.6%[/b]
+[*] [b]Mehrspieler (A10, COOP.snm)[/b]: [b]2P[/b] 10.0% (1/10; 2P-Modell im Training: 12.5%, 3/24) | [b]3P[/b] 33.3% (2/6) | [b]4P[/b] 87.5% (7/8; 24-Spiele-Bestwert 66.7%, 16/24)
+[/list]
+
+[h2]Hotkeys[/h2]
+[list]
+[*] [b]F7[/b]: Sofort 1 Zug ausführen
+[*] [b]F8[/b]: Modus wechseln (OFF / ADV / CMBT / FULL)
+[*] [b]F9[/b]: Geschwindigkeit ändern (6 Stufen, 0,10–2,50 s; Links-/Rechtsklick)
+[*] [b]F10[/b]: Panel ein-/ausklappen
+[/list]
+
+Feedback und Fehlermeldungen sind in den Kommentaren willkommen. Quellcode & Updates: [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
+
+[hr][/hr]
+[h2]Danksagung[/h2]
+[list]
+[*] Die integrierten Modellgewichte und der Beobachtungscode basieren auf [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] und [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] von YuuLuo (MIT License, Copyright (c) 2026 YuuLuo). Den vollständigen Lizenztext findest du in [code]THIRD_PARTY_NOTICES.md[/code] im Mod-Ordner.
+[/list]

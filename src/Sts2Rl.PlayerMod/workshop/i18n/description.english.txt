@@ -1,0 +1,47 @@
+[h1]AI Helper & Auto-Play[/h1]
+
+An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no extra software needed.
+
+[hr][/hr]
+[h2]Key Features — Solo[/h2]
+[list]
+[*] [b]Fair Play Only[/b]: The AI only sees what you see on screen (hand, HP, enemy intents, and map). No peeking at draw order or hidden events.
+[*] [b]6 Character Specialists[/b]: Dedicated model for each character — Ironclad, Silent, Defect, Regent, Necrobinder, and Fool.
+[*] [b]4 Modes Anytime[/b]:
+  — [b]OFF[/b]: Play completely by yourself
+  — [b]ADV[/b]: Suggestions and probability tags only
+  — [b]CMBT[/b]: Auto-play fights only; handle rewards, shops, and map yourself
+  — [b]FULL[/b]: Auto-play the whole run (combat, card rewards, map, shops, rest sites, and events)
+[*] [b]Clear & Clickable[/b]: Shows estimated win rate, post-fight HP, and percentage tags over cards and buttons. [b]Click any suggestion[/b] in the list to play it right away.
+[*] [b]Flexible Panel & Safety Nets[/b]: Drag the top bar anywhere (double-click to reset), adjust opacity, or fold it into a compact bar. Avoids tossing useful potions, picks up free gold and relics first, and auto-pauses if anything gets stuck.
+[/list]
+
+[h2]Key Features — Co-op / Multiplayer[/h2]
+[list]
+[*] [b]Automatic Co-op Model Routing[/b]: Switches to the co-op-trained model automatically in multiplayer (prefers the dedicated 2P model when bundled, otherwise uses the universal COOP model).
+[*] [b]Local Seat Only & Team Awareness[/b]: Reads teammate visible hands, statuses, and map/event/treasure votes while controlling only your own seat and rendering floating badges solely on your cards and buttons.
+[*] [b]Co-op Yield & Campfire Support[/b]: Cooperates on campfire heals and waits briefly when teammates have high-priority support cards to play (6.5s timeout, or press F7 to skip).
+[*] [b]Save & Load Resilience[/b]: Recovers cleanly after solo or multiplayer Save & Load without getting stuck.
+[/list]
+
+[h2]A10 Blind Eval Win Rates[/h2]
+[list]
+[*] [b]Solo (A10, SpireNet v2.1)[/b]: Ironclad [b]87.6%[/b] | Silent [b]89.9%[/b] | Defect [b]90.4%[/b] | Regent [b]86.8%[/b] | Necrobinder [b]81.7%[/b] | Fool [b]72.6%[/b]
+[*] [b]Multiplayer (A10, COOP.snm)[/b]: [b]2P[/b] 10.0% (1/10; dedicated 2P model training at 12.5%, 3/24) | [b]3P[/b] 33.3% (2/6) | [b]4P[/b] 87.5% (7/8; 24-game best 66.7%, 16/24)
+[/list]
+
+[h2]Hotkeys[/h2]
+[list]
+[*] [b]F7[/b]: Take 1 action now
+[*] [b]F8[/b]: Switch mode (OFF / ADV / CMBT / FULL)
+[*] [b]F9[/b]: Change speed (6 steps, 0.10s–2.50s; left/right-click on HUD button)
+[*] [b]F10[/b]: Collapse or expand panel
+[/list]
+
+Feedback and bug reports are welcome in the comments! Source code & updates: [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
+
+[hr][/hr]
+[h2]Credits[/h2]
+[list]
+[*] Bundled character weights and observation code are derived from [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] and [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] by YuuLuo (MIT License, Copyright (c) 2026 YuuLuo). See [code]THIRD_PARTY_NOTICES.md[/code] in the mod folder for the full license text.
+[/list]

@@ -4,18 +4,30 @@
 An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no extra software needed.
 
 [hr][/hr]
-[h2]主要功能[/h2]
+[h2]主要功能（单人）[/h2]
 [list]
 [*] [b]只看明牌，不作弊[/b]：AI 只看你屏幕上能看到的牌、血量、敌人意图和地图，不偷看牌堆顺序，也不看隐藏事件。
-[*] [b]单人、联机都能用[/b]：单人下 6 个角色（铁甲战士、静默猎手、故障机器人、储君、亡灵契约师、愚者）各有专用的打法；多人联机时会自动换用专门练过的联机打法，只管你自己的手牌，会配合队友（营火懂得互相回血、等队友先出辅助牌，超过 6.5 秒没动静会自动接管，按 F7 也能直接跳过等待），联机或单人读档重开都不会卡死。
+[*] [b]6 角色专精打法[/b]：铁甲战士、静默猎手、故障机器人、储君、亡灵契约师、愚者各自加载独立的专精模型。
 [*] [b]四种模式随时切[/b]：
   — [b]OFF（关闭）[/b]：完全自己打
   — [b]ADV（提示）[/b]：只给建议和推荐比例，不出牌
   — [b]CMBT（自动战斗）[/b]：战斗交给 AI，选牌、买东西和走地图自己来
   — [b]FULL（全程代打）[/b]：战斗、选牌、走地图、商店、营火和事件全部自动打
-[*] [b]直观好用[/b]：面板会显示预估胜率和战后血量，牌面和选项上直接标出推荐比例；看中哪一步建议，[b]直接点一下就能打出去[/b]。
-[*] [b]界面不挡视野[/b]：按住顶部可以随便拖动，双击回右上角；能调透明度（鼠标移上去会变清晰），也能折成一条小横栏。
-[*] [b]防手滑保护[/b]：不会乱丢有用的药水，打完怪先拿齐金币和遗物再走；万一遇到卡壳会自动暂停，把操作权还给你。
+[*] [b]直观好用 & 防手滑[/b]：面板显示预估胜率和战后血量，牌面与选项直接标出推荐比例，[b]点一下建议就能打出[/b]；面板可拖动、双击复位、调透明度或折叠；防乱丢有用药水，先拿齐金币和遗物再走，异常自动暂停。
+[/list]
+
+[h2]主要功能（联机）[/h2]
+[list]
+[*] [b]自动切换联机模型[/b]：进入多人联机时自动加载专门训练的联机合作模型（优先按人数路由 2P 专用模型或通用 COOP 模型），无需手动切换。
+[*] [b]只管自己的手牌，配合队友[/b]：仅操作本地玩家席位，同时读取队友可见的手牌、状态与投票（地图 / 事件 / 宝箱），界面悬浮角标只标在你自己的牌和按钮上。
+[*] [b]让先与营火互助[/b]：营火懂得互相回血；队友有高优先辅助牌待打时会短暂等待（超时 6.5 秒自动接管，按 F7 可直接跳过等待）。
+[*] [b]读档重开不断链[/b]：单人或联机读档重开（SL）后自动进入宽限期并恢复决策，不会卡死。
+[/list]
+
+[h2]A10 盲测胜率参考[/h2]
+[list]
+[*] [b]单人（A10，SpireNet v2.1 专精模型）[/b]：铁甲战士 [b]87.6%[/b] | 静默猎手 [b]89.9%[/b] | 故障机器人 [b]90.4%[/b] | 储君 [b]86.8%[/b] | 亡灵契约师 [b]81.7%[/b] | 愚者 [b]72.6%[/b]
+[*] [b]多人联机（A10 盲测，COOP.snm）[/b]：[b]2P[/b] 10.0%（1/10；2P 专用模型训练中，当前 12.5%，3/24） | [b]3P[/b] 33.3%（2/6） | [b]4P[/b] 87.5%（7/8；24 局最佳 66.7%，16/24）
 [/list]
 
 [h2]快捷键 / Hotkeys[/h2]
@@ -28,13 +40,22 @@ An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no e
 
 [hr][/hr]
 [h2]English Overview[/h2]
+[b]Solo Features[/b]
 [list]
-[*] [b]Fair Play Only[/b]: The AI only sees what you see on screen (hand, HP, enemy intents, and map). No peeking at draw order or hidden events.
-[*] [b]Works in Solo & Co-op[/b]: Includes dedicated playstyles for all 6 characters in solo runs, and automatically switches to a co-op-trained playstyle in multiplayer. Only controls your own seat, waits for teammates to play support cards first (6.5s timeout or press F7 to skip), and handles Save & Load cleanly.
-[*] [b]4 Modes Anytime[/b]: Switch between [b]OFF[/b], [b]ADV[/b] (suggestions only), [b]CMBT[/b] (auto-play fights only), and [b]FULL[/b] (auto-play the whole run).
-[*] [b]Clear & Clickable[/b]: Shows estimated win rate, post-fight HP, and percentage tags over cards and buttons. Click any suggestion in the list to play it right away.
-[*] [b]Flexible Panel[/b]: Drag the top bar anywhere (double-click to reset), adjust opacity, or fold it into a compact bar.
-[*] [b]Safety Nets[/b]: Avoids tossing useful potions, picks up free gold and relics first, and auto-pauses if anything gets stuck.
+[*] [b]Fair Play Only[/b]: Only sees what is visible on screen (hand, HP, enemy intents, and map). No peeking at draw order or hidden events.
+[*] [b]6 Character Specialists[/b]: Dedicated model for Ironclad, Silent, Defect, Regent, Necrobinder, and Fool.
+[*] [b]4 Modes & Safety Nets[/b]: [b]OFF[/b], [b]ADV[/b], [b]CMBT[/b] (combat only), and [b]FULL[/b] (entire run). Shows win rate, post-fight HP, clickable Top-5 suggestions, draggable/foldable panel, and auto-pause guards.
+[/list]
+[b]Co-op / Multiplayer Features[/b]
+[list]
+[*] [b]Auto Co-op Routing[/b]: Automatically loads the co-op-trained model in multiplayer (party-size 2P model when available, otherwise universal COOP model).
+[*] [b]Local Seat Only & Team Awareness[/b]: Reads teammate visible hands, statuses, and map/event/treasure votes while controlling only your seat and filtering badges to your own cards/buttons.
+[*] [b]Co-op Yield & SL Resilience[/b]: Waits for teammate support cards first (6.5s timeout or press F7 to skip), handles campfire heals, and recovers cleanly from Save & Load.
+[/list]
+[b]A10 Blind Eval Win Rates[/b]
+[list]
+[*] [b]Solo (A10, SpireNet v2.1)[/b]: Ironclad [b]87.6%[/b] | Silent [b]89.9%[/b] | Defect [b]90.4%[/b] | Regent [b]86.8%[/b] | Necrobinder [b]81.7%[/b] | Fool [b]72.6%[/b]
+[*] [b]Multiplayer (A10, COOP.snm)[/b]: [b]2P[/b] 10.0% (1/10; dedicated 2P training at 12.5%, 3/24) | [b]3P[/b] 33.3% (2/6) | [b]4P[/b] 87.5% (7/8; 24-game best 66.7%, 16/24)
 [/list]
 
 有问题或建议欢迎在评论区留言，源码与更新记录见 GitHub：[url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]

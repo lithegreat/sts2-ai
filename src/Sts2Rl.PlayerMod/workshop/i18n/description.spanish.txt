@@ -1,0 +1,46 @@
+[h1]Asistente IA y Juego Automático[/h1]
+
+Añade un asistente de IA con sugerencias y juego automático a Slay the Spire 2. Suscríbete y juega: no requiere software adicional.
+
+[hr][/hr]
+[h2]Características — Solo[/h2]
+[list]
+[*] [b]Solo juego limpio[/b]: la IA solo ve lo que aparece en pantalla (mano, PV, intenciones enemigas y mapa). No mira el orden del mazo ni eventos ocultos.
+[*] [b]6 especialistas por personaje[/b]: modelo dedicado para Ironclad, Silent, Defect, Regent, Necrobinder y Fool.
+[*] [b]4 modos en todo momento[/b]:
+  — [b]OFF[/b]: juega completamente por tu cuenta
+  — [b]ADV[/b]: solo sugerencias y probabilidades
+  — [b]CMBT[/b]: juego automático solo en combate
+  — [b]FULL[/b]: partida completa automática (combates, recompensas, mapa, tiendas, fogatas y eventos)
+[*] [b]Claro y seguro[/b]: tasa de victoria estimada, PV tras el combate, porcentajes y [b]clic para ejecutar al instante[/b]; panel arrastrable/plegable; protecciones y pausa automática ante bloqueos.
+[/list]
+
+[h2]Características — Cooperativo / Multijugador[/h2]
+[list]
+[*] [b]Cambio automático a modelo coop[/b]: en multijugador carga automáticamente el modelo cooperativo (prefiere el modelo 2P dedicado si está disponible; si no, usa el COOP general).
+[*] [b]Solo tu asiento y visión de equipo[/b]: lee manos visibles, estados y votaciones (mapa / evento / tesoro) de aliados, controlando únicamente tu asiento y mostrando insignias solo en tus cartas y botones.
+[*] [b]Espera de apoyo y fogatas[/b]: coopera con curaciones en fogata y espera cartas de apoyo aliadas (límite de 6,5 s o F7 para omitir).
+[*] [b]Tolerancia a Save & Load[/b]: se recupera limpiamente tras guardar/cargar en solo y multijugador.
+[/list]
+
+[h2]Tasas de victoria en evaluación ciega A10[/h2]
+[list]
+[*] [b]Solo (A10, SpireNet v2.1)[/b]: Ironclad [b]87.6%[/b] | Silent [b]89.9%[/b] | Defect [b]90.4%[/b] | Regent [b]86.8%[/b] | Necrobinder [b]81.7%[/b] | Fool [b]72.6%[/b]
+[*] [b]Multijugador (A10, COOP.snm)[/b]: [b]2P[/b] 10.0% (1/10; modelo 2P en entrenamiento: 12.5%, 3/24) | [b]3P[/b] 33.3% (2/6) | [b]4P[/b] 87.5% (7/8; mejor en 24 partidas 66.7%, 16/24)
+[/list]
+
+[h2]Atajos[/h2]
+[list]
+[*] [b]F7[/b]: ejecutar 1 acción ahora
+[*] [b]F8[/b]: cambiar modo (OFF / ADV / CMBT / FULL)
+[*] [b]F9[/b]: cambiar velocidad (6 niveles, 0.10–2.50 s; clic izq./der.)
+[*] [b]F10[/b]: contraer / expandir el panel
+[/list]
+
+Comentarios y reportes de errores son bienvenidos. Código fuente y actualizaciones: [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
+
+[hr][/hr]
+[h2]Créditos[/h2]
+[list]
+[*] Los pesos incluidos y el código de observación derivan de [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] y [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] de YuuLuo (Licencia MIT, Copyright (c) 2026 YuuLuo). Consulta [code]THIRD_PARTY_NOTICES.md[/code] en la carpeta del mod para ver la licencia completa.
+[/list]

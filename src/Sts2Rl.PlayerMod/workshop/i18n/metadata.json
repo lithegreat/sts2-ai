@@ -1,0 +1,52 @@
+{
+  "english": {
+    "title": "AI Helper & Auto-Play",
+    "descriptionFile": "description.english.txt",
+    "changeNote": "Fix multiplayer single-seat encoding error and missing floating badges; add multiplayer teammate status, map/event/treasure votes, and local-seat badge filtering."
+  },
+  "schinese": {
+    "title": "AI 辅助与自动打牌",
+    "descriptionFile": "description.schinese.txt",
+    "changeNote": "修复多人联机模式提示 single-seat 报错且不显示悬浮角标的问题，补全多人队友状态、地图/事件/宝箱投票与本地角标过滤。"
+  },
+  "tchinese": {
+    "title": "AI 輔助與自動打牌",
+    "descriptionFile": "description.tchinese.txt",
+    "changeNote": "修復多人連線模式提示 single-seat 錯誤且不顯示懸浮角標的問題，補齊多人隊友狀態、地圖/事件/寶箱投票與本地角標過濾。"
+  },
+  "japanese": {
+    "title": "AI アシスト＆自動プレイ",
+    "descriptionFile": "description.japanese.txt",
+    "changeNote": "マルチプレイ時の single-seat エラーとバッジ非表示を修正し、味方ステータス・マップ/イベント/宝箱投票・自席バッジフィルタに対応。"
+  },
+  "koreana": {
+    "title": "AI 도우미 & 자동 플레이",
+    "descriptionFile": "description.koreana.txt",
+    "changeNote": "멀티플레이 single-seat 오류 및 플로팅 배지 미표시 수정, 팀원 상태·지도/이벤트/보물 투표 및 본인 좌석 배지 필터 추가."
+  },
+  "russian": {
+    "title": "ИИ-помощник и автоигра",
+    "descriptionFile": "description.russian.txt",
+    "changeNote": "Исправлена ошибка single-seat и отсутствие значков в мультиплеере; добавлены статусы союзников, голосования и фильтр значков для вашего места."
+  },
+  "german": {
+    "title": "KI-Helfer & Auto-Play",
+    "descriptionFile": "description.german.txt",
+    "changeNote": "Single-seat-Fehler und fehlende Badges im Mehrspielermodus behoben; Teamstatus, Abstimmungen und lokale Badge-Filterung hinzugefügt."
+  },
+  "french": {
+    "title": "Assistant IA & Auto-Play",
+    "descriptionFile": "description.french.txt",
+    "changeNote": "Correction de l'erreur single-seat et des badges manquants en multijoueur ; ajout du statut des alliés, des votes et du filtrage local des badges."
+  },
+  "spanish": {
+    "title": "Asistente IA y Juego Automático",
+    "descriptionFile": "description.spanish.txt",
+    "changeNote": "Corregido el error single-seat y los distintivos faltantes en multijugador; añadido estado de aliados, votaciones y filtro de distintivos local."
+  },
+  "brazilian": {
+    "title": "Assistente IA e Jogo Automático",
+    "descriptionFile": "description.brazilian.txt",
+    "changeNote": "Corrigido o erro single-seat e a ausência de emblemas no multijogador; adicionados status dos aliados, votações e filtro de emblemas local."
+  }
+}

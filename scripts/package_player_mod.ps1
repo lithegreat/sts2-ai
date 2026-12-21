@@ -373,4 +373,5 @@ Get-ChildItem $WorkshopDir -Recurse -File | ForEach-Object {
     }
 } | Format-Table -AutoSize
 Write-Host "Upload command: ModUploader.exe upload -w `"$WorkshopDir`"" -ForegroundColor Green
+Write-Host "Sync i18n text: .\scripts\sync_workshop_i18n.ps1" -ForegroundColor Green
 Write-Host "Status command: ModUploader.exe status -w `"$WorkshopDir`"" -ForegroundColor Green
