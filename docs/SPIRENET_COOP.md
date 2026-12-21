@@ -10,7 +10,9 @@
 
 | 模块 | 路径 | 职责 |
 |---|---|---|
-| **微调启动器** | `python/sts2_rl/spirenet_coop_finetune.py` | 复用 `third_party/spirenet` 异步 PPO 栈（`spire.train`），将 v2.1 EMA checkpoint 无损迁移至本地 v0.115.0 SpireHost 词表/目录，生成可训练种子权重（`model` + `ema` + 新 `optimizer`）并可选联动 TensorBoard 桥接。 |
+| **三层声明式配置与留档** | `configs/coop/{hardware,rewards,policy}/`、`python/sts2_rl/coop_config.py` | 将硬件天花板、按阶段冻结的奖励契约与 PPO 探索策略解耦为 JSON 预设，支持 `--override` 严格覆写与 `manifest.json` / `config_history.jsonl` 自动留档。 |
+| **零重启热更新与闭环控制** | `python/sts2_rl/runtime_overrides.py` | 提供带硬边界校验的 `runtime_overrides.json` 热加载通道（支持 CLI 手调与 `autopilot` 4 个有界闭环控制器：战斗温度 / 宏观屏幕熵护栏 / 有效样本率 / 胜率阶段调度），无需重启 `SpireHost` 或重抓 CUDA Graph。 |
+| **微调启动器** | `python/sts2_rl/spirenet_coop_finetune.py` | 复用 `third_party/spirenet` 异步 PPO 栈（`spire.train`），支持 `--v22-graft` 零冷启动手术嫁接（无损保留 224 主干张量 + 挂载全部 8 个 `v2.2` 共享模块，`rf=134216475`）与三层预设组合。 |
 | **自动驾驶监督器** | `python/sts2_rl/spirenet_coop_autopilot.py` | 围绕 `spire.train` 的无人值守闭环：通过原子写入 `sampling.json` 热更新 4 阶段课程、按周期在独立子进程中执行严格盲测评估、自动导出并门控部署 `COOP.snm`、进程崩溃/卡死看门狗及显存隔离。 |
 | **6 专精配对盲测基准** | `python/sts2_rl/eval_coop_vs_specialists.py` | 在完全相同的评估种子与 4P A10 随机阵容上，按席位路由 6 个 SpireNet v2.1 专精模型作为对照基线（自动适配不同 `structured_obs` / `public_inputs_v2` 的帧结构）。 |
 | **TensorBoard 桥接** | `python/sts2_rl/spirenet_tb_bridge.py` | 轻量零 PyTorch 写入器（`EventFileWriter`），实时尾部追踪 `metrics.jsonl`、`episodes.jsonl` 与 `autopilot_eval.jsonl`，输出与 `sts2_rl.train` 对齐的标签（含 4P A10 专用指标）。 |
@@ -62,7 +64,21 @@ python -m sts2_rl.spirenet_coop_finetune --profile full_2p --run-name spirenet_c
 - `exploration_by_kind`：默认 `[[8, 0.025], [5, 0.025], [7, 0.012], [1, 0.025], [6, 0.006]]`；`full_2p` 上调为 `[[8, 0.025], [5, 0.028], [7, 0.022], [1, 0.030], [6, 0.015]]` 并在未显式指定 `--init-checkpoint` 时自动优先从 `best_coop_4p_a10.pt` 热启动。
 
 常用 CLI 参数：
-- `--init-checkpoint <path>`：初始 v2.1 EMA 权重（默认 `FOOL-S44f-v186154-ema.pt`）。
+- `--init-checkpoint <path>`：初始权重（`full_2p` 默认优先 `best_coop_4p_a10.pt`）。
+- `--v22-graft`：零冷启动手术嫁接全部 8 个 `v2.2` 共享模块（`rf=134216475`）。
+- `--hw-preset` / `--reward-preset` / `--policy-preset` / `--override key.path=val`：三层预设组合与严格点路径覆写。
+
+### 运行中零重启安全热调参（`runtime_overrides.json`）
+
+```powershell
+# 无需重启 64 个 SpireHost / CUDA Graph，带硬边界校验 + config_history.jsonl 审计留痕
+python -m sts2_rl.runtime_overrides `
+    --run-dir D:\ss_ai\artifacts\runs\spirenet_coop_2p_v22_a10_all6 `
+    --set combat_temperature=0.94 --set lr=1.5e-5 `
+    --reason "tighten combat sampling at u=400"
+```
+
+> 注：`rewards.*` 与网络/词表结构字段被白名单严格禁止热改，以保护 Value Head 标定；如需修改奖励，请通过 `--reward-preset` 开启新的 Phase 接力微调。
 - `--run-name` / `--run-root`：运行名称与根目录（默认 `D:\ss_ai\artifacts\runs`）。
 - `--ascension`：目标进阶等级（默认 `10`）。
 - `--lr`：学习率（默认 `2.6e-5`）。

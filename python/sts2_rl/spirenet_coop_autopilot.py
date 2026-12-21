@@ -31,6 +31,11 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .runtime_overrides import (
+    RUNTIME_OVERRIDES_FILENAME,
+    compute_closed_loop_overrides,
+    write_runtime_overrides,
+)
 from .spirenet_common import (
     ALL_15_DISTINCT_2P,
     ALL_15_DISTINCT_4P,
@@ -776,6 +781,70 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
             state["stage"] = new_stage
             state["sampling_initialized"] = True
 
+        # 3c. Bounded closed-loop hyperparameter controllers -> zero-restart runtime_overrides.json
+        if not getattr(args, "no_auto_tune", False):
+            recent_trains = [row for row in metrics_tail if row.get("kind") == "train"]
+            cur_params: dict[str, Any] = {}
+            cfg_file = run_dir / "coop_train_config.json"
+            if cfg_file.exists():
+                try:
+                    c_raw = json.loads(cfg_file.read_text(encoding="utf-8"))
+                    ppo_c = c_raw.get("ppo", {})
+                    lrn_c = c_raw.get("learner", {})
+                    hc_c = c_raw.get("hard_case", {})
+                    cur_params = {
+                        "lr": ppo_c.get("lr", cur_lr),
+                        "kl_lr_target": ppo_c.get("kl_lr_target", 0.0065),
+                        "ent_coef": ppo_c.get("ent_coef", 1.5e-5),
+                        "ent_coef_by_kind": ppo_c.get("ent_coef_by_kind", []),
+                        "uniform_kl_by_kind": ppo_c.get("uniform_kl_by_kind", []),
+                        "exploration_by_kind": ppo_c.get("exploration_by_kind", []),
+                        "combat_temperature": ppo_c.get("combat_temperature", 0.96),
+                        "confident_tau": lrn_c.get("confident_tau", 0.95),
+                        "confident_keep": lrn_c.get("confident_keep", 0.20),
+                        "p_hard": hc_c.get("p_hard", 0.12),
+                        "max_replays": hc_c.get("max_replays", 2),
+                    }
+                except Exception:
+                    pass
+            ov_file = run_dir / RUNTIME_OVERRIDES_FILENAME
+            if ov_file.exists():
+                try:
+                    cur_params.update(json.loads(ov_file.read_text(encoding="utf-8")))
+                except Exception:
+                    pass
+            targets_cfg = None
+            man_file = run_dir / "manifest.json"
+            if man_file.exists():
+                try:
+                    targets_cfg = json.loads(man_file.read_text(encoding="utf-8")).get("auto_tune_targets") or None
+                except Exception:
+                    pass
+            patch, reasons = compute_closed_loop_overrides(
+                recent_trains=recent_trains,
+                recent_learners=recent_learners,
+                current_params=cur_params,
+                latest_update=latest_updates,
+                last_tune_update=int(state.get("last_auto_tune_updates", 0)),
+                best_eval_wr=max(0.0, float(state.get("best_eval_wr", 0.0))),
+                targets=targets_cfg,
+                cooldown_updates=50,
+            )
+            if patch:
+                reason_str = "; ".join(reasons)
+                write_runtime_overrides(
+                    run_dir,
+                    patch,
+                    reason=reason_str,
+                    source="autopilot",
+                    update=latest_updates,
+                    merge_existing=True,
+                )
+                if "lr" in patch:
+                    state["lr"] = float(patch["lr"])
+                state["last_auto_tune_updates"] = latest_updates
+                log(f"AUTO-TUNE (u={latest_updates}): {reason_str}")
+
         # 4. Periodic strict blind eval on A10 4P random roles (disjoint eval seeds, greedy EMA).
         latest_ckpt = run_dir / "ckpt" / "latest.pt"
         due_by_updates = latest_updates > 0 and (latest_updates - int(state["last_eval_updates"])) >= args.eval_every_updates
@@ -896,7 +965,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Autopilot supervisor for A10 4P random-role co-op PPO training.")
     ap.add_argument("--run-name", default="spirenet_coop_a10_all6")
     ap.add_argument("--run-root", type=Path, default=Path(r"D:\ss_ai\artifacts\runs"))
-    ap.add_argument("--profile", choices=("lite", "full", "full_2p"), default="lite")
+    ap.add_argument("--profile", choices=("lite", "full", "full_2p", "full_4p_v22"), default="lite")
     ap.add_argument("--party-mode", choices=("mixed", "2p", "4p"), default="mixed")
     ap.add_argument("--poll-s", type=float, default=30.0)
     ap.add_argument("--stall-timeout-s", type=float, default=900.0)
@@ -905,6 +974,7 @@ def main() -> int:
     ap.add_argument("--eval-games", type=int, default=24)
     ap.add_argument("--eval-workers", type=int, default=4)
     ap.add_argument("--auto-upgrade-full", action="store_true", default=True)
+    ap.add_argument("--no-auto-tune", action="store_true", help="Disable closed-loop runtime_overrides.json auto-tuning.")
     ap.add_argument("--once", action="store_true")
     # Subprocess mode for memory-isolated blind evaluation
     ap.add_argument("--eval-only", action="store_true")
