@@ -1,7 +1,6 @@
 using System;
 using Godot;
 using MegaCrit.Sts2.Core.Localization;
-using Sts2Rl.Contracts.Observation;
 
 namespace Sts2AiAutoPlay;
 
@@ -197,70 +196,12 @@ internal sealed class HudStrings
     public string StatusPaused => Pick("已暂停（按 F8 切换模式 / F7 走一步）", "已暫停（按 F8 切換模式 / F7 走一步）", "Paused (F8 mode / F7 step)");
     public string StatusWaiting => Pick("等待下一步操作...", "等待下一步操作...", "Waiting for next decision...");
     public string StatusTransition => Pick("等待动画完成...", "等待動畫完成...", "Waiting for animation...");
-    public string StatusRunFinished(RunOutcome outcome) => Pick(
-        $"本局已结束（{FormatOutcome(outcome)}）",
-        $"本局已結束（{FormatOutcome(outcome)}）",
-        $"Run finished ({FormatOutcome(outcome)})");
     public string StatusAutoPaused(int count, string err) => Pick(
         $"已自动暂停（连续 {count} 次操作失败）：{err}",
         $"已自動暫停（連續 {count} 次操作失敗）：{err}",
         $"Auto-paused ({count} errors): {err}");
-    public string StatusGuardActive(string reason) => Pick(
-        $"防呆已介入：{FormatGuardReason(reason)}",
-        $"防呆已介入：{FormatGuardReason(reason)}",
-        $"Safety guard active: {reason}");
     public string StatusWaitingTeammate(string allyName, string actionLabel, float remainSec) => Pick(
         $"等队友先出：{allyName} · {actionLabel} ({remainSec:0.0}s) [F7 跳过]",
         $"等隊友先出：{allyName} · {actionLabel} ({remainSec:0.0}s) [F7 跳過]",
         $"Waiting for ally: {allyName} · {actionLabel} ({remainSec:0.0}s) [F7 skip]");
-
-    public string ScreenName(ScreenKind kind) => kind switch
-    {
-        ScreenKind.Combat => Pick("战斗", "戰鬥", "Combat"),
-        ScreenKind.Map => Pick("地图", "地圖", "Map"),
-        ScreenKind.Event => Pick("事件", "事件", "Event"),
-        ScreenKind.Shop => Pick("商店", "商店", "Shop"),
-        ScreenKind.Reward => Pick("奖励", "獎勵", "Reward"),
-        ScreenKind.RestSite => Pick("营火", "營火", "Rest"),
-        ScreenKind.CardSelect => Pick("选牌", "選牌", "Card Select"),
-        ScreenKind.GameOver => Pick("结算", "結算", "Finished"),
-        _ => kind.ToString()
-    };
-
-    private string FormatOutcome(RunOutcome outcome) => outcome switch
-    {
-        RunOutcome.Victory => Pick("胜利", "勝利", "Victory"),
-        RunOutcome.Defeat => Pick("失败", "失敗", "Defeat"),
-        RunOutcome.Abandoned => Pick("已放弃", "已放棄", "Abandoned"),
-        _ => outcome.ToString()
-    };
-
-    private string FormatGuardReason(string raw)
-    {
-        if (Language == HudLanguage.En || string.IsNullOrWhiteSpace(raw))
-        {
-            return raw;
-        }
-        return raw
-            .Replace("keep-potion", Pick("保留药水", "保留藥水", "keep-potion"), StringComparison.Ordinal)
-            .Replace("claim-free-reward", Pick("优先领免费奖励", "優先領免費獎勵", "claim-free-reward"), StringComparison.Ordinal)
-            .Replace("cycle-ban", Pick("跳过重复循环", "跳過重複循環", "cycle-ban"), StringComparison.Ordinal);
-    }
-
-    // Action formatting.
-    public string ActionEndTurn => Pick("结束回合", "結束回合", "End Turn");
-    public string ActionConfirm => Pick("确认", "確認", "Confirm");
-    public string ActionPlayCard(string card, string target) => string.IsNullOrEmpty(target)
-        ? Pick($"打出 {card}", $"打出 {card}", $"Play {card}")
-        : Pick($"打出 {card} -> {target}", $"打出 {card} -> {target}", $"Play {card} -> {target}");
-    public string ActionUsePotion(string potion, string target) => string.IsNullOrEmpty(target)
-        ? Pick($"使用 {potion}", $"使用 {potion}", $"Use {potion}")
-        : Pick($"使用 {potion} -> {target}", $"使用 {potion} -> {target}", $"Use {potion} -> {target}");
-    public string ActionDiscardPotion(string potion) => Pick($"丢弃 {potion}", $"丟棄 {potion}", $"Discard {potion}");
-    public string FallbackCard(int slot) => Pick($"卡牌#{slot + 1}", $"卡牌#{slot + 1}", $"Card#{slot + 1}");
-    public string FallbackPotion(int slot) => Pick($"药水#{slot + 1}", $"藥水#{slot + 1}", $"Potion#{slot + 1}");
-    public string FallbackOption(int slot) => Pick($"选项#{slot + 1}", $"選項#{slot + 1}", $"Option#{slot + 1}");
-    public string FallbackEnemy(int idx) => Pick($"敌人#{idx + 1}", $"敵人#{idx + 1}", $"Enemy#{idx + 1}");
-    public string FallbackAlly(int idx) => Pick($"队友#{idx + 1}", $"隊友#{idx + 1}", $"Ally#{idx + 1}");
-    public string AllyPrefix(string name) => Pick($"队友:{name}", $"隊友:{name}", $"Ally:{name}");
 }

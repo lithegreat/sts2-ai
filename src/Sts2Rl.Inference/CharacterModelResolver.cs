@@ -4,16 +4,11 @@ using System.Collections.Generic;
 namespace Sts2Rl.Inference;
 
 /// <summary>
-/// Resolves per-character .s2m model weights using relative ModStorage keys,
-/// with automatic fallback to model.s2m (no direct filesystem access).
+/// Resolves per-character and multiplayer co-op SpireNet (.snm) model weights using relative
+/// ModStorage keys (no direct filesystem access).
 /// </summary>
 public static class CharacterModelResolver
 {
-    public static (string? RelativePath, string DisplayName) Resolve(
-        Func<string, bool> fileExists,
-        string? characterKey)
-        => ResolveByExtension(fileExists, characterKey, ".s2m", "model");
-
     public static (string? RelativePath, string DisplayName) ResolveSnm(
         Func<string, bool> fileExists,
         string? characterKey)

@@ -1,19 +1,22 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Modding;
+using MegaCrit.Sts2.Core.Nodes.Events;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Runs;
 using SpireAdvisor.Advisor;
 using SpireAdvisor.Decisions;
 using SpireAdvisor.Game;
 using SpireHost.Driver;
-using Sts2Rl.GameCore;
 using Sts2Rl.Inference;
 using Sts2Rl.Inference.SpireNet;
 
@@ -81,7 +84,7 @@ public static partial class PlayerAiMod
         }
         catch (Exception ex)
         {
-            GD.PrintErr($"[Sts2AiAutoPlay] SpireNet init skipped (falling back to .s2m): {ex.Message}");
+            GD.PrintErr($"[Sts2AiAutoPlay] SpireNet init failed: {ex.Message}");
             _spireFrameSource = null;
             _spireScanner = null;
         }
@@ -339,9 +342,8 @@ public static partial class PlayerAiMod
     }
 
     /// <summary>
-    /// Attempts to handle the current tick using the native pure-.NET SpireNet (.snm) engine
-    /// (supports both singleplayer and multiplayer co-op by controlling only the local seat).
-    /// Returns false to fall back to the .s2m engine if no matching .snm model exists.
+    /// Handles the current tick using the native pure-.NET SpireNet (.snm) engine
+    /// (supports both singleplayer specialists and multiplayer co-op by controlling only the local seat).
     /// </summary>
     private static async Task<bool> TryStepSpireNetAsync(
         Stopwatch actionTimer,
@@ -362,7 +364,7 @@ public static partial class PlayerAiMod
             return false;
         }
 
-        Player? localPlayer = FairPlayProjector.ResolveLocalPlayer(run);
+        Player? localPlayer = ResolveLocalPlayer(run);
         if (localPlayer == null)
         {
             return false;
@@ -414,7 +416,7 @@ public static partial class PlayerAiMod
             if (_mode == AiModMode.AutoFullRun
                 && !SaveLoadTracker.IsInSettleGrace(clock.ElapsedMilliseconds)
                 && actionTimer.Elapsed.TotalSeconds >= delaySec
-                && FullRunActionExecutor.TryAdvanceNonDecisionUi())
+                && TryAdvanceNonDecisionUi())
             {
                 actionTimer.Restart();
                 return true;
@@ -776,6 +778,91 @@ public static partial class PlayerAiMod
             }
             _pauseBanner = HudStrings.Current.StatusAutoPaused(MaxConsecutiveFailures, message);
             GD.PrintErr($"[Sts2AiAutoPlay] {_pauseBanner}");
+        }
+    }
+
+    private static Player? ResolveLocalPlayer(RunState runState)
+    {
+        if (LocalContext.NetId.HasValue)
+        {
+            Player? me = runState.GetPlayer(LocalContext.NetId.Value);
+            if (me != null)
+            {
+                return me;
+            }
+        }
+        return runState.Players.FirstOrDefault();
+    }
+
+    private static bool TryAdvanceNonDecisionUi()
+    {
+        Node? root = (Engine.GetMainLoop() as SceneTree)?.Root;
+        Node? eventRoom = root?.GetNodeOrNull("/root/Game/RootSceneContainer/Run/RoomContainer/EventRoom");
+        if (eventRoom == null || !GodotObject.IsInstanceValid(eventRoom))
+        {
+            return false;
+        }
+
+        NAncientEventLayout? ancientLayout = FindFirstNode<NAncientEventLayout>(eventRoom);
+        if (ancientLayout == null || !GodotObject.IsInstanceValid(ancientLayout))
+        {
+            return false;
+        }
+
+        var buttons = new List<NEventOptionButton>();
+        FindAllNodes(ancientLayout, buttons);
+        foreach (NEventOptionButton btn in buttons)
+        {
+            if (btn.IsVisibleInTree() && btn.IsEnabled && !btn.Option.IsLocked)
+            {
+                return false;
+            }
+        }
+
+        NButton? dialogueHitbox = ancientLayout.GetNodeOrNull<NButton>("%DialogueHitbox");
+        if (dialogueHitbox != null && dialogueHitbox.Visible && dialogueHitbox.IsEnabled)
+        {
+            dialogueHitbox.EmitSignal(NClickableControl.SignalName.Released, dialogueHitbox);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static T? FindFirstNode<T>(Node? start) where T : Node
+    {
+        if (start == null || !GodotObject.IsInstanceValid(start))
+        {
+            return null;
+        }
+        if (start is T result)
+        {
+            return result;
+        }
+        foreach (Node child in start.GetChildren())
+        {
+            T? found = FindFirstNode<T>(child);
+            if (found != null)
+            {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static void FindAllNodes<T>(Node node, List<T> found) where T : Node
+    {
+        if (!GodotObject.IsInstanceValid(node))
+        {
+            return;
+        }
+        if (node is T item)
+        {
+            found.Add(item);
+        }
+        foreach (Node child in node.GetChildren())
+        {
+            FindAllNodes(child, found);
         }
     }
 }

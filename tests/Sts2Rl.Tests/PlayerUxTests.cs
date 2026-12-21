@@ -1,240 +1,15 @@
-using System.Diagnostics;
-using System.Globalization;
-using System.Text;
-using System.Text.Json;
-using Sts2Rl.Contracts.Observation;
-using Sts2Rl.Contracts.Seeding;
-using Sts2Rl.Contracts.Vocab;
 using Sts2Rl.Inference;
+using Sts2Rl.Inference.SpireNet;
 
 namespace Sts2Rl.Tests;
 
 internal static partial class Program
 {
-    private static void PlayerUxGuardRules()
+    private static void SpireNetCycleGuardTest()
     {
-        // 1. Pointless potion discard in combat must be blocked while keeping legal alternatives.
-        var combatObs = FixtureFactory.CreateVisibleBase();
-        var combatMask = ActionSpace.BuildActionMask(combatObs);
-        int discardAct = ActionSpace.DiscardPotion(0);
-        int endTurnAct = ActionSpace.EndTurnOrConfirm;
-        Assert(combatMask[discardAct] && combatMask[endTurnAct], "Combat fixture should allow discard and end turn.");
-
-        var rawProbs = new float[ActionSpace.ActionCount];
-        rawProbs[discardAct] = 0.80f;
-        rawProbs[endTurnAct] = 0.20f;
-        var raw = new InferenceResult
-        {
-            Logits = new float[ActionSpace.ActionCount],
-            Probabilities = rawProbs,
-            Value = 0.5f,
-            BestAction = discardAct
-        };
-        var guarded = PlayerUxGuard.Apply(combatObs, raw, combatMask);
-        Assert(guarded.WasOverridden && guarded.BestAction == endTurnAct && guarded.Probabilities[discardAct] == 0f,
-            "UXGuard must block pointless potion discard in combat.");
-
-        // 2. On NRewardsScreen (has Proceed/CardReward), claim free Relic/Gold before CardReward or Proceed.
-        var rewardObs = new ObservationSnapshot
-        {
-            Summary = new SummaryState { ScreenKind = ScreenKind.Reward, TotalFloor = 3 },
-            Player = new PlayerState { CharacterId = 2, Hp = 60, MaxHp = 80 },
-            Choices = new ChoiceState
-            {
-                Options =
-                [
-                    new OptionToken { OptionKind = OptionKind.CardReward, Enabled = 1 },
-                    new OptionToken { OptionKind = OptionKind.RelicReward, EntityId = 42, Enabled = 1 },
-                    new OptionToken { OptionKind = OptionKind.Proceed, Enabled = 1 }
-                ]
-            }
-        };
-        var rewardMask = ActionSpace.BuildActionMask(rewardObs);
-        int cardOpt = ActionSpace.SelectOption(0);
-        int relicOpt = ActionSpace.SelectOption(1);
-        int proceedOpt = ActionSpace.SelectOption(2);
-        var rewardProbs = new float[ActionSpace.ActionCount];
-        rewardProbs[cardOpt] = 0.50f;
-        rewardProbs[proceedOpt] = 0.35f;
-        rewardProbs[relicOpt] = 0.15f;
-        var rewardRaw = new InferenceResult
-        {
-            Logits = new float[ActionSpace.ActionCount],
-            Probabilities = rewardProbs,
-            Value = 1.0f,
-            BestAction = cardOpt
-        };
-        var rewardGuarded = PlayerUxGuard.Apply(rewardObs, rewardRaw, rewardMask);
-        Assert(rewardGuarded.WasOverridden && rewardGuarded.BestAction == relicOpt,
-            "UXGuard must prioritize free Relic/Gold over CardReward and Proceed on reward lists.");
-
-        // 3. On standalone Boss/Relic choice screen (only RelicReward + Skip), Skip stays legal.
-        var relicChoiceObs = new ObservationSnapshot
-        {
-            Summary = new SummaryState { ScreenKind = ScreenKind.Reward, TotalFloor = 17 },
-            Player = new PlayerState { CharacterId = 2, Hp = 60, MaxHp = 80 },
-            Choices = new ChoiceState
-            {
-                Options =
-                [
-                    new OptionToken { OptionKind = OptionKind.RelicReward, EntityId = 42, Enabled = 1 },
-                    new OptionToken { OptionKind = OptionKind.Skip, Enabled = 1 }
-                ]
-            }
-        };
-        var relicChoiceMask = ActionSpace.BuildActionMask(relicChoiceObs);
-        int skipOpt = ActionSpace.SelectOption(1);
-        var relicChoiceProbs = new float[ActionSpace.ActionCount];
-        relicChoiceProbs[ActionSpace.SelectOption(0)] = 0.25f;
-        relicChoiceProbs[skipOpt] = 0.75f;
-        var relicChoiceRaw = new InferenceResult
-        {
-            Logits = new float[ActionSpace.ActionCount],
-            Probabilities = relicChoiceProbs,
-            Value = 0.0f,
-            BestAction = skipOpt
-        };
-        var relicChoiceGuarded = PlayerUxGuard.Apply(relicChoiceObs, relicChoiceRaw, relicChoiceMask);
-        Assert(!relicChoiceGuarded.WasOverridden && relicChoiceGuarded.BestAction == skipOpt,
-            "Standalone relic selection screen must keep Skip legal.");
-
-        // 4. Full potion slots on Reward screen with PotionReward must allow DiscardPotion.
-        var swapObs = new ObservationSnapshot
-        {
-            Summary = new SummaryState { ScreenKind = ScreenKind.Reward, TotalFloor = 5 },
-            Player = new PlayerState
-            {
-                CharacterId = 2,
-                Hp = 60,
-                MaxHp = 80,
-                PotionSlots =
-                [
-                    new PotionToken { PotionId = 10, Discardable = 1 },
-                    new PotionToken { PotionId = 11, Discardable = 1 }
-                ]
-            },
-            Choices = new ChoiceState
-            {
-                Options =
-                [
-                    new OptionToken { OptionKind = OptionKind.PotionReward, EntityId = 12, Enabled = 0 },
-                    new OptionToken { OptionKind = OptionKind.Proceed, Enabled = 1 }
-                ]
-            }
-        };
-        var swapMask = ActionSpace.BuildActionMask(swapObs);
-        var swapProbs = new float[ActionSpace.ActionCount];
-        swapProbs[ActionSpace.DiscardPotion(0)] = 0.90f;
-        swapProbs[ActionSpace.SelectOption(1)] = 0.10f;
-        var swapRaw = new InferenceResult
-        {
-            Logits = new float[ActionSpace.ActionCount],
-            Probabilities = swapProbs,
-            Value = 0.0f,
-            BestAction = ActionSpace.DiscardPotion(0)
-        };
-        var swapGuarded = PlayerUxGuard.Apply(swapObs, swapRaw, swapMask);
-        Assert(!swapGuarded.WasOverridden && swapGuarded.BestAction == ActionSpace.DiscardPotion(0),
-            "UXGuard must allow discarding a potion when slots are full and a potion is offered.");
-    }
-
-    private static void PlayerActionDeduplicatorTest()
-    {
-        var dedup = new ActionDeduplicator(cooldownMs: 1500, cycleWindow: 6);
-        var stateA = new ObservationSnapshot
-        {
-            Summary = new SummaryState { ScreenKind = ScreenKind.CardSelect, TotalFloor = 4, SelectMin = 2, SelectMax = 2, SelectedCount = 0 },
-            Player = new PlayerState { CharacterId = 2, Hp = 70, MaxHp = 80 },
-            Choices = new ChoiceState
-            {
-                Options =
-                [
-                    new OptionToken { OptionKind = OptionKind.CardSelectChoice, EntityId = 10, Enabled = 1 },
-                    new OptionToken { OptionKind = OptionKind.CardSelectChoice, EntityId = 10, Enabled = 1 }
-                ]
-            }
-        };
-
-        dedup.ObserveState(stateA, out ulong hashA);
-        int act0 = ActionSpace.SelectOption(0);
-        Assert(!dedup.ShouldSuppressDuplicate(hashA, act0, 100), "First dispatch must not be suppressed.");
-        dedup.RecordDispatched(hashA, act0, 100);
-        Assert(dedup.ShouldSuppressDuplicate(hashA, act0, 500), "Duplicate dispatch on identical untransitioned frame must be suppressed.");
-        Assert(!dedup.ShouldSuppressDuplicate(hashA, act0, 1700), "Suppression must expire after cooldown.");
-
-        // Legitimate second selection of identical card advances SelectedCount -> different hash, immediately allowed.
-        var stateB = new ObservationSnapshot
-        {
-            Summary = new SummaryState { ScreenKind = ScreenKind.CardSelect, TotalFloor = 4, SelectMin = 2, SelectMax = 2, SelectedCount = 1 },
-            Player = new PlayerState { CharacterId = 2, Hp = 70, MaxHp = 80 },
-            Choices = new ChoiceState
-            {
-                Options =
-                [
-                    new OptionToken { OptionKind = OptionKind.CardSelectChoice, EntityId = 10, Enabled = 0 },
-                    new OptionToken { OptionKind = OptionKind.CardSelectChoice, EntityId = 10, Enabled = 1 }
-                ]
-            }
-        };
-        dedup.RecordDispatched(hashA, act0, 2000);
-        bool advanced = dedup.ObserveState(stateB, out ulong hashB);
-        Assert(advanced && hashB != hashA, "Incrementing SelectedCount must produce a distinct state signature.");
-        Assert(!dedup.ShouldSuppressDuplicate(hashB, ActionSpace.SelectOption(1), 2050),
-            "Progressed state must allow immediate next selection.");
-
-        // Simulate A -> B -> A loop (including cross-screen Reward -> CardSelect -> Reward)
-        // and verify cycle-ban on A's loop-entry action so we proceed instead of bouncing back and forth.
-        int act1 = ActionSpace.SelectOption(1);
-        dedup.RecordDispatched(hashB, act1, 2100);
-        dedup.ObserveState(stateA, out ulong hashA2);
-        Assert(hashA2 == hashA, "Returning to identical state must match original hash.");
-        var bannedFromA = dedup.GetCycleBannedActions(hashA);
-        Assert(bannedFromA != null && bannedFromA.Contains(act0),
-            "Returning to a previously seen non-combat state must ban the action that left A and looped back.");
-
-        // Cross-screen ping-pong: Reward (open card reward) -> CardSelect (skip) -> Reward must ban open-card-reward.
-        dedup.Reset();
-        var rewardState = new ObservationSnapshot
-        {
-            Summary = new SummaryState { ScreenKind = ScreenKind.Reward, TotalFloor = 6 },
-            Player = new PlayerState { CharacterId = 2, Hp = 60, MaxHp = 80 },
-            Choices = new ChoiceState
-            {
-                Options =
-                [
-                    new OptionToken { OptionKind = OptionKind.CardReward, Enabled = 1 },
-                    new OptionToken { OptionKind = OptionKind.Proceed, Enabled = 1 }
-                ]
-            }
-        };
-        var cardRewardState = new ObservationSnapshot
-        {
-            Summary = new SummaryState { ScreenKind = ScreenKind.CardSelect, TotalFloor = 6 },
-            Player = new PlayerState { CharacterId = 2, Hp = 60, MaxHp = 80 },
-            Choices = new ChoiceState
-            {
-                Options =
-                [
-                    new OptionToken { OptionKind = OptionKind.CardSelectChoice, EntityId = 10, Enabled = 1 },
-                    new OptionToken { OptionKind = OptionKind.Skip, Enabled = 1 }
-                ]
-            }
-        };
-        int openCardAct = ActionSpace.SelectOption(0);
-        int skipCardAct = ActionSpace.SelectOption(1);
-        dedup.ObserveState(rewardState, out ulong rewHash);
-        dedup.RecordDispatched(rewHash, openCardAct, 3000);
-        dedup.ObserveState(cardRewardState, out ulong crHash);
-        dedup.RecordDispatched(crHash, skipCardAct, 3200);
-        dedup.ObserveState(rewardState, out ulong rewHashBack);
-        Assert(rewHashBack == rewHash, "Returned reward frame must match original reward hash.");
-        var bannedOnReward = dedup.GetCycleBannedActions(rewHash);
-        Assert(bannedOnReward != null && bannedOnReward.Contains(openCardAct),
-            "Cross-screen Reward -> CardReward -> Skip -> Reward loop must ban re-opening the skipped CardReward.");
-
         // SpireNetCycleGuard regression: polled Reward -> Open CardReward -> CardReward -> Skip -> Reward.
-        var spireGuard = new Sts2Rl.Inference.SpireNet.SpireNetCycleGuard();
-        var room = new Sts2Rl.Inference.SpireNet.SpireNetRoomKey(1, 0, 6, 3, 2, 1);
+        var spireGuard = new SpireNetCycleGuard();
+        var room = new SpireNetRoomKey(1, 0, 6, 3, 2, 1);
         const ulong hReward = 0x1111_2222UL;
         const ulong hCardReward = 0x3333_4444UL;
         // Repeated polls before dispatch must NOT trigger a false cycle ban.
@@ -270,34 +45,19 @@ internal static partial class Program
 
     private static void CharacterModelResolverTest()
     {
-        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "model.s2m",
-            "models/IRONCLAD.s2m",
-            "models/SILENT.s2m"
-        };
-
-        var (icPath, icTag) = CharacterModelResolver.Resolve(files.Contains, "IRONCLAD");
-        Assert(string.Equals(icPath, "models/IRONCLAD.s2m", StringComparison.OrdinalIgnoreCase) && icTag == "IRONCLAD.s2m",
-            "Exact per-character model must be selected first.");
-
-        var (siPath, siTag) = CharacterModelResolver.Resolve(files.Contains, "CHARACTER.THE_SILENT");
-        Assert(string.Equals(siPath, "models/SILENT.s2m", StringComparison.OrdinalIgnoreCase) && siTag == "SILENT.s2m",
-            "Prefixed CHARACTER.THE_SILENT key must resolve to SILENT.s2m.");
-
-        var (fbPath, fbTag) = CharacterModelResolver.Resolve(files.Contains, "DEFECT");
-        Assert(string.Equals(fbPath, "model.s2m", StringComparison.OrdinalIgnoreCase) && fbTag == "model.s2m",
-            "Missing character-specific model must fall back to model.s2m.");
-
         var snmFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "models/IRONCLAD.snm",
+            "models/SILENT.snm",
             "spirenet.snm"
         };
         var (snmIcPath, snmIcTag) = CharacterModelResolver.ResolveSnm(snmFiles.Contains, "CHARACTER.IRONCLAD");
         Assert(string.Equals(snmIcPath, "models/IRONCLAD.snm", StringComparison.OrdinalIgnoreCase) && snmIcTag == "IRONCLAD.snm",
             "Per-character .snm model must be selected first.");
-        var (snmFbPath, snmFbTag) = CharacterModelResolver.ResolveSnm(snmFiles.Contains, "SILENT");
+        var (snmSiPath, snmSiTag) = CharacterModelResolver.ResolveSnm(snmFiles.Contains, "CHARACTER.THE_SILENT");
+        Assert(string.Equals(snmSiPath, "models/SILENT.snm", StringComparison.OrdinalIgnoreCase) && snmSiTag == "SILENT.snm",
+            "Prefixed CHARACTER.THE_SILENT key must resolve to SILENT.snm.");
+        var (snmFbPath, snmFbTag) = CharacterModelResolver.ResolveSnm(snmFiles.Contains, "DEFECT");
         Assert(string.Equals(snmFbPath, "spirenet.snm", StringComparison.OrdinalIgnoreCase) && snmFbTag == "spirenet.snm",
             "Missing per-character .snm must fall back to spirenet.snm.");
 
@@ -506,13 +266,4 @@ internal static partial class Program
         Assert(!r7.ShouldYield && r7.LocalBestAction == 0 && r7.LocalProbabilities[2] == 0f,
             "Disabling yield must never pause auto-play while still keeping actions local-only.");
     }
-
-    private static MapNodeToken Node(byte col, byte row, MapNodeKind kind, byte visited) => new()
-    {
-        Col = col,
-        Row = row,
-        Kind = kind,
-        Visited = visited
-    };
-
 }

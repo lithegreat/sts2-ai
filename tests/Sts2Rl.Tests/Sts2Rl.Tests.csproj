@@ -9,7 +9,6 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Sts2Rl.Contracts\Sts2Rl.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Sts2Rl.Inference\Sts2Rl.Inference.csproj" />
   </ItemGroup>
 </Project>

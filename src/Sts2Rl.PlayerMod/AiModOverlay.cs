@@ -5,8 +5,6 @@ using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Modding;
 using SpireAdvisor.Decisions;
 using SpireHost.Driver;
-using Sts2Rl.Contracts.Observation;
-using Sts2Rl.GameCore;
 using Sts2Rl.Inference;
 using Sts2Rl.Inference.SpireNet;
 using Sts2Rl.SpireObs;
@@ -652,123 +650,6 @@ public sealed class AiModOverlay
         }
     }
 
-    public void UpdateRecommendations(
-        ProjectedDecisionState state,
-        InferenceResult result,
-        UxGuardResult guardResult,
-        double inferMs,
-        string modelTag,
-        string alertBanner,
-        bool showFloatingBadges)
-    {
-        if (!IsValid) return;
-
-        SyncLanguageIfNeeded();
-        HudStrings s = HudStrings.For(_activeLang);
-
-        bool wasActive = _activeSection.Visible;
-        _idleCard.Visible = false;
-        _activeSection.Visible = true;
-        _stepBtn.Disabled = false;
-
-        // Alert or Guard Banner.
-        if (!string.IsNullOrEmpty(alertBanner))
-        {
-            ShowBanner(alertBanner, isError: true);
-        }
-        else if (guardResult.WasOverridden && !string.IsNullOrEmpty(guardResult.Reason))
-        {
-            ShowBanner(s.StatusGuardActive(guardResult.Reason), isError: false);
-        }
-        else
-        {
-            _alertBannerPanel.Visible = false;
-        }
-
-        // Telemetry KPI cards.
-        if (result.HasAuxHeads)
-        {
-            float winPct = Math.Clamp(result.WinProbability, 0f, 1f);
-            int estHp = (int)MathF.Round(Math.Clamp(result.PredictedPostHpRatio, 0f, 1f) * state.LocalPlayerMaxHp);
-            _kpiWin.Root.Visible = true;
-            _kpiWin.SetCaption(s.KpiWin);
-            _kpiWin.SetValue($"{winPct * 100f:0.0}%", HudTheme.GetWinRateColor(winPct));
-
-            _kpiValue.SetCaption(s.KpiValue);
-            _kpiValue.SetValue($"{result.Value:+0.00;-0.00}", HudTheme.GetValueColor(result.Value));
-
-            _kpiHp.Root.Visible = true;
-            _kpiHp.SetCaption(s.KpiEstHp);
-            float hpRatio = state.LocalPlayerMaxHp > 0 ? (float)estHp / state.LocalPlayerMaxHp : 1f;
-            _kpiHp.SetValue($"{estHp}/{state.LocalPlayerMaxHp}", HudTheme.GetWinRateColor(hpRatio));
-
-            _kpiFloors.Root.Visible = true;
-            _kpiFloors.SetCaption(s.KpiRemFloors);
-            _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, result.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
-
-            _lastCompactMetric = s.CompactWin(winPct);
-        }
-        else
-        {
-            _kpiWin.Root.Visible = false;
-
-            _kpiValue.SetCaption(s.KpiValue);
-            _kpiValue.SetValue($"{result.Value:+0.00;-0.00}", HudTheme.GetValueColor(result.Value));
-
-            _kpiHp.Root.Visible = true;
-            _kpiHp.SetCaption(s.KpiFloor);
-            _kpiHp.SetValue(s.FormatFloorShort(state.TotalFloor), HudTheme.GoldAccent);
-
-            _kpiFloors.Root.Visible = true;
-            _kpiFloors.SetCaption(s.KpiLatency);
-            _kpiFloors.SetValue($"{inferMs:0.0}ms", HudTheme.TextSecondary);
-
-            _lastCompactMetric = $"V {result.Value:+0.00;-0.00}";
-        }
-
-        RefreshCompactBadgeText();
-
-        // Compact metadata strip.
-        int playerCount = state.Snapshot.Summary.PlayerCount;
-        string mpPart = playerCount > 1 ? $" · {s.FormatCoop(playerCount)}" : string.Empty;
-        string modelPart = string.IsNullOrEmpty(modelTag) ? string.Empty : $" · {modelTag}";
-        _metaLabel.Text = $"{s.ScreenName(state.Snapshot.Summary.ScreenKind)} · {s.FormatFloorShort(state.TotalFloor)}{mpPart}{modelPart} · {inferMs:0.0}ms";
-        _metaLabel.TooltipText = _metaLabel.Text;
-
-        // Top-5 clickable action rows with probability bars.
-        List<(int ActionId, float Probability)> top = TopActions(guardResult.Probabilities, MaxRecommendations);
-        for (int i = 0; i < MaxRecommendations; i++)
-        {
-            if (i < top.Count)
-            {
-                (int actionId, float prob) = top[i];
-                string label = ActionFormatter.FormatAction(state, actionId);
-                bool isBest = actionId == guardResult.BestAction || (i == 0 && guardResult.BestAction < 0);
-                _actionRows[i].Bind(actionId, label, prob, isBest, s);
-            }
-            else
-            {
-                _actionRows[i].HideRow();
-            }
-        }
-
-        if (!wasActive)
-        {
-            Callable.From(ResetAndClampLayout).CallDeferred();
-        }
-
-        // Tiered floating badges on cards / map nodes / options.
-        if (!showFloatingBadges || !_prefs.ShowFloatingBadges)
-        {
-            ClearBadges();
-            return;
-        }
-
-        List<AnchorRecommendation> anchors = ActionFormatter.CollectAnchorBadges(
-            state, guardResult.Probabilities, guardResult.BestAction);
-        RenderFloatingBadges(anchors);
-    }
-
     public void UpdateSpireNetRecommendations(
         Decision decision,
         SpireNetPrediction pred,
@@ -866,15 +747,10 @@ public sealed class AiModOverlay
 
         int effectiveSeat = localSeat >= 0 ? localSeat : (decision.ActingSeat >= 0 ? decision.ActingSeat : -1);
         List<SpireUiAnchor> spireAnchors = SpireUiAnchors.Collect(decision, pred.Probabilities, pred.BestAction, effectiveSeat);
-        var anchors = new List<AnchorRecommendation>(spireAnchors.Count);
-        foreach (SpireUiAnchor sa in spireAnchors)
-        {
-            anchors.Add(new AnchorRecommendation(sa.Control, sa.Probability, sa.IsTop, string.Empty));
-        }
-        RenderFloatingBadges(anchors);
+        RenderFloatingBadges(spireAnchors);
     }
 
-    private void RenderFloatingBadges(List<AnchorRecommendation> anchors)
+    private void RenderFloatingBadges(List<SpireUiAnchor> anchors)
     {
         EnsureBadgePool(anchors.Count);
 
@@ -888,8 +764,8 @@ public sealed class AiModOverlay
                 continue;
             }
 
-            AnchorRecommendation rec = anchors[i];
-            Rect2 rect = rec.Anchor.GetGlobalRect();
+            SpireUiAnchor rec = anchors[i];
+            Rect2 rect = rec.Control.GetGlobalRect();
 
             StyleBoxFlat badgeStyle = rec.IsTop
                 ? _badgeStyleTop

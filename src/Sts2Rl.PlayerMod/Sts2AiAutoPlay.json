@@ -7,8 +7,6 @@
   "has_pck": false,
   "has_dll": true,
   "extra_dlls": [
-    "Sts2Rl.Contracts.dll",
-    "Sts2Rl.GameCore.dll",
     "Sts2Rl.Inference.dll",
     "Sts2Rl.SpireObs.dll"
   ],

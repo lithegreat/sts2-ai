@@ -1,13 +1,12 @@
 param(
-    [string]$CheckpointPath = "",
     [string]$SpireNetDir = "",
     [string]$SpireNetCheckpoint = "",
     [string]$SpireNetCharacter = "IRONCLAD",
     [string]$CoopCheckpoint = "",
+    [string]$Coop2pCheckpoint = "",
     [string]$Dtype = "fp16",
     [string]$OutDir = "",
     [string]$WorkshopDir = "",
-    [switch]$IncludeLegacyS2m,
     [switch]$SkipCoopModel
 )
 
@@ -29,25 +28,18 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
 dotnet build $ModProj -c Release
 if ($LASTEXITCODE -ne 0) { throw "dotnet build failed" }
 
-# Clean non-runtime compiler byproducts from local distribution folder.
+# Clean non-runtime compiler byproducts and legacy leftovers from local distribution folder.
 Get-ChildItem $OutDir -Filter "*.pdb" -ErrorAction SilentlyContinue | Remove-Item -Force
 Get-ChildItem $OutDir -Filter "*.deps.json" -ErrorAction SilentlyContinue | Remove-Item -Force
-
-Write-Host "[2/5] Exporting models ($Dtype)..." -ForegroundColor Cyan
-$env:PYTHONPATH = Join-Path $RepoRoot "python"
-$ModelOut = Join-Path $OutDir "model.s2m"
-if ($IncludeLegacyS2m) {
-    if ([string]::IsNullOrWhiteSpace($CheckpointPath)) {
-        & $PythonExe -m sts2_rl.export_model --dtype $Dtype --output $ModelOut
-    } else {
-        & $PythonExe -m sts2_rl.export_model --checkpoint $CheckpointPath --dtype $Dtype --output $ModelOut
-    }
-    if ($LASTEXITCODE -ne 0) { throw "model.s2m export failed" }
-} elseif (Test-Path $ModelOut) {
-    Remove-Item $ModelOut -Force
+foreach ($legacyFile in @("model.s2m", "Sts2Rl.Contracts.dll", "Sts2Rl.GameCore.dll", "data\vocab_v1.json")) {
+    $legacyPath = Join-Path $OutDir $legacyFile
+    if (Test-Path $legacyPath) { Remove-Item $legacyPath -Force }
 }
 
-# Export SpireNet .snm models (clean models/ first so no stale COOP.snm / .s2m leftovers ship):
+Write-Host "[2/5] Exporting SpireNet .snm models ($Dtype)..." -ForegroundColor Cyan
+$env:PYTHONPATH = Join-Path $RepoRoot "python"
+
+# Export SpireNet .snm models (clean models/ first so no stale leftovers ship):
 # 1) Explicit single checkpoint (-SpireNetCheckpoint)
 # 2) Directory of per-character v2.1 checkpoints (-SpireNetDir, defaulting to .tools\spirenet-weights\v2.1)
 # 3) Fallback to single v2.0 ironclad-4m-ema.pt if v2.1 dir is absent.
@@ -107,13 +99,16 @@ if (-not $SkipCoopModel) {
         Write-Host "  [WARN] No CoopCheckpoint found; multiplayer will fall back to per-character specialist .snm models." -ForegroundColor Yellow
     }
 
-    $defaultCoop2p = "D:\ss_ai\artifacts\runs\spirenet_coop_2p_a10_all6\ckpt\best_coop_2p_a10.pt"
-    if (Test-Path $defaultCoop2p) {
+    if ([string]::IsNullOrWhiteSpace($Coop2pCheckpoint)) {
+        $defaultCoop2p = "D:\ss_ai\artifacts\runs\spirenet_coop_2p_a10_all6\ckpt\best_coop_2p_a10.pt"
+        if (Test-Path $defaultCoop2p) { $Coop2pCheckpoint = $defaultCoop2p }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Coop2pCheckpoint) -and (Test-Path $Coop2pCheckpoint)) {
         New-Item -ItemType Directory -Path $modelsOutDir -Force | Out-Null
         $coop2pSnmOut = Join-Path $modelsOutDir "COOP_2P.snm"
-        Write-Host "  Exporting Dedicated 2P Co-op model -> COOP_2P.snm ($defaultCoop2p)..." -ForegroundColor Green
-        & $PythonExe -m sts2_rl.export_spirenet --checkpoint $defaultCoop2p --output $coop2pSnmOut --dtype $Dtype --character COOP_2P
-        if ($LASTEXITCODE -ne 0) { throw "SpireNet COOP_2P.snm export failed ($defaultCoop2p)" }
+        Write-Host "  Exporting Dedicated 2P Co-op model -> COOP_2P.snm ($Coop2pCheckpoint)..." -ForegroundColor Green
+        & $PythonExe -m sts2_rl.export_spirenet --checkpoint $Coop2pCheckpoint --output $coop2pSnmOut --dtype $Dtype --character COOP_2P
+        if ($LASTEXITCODE -ne 0) { throw "SpireNet COOP_2P.snm export failed ($Coop2pCheckpoint)" }
     }
 }
 
@@ -157,19 +152,11 @@ if not exist "%DEST%\data" mkdir "%DEST%\data"
 if not exist "%DEST%\data\spirenet" mkdir "%DEST%\data\spirenet"
 copy /Y "%MOD_SRC%Sts2AiAutoPlay.dll" "%DEST%\" >nul
 copy /Y "%MOD_SRC%Sts2AiAutoPlay.json" "%DEST%\" >nul
-copy /Y "%MOD_SRC%Sts2Rl.Contracts.dll" "%DEST%\" >nul
-copy /Y "%MOD_SRC%Sts2Rl.GameCore.dll" "%DEST%\" >nul
 copy /Y "%MOD_SRC%Sts2Rl.Inference.dll" "%DEST%\" >nul
 copy /Y "%MOD_SRC%Sts2Rl.SpireObs.dll" "%DEST%\" >nul
 if exist "%MOD_SRC%THIRD_PARTY_NOTICES.md" copy /Y "%MOD_SRC%THIRD_PARTY_NOTICES.md" "%DEST%\" >nul
-copy /Y "%MOD_SRC%data\vocab_v1.json" "%DEST%\data\" >nul
 if exist "%MOD_SRC%data\spirenet\vocab.json" copy /Y "%MOD_SRC%data\spirenet\vocab.json" "%DEST%\data\spirenet\" >nul
 if exist "%MOD_SRC%data\spirenet\fair-localization-eng.json" copy /Y "%MOD_SRC%data\spirenet\fair-localization-eng.json" "%DEST%\data\spirenet\" >nul
-if exist "%MOD_SRC%model.s2m" copy /Y "%MOD_SRC%model.s2m" "%DEST%\" >nul
-if exist "%MOD_SRC%models\*.s2m" (
-    if not exist "%DEST%\models" mkdir "%DEST%\models"
-    copy /Y "%MOD_SRC%models\*.s2m" "%DEST%\models\" >nul
-)
 if exist "%MOD_SRC%models\*.snm" (
     if not exist "%DEST%\models" mkdir "%DEST%\models"
     copy /Y "%MOD_SRC%models\*.snm" "%DEST%\models\" >nul
@@ -182,7 +169,7 @@ echo   F7  = Step Once (execute 1 best AI action immediately)
 echo   F8  = Cycle Mode (OFF / ADVISOR / AUTO COMBAT / AUTO FULL RUN)
 echo   F9  = Cycle Auto-Play Speed (0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s)
 echo   F10 = Collapse / Expand AI HUD Panel
-echo Optional per-character weights: place models\IRONCLAD.s2m, models\SILENT.s2m, etc.
+echo Built-in models: 6 solo SpireNet specialists (models\<CHARACTER>.snm) + co-op (models\COOP.snm / COOP_2P.snm).
 echo.
 pause
 '@
@@ -241,27 +228,21 @@ New-Item -ItemType Directory -Path (Join-Path $ContentDir "data\spirenet") -Forc
 $CoreFiles = @(
     "Sts2AiAutoPlay.json",
     "Sts2AiAutoPlay.dll",
-    "Sts2Rl.Contracts.dll",
-    "Sts2Rl.GameCore.dll",
     "Sts2Rl.Inference.dll",
     "Sts2Rl.SpireObs.dll",
     "THIRD_PARTY_NOTICES.md"
 )
-if ($IncludeLegacyS2m) {
-    $CoreFiles += "model.s2m"
-}
 foreach ($file in $CoreFiles) {
     $src = Join-Path $OutDir $file
     if (-not (Test-Path $src)) { throw "Missing required mod artifact: $src" }
     Copy-Item $src (Join-Path $ContentDir $file) -Force
 }
-Copy-Item (Join-Path $OutDir "data\vocab_v1.json") (Join-Path $ContentDir "data\vocab_v1.json") -Force
 Copy-Item (Join-Path $OutDir "data\spirenet\vocab.json") (Join-Path $ContentDir "data\spirenet\vocab.json") -Force
 Copy-Item (Join-Path $OutDir "data\spirenet\fair-localization-eng.json") (Join-Path $ContentDir "data\spirenet\fair-localization-eng.json") -Force
 
 $ModelsSrc = Join-Path $OutDir "models"
 if (Test-Path $ModelsSrc) {
-    $modelFiles = Get-ChildItem $ModelsSrc -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @(".s2m", ".snm") }
+    $modelFiles = Get-ChildItem $ModelsSrc -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq ".snm" }
     if ($modelFiles.Count -gt 0) {
         $modelsDst = Join-Path $ContentDir "models"
         New-Item -ItemType Directory -Path $modelsDst -Force | Out-Null
