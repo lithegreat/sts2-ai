@@ -1,7 +1,7 @@
 [submodule "third_party/spirenet"]
 	path = third_party/spirenet
-	url = https://github.com/YuuLuo/spirenet.git
-	ignore = dirty
+	url = https://github.com/lithegreat/spirenet.git
+	branch = sts2-ai
 [submodule "third_party/spire-advisor"]
 	path = third_party/spire-advisor
 	url = https://github.com/YuuLuo/spire-advisor.git
