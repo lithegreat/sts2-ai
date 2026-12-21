@@ -1,0 +1,170 @@
+"""Focused unit tests for runtime_overrides validation, zero-restart application, and closed-loop controllers."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import torch
+
+from sts2_rl.runtime_overrides import (
+    RUNTIME_OVERRIDES_FILENAME,
+    apply_actor_overrides,
+    apply_learner_overrides,
+    compute_closed_loop_overrides,
+    validate_runtime_overrides,
+    write_runtime_overrides,
+)
+
+
+def test_validate_runtime_overrides_accepts_safe_and_rejects_unsafe() -> None:
+    ok = validate_runtime_overrides(
+        {
+            "lr": 1.8e-5,
+            "kl_lr_target": 0.006,
+            "combat_temperature": 0.94,
+            "ent_coef": 2e-5,
+            "ent_coef_by_kind": [[1, 0.005], [5, 0.008]],
+            "confident_tau": 0.95,
+            "p_hard": 0.25,
+            "max_replays": 3,
+            "reason": "safe tweak",
+        }
+    )
+    assert ok["lr"] == pytest.approx(1.8e-5)
+    assert ok["max_replays"] == 3
+    assert "reason" not in ok
+
+    # Forbidden reward / architecture keys must be rejected
+    with pytest.raises(ValueError, match="not allowed"):
+        validate_runtime_overrides({"rewards": {"win": 2.0}})
+    with pytest.raises(ValueError, match="not allowed"):
+        validate_runtime_overrides({"gamma": 0.99})
+
+    # Out-of-bounds values must be rejected
+    with pytest.raises(ValueError, match="outside safe bounds"):
+        validate_runtime_overrides({"lr": 1.0})
+    with pytest.raises(ValueError, match="outside safe bounds"):
+        validate_runtime_overrides({"combat_temperature": 3.0})
+    with pytest.raises(ValueError, match="outside safe bounds"):
+        validate_runtime_overrides({"ent_coef_by_kind": [[1, 0.9]]})
+
+
+def test_write_runtime_overrides_merges_and_logs_audit(tmp_path: Path) -> None:
+    write_runtime_overrides(tmp_path, {"lr": 2.0e-5, "p_hard": 0.15}, reason="step 1", update=100)
+    payload = write_runtime_overrides(tmp_path, {"combat_temperature": 0.93}, reason="step 2", update=160)
+    assert payload["lr"] == pytest.approx(2.0e-5)
+    assert payload["p_hard"] == pytest.approx(0.15)
+    assert payload["combat_temperature"] == pytest.approx(0.93)
+
+    on_disk = json.loads((tmp_path / RUNTIME_OVERRIDES_FILENAME).read_text(encoding="utf-8"))
+    assert on_disk["combat_temperature"] == pytest.approx(0.93)
+
+    hist = [json.loads(ln) for ln in (tmp_path / "config_history.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(hist) == 2
+    assert hist[1]["reason"] == "step 2"
+
+
+def test_apply_learner_and_actor_overrides_preserves_cuda_graph_buffer_address() -> None:
+    @dataclass(frozen=True)
+    class FakePPO:
+        lr: float = 2.5e-5
+        kl_lr_target: float = 0.0065
+        ent_coef: float = 1.5e-5
+        ent_coef_by_kind: tuple[tuple[int, float], ...] = ((1, 0.004),)
+        uniform_kl_by_kind: tuple[tuple[int, float], ...] = ((1, 0.0008),)
+
+    ukl_buf = torch.zeros(16, dtype=torch.float32)
+    orig_ptr = ukl_buf.data_ptr()
+    learner = SimpleNamespace(
+        cfg=FakePPO(),
+        device=torch.device("cpu"),
+        _ent_by_kind=np.full(16, 1.5e-5, dtype=np.float32),
+        _uniform_kl=ukl_buf,
+        confident_tau=0.95,
+        confident_keep=0.20,
+    )
+    validated = validate_runtime_overrides(
+        {
+            "lr": 1.6e-5,
+            "ent_coef_by_kind": [[1, 0.007], [5, 0.009]],
+            "uniform_kl_by_kind": [[1, 0.0012]],
+            "confident_tau": 0.96,
+        }
+    )
+    diff = apply_learner_overrides(learner, validated)
+    assert "lr" in diff and learner.cfg.lr == pytest.approx(1.6e-5)
+    assert learner._ent_by_kind[5] == pytest.approx(0.009)
+    assert learner.confident_tau == pytest.approx(0.96)
+    # Critical: _uniform_kl must be updated in-place to keep captured CUDA graph addresses valid
+    assert learner._uniform_kl.data_ptr() == orig_ptr
+    assert float(learner._uniform_kl[1]) == pytest.approx(0.0012)
+
+    @dataclass(frozen=True)
+    class FakeHC:
+        p_hard: float = 0.12
+        max_replays: int = 2
+
+    policy = SimpleNamespace(combat_temperature=0.96, _exploration=None)
+    actor = SimpleNamespace(_hc=SimpleNamespace(cfg=FakeHC()))
+    adiff = apply_actor_overrides(
+        policy,
+        actor,
+        validate_runtime_overrides({"combat_temperature": 0.92, "p_hard": 0.25, "max_replays": 3}),
+    )
+    assert adiff["combat_temperature"] == [0.96, 0.92]
+    assert policy.combat_temperature == pytest.approx(0.92)
+    assert actor._hc.cfg.p_hard == pytest.approx(0.25)
+    assert actor._hc.cfg.max_replays == 3
+
+
+def test_closed_loop_controllers_cooldown_clamping_and_all_four_guards() -> None:
+    # Respects cooldown
+    patch_cd, _ = compute_closed_loop_overrides(
+        recent_trains=[{"combat_nonargmax": 0.22}] * 5,
+        recent_learners=[],
+        current_params={"combat_temperature": 0.96},
+        latest_update=120,
+        last_tune_update=100,
+        best_eval_wr=0.20,
+        cooldown_updates=50,
+    )
+    assert patch_cd == {}
+
+    # Triggers all 4 controllers cleanly when outside bounds
+    hot_trains = [
+        {
+            "combat_nonargmax": 0.19,
+            "entropy_by_kind": {"MAP": 0.02, "CARD_REWARD": 0.72, "REST": 0.20, "SHOP": 0.25, "EVENT": 0.20},
+        }
+    ] * 5
+    low_kept_learners = [{"conf_taken": 7000, "conf_keep": 0.20, "samples": 16384}] * 5  # kept_ratio ~ 0.658 < 0.75
+    patch, reasons = compute_closed_loop_overrides(
+        recent_trains=hot_trains,
+        recent_learners=low_kept_learners,
+        current_params={
+            "combat_temperature": 0.96,
+            "ent_coef_by_kind": [[1, 0.004], [5, 0.008], [6, 0.003], [7, 0.004], [8, 0.004]],
+            "confident_tau": 0.92,
+            "confident_keep": 0.20,
+            "p_hard": 0.12,
+            "lr": 2.5e-5,
+            "kl_lr_target": 0.0065,
+        },
+        latest_update=200,
+        last_tune_update=100,
+        best_eval_wr=0.60,
+        cooldown_updates=50,
+    )
+    assert patch["combat_temperature"] == pytest.approx(0.95)
+    ek_map = dict(patch["ent_coef_by_kind"])
+    assert ek_map[1] > 0.004  # MAP unfrozen
+    assert ek_map[5] < 0.008  # CARD_REWARD damped
+    assert patch["confident_tau"] == pytest.approx(0.935)
+    assert patch["p_hard"] == pytest.approx(0.30)
+    assert patch["lr"] == pytest.approx(1.5e-5)
+    assert patch["kl_lr_target"] == pytest.approx(0.0055)
+    assert len(reasons) >= 6

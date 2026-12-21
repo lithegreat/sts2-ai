@@ -619,7 +619,7 @@ def main() -> int:
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["SPIREHOST_LOCALIZATION"] = str(DEFAULT_LOC_JSON)
-    env["PYTHONPATH"] = str(SPIRENET_PY) + os.pathsep + env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = str(SPIRENET_PY) + os.pathsep + str(REPO_ROOT / "python") + os.pathsep + env.get("PYTHONPATH", "")
 
     tb_proc: subprocess.Popen[bytes] | None = None
     if not args.no_tb_bridge:
