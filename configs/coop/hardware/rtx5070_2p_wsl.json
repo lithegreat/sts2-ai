@@ -16,7 +16,7 @@
   "transport": "stdio",
   "use_graphs": true,
   "cuda_graphs": true,
-  "actor_compile": true,
+  "actor_compile": false,
   "compile": true,
   "pipeline_prepare": false,
   "blocking_sync": false,

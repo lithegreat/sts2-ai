@@ -812,7 +812,9 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
         # only evaluate rollback after >= 360s uptime since last launch AND >= 25 updates since last rollback.
         a10_coop_80 = [
             e for e in episodes[-160:]
-            if int(e.get("ascension", 10)) == 10 and len(str(e.get("lineup", "")).split("+")) >= 2
+            if int(e.get("ascension", 10)) == 10
+            and len(str(e.get("lineup", "")).split("+")) >= 2
+            and e.get("result") in ("win", "loss")
         ][-80:]
         latest_ckpt = run_dir / "ckpt" / "latest.pt"
         healthy_ckpt = run_dir / "ckpt" / "healthy_best.pt"

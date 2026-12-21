@@ -246,7 +246,7 @@ def test_2p_weak_lineup_a8_bridge_and_fork_polish_policy(tmp_path: Path) -> None
         seed=42,
         v22_shared=True,
     )
-    assert cfg_wsl["actor"]["compile"] is True
+    assert cfg_wsl["actor"]["use_graphs"] is True
     assert cfg_wsl["learner"]["compile"] is True
     assert cfg_wsl["hosts"]["transport"] == "stdio"
     assert cfg_wsl["hard_case"]["mode"] == "mixed"
