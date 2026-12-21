@@ -147,6 +147,9 @@ def _tb_bridge_pids(run_name: str) -> list[int]:
         return []
 
 
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def _terminate_run_processes(run_name: str) -> None:
     try:
         ps = (
@@ -155,7 +158,12 @@ def _terminate_run_processes(run_name: str) -> None:
             f"($_.Name -like 'python*' -and ($_.CommandLine -like '*spire.train*' -or $_.CommandLine -like '*spirenet_coop_finetune*') -and $_.CommandLine -like '*{run_name}*') "
             f"}} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"
         )
-        subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps], timeout=20, check=False)
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command", ps],
+            timeout=20,
+            check=False,
+            creationflags=_NO_WINDOW,
+        )
     except Exception:
         pass
 
@@ -515,7 +523,7 @@ def _run_blind_eval_subprocess(
         "--eval-out",
         str(out_json),
     ]
-    subprocess.run(cmd, env=env, check=True, timeout=900)
+    subprocess.run(cmd, env=env, check=True, timeout=900, creationflags=_NO_WINDOW)
     return json.loads(out_json.read_text(encoding="utf-8"))
 
 
@@ -537,7 +545,7 @@ def _export_best_snm(checkpoint_path: Path, dst_paths: list[Path]) -> None:
         "--dtype",
         "fp16",
     ]
-    subprocess.run(cmd, env=env, check=True)
+    subprocess.run(cmd, env=env, check=True, creationflags=_NO_WINDOW)
     for other in dst_paths[1:]:
         other.parent.mkdir(parents=True, exist_ok=True)
         tmp = other.with_suffix(".snm.tmp")
@@ -578,7 +586,7 @@ def _launch_trainer(run_name: str, run_root: Path, profile: str, lr: float | Non
         stdout=f,
         stderr=subprocess.STDOUT,
         env=env,
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | _NO_WINDOW,
     )
 
 
@@ -594,7 +602,7 @@ def _ensure_tb_bridge(run_name: str, run_dir: Path) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         env=env,
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | _NO_WINDOW,
     )
 
 

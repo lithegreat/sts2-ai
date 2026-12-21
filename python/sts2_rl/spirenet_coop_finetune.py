@@ -598,6 +598,7 @@ def main() -> int:
         tb_proc = subprocess.Popen(
             [sys.executable, "-m", "sts2_rl.spirenet_tb_bridge", "--run-dir", str(run_dir)],
             env=tb_env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         print(f"Started TensorBoard bridge -> {run_dir / 'tb'} (pid={tb_proc.pid})")
 
