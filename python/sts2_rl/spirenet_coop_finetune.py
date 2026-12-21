@@ -111,10 +111,10 @@ PROFILES: dict[str, dict[str, Any]] = {
         "checkpoint_interval_s": 300.0,
     },
     # Dedicated pure-2P A10 high-speed profile: shorter 2P frames (~14-16 CUDA graphs, ~7.6 GB VRAM)
-    # hit the Windows WDDM sweet spot at 64 Named Pipe workers & micro_tokens=10240 (~1100 samples/s),
-    # with immediate win-focused reward (shaping_fade_updates=1 -> 0.10x), sharper combat sampling
-    # (T=0.94, ent=1.5e-5) so 2P's tighter error margin yields clean +1.0 win trajectories without
-    # online-vs-EMA oscillation, plus elevated SHOP exploration to curb unspent-gold hoarding.
+    # hit the Windows WDDM sweet spot at 64 Named Pipe workers & micro_tokens=10240 (~2,500 samples/s).
+    # Warm-starts from best_coop_4p_a10.pt when available, uses a 120-update shaping fade so dense
+    # Boss/floor signal guides 2P scaling before shifting to win-focused rewards, and unfreezes macro
+    # exploration (MAP/EVENT/CARD_REWARD/SHOP/REST) to break through Act 2/3 double-HP Boss walls.
     "full_2p": {
         "topology": "threads",
         "actors": 1,
@@ -139,15 +139,26 @@ PROFILES: dict[str, dict[str, Any]] = {
         "actor_gpu_priority": "",
         "learner_gpu_priority": "",
         "checkpoint_interval_s": 300.0,
+        "default_lr": 3.0e-5,
         "ent_coef": 0.000015,
-        "combat_temperature": 0.94,
-        "exploration_by_kind": [[8, 0.020], [5, 0.020], [7, 0.018], [1, 0.025], [6, 0.006]],
-        "uniform_kl_by_kind": [[8, 0.0012], [5, 0.0012], [7, 0.0006], [1, 0.0008], [3, 0.0001], [6, 0.0003]],
-        "p_hard": 0.10,
+        "ent_coef_by_kind": [[8, 0.008], [5, 0.008], [7, 0.005], [1, 0.005], [6, 0.004]],
+        "combat_temperature": 0.96,
+        "exploration_by_kind": [[8, 0.025], [5, 0.028], [7, 0.022], [1, 0.030], [6, 0.015]],
+        "uniform_kl_by_kind": [[8, 0.0014], [5, 0.0014], [7, 0.0008], [1, 0.0010], [3, 0.0001], [6, 0.0006]],
+        "p_hard": 0.12,
         "max_replays": 2,
-        "shaping_fade_updates": 1,
+        "shaping_fade_updates": 120,
     },
 }
+
+
+def resolve_default_init_checkpoint(profile_name: str, explicit_ckpt: Path | None = None) -> Path:
+    """Resolve init checkpoint: respect explicit override; for full_2p prefer best_coop_4p_a10.pt when available."""
+    if explicit_ckpt is not None:
+        return explicit_ckpt
+    if profile_name == "full_2p" and DEFAULT_COOP_4P_BEST.exists():
+        return DEFAULT_COOP_4P_BEST
+    return DEFAULT_INIT_CKPT
 
 
 def build_coop_config(
@@ -224,7 +235,7 @@ def build_coop_config(
             "clip": 0.2,
             "adv_norm": True,
             "ent_coef": prof.get("ent_coef", 0.000015),
-            "ent_coef_by_kind": [[8, 0.006], [5, 0.006], [7, 0.003], [1, 0.003]],
+            "ent_coef_by_kind": prof.get("ent_coef_by_kind", [[8, 0.006], [5, 0.006], [7, 0.003], [1, 0.003]]),
             "ent_coef_seat_scaled": False,
             "exploration_by_kind": prof.get("exploration_by_kind", [[8, 0.025], [5, 0.025], [7, 0.012], [1, 0.025], [6, 0.006]]),
             "exploration_choice_uniform": True,
@@ -540,12 +551,12 @@ def prepare_seed_checkpoint_and_config(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="SpireNet 19M Multiplayer Co-op PPO Fine-Tuning launcher.")
-    ap.add_argument("--init-checkpoint", type=Path, default=DEFAULT_INIT_CKPT)
+    ap.add_argument("--init-checkpoint", type=Path, default=None)
     ap.add_argument("--run-name", default="spirenet_coop_a10_all6")
     ap.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
     ap.add_argument("--ascension", type=int, default=10)
     ap.add_argument("--profile", choices=tuple(PROFILES.keys()), default="lite")
-    ap.add_argument("--lr", type=float, default=2.6e-5)
+    ap.add_argument("--lr", type=float, default=None)
     ap.add_argument("--max-updates", type=int, default=None)
     ap.add_argument("--duration", type=float, default=None)
     ap.add_argument("--seed", type=int, default=20269001)
@@ -553,13 +564,16 @@ def main() -> int:
     ap.add_argument("--no-tb-bridge", action="store_true")
     args = ap.parse_args()
 
+    init_ckpt = resolve_default_init_checkpoint(args.profile, args.init_checkpoint)
+    effective_lr = float(args.lr) if args.lr is not None else float(PROFILES[args.profile].get("default_lr", 2.6e-5))
+
     cfg_path, seed_ckpt = prepare_seed_checkpoint_and_config(
-        init_checkpoint=args.init_checkpoint,
+        init_checkpoint=init_ckpt,
         run_name=args.run_name,
         run_root=args.run_root,
         ascension=args.ascension,
         profile_name=args.profile,
-        lr=args.lr,
+        lr=effective_lr,
         max_updates=args.max_updates,
         duration_s=args.duration,
         seed=args.seed,

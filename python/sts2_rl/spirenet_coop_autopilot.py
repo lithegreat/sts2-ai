@@ -208,10 +208,23 @@ def compute_curriculum_stage_and_sampling(
             stage = "hard_lineup_mining_100pct"
 
     if party_mode == "2p":
-        stage = "hard_lineup_mining_100pct"
+        # Use a smooth A5/A10 bridge while 2P A10 win rate is still sparse (<30%),
+        # graduating monotonically to pure A10 once 2P breaks through Act 2/3 Boss walls.
+        graduated_2p = (
+            current_stage == "hard_lineup_mining_100pct" and (best_eval_wr >= 0.35 or (n10_2p >= 40 and wr10_2p >= 0.30))
+        ) or best_eval_wr >= 0.35 or (n10_2p >= 40 and wr10_2p >= 0.30)
+        if graduated_2p:
+            stage = "hard_lineup_mining_100pct"
+            ascensions = [[10, 1.0]]
+            pool_2p = a10_2p
+        else:
+            stage = "ramp_a5_a10_2p"
+            ascensions = [[5, 0.40], [10, 0.60]]
+            pool_2p = [e for e in episodes[-300:] if len(str(e.get("lineup", "")).split("+")) == 2]
+
         per_lu_wins_2p: dict[str, list[int]] = {}
         per_lu_floors_2p: dict[str, list[float]] = {}
-        for e in a10_2p:
+        for e in pool_2p:
             lu = str(e.get("lineup", ""))
             per_lu_wins_2p.setdefault(lu, []).append(1 if e.get("result") == "win" else 0)
             per_lu_floors_2p.setdefault(lu, []).append(float(e.get("floor", 0)))
@@ -230,7 +243,6 @@ def compute_curriculum_stage_and_sampling(
             raw_w_2p.append((lu, w))
         tot2 = sum(w for _, w in raw_w_2p) or 1.0
         lineups = [[lu, round(w / tot2, 5)] for lu, w in raw_w_2p]
-        ascensions = [[10, 1.0]]
     elif stage == "bootstrap_a0_a5_a10":
         lineups = [[lu, round(0.70 / len(ALL_15_DISTINCT_4P), 5)] for lu in ALL_15_DISTINCT_4P]
         lineups += [[lu, round(0.30 / len(PAIRS_2P), 5)] for lu in PAIRS_2P]

@@ -16,7 +16,12 @@ from sts2_rl.spirenet_common import (
     EVAL_SEED_BASE,
 )
 from sts2_rl.spirenet_coop_autopilot import compute_curriculum_stage_and_sampling
-from sts2_rl.spirenet_coop_finetune import COOP_2P_4P_ALL6_LINEUPS, PROFILES, build_coop_config
+from sts2_rl.spirenet_coop_finetune import (
+    COOP_2P_4P_ALL6_LINEUPS,
+    PROFILES,
+    build_coop_config,
+    resolve_default_init_checkpoint,
+)
 from sts2_rl.steam_presence import format_training_presence
 
 
@@ -74,6 +79,54 @@ def test_curriculum_sampling_weights_normalized(party_mode: str) -> None:
     assert sum(w for _, w in sampling["ascensions"]) == pytest.approx(1.0, abs=1e-3)
     if party_mode == "2p":
         assert all(len(lu.split("+")) == 2 for lu, _ in sampling["lineups"])
+
+
+def test_2p_curriculum_ramps_a5_a10_before_graduating() -> None:
+    low_wr_eps = [
+        {"ascension": 10, "lineup": "DEFECT+REGENT", "result": "loss", "floor": 34},
+        {"ascension": 10, "lineup": "IRONCLAD+SILENT", "result": "loss", "floor": 39},
+    ] * 15
+    stage_ramp, samp_ramp, _ = compute_curriculum_stage_and_sampling(
+        low_wr_eps,
+        current_stage="bootstrap_a0_a5_a10",
+        best_eval_wr=0.125,
+        party_mode="2p",
+    )
+    assert stage_ramp == "ramp_a5_a10_2p"
+    assert dict(samp_ramp["ascensions"]) == {5: 0.4, 10: 0.6}
+
+    stage_grad, samp_grad, _ = compute_curriculum_stage_and_sampling(
+        low_wr_eps,
+        current_stage="ramp_a5_a10_2p",
+        best_eval_wr=0.38,
+        party_mode="2p",
+    )
+    assert stage_grad == "hard_lineup_mining_100pct"
+    assert dict(samp_grad["ascensions"]) == {10: 1.0}
+
+
+def test_full_2p_profile_and_init_checkpoint_resolution(tmp_path: Path) -> None:
+    explicit = tmp_path / "custom.pt"
+    assert resolve_default_init_checkpoint("full_2p", explicit) == explicit
+    cfg = build_coop_config(
+        run_name="test_2p",
+        run_root=tmp_path,
+        ascension=10,
+        profile_name="full_2p",
+        lr=PROFILES["full_2p"]["default_lr"],
+        max_updates=100,
+        duration_s=None,
+        use_fool_mech=True,
+        plan_slots=1,
+        structured_obs=True,
+        public_inputs_v2=True,
+        reset_flags=15131,
+        seed=42,
+    )
+    assert cfg["ppo"]["shaping_fade_updates"] == 120
+    assert cfg["ppo"]["lr"] == pytest.approx(3.0e-5)
+    ent_kinds = dict(cfg["ppo"]["ent_coef_by_kind"])
+    assert ent_kinds[1] >= 0.005 and ent_kinds[6] >= 0.004
 
 
 def test_steam_presence_formats_coop_and_solo() -> None:
