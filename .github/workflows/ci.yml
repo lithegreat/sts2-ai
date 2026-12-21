@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dotnet-tests:
+    name: .NET 9 Inference Tests
+    runs-on: ubuntu-latest
+    env:
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK (from global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Run Sts2Rl.Tests (Release)
+        run: dotnet run --project tests/Sts2Rl.Tests/Sts2Rl.Tests.csproj --configuration Release
+
+  python-and-manifests:
+    name: Python Tests & Manifest Validation
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      PYTHONPATH: python
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest
+        run: python -m pip install --upgrade pip pytest
+
+      - name: Run seed-domain unit tests
+        working-directory: python
+        run: python -m pytest tests/test_seeds.py -q
+
+      - name: Validate Mod & Workshop JSON manifests
+        run: |
+          python - <<'PY'
+          import json, re
+          from pathlib import Path
+
+          mod_path = Path("src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json")
+          mod = json.loads(mod_path.read_text(encoding="utf-8"))
+          version = mod.get("version", "")
+          if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", version):
+              raise SystemExit(f"Invalid SemVer in {mod_path}: {version!r}")
+          for key in ("id", "name", "version", "has_dll", "extra_dlls"):
+              if key not in mod:
+                  raise SystemExit(f"Missing required key {key!r} in {mod_path}")
+
+          ws_path = Path("src/Sts2Rl.PlayerMod/workshop/workshop.json")
+          ws = json.loads(ws_path.read_text(encoding="utf-8"))
+          for key in ("title", "visibility", "changeNote", "tags"):
+              if key not in ws:
+                  raise SystemExit(f"Missing required key {key!r} in {ws_path}")
+
+          for schema in sorted(Path("schemas").rglob("*.json")):
+              json.loads(schema.read_text(encoding="utf-8"))
+
+          print(f"Validated {mod_path} (v{version}), {ws_path}, and schemas/**/*.json")
+          PY

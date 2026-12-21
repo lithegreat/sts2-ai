@@ -1,0 +1,26 @@
+# Changelog
+
+本项目采用 [Semantic Versioning](https://semver.org/) 管理 Mod 版本：
+- Mod 代码与功能发版使用 `vX.Y.Z` tag（与 [Sts2AiAutoPlay.json](src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json) 的 `version` 严格一致），推送 tag 后自动触发 [release.yml](.github/workflows/release.yml)。
+- 每周自动多人模型包继续由 [check_spirenet_and_release.ps1](scripts/check_spirenet_and_release.ps1) 使用 `coop-models-YYYYMMDD-HHmm` tag 发布。
+
+每个版本建议包含：
+- **面向玩家（Steam 创意工坊公开评论 / ChangeNote）**：通俗易懂的中英双语更新摘要，可直接复制粘贴到创意工坊评论区。
+- **开发者变更**：技术改动与验证说明。
+
+## [0.1.0] - 2026-12-21
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 首个正式版本发布：支持单人与多人联机模式的 AI 提示与自动打牌（`F7` 单步 / `F8` 切换模式 / `F9` 调节速度 / `F10` 折叠面板）。
+- 修复多人联机提示 `single-seat` 报错及不显示悬浮角标的问题，补全队友状态、地图/事件/宝箱投票与本地角标过滤。
+- 内置 6 角色单人专精模型与多人合作模型，纯 .NET 9 运行，无需安装 Python 或 CUDA。
+
+**English**
+- Initial release: AI advisor & auto-play for Solo and Multiplayer Co-op (`F7` Step / `F8` Mode / `F9` Speed / `F10` Collapse).
+- Fixed multiplayer `single-seat` error and missing floating badges; added teammate status, map/event/treasure votes, and local-seat badge filtering.
+- Bundled 6 solo specialist models and co-op models running in pure .NET 9 (no Python or CUDA required).
+
+### 开发者变更
+- 建立基于 `v*` tag 的版本管理、GitHub Actions CI/CD（[ci.yml](.github/workflows/ci.yml)、[release.yml](.github/workflows/release.yml)）与本地发布辅助脚本（[release.ps1](scripts/release.ps1)）。

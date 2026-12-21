@@ -1,0 +1,149 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing vX.Y.Z tag to publish a GitHub Release for"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-release:
+    name: Verify & Publish GitHub Release
+    runs-on: ubuntu-latest
+    env:
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      PYTHONPATH: python
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Resolve target tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if ! echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "ERROR: Tag '$TAG' must follow SemVer format vX.Y.Z or vX.Y.Z-prerelease" >&2
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          PRERELEASE="false"
+          if echo "$VERSION" | grep -q '-'; then
+            PRERELEASE="true"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout target tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Verify manifest version matches tag
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          expected = "${{ steps.meta.outputs.version }}"
+          manifest = json.loads(Path("src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json").read_text(encoding="utf-8"))
+          actual = manifest.get("version", "")
+          if actual != expected:
+              raise SystemExit(
+                  f"Version mismatch: tag is v{expected} but Sts2AiAutoPlay.json has version {actual!r}"
+              )
+          print(f"Manifest version matches tag: v{actual}")
+          PY
+
+      - name: Setup .NET SDK (from global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Run Sts2Rl.Tests (Release)
+        run: dotnet run --project tests/Sts2Rl.Tests/Sts2Rl.Tests.csproj --configuration Release
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest and run seed-domain tests
+        working-directory: python
+        run: |
+          python -m pip install --upgrade pip pytest
+          python -m pytest tests/test_seeds.py -q
+
+      - name: Build bilingual release notes
+        run: |
+          python - <<'PY'
+          import json, re
+          from pathlib import Path
+
+          tag = "${{ steps.meta.outputs.tag }}"
+          version = "${{ steps.meta.outputs.version }}"
+          notes_parts = []
+
+          changelog = Path("CHANGELOG.md")
+          section = ""
+          if changelog.exists():
+              text = changelog.read_text(encoding="utf-8")
+              pattern = re.compile(
+                  rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+                  re.MULTILINE | re.DOTALL,
+              )
+              m = pattern.search(text)
+              if m:
+                  section = m.group(1).strip()
+
+          if section:
+              notes_parts.append(section)
+          else:
+              ws = json.loads(Path("src/Sts2Rl.PlayerMod/workshop/workshop.json").read_text(encoding="utf-8"))
+              change_note = ws.get("changeNote", "").strip()
+              if change_note:
+                  notes_parts.append("### 更新概要 / Update Summary\n")
+                  notes_parts.append(change_note)
+
+          notes_parts.append(
+              "\n---\n"
+              "> **安装包说明 / Artifact Note**：由于 `sts2.dll`、`GodotSharp.dll` 与本地模型权重不纳入 Git 仓库，"
+              "云端 CI 负责校验与发布版本说明。完整可安装 Mod 压缩包可在本地运行 "
+              f"`.\\scripts\\release.ps1 -Version {version} -PackageAndUpload` 打包并上传到本 Release。"
+          )
+
+          Path("release_notes.md").write_text("\n\n".join(notes_parts) + "\n", encoding="utf-8")
+          PY
+
+      - name: Create or update GitHub Release
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          PRERELEASE="${{ steps.meta.outputs.prerelease }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; updating notes."
+            gh release edit "$TAG" --title "Sts2AiAutoPlay $TAG" --notes-file release_notes.md
+          else
+            ARGS=(release create "$TAG" --title "Sts2AiAutoPlay $TAG" --notes-file release_notes.md --generate-notes=false)
+            if [ "$PRERELEASE" = "true" ]; then
+              ARGS+=(--prerelease)
+            fi
+            gh "${ARGS[@]}"
+          fi
