@@ -108,10 +108,11 @@ PROFILES: dict[str, dict[str, Any]] = {
         "learner_gpu_priority": "",
         "checkpoint_interval_s": 300.0,
     },
-    # Dedicated pure-2P A10 high-speed profile: shorter 2P frames (~14 CUDA graphs, ~8.3 GB VRAM)
-    # hit the Windows WDDM sweet spot at 64 Named Pipe workers & micro_tokens=10240 (~1100+ samples/s),
-    # with immediate win-focused reward (shaping_fade_updates=1 -> 0.10x), warmer exploration (T=1.05,
-    # ent=4e-5), and lighter hard_case replay (p_hard=0.10) to drive 2P win rate rapidly to 70%+.
+    # Dedicated pure-2P A10 high-speed profile: shorter 2P frames (~14-16 CUDA graphs, ~7.6 GB VRAM)
+    # hit the Windows WDDM sweet spot at 64 Named Pipe workers & micro_tokens=10240 (~1100 samples/s),
+    # with immediate win-focused reward (shaping_fade_updates=1 -> 0.10x), sharper combat sampling
+    # (T=0.94, ent=1.5e-5) so 2P's tighter error margin yields clean +1.0 win trajectories without
+    # online-vs-EMA oscillation, plus elevated SHOP exploration to curb unspent-gold hoarding.
     "full_2p": {
         "topology": "threads",
         "actors": 1,
@@ -136,9 +137,10 @@ PROFILES: dict[str, dict[str, Any]] = {
         "actor_gpu_priority": "",
         "learner_gpu_priority": "",
         "checkpoint_interval_s": 300.0,
-        "ent_coef": 0.00004,
-        "combat_temperature": 1.05,
-        "exploration_by_kind": [[8, 0.030], [5, 0.030], [7, 0.012], [1, 0.030], [6, 0.006]],
+        "ent_coef": 0.000015,
+        "combat_temperature": 0.94,
+        "exploration_by_kind": [[8, 0.020], [5, 0.020], [7, 0.018], [1, 0.025], [6, 0.006]],
+        "uniform_kl_by_kind": [[8, 0.0012], [5, 0.0012], [7, 0.0006], [1, 0.0008], [3, 0.0001], [6, 0.0003]],
         "p_hard": 0.10,
         "max_replays": 2,
         "shaping_fade_updates": 1,
@@ -225,7 +227,7 @@ def build_coop_config(
             "exploration_by_kind": prof.get("exploration_by_kind", [[8, 0.025], [5, 0.025], [7, 0.012], [1, 0.025], [6, 0.006]]),
             "exploration_choice_uniform": True,
             "exclude_discard_potion_uniform": True,
-            "uniform_kl_by_kind": [[8, 0.0012], [5, 0.0012], [7, 0.0004], [1, 0.0008], [3, 0.0001], [6, 0.0003]],
+            "uniform_kl_by_kind": prof.get("uniform_kl_by_kind", [[8, 0.0012], [5, 0.0012], [7, 0.0004], [1, 0.0008], [3, 0.0001], [6, 0.0003]]),
             "ent_normalize": False,
             "vf_coef": 0.5,
             "value_clip": None,
