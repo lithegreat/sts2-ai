@@ -44,7 +44,6 @@ SNM_VERSION = 1
 SUPPORTED_DISABLED_MODULES = (
     "pile_forecast_v2",
     "calc6r6_inputs_v1",
-    "fool_control_v1",
     "ironclad_control_v1",
     "ironclad_control_v2",
     "silent_control_v1",
@@ -489,6 +488,15 @@ def export_spirenet_checkpoint(
         add_dec_buf("dd1.card_tbl", dd1._card_tbl)
         add_dec_buf("dd1.pot_tbl", dd1._pot_tbl)
 
+    if getattr(net, "fool_control_v1", None) is not None:
+        fc1 = net.fool_control_v1
+        mech_meta["fool_control_v1"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in fc1.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        add_dec_buf("fc1.card_tbl", fc1._card_tbl)
+
     if getattr(net, "crystal_mech", None) is not None:
         cm1 = net.crystal_mech
         mech_meta["crystal_mech"] = {
@@ -604,6 +612,7 @@ def export_spirenet_checkpoint(
             "calc6_inputs": bool(getattr(mc, "calc6_inputs", False)),
             "orb_control_v1": bool(getattr(mc, "orb_control_v1", False)),
             "defect_detail_v1": bool(getattr(mc, "defect_detail_v1", False)),
+            "fool_control_v1": bool(getattr(mc, "fool_control_v1", False)),
             "crystal_mech": bool(getattr(mc, "crystal_mech", False)),
             "crystal_mech_v2": bool(getattr(mc, "crystal_mech_v2", False)),
             "pile_forecast_v1": bool(getattr(mc, "pile_forecast_v1", False)),
