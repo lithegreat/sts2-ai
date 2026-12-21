@@ -18,7 +18,7 @@
   "cuda_graphs": true,
   "actor_compile": true,
   "compile": true,
-  "pipeline_prepare": true,
+  "pipeline_prepare": false,
   "blocking_sync": false,
   "actor_priority": "",
   "actor_gpu_priority": "",
