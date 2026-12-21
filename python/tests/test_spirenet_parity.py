@@ -441,3 +441,130 @@ def test_spirenet_multiplayer_coop_parity(tmp_path: Path, character: str, ckpt_n
     assert float(np.max(np.abs(pt_logits - cs_logits))) < 5e-5, f"{character} 3P co-op: logit diff too high"
     assert abs(pt_val - cs["value"]) < 5e-5, f"{character} 3P co-op: value diff too high"
     assert abs(pt_pwin - cs["win_prob"]) < 5e-5, f"{character} 3P co-op: pwin diff too high"
+
+
+V22_DIR = REPO_ROOT / ".tools" / "spirenet-weights" / "v2.2"
+V22_MODELS = [
+    ("DEFECT", "DEFECT-s48d12-h15-v104813-ema.pt", ["ZAP", "DUALCAST", "BUFFER", "BALL_LIGHTNING"], ["FOCUS_POWER"]),
+    ("SILENT", "SILENT-s59r4-h18-v244774-ema.pt", ["DEADLY_POISON", "OUTBREAK", "MIRAGE", "BLADE_DANCE"], ["POISON_POWER", "ACCELERANT_POWER"]),
+    ("REGENT", "REGENT-s58r4-h15-v64618-ema.pt", ["SOVEREIGN_BLADE", "CONQUEROR", "PARRY", "RADIATE"], ["BLACK_HOLE_POWER"]),
+    ("NECROBINDER", "NECROBINDER-s50r4-h12-v107696-ema.pt", ["SACRIFICE", "BLIGHT_STRIKE", "SOUL", "RATTLE"], ["DOOM_POWER", "LETHALITY_POWER"]),
+    ("IRONCLAD", "IRONCLAD-s49r4-h18-v97070-ema.pt", ["SECOND_WIND", "BODY_SLAM", "OFFERING", "FEED"], ["FEEL_NO_PAIN_POWER", "DARK_EMBRACE_POWER"]),
+    ("FOOL", "FOOL-s44fr4-h15-v255133-ema.pt", ["STRIKE_IRONCLAD", "BASH", "DEFEND_IRONCLAD"], ["VULNERABLE_POWER"]),
+]
+
+
+@pytest.mark.skipif(
+    not (SPIRE_SERVER.exists() and SPIRE_VOCAB.exists() and V22_DIR.exists()),
+    reason="Requires local spire-advisor reference repo and v2.2 6-role checkpoints",
+)
+@pytest.mark.parametrize("character,ckpt_name,card_names,power_names", V22_MODELS)
+def test_spirenet_v22_all_six_roles_parity(
+    tmp_path: Path, character: str, ckpt_name: str, card_names: list[str], power_names: list[str]
+) -> None:
+    """Verify all 6 unmodified upstream SpireNet v2.2 checkpoints (91.83% aggregate A10, rf=134216475)
+    achieve numerical parity between PyTorch SpireNet and pure-.NET SpireNetModel."""
+    import struct
+
+    ckpt_path = V22_DIR / ckpt_name
+    if not ckpt_path.exists():
+        pytest.skip(f"Missing {ckpt_name}")
+
+    if str(SPIRE_SERVER) not in sys.path:
+        sys.path.insert(0, str(SPIRE_SERVER))
+    tests_dir = SPIRE_SERVER / "tests"
+    if str(tests_dir) not in sys.path:
+        sys.path.insert(0, str(tests_dir))
+
+    from spire import schema as S
+    from spire.model import ModelConfig, SpireNet
+    from spire.proto import parse_frame
+    from spire.tokenize import Tokenizer, TokenizerConfig
+    from spire.vocab import Catalog, Vocab
+    from test_server import _pack_obs_frame
+
+    dtype = "fp32" if character in ("DEFECT", "SILENT") else "fp16"
+    logit_tol = 5e-5 if dtype == "fp32" else 1.5e-2
+    val_tol = 5e-5 if dtype == "fp32" else 5e-3
+
+    snm_path = tmp_path / f"{character}_v22_{dtype}.snm"
+    export_spirenet_checkpoint(
+        ckpt_path,
+        snm_path,
+        dtype=dtype,
+        spire_server_dir=str(SPIRE_SERVER),
+        vocab_dir=str(SPIRE_VOCAB),
+        character=character,
+    )
+
+    vocab = Vocab.load(SPIRE_VOCAB / "vocab.json")
+    catalog = Catalog.load(SPIRE_VOCAB / "catalog.json", vocab)
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    extra = ckpt["extra"]
+    mc = ModelConfig.from_dict(extra["model_config"])
+    tok_fields = {f.name for f in TokenizerConfig.__dataclass_fields__.values()}
+    tc_kw = {
+        k: (tuple(v) if k == "token_buckets" and isinstance(v, list) else v)
+        for k, v in extra["tokenizer"].items()
+        if k in tok_fields
+    }
+    tok = Tokenizer(vocab, TokenizerConfig(**tc_kw), native=False)
+    net = SpireNet(tok.layout, mc, catalog)
+    net.load_state_dict(ckpt["ema"], strict=True)
+    net.eval()
+
+    char_id = vocab["character"].index[character]
+    cids = [vocab["card"].index[c] for c in card_names if c in vocab["card"].index]
+    pids = [vocab["power"].index[p] for p in power_names if p in vocab["power"].index]
+
+    cards = [(int(S.Zone.HAND), i, 1, cid, i % 2) for i, cid in enumerate(cids)]
+    cards.append((int(S.Zone.CHOICE), 0, 1, cids[0], 0))
+    powers = [(0 if i == 0 else 1, pid, 3) for i, pid in enumerate(pids)]
+    actions = [(int(S.Verb.PLAY_CARD), i, 1) for i in range(len(cids))] + [(int(S.Verb.END_TURN), -1, -1)]
+
+    buf = bytearray(
+        _pack_obs_frame(
+            vocab_hash=vocab.hash,
+            catalog_hash=catalog.hash,
+            kind=int(S.Kind.COMBAT),
+            in_combat=True,
+            floor=34,
+            seats=[(0, char_id, 6)],
+            creatures=[(0, 1, 58, 8), (-1, 3, 55, 4), (-1, 3, 28, 0)],
+            cards=cards,
+            powers=powers,
+            actions=actions,
+            map_nodes=4,
+            include_forecast=True,
+            include_calc=True,
+            potion_slots=3,
+            seat_gold=200,
+        )
+    )
+    for tid, nc in [(20,7),(21,12),(22,13),(23,5),(24,6),(25,7),(26,8),(27,17),(28,8),(29,11),(30,14),(31,20)]:
+        data_off = len(buf) + 20
+        buf.extend(struct.pack("<5i", tid, 0, nc, data_off, 0))
+        n_tab = struct.unpack_from("<i", buf, int(S.H.N_TABLES) * 4)[0]
+        struct.pack_into("<i", buf, int(S.H.N_TABLES) * 4, n_tab + 1)
+        struct.pack_into("<i", buf, int(S.H.FRAME_BYTES) * 4, len(buf))
+
+    raw_bytes = bytes(buf)
+    fr = parse_frame(raw_bytes)
+    batch = tok.collate([tok.encode(fr)])
+    with torch.no_grad():
+        out = net(batch)
+    pt_logits = out["logits"][0, : fr.n_actions].numpy()
+    pt_val = float(out["value"][0])
+    pt_pwin = float(torch.sigmoid(out["pwin_logit"][0]))
+
+    fpath = tmp_path / f"{character}_v22_combat.bin"
+    fpath.write_bytes(raw_bytes)
+    exe = _ensure_csharp_runner()
+    proc = subprocess.run([str(exe), "--infer-snm", str(snm_path), str(fpath)], capture_output=True, text=True, check=True)
+    cs = json.loads(proc.stdout.strip())
+    cs_logits = np.array(cs["logits"], dtype=np.float32)
+
+    assert int(np.argmax(pt_logits)) == int(cs["best_action"]), f"{character} v2.2: top-1 action mismatch"
+    assert float(np.max(np.abs(pt_logits - cs_logits))) < logit_tol, f"{character} v2.2 ({dtype}): logit diff exceeded {logit_tol}"
+    assert abs(pt_val - cs["value"]) < val_tol, f"{character} v2.2 ({dtype}): value diff exceeded {val_tol}"
+    assert abs(pt_pwin - cs["win_prob"]) < val_tol, f"{character} v2.2 ({dtype}): pwin diff exceeded {val_tol}"

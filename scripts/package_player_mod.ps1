@@ -41,8 +41,8 @@ $env:PYTHONPATH = Join-Path $RepoRoot "python"
 
 # Export SpireNet .snm models (clean models/ first so no stale leftovers ship):
 # 1) Explicit single checkpoint (-SpireNetCheckpoint)
-# 2) Directory of per-character v2.1 checkpoints (-SpireNetDir, defaulting to .tools\spirenet-weights\v2.1)
-# 3) Fallback to single v2.0 ironclad-4m-ema.pt if v2.1 dir is absent.
+# 2) Directory of per-character v2.2 checkpoints (-SpireNetDir, defaulting to .tools\spirenet-weights\v2.2, falling back to v2.1)
+# 3) Fallback to single v2.0 ironclad-4m-ema.pt if v2.2/v2.1 dirs are absent.
 $modelsOutDir = Join-Path $OutDir "models"
 if (Test-Path $modelsOutDir) {
     Get-ChildItem $modelsOutDir -File -ErrorAction SilentlyContinue | Remove-Item -Force
@@ -54,8 +54,10 @@ if (-not [string]::IsNullOrWhiteSpace($SpireNetCheckpoint) -and (Test-Path $Spir
     if ($LASTEXITCODE -ne 0) { throw "SpireNet .snm export failed" }
 } else {
     if ([string]::IsNullOrWhiteSpace($SpireNetDir)) {
+        $v22Dir = Join-Path $RepoRoot ".tools\spirenet-weights\v2.2"
         $v21Dir = Join-Path $RepoRoot ".tools\spirenet-weights\v2.1"
-        if (Test-Path $v21Dir) { $SpireNetDir = $v21Dir }
+        if (Test-Path $v22Dir) { $SpireNetDir = $v22Dir }
+        elseif (Test-Path $v21Dir) { $SpireNetDir = $v21Dir }
     }
     if (-not [string]::IsNullOrWhiteSpace($SpireNetDir) -and (Test-Path $SpireNetDir)) {
         New-Item -ItemType Directory -Path $modelsOutDir -Force | Out-Null
