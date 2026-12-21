@@ -1,56 +1,63 @@
+**English** | [简体中文](./README.zh-CN.md)
+
 # STS2 Deep RL (`sts2-rl`)
 
-面向 **《杀戮尖塔 2》（Slay the Spire 2）** 的 **SpireNet 单人推理 + 多人合作（Co-op）深度强化学习微调管线** 与零依赖游戏内 AI 助手 / 自动游玩 Mod（`Sts2AiAutoPlay`）。
+**SpireNet solo inference + multiplayer co-op deep RL fine-tuning pipeline** and zero-dependency in-game AI advisor / auto-play mod (`Sts2AiAutoPlay`) for **Slay the Spire 2**.
 
-> **技术路线**：单人模式直接内置纯 .NET 9 SIMD 推理的 **SpireNet 全 6 角色专精模型（`.snm`）**；多人联机模式基于 **SpireNet 19M** 与 `third_party/spirenet` 异步 PPO 栈进行 **2P / 3P / 4P A10 合作强化学习微调**，导出为 `COOP.snm` / `COOP_2P.snm` 后由玩家端 Mod 开箱即用。
+> **Architecture**: Solo mode runs **SpireNet specialist models for all 6 characters (`.snm`)** via pure .NET 9 SIMD inference. Multiplayer co-op fine-tunes **SpireNet 19M** with the `third_party/spirenet` async PPO stack for **2P / 3P / 4P A10**, exporting `COOP.snm` / `COOP_2P.snm` for out-of-the-box use in the player mod.
 
-## 核心特性
+## Key Features
 
-- **严格 POMDP 公平观测**：仅提取玩家 UI 可见的白名单状态（通过 `Sts2Rl.SpireObs` 编码当前手牌、血量、敌人意图、公开牌堆多重集、地图与联机队友可见状态/投票），不读取 RNG、抽牌顺序、未揭示事件或未来掉落。
-- **单人开箱即用（SpireNet 6 角色专精）**：内置纯 .NET 9 SIMD 推理引擎（`Sts2Rl.Inference/SpireNet/`），将 MIT 许可的 SpireNet `v2.1` 全 6 角色 19M 权重导出为紧凑 FP16 `.snm` 文件（铁甲 87.6% / 静默 89.9% / 机器人 90.4% / 储君 86.8% / 亡灵 81.7% / 愚者 72.6% A10 胜率），无需 Python / PyTorch / CUDA 即可在游戏内以毫秒级延迟本地推理。
-- **基于 SpireNet 的多人合作（Co-op）微调与自动驾驶管线**：复用 `third_party/spirenet` 异步 PPO 栈（`spirenet_coop_finetune.py`），支持 2P / 3P / 4P 全 6 角色 A10 微调（含 `lite`、`full` 与纯 2P 专用 `full_2p` 档位）、Named Pipe 高吞吐与双 CUDA Graphs；配套 `spirenet_coop_autopilot.py`（`--party-mode {mixed,2p,4p}`、4 阶段自适应课程热更新、严格隔离评估种子域 `[0x80000000, 0xFFFFFFFF]` 的子进程盲测与 `COOP.snm` / `COOP_2P.snm` 门控部署）、`eval_coop_vs_specialists.py`（6 专精配对盲测基线）、`spirenet_tb_bridge.py`（轻量 TensorBoard 桥接）与 `steam_presence.py`（Steam 好友训练状态展示）。详见 [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md)。
-- **零外部依赖玩家 Mod（`Sts2AiAutoPlay`）**：仅包含 3 个纯托管 .NET 9 DLL（`Sts2AiAutoPlay.dll`、`Sts2Rl.Inference.dll`、`Sts2Rl.SpireObs.dll`，通过 Steam Workshop 规则 1–5 PE 元数据自检）；单人按角色自动加载 `models\<CHARACTER>.snm`，多人联机按人数优先路由 `models\COOP_2P.snm` → `models\COOP.snm` → 角色专精 `.snm`；提供可自由拖动、自动记忆位置与透明度的中英自适应 HUD（分段模式切换、KPI 卡片、带概率条可点击执行的 Top-5 推荐列表、仅本地席位的分级悬浮角标），内置单人/多人 Save & Load 重载韧性（`SaveLoadGuard`）、非战斗防循环（`SpireNetCycleGuard`）与联机协同让先（`CoopYieldGuard`）。
-- **上游版本追踪与每周自动发布**：通过 `schemas/spirenet/upstream_release.json` 与 `scripts/check_spirenet_and_release.ps1` 自动追踪 `YuuLuo/spirenet` 上游新模型并在本地多人模型达标时一键打包发布。
+- **Strict POMDP Fair Observations**: Extracts only UI-visible whitelisted state via `Sts2Rl.SpireObs` (current hand, HP, enemy intents, public pile multisets, map, and visible multiplayer teammate states/votes). Never reads RNG, draw-pile order, unrevealed events, or future rewards.
+- **Solo Out of the Box (6 SpireNet Specialists)**: Pure .NET 9 SIMD inference engine (`Sts2Rl.Inference/SpireNet/`) loads compact FP16 `.snm` exports of the MIT-licensed SpireNet `v2.2` checkpoints (91.83% aggregate A10: Defect 95.6% / Silent 94.3% / Regent 93.4% / Necrobinder 92.1% / Ironclad 91.9% / Fool 83.7%) locally in milliseconds with no Python, PyTorch, or CUDA required.
+- **SpireNet Multiplayer Co-op Fine-Tuning & Autopilot Pipeline**: Reuses the `third_party/spirenet` async PPO stack (`spirenet_coop_finetune.py`) for 2P / 3P / 4P all-6-role A10 fine-tuning (`lite`, `full`, and dedicated 2P `full_2p` profiles) with Named Pipe throughput and dual CUDA Graphs. Paired with `spirenet_coop_autopilot.py` (`--party-mode {mixed,2p,4p}`, 4-stage adaptive curriculum hot updates, blind subprocess evaluation on strictly isolated seed domain `[0x80000000, 0xFFFFFFFF]`, and gated `COOP.snm` / `COOP_2P.snm` deployment), `eval_coop_vs_specialists.py` (paired 6-specialist baseline), `spirenet_tb_bridge.py` (lightweight TensorBoard bridge), and `steam_presence.py` (Steam rich presence during training). See [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md).
+- **Zero-Dependency Player Mod (`Sts2AiAutoPlay`)**: Ships only 3 pure managed .NET 9 DLLs (`Sts2AiAutoPlay.dll`, `Sts2Rl.Inference.dll`, `Sts2Rl.SpireObs.dll`), verified against Steam Workshop PE metadata rules 1–5. Solo mode auto-loads `models\<CHARACTER>.snm`; multiplayer routes `models\COOP_2P.snm` → `models\COOP.snm` → specialist `.snm` by party size. Features a draggable, bilingual (EN/ZH) adaptive HUD with persisted position/opacity, segmented mode switcher, KPI cards, clickable Top-5 recommendations with probability bars, local-seat-only floating badges, solo/co-op save/load resilience (`SaveLoadGuard`), non-combat loop protection (`SpireNetCycleGuard`), and co-op turn-yield coordination (`CoopYieldGuard`).
+- **Upstream Tracking & Automated Releases**: Tracks `YuuLuo/spirenet` updates via `schemas/spirenet/upstream_release.json` and `scripts/check_spirenet_and_release.ps1`, with tag-triggered GitHub Actions CI/CD.
 
-## 目录结构
+## Project Structure
 
 ```text
 .
 ├── src/
-│   ├── Sts2Rl.Inference/      # 纯 .NET 9 SIMD SpireNet (.snm) 推理引擎与玩家端护栏（SpireNetCycleGuard / CoopYieldGuard / SaveLoadGuard / CharacterModelResolver / HudPreferences）
-│   ├── Sts2Rl.SpireObs/       # MIT 许可 SpireHost.Obs 公平观测编码与实时界面扫描/执行适配层（支持单人 + 联机队友状态/投票与本地角标过滤，零 System.IO/Win32）
-│   ├── Sts2Rl.PlayerMod/      # 玩家端 Mod（Sts2AiAutoPlay：可拖动中英自适应 HUD、热键、Advisor/AutoPlay 调度与 Steam Workshop 文案）
-│   └── Sts2Rl.WorkshopI18n/   # Steamworks ISteamUGC 多语言创意工坊文案同步工具
+│   ├── Sts2Rl.Inference/      # Pure .NET 9 SIMD SpireNet (.snm) inference engine & player guards (SpireNetCycleGuard / CoopYieldGuard / SaveLoadGuard / CharacterModelResolver / HudPreferences)
+│   ├── Sts2Rl.SpireObs/       # MIT-licensed SpireHost.Obs fair observation encoder & live UI scanner/executor (solo + co-op teammate state/votes & local badge filtering, zero System.IO/Win32)
+│   ├── Sts2Rl.PlayerMod/      # Player mod (Sts2AiAutoPlay: draggable EN/ZH HUD, hotkeys, Advisor/AutoPlay scheduler, Steam Workshop assets)
+│   └── Sts2Rl.WorkshopI18n/   # Steamworks ISteamUGC multi-language Workshop description sync tool
 ├── python/
-│   ├── sts2_rl/               # SpireNet .snm 导出、多人合作微调/自动驾驶、6 专精配对评估、TensorBoard 桥接、Steam 状态与种子域隔离
-│   └── tests/                 # Python 单元测试（种子域隔离、PyTorch ↔ 纯 .NET 9 数值对齐 parity 测试）
+│   ├── sts2_rl/               # SpireNet .snm exporter, co-op fine-tuning/autopilot, 6-specialist paired eval, TensorBoard bridge, Steam presence & seed-domain isolation
+│   └── tests/                 # Python unit tests (seed isolation, PyTorch <-> pure .NET 9 parity tests)
 ├── tests/
-│   └── Sts2Rl.Tests/          # C# 单元测试与 --infer-snm 跨端对齐执行器
+│   └── Sts2Rl.Tests/          # C# unit tests & --infer-snm cross-runtime parity runner
 ├── schemas/
-│   ├── seed_domains_v1.json   # 训练 / 评估种子域物理隔离契约
-│   └── spirenet/              # SpireNet 词表、英文公平本地化表与上游版本追踪清单
+│   ├── seed_domains_v1.json   # Physical isolation contract for training vs. evaluation seed domains
+│   └── spirenet/              # SpireNet vocabulary, fair English localization table & upstream release tracker
 ├── third_party/
-│   └── spirenet/              # MIT 许可 SpireHost 无头宿主与 spire.train 异步 PPO 栈
+│   └── spirenet/              # MIT-licensed SpireHost headless host & spire.train async PPO stack
 ├── scripts/
-│   ├── package_player_mod.ps1 # 一键编译 Mod、导出单人/多人 .snm 模型、生成安装包并执行 Workshop PE 自检
-│   ├── check_spirenet_and_release.ps1 # 每周检查上游 SpireNet 新模型并自动打包发布达标多人模型（支持计划任务）
-│   └── sync_workshop_i18n.ps1 # 按 Steam API 语言逐个同步创意工坊 10 国语言标题与描述
+│   ├── package_player_mod.ps1 # Build mod, export solo/co-op .snm models, create installer & run Workshop PE self-audit
+│   ├── release.ps1            # SemVer bump, sync Workshop changeNote, create v* tag, push, package/upload ZIP & optional Workshop publish
+│   ├── check_spirenet_and_release.ps1 # Weekly upstream SpireNet check & automated co-op model release (supports Task Scheduler)
+│   └── sync_workshop_i18n.ps1 # Sync 10-language Workshop titles & descriptions via Steam API
+├── .github/workflows/
+│   ├── ci.yml                 # main push/PR CI: pure .NET 9 tests, seed-domain tests & manifest validation
+│   └── release.yml            # v* tag-triggered version check, tests & bilingual GitHub Release publishing
+├── CHANGELOG.md               # Unified changelog with player-friendly EN/ZH Steam Workshop comment blocks & dev notes
 └── docs/
-    ├── GUIDE.md               # 面向玩家与开发者的上手指南
-    └── SPIRENET_COOP.md       # SpireNet 19M 多人合作微调、自动驾驶与基准评估指南
+    ├── GUIDE.md               # Player & developer quickstart guide
+    └── SPIRENET_COOP.md       # SpireNet 19M multiplayer co-op fine-tuning, autopilot & benchmark guide
 ```
 
-## 环境要求
+## Requirements
 
-- **操作系统**：Windows 11 原生（PowerShell 7）
-- **.NET SDK**：`9.0.321`（由 `global.json` 锁定）
-- **Python**：`3.12`（推荐使用 `.venv` 虚拟环境；仅训练/导出模型需要，玩家游玩 Mod 无需 Python）
-- **GPU / PyTorch**：支持 CUDA 的 NVIDIA GPU（如 `cu128` 索引安装 `torch`，仅多人微调需要）
-- **游戏**：本地已安装 Steam 版 *Slay the Spire 2*
+- **OS**: Windows 11 native (PowerShell 7)
+- **.NET SDK**: `9.0.321` (pinned by `global.json`)
+- **Python**: `3.12` (`.venv` recommended; required only for training/exporting models, not for playing the mod)
+- **GPU / PyTorch**: CUDA-capable NVIDIA GPU (e.g., `torch` from `cu128` index; required only for co-op fine-tuning)
+- **Game**: Local Steam installation of *Slay the Spire 2*
 
-## 快速开始
+## Quick Start
 
-### 1. 初始化 Python 环境（仅开发 / 多人训练 / 导出模型需要）
+### 1. Set Up Python Environment (Dev / Co-op Training / Model Export Only)
 
 ```powershell
 py -3.12 -m venv .venv
@@ -61,61 +68,81 @@ $env:PYTHONIOENCODING = "utf-8"
 & .\.venv\Scripts\python.exe -m pip install numpy pytest tensorboard
 ```
 
-### 2. 运行测试
+### 2. Run Tests
 
 ```powershell
-# Python 测试（种子域隔离 + 全 6 角色单人 & 多人 PyTorch ↔ 纯 .NET 9 SIMD 数值对齐）
+# Python tests (seed-domain isolation + PyTorch <-> pure .NET 9 SIMD parity across all 6 solo roles & co-op)
 $env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
 Push-Location python
 & 'D:\ss_ai\.venv\Scripts\python.exe' -m pytest -q
 Pop-Location
 
-# C# 单元测试
+# C# unit tests
 $env:DOTNET_NOLOGO = '1'; $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Release
 ```
 
-### 3. 打包玩家端 Mod（`Sts2AiAutoPlay`）
+### 3. Package the Player Mod (`Sts2AiAutoPlay`)
 
 ```powershell
 .\scripts\package_player_mod.ps1 -Dtype fp16
-# 如需指定自定义单人或多人权重：
-.\scripts\package_player_mod.ps1 -SpireNetDir .tools\spirenet-weights\v2.1 -CoopCheckpoint <path\to\best_coop_4p_a10.pt> -Dtype fp16
+# Or specify custom solo / co-op checkpoints:
+.\scripts\package_player_mod.ps1 -SpireNetDir .tools\spirenet-weights\v2.2 -CoopCheckpoint <path\to\best_coop_4p_a10.pt> -Dtype fp16
 ```
 
-打包产物同时输出至两处：
-- 本地一键安装包：`dist\Sts2AiAutoPlay\`（运行其中的 `Install_Sts2AiAutoPlay.bat` 即可安装到游戏目录，玩家下载即用）
-- Steam Workshop 纯净工作区：`dist\Sts2AiAutoPlay_Workshop\`（内置规则 1–5 PE 元数据自检，可直接执行 `ModUploader.exe upload -w dist\Sts2AiAutoPlay_Workshop` 与 `ModUploader.exe status -w dist\Sts2AiAutoPlay_Workshop`）
-- 多语言创意工坊文案同步：仓库内置 10 种 Steam 语言文案（[workshop/i18n/](src/Sts2Rl.PlayerMod/workshop/i18n/)），上传主包后运行 `.\scripts\sync_workshop_i18n.ps1`（支持 `-DryRun` 校验与 `-Languages schinese,english` 筛选）
+### Versioning & Tag-Triggered CI/CD Release
 
-游戏内热键与 HUD 交互：
-- `F7`：单步执行当前 AI 最优动作（也可在 HUD 中点击 `Step [F7]` 或直接点击 Top-5 推荐列表中的任意动作立即执行）
-- `F8`：切换模式（`OFF` / `ADVISOR` / `AUTO COMBAT` / `AUTO FULL RUN`，HUD 顶部提供一键直达分段切换条）
-- `F9`：切换自动操作速度（`0.10s` / `0.25s` / `0.45s` / `0.80s` / `1.50s` / `2.50s`，HUD 速度按钮支持左键下一档、右键上一档并自动记忆）
-- `F10`：折叠 / 展开 AI HUD 面板（拖动标题栏可自由移动并经由官方 `ModStorage` 自动保存位置与偏好，双击标题栏复位至右上角；支持透明度切换与 `Guard` / `Tags` 悬浮角标开关）
-- 自动模型路由：单人优先加载 `models\<CHARACTER>.snm`（6 角色 SpireNet 专精权重）；多人联机按人数优先路由 `models\COOP_2P.snm` → 通用 `models\COOP.snm` → 角色专精 `.snm`（以 `TEAM` 视角编码队友可见手牌/牌堆/状态/投票，仅控制本地席位并过滤本地悬浮角标）
+The repository uses a dual-track tag convention:
+- **Mod feature/code releases (SemVer)**: Use `vX.Y.Z` tags matching `version` in [Sts2AiAutoPlay.json](./src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json). Pushing a `v*` tag triggers [release.yml](./.github/workflows/release.yml) to verify version parity, run pure .NET 9 and seed-domain tests, and publish a GitHub Release using [CHANGELOG.md](./CHANGELOG.md) (including a plain-language bilingual summary ready to paste into Steam Workshop comments).
+- **Weekly co-op model drops**: Continue using `coop-models-YYYYMMDD-HHmm` tags via [check_spirenet_and_release.ps1](./scripts/check_spirenet_and_release.ps1).
 
-### 4. 启动多人合作微调（Co-op RL）
+```powershell
+# Preview version bump without modifying files or pushing
+.\scripts\release.ps1 -Version 0.2.0 -DryRun
 
-详见 [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md)：
+# Bump version, sync Workshop changeNote, tag, push (triggers GitHub Release CI), and package/upload the full Mod ZIP by default (pass -PackageAndUpload:$false to skip)
+.\scripts\release.ps1 -Version 0.2.0 -ChangeNote "中文摘要 / English summary" -Push
+
+# Also upload to Steam Workshop and sync 10-language descriptions
+.\scripts\release.ps1 -Version 0.2.0 -ChangeNote "中文摘要 / English summary" -Push -UploadWorkshop -SyncWorkshopI18n
+# If ModUploader.exe is not in PATH, pass: -ModUploaderPath <path\to\ModUploader.exe>
+```
+
+> Note: Because `sts2.dll`, `GodotSharp.dll`, and local model weights are not committed to Git, GitHub-hosted runners ([ci.yml](./.github/workflows/ci.yml) / [release.yml](./.github/workflows/release.yml)) run pure .NET 9 inference tests, seed-domain tests, manifest checks, and release note publishing. The complete installable Mod ZIP is uploaded locally via `-PackageAndUpload`.
+
+Build outputs are written to two locations:
+- Local one-click installer: `dist\Sts2AiAutoPlay\` (run `Install_Sts2AiAutoPlay.bat` to install into the game directory)
+- Clean Steam Workshop workspace: `dist\Sts2AiAutoPlay_Workshop\` (passes PE rules 1–5 self-audit; upload with `ModUploader.exe upload -w dist\Sts2AiAutoPlay_Workshop` and check with `ModUploader.exe status -w dist\Sts2AiAutoPlay_Workshop`)
+- Multi-language Workshop sync: 10 Steam languages included in [workshop/i18n/](src/Sts2Rl.PlayerMod/workshop/i18n/); after uploading the main package, run `.\scripts\sync_workshop_i18n.ps1` (supports `-DryRun` and `-Languages schinese,english`)
+
+In-game hotkeys & HUD controls:
+- `F7`: Execute 1 best AI action immediately (also clickable via `Step [F7]` or any item in the Top-5 list)
+- `F8`: Cycle mode (`OFF` / `ADVISOR` / `AUTO COMBAT` / `AUTO FULL RUN`, or click the segmented bar at the top of the HUD)
+- `F9`: Cycle auto-play speed (`0.10s` / `0.25s` / `0.45s` / `0.80s` / `1.50s` / `2.50s`; left/right-click the speed button to step forward/back, persisted automatically)
+- `F10`: Collapse / expand the AI HUD panel (drag the header to reposition and auto-save via `ModStorage`, double-click header to reset; includes opacity toggle and `Guard` / `Tags` floating badge switches)
+- Automatic model routing: solo loads `models\<CHARACTER>.snm` (6 SpireNet specialists); multiplayer routes `models\COOP_2P.snm` → `models\COOP.snm` → specialist `.snm` (encoding teammate visible hands/piles/status/votes from the `TEAM` perspective while controlling only the local seat and filtering badges to local actions)
+
+### 4. Launch Multiplayer Co-op Fine-Tuning (Co-op RL)
+
+See [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md) for details:
 
 ```powershell
 $env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
 $env:PYTHONPATH = 'D:\ss_ai\python'
 
-# 混合 2P / 3P / 4P A10 自动驾驶微调（产出 COOP.snm）
+# Mixed 2P / 3P / 4P A10 autopilot fine-tuning (produces COOP.snm)
 & 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_a10_all6 --profile full
 
-# 纯 2P A10 专用自动驾驶微调（产出 COOP_2P.snm）
+# Dedicated 2P A10 autopilot fine-tuning (produces COOP_2P.snm)
 & 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 --profile full_2p --party-mode 2p
 ```
 
-## 致谢与开源署名 / Credits
+## Credits & Open-Source Attribution
 
-- **SpireNet & spire-advisor (`YuuLuo`, MIT License)**：本仓库纯 .NET 9 推理引擎所支持的 `.snm` 模型架构、6 角色专精预训练权重、`Sts2Rl.SpireObs` 公平观测编码层及 `third_party/spirenet` 无头训练宿主衍生自 [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet) 与 [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor)（MIT License, Copyright (c) 2026 YuuLuo）。完整开源声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
+- **SpireNet & spire-advisor (`YuuLuo`, MIT License)**: The `.snm` model architecture, 6-character specialist pretrained weights, `Sts2Rl.SpireObs` fair observation encoder, and `third_party/spirenet` headless training host are derived from [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet) and [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor) (MIT License, Copyright (c) 2026 YuuLuo). See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for the full license text.
 
-## 延伸文档
+## Further Reading
 
-- 面向玩家与开发者的上手指南：[docs/GUIDE.md](./docs/GUIDE.md)
-- SpireNet 19M 多人合作微调、自动驾驶与基准评估：[docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md)
-- AI 编程代理指引：[AGENTS.md](./AGENTS.md)
+- Player & developer guide: [docs/GUIDE.md](./docs/GUIDE.md)
+- SpireNet 19M multiplayer co-op fine-tuning, autopilot & benchmarks: [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md)
+- AI coding agent instructions: [AGENTS.md](./AGENTS.md)
