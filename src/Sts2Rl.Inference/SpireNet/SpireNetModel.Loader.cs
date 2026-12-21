@@ -128,6 +128,8 @@ public sealed partial class SpireNetModel
     private readonly FoolControlV1Data? _foolControlV1;
     private readonly IroncladControlV1Data? _ironcladControlV1;
     private readonly IroncladControlV2Data? _ironcladControlV2;
+    private readonly SilentControlV1Data? _silentControlV1;
+    private readonly SilentControlV2Data? _silentControlV2;
     private readonly RegentControlV1Data? _regentControlV1;
     private readonly NecroControlV1Data? _necroControlV1;
     private readonly NecroControlV2Data? _necroControlV2;
@@ -246,6 +248,8 @@ public sealed partial class SpireNetModel
             if (mechEl.TryGetProperty("fool_control_v1", out var fc1El)) _foolControlV1 = LoadFoolControlV1(fc1El, decF32, tensors);
             if (mechEl.TryGetProperty("ironclad_control_v1", out var ic1El)) _ironcladControlV1 = LoadIroncladControlV1(ic1El, decF32, decI32, decU8, tensors);
             if (mechEl.TryGetProperty("ironclad_control_v2", out var ic2El)) _ironcladControlV2 = LoadIroncladControlV2(ic2El, decF32, decI32, decU8, tensors);
+            if (mechEl.TryGetProperty("silent_control_v1", out var sc1El)) _silentControlV1 = LoadSilentControlV1(sc1El, decF32, tensors);
+            if (mechEl.TryGetProperty("silent_control_v2", out var sc2El)) _silentControlV2 = LoadSilentControlV2(sc2El, decF32, tensors);
             if (mechEl.TryGetProperty("regent_control_v1", out var rc1El)) _regentControlV1 = LoadRegentControlV1(rc1El, decF32, decU8, tensors);
             if (mechEl.TryGetProperty("necro_control_v1", out var nc1El)) _necroControlV1 = LoadNecroControlV1(nc1El, decF32, decI32, decU8, tensors);
             if (mechEl.TryGetProperty("necro_control_v2", out var nc2El)) _necroControlV2 = LoadNecroControlV2(nc2El, decF32, decI32, decU8, tensors);

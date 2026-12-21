@@ -312,6 +312,8 @@ public sealed partial class SpireNetModel
         if (_defectDetailV1 != null) ApplyDefectDetailV1PostKid(sample, P_v0, tmpD);
         if (_ironcladControlV1 != null) ApplyIroncladControlV1PostKid(sample, P_v0, k0, v0, a0, tmpD);
         if (_ironcladControlV2 != null) ApplyIroncladControlV2PostKid(sample, P_v0, k0, v0, a0, tmpD);
+        if (_silentControlV1 != null) ApplySilentControlV1PostKid(sample, P_v0, k0, v0, tmpD);
+        if (_silentControlV2 != null) ApplySilentControlV2PostKid(sample, P_v0, k0, v0, tmpD);
         if (_regentControlV1 != null) ApplyRegentControlV1PostKid(sample, P_v0, tmpD);
         if (_necroControlV1 != null) ApplyNecroControlV1PostKid(sample, P_v0, k0, v0, a0, tmpD);
         if (_necroControlV2 != null) ApplyNecroControlV2PostKid(sample, P_v0, k0, v0, a0, tmpD);

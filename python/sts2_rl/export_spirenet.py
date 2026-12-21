@@ -44,8 +44,6 @@ SNM_VERSION = 1
 SUPPORTED_DISABLED_MODULES = (
     "pile_forecast_v2",
     "calc6r6_inputs_v1",
-    "silent_control_v1",
-    "silent_control_v2",
     "regent_control_v2",
     "draw_top_select_v1",
     "dominated_and_power_first_v1",
@@ -529,6 +527,24 @@ def export_spirenet_checkpoint(
             ("ic2.pot_vals", ic2._pot_vals),
         ):
             add_dec_buf(bname, buf)
+
+    if getattr(net, "silent_control_v1", None) is not None:
+        sc1 = net.silent_control_v1
+        mech_meta["silent_control_v1"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in sc1.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        add_dec_buf("sc1.card_tbl", sc1._card_tbl)
+
+    if getattr(net, "silent_control_v2", None) is not None:
+        sc2 = net.silent_control_v2
+        mech_meta["silent_control_v2"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in sc2.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        add_dec_buf("sc2.card_tbl", sc2._card_tbl)
 
     if getattr(net, "regent_control_v1", None) is not None:
         rc1 = net.regent_control_v1
