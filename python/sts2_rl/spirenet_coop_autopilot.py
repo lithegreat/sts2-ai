@@ -220,6 +220,7 @@ def compute_curriculum_stage_and_sampling(
         if n10_4p >= 120 or best_eval_wr >= 0.40:
             stage = "hard_lineup_mining_100pct"
 
+    lineup_ascensions: list[list[Any]] = []
     if party_mode == "2p":
         # Monotonic graduation to 100% pure A10: once graduated, never ping-pong back to A5
         # just because A5 episodes age out of the rolling 120-episode window.
@@ -232,11 +233,14 @@ def compute_curriculum_stage_and_sampling(
         if graduated_2p:
             stage = "hard_lineup_mining_100pct"
             ascensions = [[10, 1.0]]
-            pool_2p = a10_2p
+            pool_2p = [
+                e for e in episodes[-900:]
+                if int(e.get("ascension", 10)) == 10 and len(str(e.get("lineup", "")).split("+")) == 2
+            ]
         else:
             stage = "ramp_a5_a10_2p"
             ascensions = [[5, 0.40], [10, 0.60]]
-            pool_2p = [e for e in episodes[-300:] if len(str(e.get("lineup", "")).split("+")) == 2]
+            pool_2p = [e for e in episodes[-900:] if len(str(e.get("lineup", "")).split("+")) == 2]
 
         per_lu_wins_2p: dict[str, list[int]] = {}
         per_lu_floors_2p: dict[str, list[float]] = {}
@@ -244,19 +248,29 @@ def compute_curriculum_stage_and_sampling(
             lu = str(e.get("lineup", ""))
             per_lu_wins_2p.setdefault(lu, []).append(1 if e.get("result") == "win" else 0)
             per_lu_floors_2p.setdefault(lu, []).append(float(e.get("floor", 0)))
+        # Empirical Bayes shrinkage toward the pool mean suppresses small-sample WR swings
+        # across 21 lineups so strong squads aren't over-sampled after a brief cold streak.
+        prior_n = 8.0
+        n_pool = len(pool_2p)
+        wr_pool = (sum(1 for e in pool_2p if e.get("result") == "win") / n_pool) if n_pool else 0.25
+        fl_pool = (sum(float(e.get("floor", 0)) for e in pool_2p) / n_pool) if n_pool else 34.0
         raw_w_2p: list[tuple[str, float]] = []
         for lu in ALL_21_RANDOM_2P:
             hist = per_lu_wins_2p.get(lu, [])
             fl_hist = per_lu_floors_2p.get(lu, [])
-            if len(hist) < 3:
-                wr_lu, fl_lu = 0.25, 31.0
-            else:
-                wr_lu = sum(hist) / len(hist)
-                fl_lu = sum(fl_hist) / len(fl_hist)
+            n_lu = len(hist)
+            wr_lu = (sum(hist) + prior_n * wr_pool) / (n_lu + prior_n)
+            fl_lu = (sum(fl_hist) + prior_n * fl_pool) / (n_lu + prior_n)
             floor_deficit = max(0.0, (46.0 - fl_lu) / 46.0)
             prior = 1.0 if lu in ALL_15_DISTINCT_2P else (0.75 if wr_lu < 0.15 else 0.55)
             w = prior * min(2.60, max(0.18, ((1.05 - wr_lu) ** 1.8) * (1.0 + 1.10 * floor_deficit)))
             raw_w_2p.append((lu, w))
+            # Per-lineup A8 bridge: give chronically stuck 2P squads (<10% raw A10 WR over >=12 games,
+            # while overall blind eval < 45%) a 35% A8 stepping stone without diluting strong squads' 100% A10.
+            if graduated_2p and best_eval_wr < 0.45 and n_lu >= 12:
+                raw_wr = sum(hist) / n_lu
+                if raw_wr < 0.10:
+                    lineup_ascensions.append([lu, [[8, 0.35], [10, 0.65]]])
         tot2 = sum(w for _, w in raw_w_2p) or 1.0
         lineups = [[lu, round(w / tot2, 5)] for lu, w in raw_w_2p]
     elif stage == "bootstrap_a0_a5_a10":
@@ -317,6 +331,7 @@ def compute_curriculum_stage_and_sampling(
         "comment": f"autopilot stage={stage} updated_at={time.strftime('%Y-%m-%d %H:%M:%S')}",
         "lineups": lineups,
         "ascensions": ascensions,
+        "lineup_ascensions": lineup_ascensions,
     }
     diag = {
         "stage": stage,
@@ -341,8 +356,9 @@ def run_blind_eval_4p_a10(
     seed_offset: int,
     ascension: int = 10,
     party_mode: str = "mixed",
+    eval_device: str = "auto",
 ) -> dict[str, Any]:
-    """Strict blind greedy EMA evaluation on random 4-player all-6-role lineups (eval seed domain)."""
+    """Strict blind greedy EMA evaluation on random co-op all-6-role lineups (eval seed domain)."""
     if str(SPIRENET_PY) not in sys.path:
         sys.path.insert(0, str(SPIRENET_PY))
     os.environ["SPIREHOST_LOCALIZATION"] = str(LOC_JSON)
@@ -354,7 +370,10 @@ def run_blind_eval_4p_a10(
     from spire.schema import reset_flags_for
     from spire.train import HostSection, make_hosts
 
-    device_str = "cuda:0" if torch.cuda.is_available() else "cpu"
+    if eval_device == "cpu":
+        device_str = "cpu"
+    else:
+        device_str = "cuda:0" if torch.cuda.is_available() else "cpu"
     net, tok, version, extra = load_policy_net(
         checkpoint_path,
         device=device_str,
@@ -430,7 +449,15 @@ def run_blind_eval_4p_a10(
         log_dir=eval_log_dir,
         name=f"eval{seed_offset}",
     )
-    policy = TorchPolicy(net, tok, mode="greedy", use_graphs=True, max_graphs=16, compile_model=False, version=version)
+    policy = TorchPolicy(
+        net,
+        tok,
+        mode="greedy",
+        use_graphs=True,
+        max_graphs=min(6, max(2, workers)),
+        compile_model=False,
+        version=version,
+    )
     records: list[dict[str, Any]] = []
 
     def on_ep(rec: Any) -> None:
@@ -507,7 +534,14 @@ def run_blind_eval_4p_a10(
 
 
 def _run_blind_eval_subprocess(
-    *, checkpoint_path: Path, games: int, workers: int, seed_offset: int, out_json: Path, party_mode: str = "mixed"
+    *,
+    checkpoint_path: Path,
+    games: int,
+    workers: int,
+    seed_offset: int,
+    out_json: Path,
+    party_mode: str = "mixed",
+    eval_device: str = "auto",
 ) -> dict[str, Any]:
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
@@ -520,6 +554,8 @@ def _run_blind_eval_subprocess(
         "--eval-only",
         "--party-mode",
         party_mode,
+        "--eval-device",
+        eval_device,
         "--checkpoint",
         str(checkpoint_path),
         "--eval-games",
@@ -531,7 +567,8 @@ def _run_blind_eval_subprocess(
         "--eval-out",
         str(out_json),
     ]
-    subprocess.run(cmd, env=env, check=True, timeout=900, creationflags=_NO_WINDOW)
+    timeout_s = 1800 if eval_device == "cpu" else 900
+    subprocess.run(cmd, env=env, check=True, timeout=timeout_s, creationflags=_NO_WINDOW)
     return json.loads(out_json.read_text(encoding="utf-8"))
 
 
@@ -687,7 +724,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 time.sleep(25)
 
         # 3. Read recent episodes & learner updates, hot-update sampling.json curriculum.
-        episodes = _read_jsonl(run_dir / "episodes.jsonl", max_tail=400)
+        episodes = _read_jsonl(run_dir / "episodes.jsonl", max_tail=900)
         metrics_tail = _read_jsonl(metrics_path, max_tail=160)
         recent_learners = [row for row in metrics_tail if row.get("kind") == "learner"]
         latest_updates = int(recent_learners[-1].get("updates", 0)) if recent_learners else 0
@@ -769,10 +806,18 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
             party_mode=args.party_mode,
         )
         sampling_path = run_dir / "sampling.json"
+        # Guard periodic lineup re-weighting against post-restart survivorship bias (early Act 1/2
+        # deaths finish first in the first 4 minutes after a fresh launch before wins complete).
+        periodic_refresh_ok = (
+            new_stage == "hard_lineup_mining_100pct"
+            and uptime_since_launch >= 240.0
+            and sampling_path.exists()
+            and (time.time() - sampling_path.stat().st_mtime > 600)
+        )
         need_write_sampling = (
             new_stage != state["stage"]
             or not sampling_path.exists()
-            or (new_stage == "hard_lineup_mining_100pct" and time.time() - sampling_path.stat().st_mtime > 600)
+            or periodic_refresh_ok
             or (state.get("sampling_initialized") is not True)
         )
         if need_write_sampling:
@@ -803,6 +848,9 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                         "uniform_kl_by_kind": ppo_c.get("uniform_kl_by_kind", []),
                         "exploration_by_kind": ppo_c.get("exploration_by_kind", []),
                         "combat_temperature": ppo_c.get("combat_temperature", 0.96),
+                        "v22_shared_lr_mult": ppo_c.get("v22_shared_lr_mult", 1.0),
+                        "coop_control_lr_mult": ppo_c.get("coop_control_lr_mult", 1.0),
+                        "role_control_lr_mult": ppo_c.get("role_control_lr_mult", 1.0),
                         "confident_tau": lrn_c.get("confident_tau", 0.95),
                         "confident_keep": lrn_c.get("confident_keep", 0.20),
                         "p_hard": hc_c.get("p_hard", 0.12),
@@ -868,6 +916,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                     seed_offset=state["eval_round"],
                     out_json=tmp_out,
                     party_mode=args.party_mode,
+                    eval_device=args.eval_device,
                 )
                 # Escalate to 30-game then 50-game certification eval as win rate approaches 100%!
                 if summary["win_rate"] >= 0.83 and summary["games"] < 30:
@@ -879,6 +928,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                         seed_offset=state["eval_round"] + 500,
                         out_json=tmp_out,
                         party_mode=args.party_mode,
+                        eval_device=args.eval_device,
                     )
                 if summary["win_rate"] >= 0.93 and summary["games"] < 50:
                     log(f"Blind eval hit {summary['win_rate']*100:.1f}%! Running 50-game 100% certification eval...")
@@ -889,6 +939,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                         seed_offset=state["eval_round"] + 1000,
                         out_json=tmp_out,
                         party_mode=args.party_mode,
+                        eval_device=args.eval_device,
                     )
 
                 with eval_log_path.open("a", encoding="utf-8") as efh:
@@ -976,6 +1027,7 @@ def main() -> int:
     ap.add_argument("--eval-interval-s", type=float, default=14400.0)
     ap.add_argument("--eval-games", type=int, default=24)
     ap.add_argument("--eval-workers", type=int, default=4)
+    ap.add_argument("--eval-device", choices=("auto", "cpu", "cuda"), default="auto", help="Device for blind eval subprocess (use 'cpu' for zero GPU/VRAM contention during training).")
     ap.add_argument("--auto-upgrade-full", action="store_true", default=True)
     ap.add_argument("--no-auto-tune", action="store_true", help="Disable closed-loop runtime_overrides.json auto-tuning.")
     ap.add_argument("--once", action="store_true")
@@ -995,6 +1047,7 @@ def main() -> int:
             seed_offset=args.eval_seed_offset,
             ascension=10,
             party_mode=args.party_mode,
+            eval_device=args.eval_device,
         )
         if args.eval_out is not None:
             _atomic_write_json(args.eval_out, summary)

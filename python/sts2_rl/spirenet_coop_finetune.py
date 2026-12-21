@@ -93,6 +93,14 @@ V22_SHARED_MODULES: tuple[str, ...] = (
     "calc6_inputs",
     "macro_obs_v1",
 )
+GRAFTABLE_CONTROL_MODULES: tuple[str, ...] = (
+    "coop_control_v1",
+    "coop_control_v2",
+    "necro_control_v1",
+    "necro_control_v2",
+    "silent_control_v1",
+    "silent_control_v2",
+)
 V22_RESET_FLAGS: int = 134216475  # Calc3/4/5/6 + StructuredRefs + PublicInputsV2 + Forecast + Calc + MapInCombat
 
 
@@ -121,6 +129,9 @@ def build_coop_config(
     reset_flags: int,
     seed: int,
     v22_shared: bool = False,
+    coop_control_v1: bool | None = None,
+    coop_control_v2: bool | None = None,
+    extra_control_modules: list[str] | tuple[str, ...] = (),
     hw_preset: str | None = None,
     reward_preset: str | None = None,
     policy_preset: str | None = None,
@@ -174,9 +185,24 @@ def build_coop_config(
             "public_inputs_v2": public_inputs_v2,
             "fool_mech": use_fool_mech,
         }
+    use_coop_ctrl = v22_shared if coop_control_v1 is None else bool(coop_control_v1)
+    use_coop_ctrl_v2 = v22_shared if coop_control_v2 is None else bool(coop_control_v2)
     if v22_shared:
         for mod_name in V22_SHARED_MODULES:
             model_cfg[mod_name] = True
+    if use_coop_ctrl:
+        model_cfg["coop_control_v1"] = True
+    if use_coop_ctrl_v2:
+        model_cfg["coop_control_v2"] = True
+    for mod_name in extra_control_modules:
+        if mod_name not in GRAFTABLE_CONTROL_MODULES:
+            raise ValueError(f"Unknown control module {mod_name!r}; allowed: {GRAFTABLE_CONTROL_MODULES}")
+        model_cfg[mod_name] = True
+    has_any_coop_ctrl = bool(model_cfg.get("coop_control_v1")) or bool(model_cfg.get("coop_control_v2"))
+    has_any_role_ctrl = any(
+        bool(model_cfg.get(m))
+        for m in ("necro_control_v1", "necro_control_v2", "silent_control_v1", "silent_control_v2")
+    )
     cfg: dict[str, Any] = {
         "run_name": run_name,
         "run_root": str(run_root),
@@ -195,13 +221,13 @@ def build_coop_config(
             "micro_tokens": hw["micro_tokens"],
             "clip": 0.2,
             "adv_norm": True,
-            "ent_coef": pol.get("ent_coef", 0.000015),
-            "ent_coef_by_kind": pol.get("ent_coef_by_kind", [[8, 0.006], [5, 0.006], [7, 0.003], [1, 0.003]]),
+            "ent_coef": pol.get("ent_coef", 0.00025),
+            "ent_coef_by_kind": pol.get("ent_coef_by_kind", [[6, 0.006], [5, 0.006], [7, 0.003], [1, 0.004], [8, 0.003]]),
             "ent_coef_seat_scaled": False,
-            "exploration_by_kind": pol.get("exploration_by_kind", [[8, 0.025], [5, 0.025], [7, 0.012], [1, 0.025], [6, 0.006]]),
+            "exploration_by_kind": pol.get("exploration_by_kind", [[6, 0.025], [5, 0.025], [7, 0.014], [1, 0.025], [8, 0.010]]),
             "exploration_choice_uniform": True,
             "exclude_discard_potion_uniform": True,
-            "uniform_kl_by_kind": pol.get("uniform_kl_by_kind", [[8, 0.0012], [5, 0.0012], [7, 0.0004], [1, 0.0008], [3, 0.0001], [6, 0.0003]]),
+            "uniform_kl_by_kind": pol.get("uniform_kl_by_kind", [[6, 0.0014], [5, 0.0012], [7, 0.0005], [1, 0.0010], [2, 0.0002], [3, 0.0001], [8, 0.0004]]),
             "ent_normalize": False,
             "vf_coef": 0.5,
             "value_clip": None,
@@ -221,7 +247,7 @@ def build_coop_config(
             "grad_clip": 1.0,
             "target_kl": 0.02,
             "kl_lr_target": pol.get("kl_lr_target", 0.0065),
-            "ema_decay": 0.95,
+            "ema_decay": pol.get("ema_decay", 0.985),
             "bf16": True,
             "recompute_values": False,
             "decoupled_clip_anchor": False,
@@ -248,11 +274,25 @@ def build_coop_config(
                 if v22_shared and float(pol.get("v22_shared_lr_mult", 1.0)) != 1.0
                 else {}
             ),
+            **(
+                {
+                    "coop_control_lr_mult": float(pol.get("coop_control_lr_mult", pol.get("v22_shared_lr_mult", 1.0))),
+                }
+                if has_any_coop_ctrl and float(pol.get("coop_control_lr_mult", pol.get("v22_shared_lr_mult", 1.0))) != 1.0
+                else {}
+            ),
+            **(
+                {
+                    "role_control_lr_mult": float(pol.get("role_control_lr_mult", 3.0)),
+                }
+                if has_any_role_ctrl and float(pol.get("role_control_lr_mult", 3.0)) != 1.0
+                else {}
+            ),
         },
         "rewards": dict(rew["rewards"]),
         "rollout": {
             "segment_len": 256,
-            "max_pending_steps": 1024,
+            "max_pending_steps": 4096,
             "keep_bootstrap_sample": True,
         },
         "episodes": {
@@ -262,11 +302,22 @@ def build_coop_config(
             "lineup_ascensions": [],
         },
         "hard_case": {
-            "mode": "seed_replay",
+            "mode": str(pol.get("hard_case_mode", "seed_replay")),
             "p_hard": pol.get("p_hard", 0.30),
             "pool_size": 512,
             "max_replays": pol.get("max_replays", 3),
             "max_age_updates": 200,
+            **(
+                {
+                    "p_fork": float(pol.get("p_fork", 0.60)),
+                    "fork_floor_min": int(pol.get("fork_floor_min", 26)),
+                    "fork_floor_max": int(pol.get("fork_floor_max", 45)),
+                    "fork_on_card_reward": bool(pol.get("fork_on_card_reward", True)),
+                    "max_snapshots_per_ep": int(pol.get("max_snapshots_per_ep", 2)),
+                }
+                if str(pol.get("hard_case_mode", "seed_replay")) in ("midrun_fork", "mixed")
+                else {}
+            ),
         },
         "actor": {
             "actors": hw["actors"],
@@ -384,6 +435,12 @@ def prepare_seed_checkpoint_and_config(
         prev_m = prev.get("model", {})
         prev_a = prev.get("actor", {})
         prev_v22 = bool(prev_m.get("calc6_inputs", False)) or v22_graft
+        prev_coop_ctrl = bool(prev_m.get("coop_control_v1", False))
+        prev_coop_ctrl_v2 = bool(prev_m.get("coop_control_v2", False))
+        prev_extra_mods = tuple(
+            m for m in GRAFTABLE_CONTROL_MODULES
+            if m not in ("coop_control_v1", "coop_control_v2") and bool(prev_m.get(m, False))
+        )
         cfg_dict = build_coop_config(
             run_name=run_name,
             run_root=run_root,
@@ -399,6 +456,9 @@ def prepare_seed_checkpoint_and_config(
             reset_flags=int(prev_a.get("reset_flags", V22_RESET_FLAGS if prev_v22 else 15131)),
             seed=seed,
             v22_shared=prev_v22,
+            coop_control_v1=prev_coop_ctrl,
+            coop_control_v2=prev_coop_ctrl_v2,
+            extra_control_modules=prev_extra_mods,
             hw_preset=hw_preset,
             reward_preset=reward_preset,
             policy_preset=policy_preset,
@@ -515,16 +575,22 @@ def prepare_seed_checkpoint_and_config(
         if use_v22:
             for mod_name in V22_SHARED_MODULES:
                 mc_kwargs[mod_name] = True
+            mc_kwargs["coop_control_v1"] = True
+            mc_kwargs["coop_control_v2"] = True
         mc = ModelConfig(**mc_kwargs)
         net = SpireNet(tok.layout, mc, catalog)
-        if use_v22 and not bool(src_mc.get("calc6_inputs", False)):
+        if use_v22 and (
+            not bool(src_mc.get("calc6_inputs", False))
+            or not bool(src_mc.get("coop_control_v1", False))
+            or not bool(src_mc.get("coop_control_v2", False))
+        ):
             missing, unexpected = net.load_state_dict(src_sd, strict=False)
             if unexpected:
                 raise RuntimeError(f"v2.2 graft found unexpected source keys: {unexpected}")
             grafted_sd = copy.deepcopy(net.state_dict())
             print(
                 f"Route B-Full surgical graft: preserved {len(src_sd)}/{len(src_sd)} backbone tensors, "
-                f"mounted {len(missing)} zero-init v2.2 shared tensors (rf={rf})"
+                f"mounted {len(missing)} zero-init v2.2/coop tensors (rf={rf})"
             )
         else:
             net.load_state_dict(src_sd, strict=True)
@@ -572,6 +638,192 @@ def prepare_seed_checkpoint_and_config(
     return cfg_path, seed_ckpt_path
 
 
+def graft_control_modules_checkpoint(
+    ckpt_path: Path,
+    *,
+    modules: list[str] | tuple[str, ...] = ("coop_control_v1", "coop_control_v2"),
+    run_dir: Path | None = None,
+    backup: bool = True,
+) -> dict[str, Any]:
+    """Surgically graft one or more zero-init control modules onto an existing trainable checkpoint.
+
+    Supported modules: ``coop_control_v1``, ``coop_control_v2``, ``necro_control_v1``,
+    ``necro_control_v2``, ``silent_control_v1``, ``silent_control_v2``.
+
+    Preserves 100% of existing ``model`` weights, ``ema`` weights, per-parameter AdamW moments
+    (``step`` / ``exp_avg`` / ``exp_avg_sq``), ``counters``, ``ret_moments``, and ``rng`` with
+    exact ``0.0`` Step-0 forward parity, and updates ``config.json`` / ``coop_train_config.json``
+    when ``run_dir`` is provided.
+    """
+    req_mods = tuple(dict.fromkeys(m.strip() for m in modules if m.strip()))
+    if not req_mods:
+        raise ValueError("modules must be non-empty")
+    invalid = [m for m in req_mods if m not in GRAFTABLE_CONTROL_MODULES]
+    if invalid:
+        raise ValueError(f"Unsupported graft module(s) {invalid}; allowed: {GRAFTABLE_CONTROL_MODULES}")
+
+    if str(SPIRENET_PY) not in sys.path:
+        sys.path.insert(0, str(SPIRENET_PY))
+    os.environ["SPIREHOST_LOCALIZATION"] = str(DEFAULT_LOC_JSON)
+
+    import shutil
+    import torch
+    from spire.learner import PPOConfig, _param_groups
+    from spire.model import ModelConfig, SpireNet, model_config_dict
+    from spire.tokenize import Tokenizer, TokenizerConfig
+    from spire.train import build
+    from spire.vocab import Catalog, Vocab
+
+    ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    extra = dict(ck.get("extra") or {})
+    old_mc_dict = dict(extra["model_config"])
+    to_add = tuple(m for m in req_mods if not bool(old_mc_dict.get(m, False)))
+    if not to_add:
+        return {"already_grafted": True, "added_modules": [], "added_tensors": 0, "added_params": 0}
+
+    vocab = Vocab.load(HOST_VOCAB_DIR / "vocab.json")
+    catalog = Catalog.load(HOST_VOCAB_DIR / "catalog.json", vocab)
+    tok_fields = {f.name for f in TokenizerConfig.__dataclass_fields__.values()}
+    tc_kw = {
+        k: (tuple(v) if k == "token_buckets" and isinstance(v, list) else v)
+        for k, v in (extra.get("tokenizer") or {}).items()
+        if k in tok_fields
+    }
+    tok = Tokenizer(vocab, TokenizerConfig(**tc_kw), native=False)
+
+    old_mc = ModelConfig.from_dict(old_mc_dict)
+    new_mc_dict = dict(old_mc_dict)
+    for m in to_add:
+        new_mc_dict[m] = True
+    new_mc = ModelConfig.from_dict(new_mc_dict)
+
+    old_net = SpireNet(tok.layout, old_mc, catalog)
+    new_net = SpireNet(tok.layout, new_mc, catalog)
+
+    allowed_prefixes = tuple(f"{m}." for m in to_add)
+    missing_m, unexpected_m = new_net.load_state_dict(ck["model"], strict=False)
+    if unexpected_m or not missing_m or not all(k.startswith(allowed_prefixes) for k in missing_m):
+        raise RuntimeError(f"Unexpected model graft diff: missing={missing_m}, unexpected={unexpected_m}")
+    new_model_sd = copy.deepcopy(new_net.state_dict())
+
+    new_ema_sd: dict[str, Any] | None = None
+    if ck.get("ema") is not None:
+        ema_net = SpireNet(tok.layout, new_mc, catalog)
+        missing_e, unexpected_e = ema_net.load_state_dict(ck["ema"], strict=False)
+        if unexpected_e or set(missing_e) != set(missing_m):
+            raise RuntimeError(f"Unexpected EMA graft diff: missing={missing_e}, unexpected={unexpected_e}")
+        new_ema_sd = copy.deepcopy(ema_net.state_dict())
+
+    # Preserve per-parameter AdamW moments 1-to-1 by parameter name
+    new_opt_sd = ck.get("optimizer")
+    if isinstance(new_opt_sd, dict) and "param_groups" in new_opt_sd:
+        ppo_cfg = build(PPOConfig, ck["config"]) if isinstance(ck.get("config"), dict) else PPOConfig()
+        pg_kwargs = dict(
+            weight_decay=ppo_cfg.weight_decay,
+            plan_lr_mult=ppo_cfg.plans.plan_lr_mult,
+            public_inputs_v2_lr_mult=ppo_cfg.public_inputs_v2_lr_mult,
+            fool_mech_lr_mult=ppo_cfg.fool_mech_lr_mult,
+            crystal_mech_lr_mult=ppo_cfg.crystal_mech_lr_mult,
+            class_deck_mech_lr_mult=ppo_cfg.class_deck_mech_lr_mult,
+            v22_shared_lr_mult=ppo_cfg.v22_shared_lr_mult,
+            coop_control_lr_mult=ppo_cfg.coop_control_lr_mult,
+            role_control_lr_mult=ppo_cfg.role_control_lr_mult,
+        )
+        old_id_to_name = {id(p): n for n, p in old_net.named_parameters()}
+        old_groups = _param_groups(old_net, **pg_kwargs)
+        old_opt = torch.optim.AdamW(old_groups, lr=ppo_cfg.lr, betas=ppo_cfg.betas, eps=ppo_cfg.adam_eps)
+        old_flat_names: list[str] = [old_id_to_name[id(p)] for g in old_opt.param_groups for p in g["params"]]
+        old_saved_ids: list[int] = [pid for g in new_opt_sd["param_groups"] for pid in g["params"]]
+        if len(old_flat_names) == len(old_saved_ids):
+            old_state = new_opt_sd.get("state", {})
+            state_by_name = {
+                nm: copy.deepcopy(old_state[pid])
+                for nm, pid in zip(old_flat_names, old_saved_ids)
+                if pid in old_state
+            }
+            new_id_to_name = {id(p): n for n, p in new_net.named_parameters()}
+            new_groups = _param_groups(new_net, **pg_kwargs)
+            new_opt = torch.optim.AdamW(new_groups, lr=ppo_cfg.lr, betas=ppo_cfg.betas, eps=ppo_cfg.adam_eps)
+            new_template = new_opt.state_dict()
+            # Carry over per-group lr/lr_mult/betas from saved optimizer where group tags match
+            saved_by_tag = {
+                (
+                    bool(g.get("role_control")), bool(g.get("coop_control")), bool(g.get("v22_shared")),
+                    bool(g.get("class_deck_mech")), bool(g.get("crystal_mech")), bool(g.get("fool_mech")),
+                    bool(g.get("public_inputs_v2")), bool(g.get("plan")), float(g.get("weight_decay", 0.0)) > 0.0,
+                ): g
+                for g in new_opt_sd["param_groups"]
+            }
+            for ng in new_template["param_groups"]:
+                tag = (
+                    bool(ng.get("role_control")), bool(ng.get("coop_control")), bool(ng.get("v22_shared")),
+                    bool(ng.get("class_deck_mech")), bool(ng.get("crystal_mech")), bool(ng.get("fool_mech")),
+                    bool(ng.get("public_inputs_v2")), bool(ng.get("plan")), float(ng.get("weight_decay", 0.0)) > 0.0,
+                )
+                if tag in saved_by_tag:
+                    ng["lr"] = saved_by_tag[tag]["lr"]
+                    if "lr_mult" in saved_by_tag[tag]:
+                        ng["lr_mult"] = saved_by_tag[tag]["lr_mult"]
+            new_flat_names = [new_id_to_name[id(p)] for g in new_opt.param_groups for p in g["params"]]
+            new_flat_ids = [pid for g in new_template["param_groups"] for pid in g["params"]]
+            remapped_state: dict[int, Any] = {}
+            for nm, pid in zip(new_flat_names, new_flat_ids):
+                if nm in state_by_name:
+                    remapped_state[pid] = state_by_name[nm]
+            new_template["state"] = remapped_state
+            new_opt_sd = new_template
+
+    extra["model_config"] = model_config_dict(new_mc)
+    ck["model"] = new_model_sd
+    if new_ema_sd is not None:
+        ck["ema"] = new_ema_sd
+    ck["optimizer"] = new_opt_sd
+    ck["extra"] = extra
+
+    if backup:
+        tag_sfx = "_".join(to_add) if len(to_add) <= 2 else f"{len(to_add)}mods"
+        bak = ckpt_path.with_name(f"{ckpt_path.stem}.pre_{tag_sfx}.pt")
+        if not bak.exists():
+            shutil.copy2(ckpt_path, bak)
+    tmp = ckpt_path.with_suffix(".pt.tmp")
+    torch.save(ck, tmp)
+    os.replace(tmp, ckpt_path)
+
+    if run_dir is not None:
+        for cfg_name in ("config.json", "coop_train_config.json"):
+            cp = run_dir / cfg_name
+            if cp.is_file():
+                d = json.loads(cp.read_text(encoding="utf-8"))
+                m_sec = d.setdefault("model", {})
+                for m in to_add:
+                    m_sec[m] = True
+                tmp_c = cp.with_suffix(".json.tmp")
+                tmp_c.write_text(json.dumps(d, indent=2), encoding="utf-8")
+                os.replace(tmp_c, cp)
+
+    return {
+        "already_grafted": False,
+        "added_modules": list(to_add),
+        "added_tensors": len(missing_m),
+        "added_params": sum(int(new_model_sd[k].numel()) for k in missing_m),
+    }
+
+
+def graft_coop_control_v1_checkpoint(
+    ckpt_path: Path,
+    *,
+    run_dir: Path | None = None,
+    backup: bool = True,
+) -> dict[str, Any]:
+    """Backward-compatible wrapper grafting ``coop_control_v1``."""
+    return graft_control_modules_checkpoint(
+        ckpt_path,
+        modules=("coop_control_v1",),
+        run_dir=run_dir,
+        backup=backup,
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="SpireNet 19M Multiplayer Co-op PPO Fine-Tuning launcher.")
     ap.add_argument("--init-checkpoint", type=Path, default=None)
@@ -587,10 +839,28 @@ def main() -> int:
     ap.add_argument("--max-updates", type=int, default=None)
     ap.add_argument("--duration", type=float, default=None)
     ap.add_argument("--seed", type=int, default=20269001)
-    ap.add_argument("--v22-graft", action="store_true", help="Surgically graft all 8 shared v2.2 modules (zero-init, rf=134216475) onto a v2.1 co-op backbone.")
+    ap.add_argument("--v22-graft", action="store_true", help="Surgically graft all 8 shared v2.2 modules + coop_control_v1/v2 (zero-init, rf=134216475) onto a v2.1 co-op backbone.")
+    ap.add_argument("--graft-coop-control", action="store_true", help="Surgically graft zero-init coop_control_v1 + coop_control_v2 onto <run_dir>/ckpt/latest.pt and exit.")
+    ap.add_argument(
+        "--graft-modules",
+        default="",
+        help="Comma-separated zero-init control modules to graft onto <run_dir>/ckpt/latest.pt and exit "
+             "(e.g. coop_control_v2,necro_control_v1,necro_control_v2,silent_control_v1,silent_control_v2).",
+    )
     ap.add_argument("--prepare-only", action="store_true")
     ap.add_argument("--no-tb-bridge", action="store_true")
     args = ap.parse_args()
+
+    if args.graft_modules or args.graft_coop_control:
+        run_dir = args.run_root / args.run_name
+        mods = (
+            [m.strip() for m in args.graft_modules.split(",") if m.strip()]
+            if args.graft_modules
+            else ["coop_control_v1", "coop_control_v2"]
+        )
+        res = graft_control_modules_checkpoint(run_dir / "ckpt" / "latest.pt", modules=mods, run_dir=run_dir)
+        print(f"Control module graft result for {run_dir} ({mods}): {res}")
+        return 0
 
     init_ckpt = resolve_default_init_checkpoint(args.profile, args.init_checkpoint)
     _, _, pol_eff, _ = resolve_preset_triad(

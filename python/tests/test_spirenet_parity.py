@@ -568,3 +568,671 @@ def test_spirenet_v22_all_six_roles_parity(
     assert float(np.max(np.abs(pt_logits - cs_logits))) < logit_tol, f"{character} v2.2 ({dtype}): logit diff exceeded {logit_tol}"
     assert abs(pt_val - cs["value"]) < val_tol, f"{character} v2.2 ({dtype}): value diff exceeded {val_tol}"
     assert abs(pt_pwin - cs["win_prob"]) < val_tol, f"{character} v2.2 ({dtype}): pwin diff exceeded {val_tol}"
+
+
+def _build_minimal_frame(
+    *,
+    vocab_hash: int,
+    catalog_hash: int,
+    kind: int,
+    in_combat: bool,
+    floor: int,
+    n_seats: int,
+    acting_seat: int,
+    seats: list[list[int]],
+    creatures: list[list[int]],
+    cards: list[list[int]],
+    powers: list[list[int]],
+    intents: list[list[int]],
+    options: list[list[int]],
+    actions: list[list[int]],
+    vars_rows: list[list[int]] | None = None,
+) -> bytes:
+    """Pack a valid 16-table binary SPOB frame matching SpireNetSchema for parity tests."""
+    import struct
+
+    n_cols = [32, 25, 8, 16, 10, 10, 9, 7, 5, 3, 6, 2, 14, 6, 6, 7]
+    tables: list[list[list[int]]] = [[] for _ in range(16)]
+    tables[0] = seats
+    tables[1] = cards
+    tables[2] = vars_rows or []
+    tables[3] = creatures
+    tables[4] = powers
+    tables[5] = intents
+    tables[12] = options
+    tables[15] = actions
+
+    glob = [0] * 64
+    glob[0] = kind
+    glob[2] = n_seats
+    glob[5] = acting_seat
+    glob[6] = 10  # ascension
+    glob[11] = floor
+    glob[19] = 1 if in_combat else 0
+    glob[20] = 2 if in_combat else 0  # COMBAT_ROUND
+
+    # Header (16 words) + Global (64 words) + Directory (16 * 5 = 80 words) = 160 words = 640 bytes
+    data = bytearray()
+    dir_words: list[int] = []
+    cur_off = 640
+    for tid in range(16):
+        rows = tables[tid]
+        nc = n_cols[tid]
+        row_bytes = len(rows) * nc * 4
+        dir_words.extend([tid, len(rows), nc, cur_off, row_bytes])
+        for row in rows:
+            assert len(row) == nc
+            data.extend(struct.pack(f"<{nc}i", *row))
+        cur_off += row_bytes
+
+    hdr = [0] * 16
+    hdr[0] = 0x424F5053  # "SPOB"
+    hdr[1] = 1           # schema version
+    hdr[2] = 1           # MsgType.OBS
+    hdr[3] = vocab_hash
+    hdr[4] = catalog_hash
+    hdr[7] = 640 + len(data)
+    hdr[8] = 16
+    hdr[9] = 64
+    hdr[12] = len(actions)
+
+    return struct.pack("<16i", *hdr) + struct.pack("<64i", *glob) + struct.pack("<80i", *dir_words) + bytes(data)
+
+
+@pytest.mark.skipif(
+    not ((REPO_ROOT / "third_party" / "spirenet" / "py" / "spire" / "coop_control_v1.py").exists()
+         and (REPO_ROOT / "third_party" / "spirenet" / "host" / "vocab" / "vocab.json").exists()),
+    reason="Requires third_party/spirenet coop_control_v1 module and host vocab/catalog",
+)
+def test_spirenet_coop_control_v1_zero_init_solo_noop_and_csharp_parity(tmp_path: Path) -> None:
+    """Verify coop_control_v1:
+    1) Exact 0.0 Step-0 forward parity on zero-init graft,
+    2) Exact 0.0 no-op on 1-seat solo frames even with non-zero weights,
+    3) Strict fp32 numerical parity (<5e-5) between PyTorch and pure-.NET SpireNetModel.V22Coop.cs
+       with non-zero weights across all 4 branches (2P COMBAT HAND/SEAT/CREATURE + 2P REST MEND)."""
+    spirenet_py = REPO_ROOT / "third_party" / "spirenet" / "py"
+    vocab_dir = REPO_ROOT / "third_party" / "spirenet" / "host" / "vocab"
+    # Ensure spire imports resolve from third_party/spirenet/py even if spire-advisor was imported earlier
+    for mod in [m for m in list(sys.modules) if m == "spire" or m.startswith("spire.")]:
+        del sys.modules[mod]
+    sys.path.insert(0, str(spirenet_py))
+
+    from spire import schema as S
+    from spire.model import ModelConfig, SpireNet, model_config_dict
+    from spire.proto import parse_frame
+    from spire.tokenize import Tokenizer, TokenizerConfig
+    from spire.vocab import Catalog, Vocab
+
+    vocab = Vocab.load(vocab_dir / "vocab.json")
+    catalog = Catalog.load(vocab_dir / "catalog.json", vocab)
+    tc = TokenizerConfig(
+        token_buckets=(64, 128, 256),
+        coop_features=True,
+        mend_target=True,
+        forecast=False,
+        calc=False,
+        structured_obs=False,
+        public_inputs_v2=False,
+    )
+    tok = Tokenizer(vocab, tc, native=False)
+
+    base_mc = ModelConfig(
+        d_model=64, n_layers=1, n_heads=2, d_ff=128, d_id=32, d_cond=32, d_static=32,
+        seat_symmetry=True, value_bins=51, value_vmin=-0.5, value_vmax=2.5, value_sigma=0.05,
+        coop_control_v1=False,
+    )
+    coop_mc = ModelConfig(
+        d_model=64, n_layers=1, n_heads=2, d_ff=128, d_id=32, d_cond=32, d_static=32,
+        seat_symmetry=True, value_bins=51, value_vmin=-0.5, value_vmax=2.5, value_sigma=0.05,
+        coop_control_v1=True,
+    )
+    torch.manual_seed(12345)
+    net_base = SpireNet(tok.layout, base_mc, catalog).eval()
+    net_coop = SpireNet(tok.layout, coop_mc, catalog).eval()
+    missing, unexpected = net_coop.load_state_dict(net_base.state_dict(), strict=False)
+    assert not unexpected and missing and all(k.startswith("coop_control_v1.") for k in missing)
+
+    def _seat_row(s: int, ch: int, cre_row: int, hp: int, mhp: int, blk: int, en: int, alive: int, ready: int, exh: int = 0) -> list[int]:
+        r = [0] * 32
+        r[int(S.SeatCol.SEAT)] = s
+        r[int(S.SeatCol.CHARACTER_ID)] = ch
+        r[int(S.SeatCol.CREATURE_ROW)] = cre_row
+        r[int(S.SeatCol.HP)] = hp
+        r[int(S.SeatCol.MAX_HP)] = mhp
+        r[int(S.SeatCol.BLOCK)] = blk
+        r[int(S.SeatCol.ENERGY)] = en
+        r[int(S.SeatCol.MAX_ENERGY)] = 3
+        r[int(S.SeatCol.ALIVE)] = alive
+        r[int(S.SeatCol.READY_TO_END_TURN)] = ready
+        r[int(S.SeatCol.EXHAUST_COUNT)] = exh
+        return r
+
+    def _cre_row(ck: int, seat: int, model_id: int, hp: int, mhp: int, blk: int = 0, alive: int = 1) -> list[int]:
+        r = [0] * 16
+        r[int(S.CreatureCol.KIND)] = ck
+        r[int(S.CreatureCol.SEAT)] = seat
+        r[int(S.CreatureCol.MODEL_ID)] = model_id
+        r[int(S.CreatureCol.HP)] = hp
+        r[int(S.CreatureCol.MAX_HP)] = mhp
+        r[int(S.CreatureCol.BLOCK)] = blk
+        r[int(S.CreatureCol.ALIVE)] = alive
+        r[int(S.CreatureCol.HITTABLE)] = 1
+        return r
+
+    def _card_row(zone: int, seat: int, pos: int, cid: int, upg: int = 0, cost: int = 1, can_play: int = 1) -> list[int]:
+        r = [0] * 25
+        r[int(S.CardCol.ZONE)] = zone
+        r[int(S.CardCol.SEAT)] = seat
+        r[int(S.CardCol.POS)] = pos
+        r[int(S.CardCol.CARD_ID)] = cid
+        r[int(S.CardCol.UPGRADE_LEVEL)] = upg
+        r[int(S.CardCol.ENERGY_COST)] = cost
+        r[int(S.CardCol.HAND_FLAGS)] = int(S.HandFlag.CAN_PLAY) if can_play else 0
+        r[int(S.CardCol.COUNT)] = 1
+        r[int(S.CardCol.LINK_ROW)] = -1
+        return r
+
+    def _pw_row(owner: int, pid: int, amt: int) -> list[int]:
+        r = [0] * 10
+        r[int(S.PowerCol.OWNER_ROW)] = owner
+        r[int(S.PowerCol.POWER_ID)] = pid
+        r[int(S.PowerCol.AMOUNT)] = amt
+        r[int(S.PowerCol.APPLIER_ROW)] = -1
+        return r
+
+    def _int_row(owner: int, itype: int, hits: int, d0: int, d1: int, d2: int = -1, d3: int = -1) -> list[int]:
+        r = [0] * 10
+        r[int(S.IntentCol.OWNER_ROW)] = owner
+        r[int(S.IntentCol.INTENT_TYPE)] = itype
+        r[int(S.IntentCol.HITS)] = hits
+        r[int(S.IntentCol.DMG_SEAT0)] = d0
+        r[int(S.IntentCol.DMG_SEAT1)] = d1
+        r[int(S.IntentCol.DMG_SEAT2)] = d2
+        r[int(S.IntentCol.DMG_SEAT3)] = d3
+        return r
+
+    def _act_row(verb: int, seat: int, src_t: int, src_r: int, tgt: int, aux: int = -1) -> list[int]:
+        r = [0] * 7
+        r[int(S.ActionCol.VERB)] = verb
+        r[int(S.ActionCol.SEAT)] = seat
+        r[int(S.ActionCol.SRC_TABLE)] = src_t
+        r[int(S.ActionCol.SRC_ROW)] = src_r
+        r[int(S.ActionCol.TGT_ROW)] = tgt
+        r[int(S.ActionCol.AUX)] = aux
+        return r
+
+    def _opt_row(okind: int, seat: int, pos: int, key_id: int) -> list[int]:
+        r = [0] * 14
+        r[int(S.OptionCol.KIND)] = okind
+        r[int(S.OptionCol.SEAT)] = seat
+        r[int(S.OptionCol.POS)] = pos
+        r[int(S.OptionCol.KEY_ID)] = key_id
+        r[int(S.OptionCol.REF_TABLE)] = -1
+        r[int(S.OptionCol.REF_ROW)] = -1
+        return r
+
+    ch_ic = vocab["character"].index["IRONCLAD"]
+    ch_si = vocab["character"].index["SILENT"]
+    mon_id = next(v for k, v in vocab["monster"].index.items() if v > 1)
+    int_atk = vocab["enum:IntentType"].index["Attack"]
+
+    # Frame A: 2P COMBAT with MultiplayerOnly cards, enemy co-op powers, lethal intent on seat 1
+    f_combat_2p = _build_minimal_frame(
+        vocab_hash=vocab.hash, catalog_hash=catalog.hash,
+        kind=int(S.Kind.COMBAT), in_combat=True, floor=31, n_seats=2, acting_seat=0,
+        seats=[
+            _seat_row(0, ch_ic, 0, hp=68, mhp=80, blk=14, en=3, alive=1, ready=0, exh=4),
+            _seat_row(1, ch_si, 1, hp=18, mhp=70, blk=5, en=2, alive=1, ready=0, exh=2),
+        ],
+        creatures=[
+            _cre_row(int(S.CreatureKind.PLAYER), 0, ch_ic, 68, 80, 14),
+            _cre_row(int(S.CreatureKind.PLAYER), 1, ch_si, 18, 70, 5),
+            _cre_row(int(S.CreatureKind.ENEMY), -1, mon_id, 240, 240, 0),
+        ],
+        cards=[
+            _card_row(int(S.Zone.HAND), 0, 0, vocab["card"].index["INTERCEPT"], 1, 1, 1),
+            _card_row(int(S.Zone.HAND), 0, 1, vocab["card"].index["LIFT"], 0, 1, 1),
+            _card_row(int(S.Zone.HAND), 0, 2, vocab["card"].index["DEMONIC_SHIELD"], 0, 0, 1),
+            _card_row(int(S.Zone.HAND), 0, 3, vocab["card"].index["FLANKING"], 0, 2, 1),
+            _card_row(int(S.Zone.HAND), 0, 4, vocab["card"].index["STRIKE_IRONCLAD"], 0, 1, 1),
+            _card_row(int(S.Zone.HAND), 1, 0, vocab["card"].index["BELIEVE_IN_YOU"], 0, 0, 1),
+            _card_row(int(S.Zone.HAND), 1, 1, vocab["card"].index["STRIKE_SILENT"], 0, 1, 1),
+        ],
+        powers=[
+            _pw_row(0, vocab["power"].index["BEACON_OF_HOPE_POWER"], 1),
+            _pw_row(2, vocab["power"].index["FLANKING_POWER"], 2),
+            _pw_row(2, vocab["power"].index["TAG_TEAM_POWER"], 1),
+        ],
+        intents=[_int_row(2, int_atk, 2, 8, 14)],  # 28 dmg to seat 1 (5 blk + 18 hp = 23 -> LETHAL!)
+        options=[],
+        actions=[
+            _act_row(int(S.Verb.PLAY_CARD), 0, int(S.Table.CARDS), 0, 1),
+            _act_row(int(S.Verb.PLAY_CARD), 0, int(S.Table.CARDS), 1, 1),
+            _act_row(int(S.Verb.PLAY_CARD), 0, int(S.Table.CARDS), 3, 2),
+            _act_row(int(S.Verb.PLAY_CARD), 0, int(S.Table.CARDS), 4, 2),
+            _act_row(int(S.Verb.END_TURN), 0, -1, -1, -1),
+        ],
+    )
+
+    # Frame B: 2P Campfire REST with HEAL / SMITH / MEND (seat 0 healthy 76/80, seat 1 injured 20/70)
+    f_rest_2p = _build_minimal_frame(
+        vocab_hash=vocab.hash, catalog_hash=catalog.hash,
+        kind=int(S.Kind.REST), in_combat=False, floor=15, n_seats=2, acting_seat=0,
+        seats=[
+            _seat_row(0, ch_ic, -1, hp=76, mhp=80, blk=0, en=0, alive=1, ready=0),
+            _seat_row(1, ch_si, -1, hp=20, mhp=70, blk=0, en=0, alive=1, ready=0),
+        ],
+        creatures=[], cards=[], powers=[], intents=[],
+        options=[
+            _opt_row(int(S.OptionKind.REST_OPTION), 0, 0, vocab["rest_option"].index["HEAL"]),
+            _opt_row(int(S.OptionKind.REST_OPTION), 0, 1, vocab["rest_option"].index["SMITH"]),
+            _opt_row(int(S.OptionKind.REST_OPTION), 0, 2, vocab["rest_option"].index["MEND"]),
+        ],
+        actions=[
+            _act_row(int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS), 0, -1),
+            _act_row(int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS), 1, -1),
+            _act_row(int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS), 2, -1, aux=1),
+        ],
+    )
+
+    # Frame C: 1P SOLO COMBAT (must be exact 0.0 no-op even with non-zero weights!)
+    f_solo_1p = _build_minimal_frame(
+        vocab_hash=vocab.hash, catalog_hash=catalog.hash,
+        kind=int(S.Kind.COMBAT), in_combat=True, floor=10, n_seats=1, acting_seat=0,
+        seats=[_seat_row(0, ch_ic, 0, hp=60, mhp=80, blk=5, en=3, alive=1, ready=0)],
+        creatures=[
+            _cre_row(int(S.CreatureKind.PLAYER), 0, ch_ic, 60, 80, 5),
+            _cre_row(int(S.CreatureKind.ENEMY), -1, mon_id, 50, 50, 0),
+        ],
+        cards=[_card_row(int(S.Zone.HAND), 0, 0, vocab["card"].index["STRIKE_IRONCLAD"], 0, 1, 1)],
+        powers=[], intents=[_int_row(1, int_atk, 1, 12, -1)], options=[],
+        actions=[
+            _act_row(int(S.Verb.PLAY_CARD), 0, int(S.Table.CARDS), 0, 1),
+            _act_row(int(S.Verb.END_TURN), 0, -1, -1, -1),
+        ],
+    )
+
+    # 1. Step-0 zero-init exact parity on all 3 frames
+    for fname, raw_b in (("combat2p", f_combat_2p), ("rest2p", f_rest_2p), ("solo1p", f_solo_1p)):
+        fr = parse_frame(raw_b)
+        b = tok.collate([tok.encode(fr)])
+        with torch.no_grad():
+            o0 = net_base(b)
+            o1 = net_coop(b)
+        assert float((o0["logits"][0, : fr.n_actions] - o1["logits"][0, : fr.n_actions]).abs().max()) == 0.0, f"{fname}: step-0 logit drift"
+        assert float((o0["value"] - o1["value"]).abs().max()) == 0.0, f"{fname}: step-0 value drift"
+
+    # 2. Populate non-zero weights on ALL 4 output projections so every branch fires strongly
+    assert net_coop.coop_control_v1 is not None
+    with torch.no_grad():
+        g = torch.Generator().manual_seed(20261221)
+        for p_out in (
+            net_coop.coop_control_v1.hand_out.weight,
+            net_coop.coop_control_v1.seat_out.weight,
+            net_coop.coop_control_v1.cre_out.weight,
+            net_coop.coop_control_v1.rest_out.weight,
+        ):
+            p_out.copy_(torch.empty_like(p_out).normal_(0.0, 0.35, generator=g))
+
+    # 2a. Solo 1-seat frame must STILL be exact 0.0 no-op!
+    fr_solo = parse_frame(f_solo_1p)
+    b_solo = tok.collate([tok.encode(fr_solo)])
+    with torch.no_grad():
+        assert float((net_base(b_solo)["logits"][0, : fr_solo.n_actions] - net_coop(b_solo)["logits"][0, : fr_solo.n_actions]).abs().max()) == 0.0
+
+    # 2b. 2P COMBAT and 2P REST must genuinely change outputs (non-vacuous parity check)
+    for fname, raw_b in (("combat2p", f_combat_2p), ("rest2p", f_rest_2p)):
+        fr = parse_frame(raw_b)
+        b = tok.collate([tok.encode(fr)])
+        with torch.no_grad():
+            delta = float((net_base(b)["logits"][0, : fr.n_actions] - net_coop(b)["logits"][0, : fr.n_actions]).abs().max())
+        assert delta > 1e-3, f"{fname}: coop_control_v1 branch produced negligible delta ({delta})"
+
+    # 3. Export .snm (fp32) and verify exact PyTorch <-> pure-.NET 9 parity across both 2P frames!
+    ck_path = tmp_path / "coop_ctrl_test.pt"
+    torch.save(
+        {
+            "ema": net_coop.state_dict(),
+            "model": net_coop.state_dict(),
+            "config": {"floors_scale": 50.0},
+            "extra": {
+                "model_config": model_config_dict(coop_mc),
+                "tokenizer": {
+                    "token_buckets": list(tc.token_buckets),
+                    "coop_features": True,
+                    "mend_target": True,
+                    "forecast": False,
+                    "calc": False,
+                    "structured_obs": False,
+                    "public_inputs_v2": False,
+                },
+            },
+        },
+        ck_path,
+    )
+    snm_path = tmp_path / "coop_ctrl_fp32.snm"
+    export_spirenet_checkpoint(
+        ck_path,
+        snm_path,
+        dtype="fp32",
+        spire_server_dir=str(spirenet_py),
+        vocab_dir=str(vocab_dir),
+        character="COOP",
+    )
+
+    exe = _ensure_csharp_runner()
+    for fname, raw_b in (("combat2p", f_combat_2p), ("rest2p", f_rest_2p)):
+        fr = parse_frame(raw_b)
+        b = tok.collate([tok.encode(fr)])
+        with torch.no_grad():
+            out = net_coop(b)
+        pt_logits = out["logits"][0, : fr.n_actions].numpy()
+        pt_val = float(out["value"][0])
+        pt_pwin = float(torch.sigmoid(out["pwin_logit"][0]))
+
+        fpath = tmp_path / f"{fname}.bin"
+        fpath.write_bytes(raw_b)
+        proc = subprocess.run([str(exe), "--infer-snm", str(snm_path), str(fpath)], capture_output=True, text=True, check=True)
+        cs = json.loads(proc.stdout.strip())
+        cs_logits = np.array(cs["logits"], dtype=np.float32)
+
+        max_logit_diff = float(np.max(np.abs(pt_logits - cs_logits)))
+        assert int(np.argmax(pt_logits)) == int(cs["best_action"]), f"{fname}: top-1 mismatch"
+        assert max_logit_diff < 5e-5, f"{fname}: coop_control_v1 logit diff {max_logit_diff} >= 5e-5"
+        assert abs(pt_val - cs["value"]) < 5e-5, f"{fname}: value diff too high"
+        assert abs(pt_pwin - cs["win_prob"]) < 5e-5, f"{fname}: pwin diff too high"
+
+
+@pytest.mark.skipif(
+    not ((REPO_ROOT / "third_party" / "spirenet" / "py" / "spire" / "coop_control_v2.py").exists()
+         and (REPO_ROOT / "third_party" / "spirenet" / "host" / "vocab" / "vocab.json").exists()),
+    reason="Requires third_party/spirenet coop_control_v2 module and host vocab/catalog",
+)
+def test_spirenet_coop_control_v2_zero_init_solo_noop_and_csharp_parity(tmp_path: Path) -> None:
+    """Verify coop_control_v2 (Table.VARS exact ally lethal save + team focus-fire lethal):
+    1) Exact 0.0 Step-0 forward parity stacked on top of coop_control_v1,
+    2) Exact 0.0 no-op on 1-seat solo frames even with non-zero weights,
+    3) Strict fp32 numerical parity (<5e-5) between PyTorch and pure-.NET SpireNetModel.V22Coop.cs
+       with live Table.VARS (Damage/Block/HitCount), ally-save, INTERCEPT dual-survival,
+       FLANKING/KNOCKDOWN/TAG_TEAM lethal flip, and BELIEVE_IN_YOU energy-gift lethal flip."""
+    spirenet_py = REPO_ROOT / "third_party" / "spirenet" / "py"
+    vocab_dir = REPO_ROOT / "third_party" / "spirenet" / "host" / "vocab"
+    for mod in [m for m in list(sys.modules) if m == "spire" or m.startswith("spire.")]:
+        del sys.modules[mod]
+    sys.path.insert(0, str(spirenet_py))
+
+    from spire import schema as S
+    from spire.model import ModelConfig, SpireNet, model_config_dict
+    from spire.proto import parse_frame
+    from spire.tokenize import Tokenizer, TokenizerConfig
+    from spire.vocab import Catalog, Vocab
+
+    vocab = Vocab.load(vocab_dir / "vocab.json")
+    catalog = Catalog.load(vocab_dir / "catalog.json", vocab)
+    tc = TokenizerConfig(
+        token_buckets=(64, 128, 256),
+        coop_features=True,
+        mend_target=True,
+        forecast=False,
+        calc=False,
+        structured_obs=False,
+        public_inputs_v2=False,
+    )
+    tok = Tokenizer(vocab, tc, native=False)
+
+    base_mc = ModelConfig(
+        d_model=64, n_layers=1, n_heads=2, d_ff=128, d_id=32, d_cond=32, d_static=32,
+        seat_symmetry=True, value_bins=51, value_vmin=-0.5, value_vmax=2.5, value_sigma=0.05,
+        coop_control_v1=True, coop_control_v2=False,
+    )
+    v2_mc = ModelConfig(
+        d_model=64, n_layers=1, n_heads=2, d_ff=128, d_id=32, d_cond=32, d_static=32,
+        seat_symmetry=True, value_bins=51, value_vmin=-0.5, value_vmax=2.5, value_sigma=0.05,
+        coop_control_v1=True, coop_control_v2=True,
+    )
+    torch.manual_seed(54321)
+    net_v1 = SpireNet(tok.layout, base_mc, catalog).eval()
+    net_v2 = SpireNet(tok.layout, v2_mc, catalog).eval()
+    missing, unexpected = net_v2.load_state_dict(net_v1.state_dict(), strict=False)
+    assert not unexpected and missing and all(k.startswith("coop_control_v2.") for k in missing)
+
+    def _seat_row(s: int, ch: int, cre_row: int, hp: int, mhp: int, blk: int, en: int, alive: int, ready: int) -> list[int]:
+        r = [0] * 32
+        r[int(S.SeatCol.SEAT)] = s
+        r[int(S.SeatCol.CHARACTER_ID)] = ch
+        r[int(S.SeatCol.CREATURE_ROW)] = cre_row
+        r[int(S.SeatCol.HP)] = hp
+        r[int(S.SeatCol.MAX_HP)] = mhp
+        r[int(S.SeatCol.BLOCK)] = blk
+        r[int(S.SeatCol.ENERGY)] = en
+        r[int(S.SeatCol.MAX_ENERGY)] = 3
+        r[int(S.SeatCol.ALIVE)] = alive
+        r[int(S.SeatCol.READY_TO_END_TURN)] = ready
+        return r
+
+    def _cre_row(ck: int, seat: int, model_id: int, hp: int, mhp: int, blk: int = 0, alive: int = 1) -> list[int]:
+        r = [0] * 16
+        r[int(S.CreatureCol.KIND)] = ck
+        r[int(S.CreatureCol.SEAT)] = seat
+        r[int(S.CreatureCol.MODEL_ID)] = model_id
+        r[int(S.CreatureCol.HP)] = hp
+        r[int(S.CreatureCol.MAX_HP)] = mhp
+        r[int(S.CreatureCol.BLOCK)] = blk
+        r[int(S.CreatureCol.ALIVE)] = alive
+        r[int(S.CreatureCol.HITTABLE)] = 1
+        return r
+
+    def _card_row(
+        zone: int, seat: int, pos: int, cid: int, upg: int = 0, cost: int = 1, can_play: int = 1,
+        var_off: int = 0, var_cnt: int = 0,
+    ) -> list[int]:
+        r = [0] * 25
+        r[int(S.CardCol.ZONE)] = zone
+        r[int(S.CardCol.SEAT)] = seat
+        r[int(S.CardCol.POS)] = pos
+        r[int(S.CardCol.CARD_ID)] = cid
+        r[int(S.CardCol.UPGRADE_LEVEL)] = upg
+        r[int(S.CardCol.ENERGY_COST)] = cost
+        r[int(S.CardCol.HAND_FLAGS)] = int(S.HandFlag.CAN_PLAY) if can_play else 0
+        r[int(S.CardCol.COUNT)] = 1
+        r[int(S.CardCol.LINK_ROW)] = -1
+        r[int(S.CardCol.VAR_OFF)] = var_off
+        r[int(S.CardCol.VAR_CNT)] = var_cnt
+        return r
+
+    def _var_row(owner_row: int, vid: int, shown: int, base: int | None = None, flags: int = 0, tgt: int = -1) -> list[int]:
+        r = [0] * 8
+        r[int(S.VarCol.OWNER_TABLE)] = int(S.Table.CARDS)
+        r[int(S.VarCol.OWNER_ROW)] = owner_row
+        r[int(S.VarCol.TARGET_ROW)] = tgt
+        r[int(S.VarCol.VAR_ID)] = vid
+        r[int(S.VarCol.SHOWN)] = shown
+        r[int(S.VarCol.BASE)] = shown if base is None else base
+        r[int(S.VarCol.ENCHANTED)] = shown
+        r[int(S.VarCol.FLAGS)] = flags
+        return r
+
+    def _pw_row(owner: int, pid: int, amt: int) -> list[int]:
+        r = [0] * 10
+        r[int(S.PowerCol.OWNER_ROW)] = owner
+        r[int(S.PowerCol.POWER_ID)] = pid
+        r[int(S.PowerCol.AMOUNT)] = amt
+        r[int(S.PowerCol.APPLIER_ROW)] = -1
+        return r
+
+    def _int_row(owner: int, itype: int, hits: int, d0: int, d1: int, d2: int = -1, d3: int = -1) -> list[int]:
+        r = [0] * 10
+        r[int(S.IntentCol.OWNER_ROW)] = owner
+        r[int(S.IntentCol.INTENT_TYPE)] = itype
+        r[int(S.IntentCol.HITS)] = hits
+        r[int(S.IntentCol.DMG_SEAT0)] = d0
+        r[int(S.IntentCol.DMG_SEAT1)] = d1
+        r[int(S.IntentCol.DMG_SEAT2)] = d2
+        r[int(S.IntentCol.DMG_SEAT3)] = d3
+        return r
+
+    def _act_row(verb: int, seat: int, src_t: int, src_r: int, tgt: int) -> list[int]:
+        r = [0] * 7
+        r[int(S.ActionCol.VERB)] = verb
+        r[int(S.ActionCol.SEAT)] = seat
+        r[int(S.ActionCol.SRC_TABLE)] = src_t
+        r[int(S.ActionCol.SRC_ROW)] = src_r
+        r[int(S.ActionCol.TGT_ROW)] = tgt
+        r[int(S.ActionCol.AUX)] = -1
+        return r
+
+    ch_ic = vocab["character"].index["IRONCLAD"]
+    ch_si = vocab["character"].index["SILENT"]
+    mon_id = next(v for k, v in vocab["monster"].index.items() if v > 1)
+    int_atk = vocab["enum:IntentType"].index["Attack"]
+    vid_dmg = vocab["var_name"].index["Damage"]
+    vid_blk = vocab["var_name"].index["Block"]
+    vid_hits = vocab["var_name"].index.get("HitCount", vocab["var_name"].index["Repeat"])
+
+    # Live Table.VARS rows attached to hand cards (0..7)
+    vars_2p = [
+        _var_row(0, vid_blk, 12),      # INTERCEPT live block=12 -> dual-survival check
+        _var_row(1, vid_blk, 10),      # LIFT live block=10 -> saves seat 1 (unblk=23 vs hp=18 -> 13 < 18!)
+        _var_row(4, vid_dmg, 16),      # STRIKE_IRONCLAD boosted live dmg=16
+        _var_row(6, vid_dmg, 14),      # Seat 1 playable attack live dmg=14
+        _var_row(6, vid_hits, 2),      # Seat 1 2-hit attack -> 28 dmg!
+        _var_row(7, vid_dmg, 30),      # Seat 1 3-cost unplayable attack (en=1 -> unlocked by +2E!)
+    ]
+    f_combat_2p = _build_minimal_frame(
+        vocab_hash=vocab.hash, catalog_hash=catalog.hash,
+        kind=int(S.Kind.COMBAT), in_combat=True, floor=45, n_seats=2, acting_seat=0,
+        seats=[
+            _seat_row(0, ch_ic, 0, hp=65, mhp=80, blk=12, en=3, alive=1, ready=0),
+            _seat_row(1, ch_si, 1, hp=18, mhp=70, blk=5, en=1, alive=1, ready=0),
+        ],
+        creatures=[
+            _cre_row(int(S.CreatureKind.PLAYER), 0, ch_ic, 65, 80, 12),
+            _cre_row(int(S.CreatureKind.PLAYER), 1, ch_si, 18, 70, 5),
+            _cre_row(int(S.CreatureKind.ENEMY), -1, mon_id, 55, 80, 10),  # EHP=65 (team_dmg=44, FLANKING->72 flips!)
+            _cre_row(int(S.CreatureKind.ENEMY), -1, mon_id, 38, 60, 0),   # EHP=38 (team_dmg=44 -> lethal now!)
+        ],
+        cards=[
+            _card_row(int(S.Zone.HAND), 0, 0, vocab["card"].index["INTERCEPT"], 1, 1, 1, var_off=0, var_cnt=1),
+            _card_row(int(S.Zone.HAND), 0, 1, vocab["card"].index["LIFT"], 0, 1, 1, var_off=1, var_cnt=1),
+            _card_row(int(S.Zone.HAND), 0, 2, vocab["card"].index["FLANKING"], 0, 2, 1),
+            _card_row(int(S.Zone.HAND), 0, 3, vocab["card"].index["BELIEVE_IN_YOU"], 0, 0, 1),
+            _card_row(int(S.Zone.HAND), 0, 4, vocab["card"].index["STRIKE_IRONCLAD"], 0, 1, 1, var_off=2, var_cnt=1),
+            _card_row(int(S.Zone.HAND), 0, 5, vocab["card"].index["TAG_TEAM"], 0, 1, 1),
+            _card_row(int(S.Zone.HAND), 1, 0, vocab["card"].index["STRIKE_SILENT"], 0, 1, 1, var_off=3, var_cnt=2),
+            _card_row(int(S.Zone.HAND), 1, 1, vocab["card"].index["BLUDGEON"], 0, 3, 0, var_off=5, var_cnt=1),
+        ],
+        vars_rows=vars_2p,
+        powers=[_pw_row(3, vocab["power"].index["FLANKING_POWER"], 1)],
+        intents=[
+            _int_row(2, int_atk, 1, 10, 12),
+            _int_row(3, int_atk, 1, 6, 16),  # total 28 to seat 1 -> unblk=23 >= hp=18 (lethal! killing foe 3 saves seat 1!)
+        ],
+        options=[],
+        actions=[
+            _act_row(int(S.Verb.PLAY_CARD), 0, int(S.Table.CARDS), 0, 1),
+            _act_row(int(S.Verb.PLAY_CARD), 0, int(S.Table.CARDS), 1, 1),
+            _act_row(int(S.Verb.PLAY_CARD), 0, int(S.Table.CARDS), 2, 2),
+            _act_row(int(S.Verb.PLAY_CARD), 0, int(S.Table.CARDS), 3, 1),
+            _act_row(int(S.Verb.PLAY_CARD), 0, int(S.Table.CARDS), 4, 3),
+            _act_row(int(S.Verb.END_TURN), 0, -1, -1, -1),
+        ],
+    )
+
+    f_solo_1p = _build_minimal_frame(
+        vocab_hash=vocab.hash, catalog_hash=catalog.hash,
+        kind=int(S.Kind.COMBAT), in_combat=True, floor=10, n_seats=1, acting_seat=0,
+        seats=[_seat_row(0, ch_ic, 0, hp=60, mhp=80, blk=5, en=3, alive=1, ready=0)],
+        creatures=[
+            _cre_row(int(S.CreatureKind.PLAYER), 0, ch_ic, 60, 80, 5),
+            _cre_row(int(S.CreatureKind.ENEMY), -1, mon_id, 50, 50, 0),
+        ],
+        cards=[_card_row(int(S.Zone.HAND), 0, 0, vocab["card"].index["STRIKE_IRONCLAD"], 0, 1, 1, var_off=0, var_cnt=1)],
+        vars_rows=[_var_row(0, vid_dmg, 9)],
+        powers=[], intents=[_int_row(1, int_atk, 1, 12, -1)], options=[],
+        actions=[
+            _act_row(int(S.Verb.PLAY_CARD), 0, int(S.Table.CARDS), 0, 1),
+            _act_row(int(S.Verb.END_TURN), 0, -1, -1, -1),
+        ],
+    )
+
+    # 1. Step-0 exact 0.0 parity
+    for fname, raw_b in (("combat2p_v2", f_combat_2p), ("solo1p_v2", f_solo_1p)):
+        fr = parse_frame(raw_b)
+        b = tok.collate([tok.encode(fr)])
+        with torch.no_grad():
+            o0 = net_v1(b)
+            o1 = net_v2(b)
+        assert float((o0["logits"][0, : fr.n_actions] - o1["logits"][0, : fr.n_actions]).abs().max()) == 0.0, f"{fname}: step-0 drift"
+
+    # 2. Populate non-zero weights on BOTH coop_control_v2 branches (plus v1) so everything fires strongly
+    assert net_v2.coop_control_v2 is not None
+    with torch.no_grad():
+        g = torch.Generator().manual_seed(20261222)
+        for p_out in (net_v2.coop_control_v2.hand_out.weight, net_v2.coop_control_v2.cre_out.weight):
+            p_out.copy_(torch.empty_like(p_out).normal_(0.0, 0.35, generator=g))
+
+    # 2a. Solo 1-seat frame must remain exact 0.0 no-op
+    fr_solo = parse_frame(f_solo_1p)
+    b_solo = tok.collate([tok.encode(fr_solo)])
+    with torch.no_grad():
+        assert float((net_v1(b_solo)["logits"][0, : fr_solo.n_actions] - net_v2(b_solo)["logits"][0, : fr_solo.n_actions]).abs().max()) == 0.0
+
+    # 2b. 2P COMBAT must genuinely fire (non-vacuous parity check)
+    fr2 = parse_frame(f_combat_2p)
+    b2 = tok.collate([tok.encode(fr2)])
+    with torch.no_grad():
+        o1_2p = net_v1(b2)
+        o2_2p = net_v2(b2)
+    delta = float((o1_2p["logits"][0, : fr2.n_actions] - o2_2p["logits"][0, : fr2.n_actions]).abs().max())
+    assert delta > 1e-3, f"coop_control_v2 produced negligible delta ({delta})"
+
+    # 3. Export .snm (fp32) and verify exact PyTorch <-> pure-.NET 9 parity (<5e-5)
+    ck_path = tmp_path / "coop_ctrl_v2_test.pt"
+    torch.save(
+        {
+            "ema": net_v2.state_dict(),
+            "model": net_v2.state_dict(),
+            "config": {"floors_scale": 50.0},
+            "extra": {
+                "model_config": model_config_dict(v2_mc),
+                "tokenizer": {
+                    "token_buckets": list(tc.token_buckets),
+                    "coop_features": True,
+                    "mend_target": True,
+                    "forecast": False,
+                    "calc": False,
+                    "structured_obs": False,
+                    "public_inputs_v2": False,
+                },
+            },
+        },
+        ck_path,
+    )
+    snm_path = tmp_path / "coop_ctrl_v2_fp32.snm"
+    export_spirenet_checkpoint(
+        ck_path,
+        snm_path,
+        dtype="fp32",
+        spire_server_dir=str(spirenet_py),
+        vocab_dir=str(vocab_dir),
+        character="COOP",
+    )
+
+    exe = _ensure_csharp_runner()
+    pt_logits = o2_2p["logits"][0, : fr2.n_actions].numpy()
+    pt_val = float(o2_2p["value"][0])
+    pt_pwin = float(torch.sigmoid(o2_2p["pwin_logit"][0]))
+
+    fpath = tmp_path / "combat2p_v2.bin"
+    fpath.write_bytes(f_combat_2p)
+    proc = subprocess.run([str(exe), "--infer-snm", str(snm_path), str(fpath)], capture_output=True, text=True, check=True)
+    cs = json.loads(proc.stdout.strip())
+    cs_logits = np.array(cs["logits"], dtype=np.float32)
+
+    max_logit_diff = float(np.max(np.abs(pt_logits - cs_logits)))
+    assert int(np.argmax(pt_logits)) == int(cs["best_action"]), "coop_control_v2: top-1 mismatch"
+    assert max_logit_diff < 5e-5, f"coop_control_v2 logit diff {max_logit_diff} >= 5e-5"
+    assert abs(pt_val - cs["value"]) < 5e-5, "coop_control_v2: value diff too high"
+    assert abs(pt_pwin - cs["win_prob"]) < 5e-5, "coop_control_v2: pwin diff too high"
+
+

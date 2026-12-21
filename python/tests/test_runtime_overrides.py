@@ -11,6 +11,7 @@ import pytest
 import torch
 
 from sts2_rl.runtime_overrides import (
+    KIND_ID_TO_NAME,
     RUNTIME_OVERRIDES_FILENAME,
     apply_actor_overrides,
     apply_learner_overrides,
@@ -18,6 +19,23 @@ from sts2_rl.runtime_overrides import (
     validate_runtime_overrides,
     write_runtime_overrides,
 )
+
+
+def test_kind_id_to_name_matches_spire_schema() -> None:
+    import sys
+    from sts2_rl.spirenet_common import SPIRENET_PY
+
+    if str(SPIRENET_PY) not in sys.path:
+        sys.path.insert(0, str(SPIRENET_PY))
+    from spire.schema import Kind
+
+    assert KIND_ID_TO_NAME[int(Kind.MAP)] == "MAP"
+    assert KIND_ID_TO_NAME[int(Kind.COMBAT)] == "COMBAT"
+    assert KIND_ID_TO_NAME[int(Kind.CARD_REWARD)] == "CARD_REWARD"
+    assert KIND_ID_TO_NAME[int(Kind.EVENT)] == "EVENT"
+    assert KIND_ID_TO_NAME[int(Kind.SHOP)] == "SHOP"
+    assert KIND_ID_TO_NAME[int(Kind.REST)] == "REST"
+    assert int(Kind.EVENT) == 6 and int(Kind.REST) == 8
 
 
 def test_validate_runtime_overrides_accepts_safe_and_rejects_unsafe() -> None:
@@ -196,8 +214,8 @@ def test_closed_loop_controllers_cooldown_clamping_and_all_four_guards() -> None
     # and allow combat_temperature to step below 0.88 down to 0.84 when combat_nonargmax is still hot.
     frozen_trains = [
         {
-            "combat_nonargmax": 0.145,
-            "entropy_by_kind": {"MAP": 0.055, "EVENT": 0.052, "REST": 0.18, "SHOP": 0.40, "CARD_REWARD": 0.35},
+            "combat_nonargmax": 0.175,
+            "entropy_by_kind": {"MAP": 0.025, "EVENT": 0.018, "REST": 0.18, "SHOP": 0.40, "CARD_REWARD": 0.35},
         }
     ] * 5
     patch_uk, reasons_uk = compute_closed_loop_overrides(
@@ -205,8 +223,8 @@ def test_closed_loop_controllers_cooldown_clamping_and_all_four_guards() -> None
         recent_learners=[{"kept": 13000, "samples": 16400}] * 5,
         current_params={
             "combat_temperature": 0.88,
-            "ent_coef_by_kind": [[1, 0.015], [5, 0.008], [6, 0.004], [7, 0.004], [8, 0.015]],
-            "uniform_kl_by_kind": [[1, 0.0014], [3, 0.0001], [5, 0.0014], [6, 0.0006], [7, 0.0006], [8, 0.0016]],
+            "ent_coef_by_kind": [[1, 0.015], [5, 0.008], [6, 0.015], [7, 0.004], [8, 0.004]],
+            "uniform_kl_by_kind": [[1, 0.0014], [2, 0.0002], [3, 0.0001], [5, 0.0014], [6, 0.0016], [7, 0.0006], [8, 0.0006]],
             "confident_tau": 0.97,
             "confident_keep": 0.55,
             "p_hard": 0.15,
@@ -221,6 +239,63 @@ def test_closed_loop_controllers_cooldown_clamping_and_all_four_guards() -> None
     assert patch_uk["combat_temperature"] == pytest.approx(0.87)
     uk_map = dict(patch_uk["uniform_kl_by_kind"])
     assert uk_map[1] > 0.0014
-    assert uk_map[8] > 0.0016
+    assert uk_map[6] > 0.0016  # Kind.EVENT = 6, must NOT touch Kind.REST = 8
+    assert uk_map[8] == pytest.approx(0.0006)
     assert any("uniform_kl" in r for r in reasons_uk)
+
+
+def test_coop_control_lr_mult_override_and_shop_exploration_damping() -> None:
+    @dataclass(frozen=True)
+    class FakePPO:
+        lr: float = 2.0e-5
+        kl_lr_target: float = 0.0065
+        ent_coef: float = 2.5e-4
+        ent_coef_by_kind: tuple[tuple[int, float], ...] = ((1, 0.006),)
+        uniform_kl_by_kind: tuple[tuple[int, float], ...] = ((1, 0.0018),)
+        v22_shared_lr_mult: float = 1.5
+        coop_control_lr_mult: float = 1.5
+        role_control_lr_mult: float = 1.0
+
+    g_v22 = {"v22_shared": True, "lr_mult": 1.5}
+    g_cc = {"coop_control": True, "lr_mult": 1.5}
+    g_rc = {"role_control": True, "lr_mult": 1.0}
+    learner = SimpleNamespace(
+        cfg=FakePPO(),
+        device=torch.device("cpu"),
+        _ent_by_kind=np.full(16, 2.5e-4, dtype=np.float32),
+        _uniform_kl=torch.zeros(16, dtype=torch.float32),
+        confident_tau=0.97,
+        confident_keep=0.65,
+        opt=SimpleNamespace(param_groups=[g_v22, g_cc, g_rc]),
+    )
+    diff = apply_learner_overrides(
+        learner, validate_runtime_overrides({"coop_control_lr_mult": 3.5, "role_control_lr_mult": 3.0})
+    )
+    assert diff["coop_control_lr_mult"] == [1.5, 3.5]
+    assert diff["role_control_lr_mult"] == [1.0, 3.0]
+    assert g_cc["lr_mult"] == pytest.approx(3.5)
+    assert g_rc["lr_mult"] == pytest.approx(3.0)
+    assert g_v22["lr_mult"] == pytest.approx(1.5)  # decoupled!
+
+    # Overheated SHOP with ent_coef already <= 0.003 must damp exploration_by_kind[7]
+    hot_shop = [{"combat_nonargmax": 0.09, "entropy_by_kind": {"SHOP": 0.58}}] * 5
+    patch, reasons = compute_closed_loop_overrides(
+        recent_trains=hot_shop,
+        recent_learners=[{"kept": 13000, "samples": 16400}] * 5,
+        current_params={
+            "combat_temperature": 0.87,
+            "ent_coef_by_kind": [[1, 0.006], [5, 0.008], [6, 0.008], [7, 0.003], [8, 0.004]],
+            "uniform_kl_by_kind": [[7, 0.0006]],
+            "exploration_by_kind": [[1, 0.036], [5, 0.028], [6, 0.032], [7, 0.018], [8, 0.015]],
+        },
+        latest_update=400,
+        last_tune_update=300,
+        best_eval_wr=0.33,
+        targets={"combat_nonargmax_range": [0.065, 0.11], "macro_entropy_ranges": {"7": [0.18, 0.50]}},
+        cooldown_updates=50,
+    )
+    assert "exploration_by_kind" in patch
+    assert dict(patch["exploration_by_kind"])[7] < 0.018
+    assert any("exploration" in r for r in reasons)
+
 

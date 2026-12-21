@@ -151,9 +151,120 @@ def test_full_2p_profile_and_init_checkpoint_resolution(tmp_path: Path) -> None:
         seed=42,
     )
     assert cfg["ppo"]["shaping_fade_updates"] == 120
-    assert cfg["ppo"]["lr"] == pytest.approx(3.0e-5)
+    assert cfg["ppo"]["lr"] == pytest.approx(2.0e-5)
+    assert cfg["actor"]["min_group"] == 16
+    assert cfg["actor"]["max_wait_ms"] == pytest.approx(4.0)
+    assert cfg["learner"]["iteration_samples"] == 12288
+    assert cfg["ppo"]["minibatch"] == 3072
+    assert cfg["rollout"]["max_pending_steps"] >= 4096
+    assert cfg["ppo"]["ema_decay"] >= 0.98
+    assert cfg["learner"]["micro_tokens"] <= 8192
     ent_kinds = dict(cfg["ppo"]["ent_coef_by_kind"])
-    assert ent_kinds[1] >= 0.005 and ent_kinds[6] >= 0.004
+    assert ent_kinds[1] >= 0.005 and ent_kinds[6] >= 0.006 and ent_kinds[8] >= 0.003
+
+
+def test_2p_weak_lineup_a8_bridge_and_fork_polish_policy(tmp_path: Path) -> None:
+    # Weak lineup (<10% raw A10 WR over >=12 games) gets targeted A8 bridge while best_eval_wr < 0.45
+    eps = (
+        [{"ascension": 10, "lineup": "NECROBINDER+SILENT", "result": "loss", "floor": 28}] * 14
+        + [{"ascension": 10, "lineup": "NECROBINDER+SILENT", "result": "win", "floor": 48}]
+        + [{"ascension": 10, "lineup": "IRONCLAD+REGENT", "result": "win", "floor": 48}] * 6
+        + [{"ascension": 10, "lineup": "IRONCLAD+REGENT", "result": "loss", "floor": 40}] * 10
+    )
+    _, samp_bridge, _ = compute_curriculum_stage_and_sampling(
+        eps, current_stage="hard_lineup_mining_100pct", best_eval_wr=0.33, party_mode="2p"
+    )
+    la = dict(samp_bridge["lineup_ascensions"])
+    assert "NECROBINDER+SILENT" in la and dict(la["NECROBINDER+SILENT"]) == {8: 0.35, 10: 0.65}
+    assert "IRONCLAD+REGENT" not in la
+
+    # Once overall blind eval >= 0.45, bridge withdraws to pure 100% A10
+    _, samp_pure, _ = compute_curriculum_stage_and_sampling(
+        eps, current_stage="hard_lineup_mining_100pct", best_eval_wr=0.46, party_mode="2p"
+    )
+    assert samp_pure["lineup_ascensions"] == []
+
+    # Fork polish policy passes through mixed midrun_fork targeting Act 2 late / Act 3 Bosses
+    cfg_fork = build_coop_config(
+        run_name="test_2p_fork",
+        run_root=tmp_path,
+        ascension=10,
+        profile_name="full_2p",
+        policy_preset="2p_a10_fork_polish",
+        lr=1.6e-5,
+        max_updates=100,
+        duration_s=None,
+        use_fool_mech=True,
+        plan_slots=1,
+        structured_obs=True,
+        public_inputs_v2=True,
+        reset_flags=V22_RESET_FLAGS,
+        seed=42,
+        v22_shared=True,
+    )
+    assert cfg_fork["model"]["coop_control_v1"] is True
+    assert cfg_fork["model"]["coop_control_v2"] is True
+    assert cfg_fork["ppo"]["coop_control_lr_mult"] == pytest.approx(2.0)
+    assert cfg_fork["hard_case"]["mode"] == "mixed"
+    assert cfg_fork["hard_case"]["fork_floor_min"] == 26
+    assert cfg_fork["hard_case"]["fork_floor_max"] == 45
+
+
+def test_graft_control_modules_preserves_adamw_and_step0_parity(tmp_path: Path) -> None:
+    import sys
+    import torch
+    from sts2_rl.spirenet_common import HOST_VOCAB_DIR, SPIRENET_PY
+    from sts2_rl.spirenet_coop_finetune import graft_control_modules_checkpoint
+
+    if not (HOST_VOCAB_DIR / "vocab.json").exists():
+        pytest.skip("Requires host vocab")
+    for mod in [m for m in list(sys.modules) if m == "spire" or m.startswith("spire.")]:
+        del sys.modules[mod]
+    sys.path.insert(0, str(SPIRENET_PY))
+
+    from spire.learner import Learner, PPOConfig
+    from spire.model import ModelConfig, SpireNet, model_config_dict
+    from spire.tokenize import Tokenizer, TokenizerConfig
+    from spire.vocab import Catalog, Vocab
+
+    vocab = Vocab.load(HOST_VOCAB_DIR / "vocab.json")
+    catalog = Catalog.load(HOST_VOCAB_DIR / "catalog.json", vocab)
+    tc = TokenizerConfig(token_buckets=(64, 128), coop_features=True, forecast=False, calc=False, structured_obs=False, public_inputs_v2=False)
+    tok = Tokenizer(vocab, tc, native=False)
+    mc = ModelConfig(
+        d_model=64, n_layers=1, n_heads=2, d_ff=128, d_id=32, d_cond=32, d_static=32,
+        seat_symmetry=True, value_bins=51, value_vmin=-0.5, value_vmax=2.5, value_sigma=0.05,
+        coop_control_v1=True,
+    )
+    net = SpireNet(tok.layout, mc, catalog)
+    ppo_cfg = PPOConfig(lr=2.0e-5, v22_shared_lr_mult=1.5, coop_control_lr_mult=3.5)
+    lrn = Learner(net, tok, ppo_cfg, device="cpu", fast=False, graphs=False)
+    # Seed a synthetic AdamW state entry on a backbone param to verify 1-to-1 preservation
+    first_p = lrn.opt.param_groups[0]["params"][0]
+    lrn.opt.state[first_p] = {
+        "step": torch.tensor(42.0),
+        "exp_avg": torch.ones_like(first_p) * 0.123,
+        "exp_avg_sq": torch.ones_like(first_p) * 0.456,
+    }
+    ck_path = tmp_path / "latest.pt"
+    lrn.save(ck_path, extra={"model_config": model_config_dict(mc), "tokenizer": {"token_buckets": [64, 128], "coop_features": True, "forecast": False, "calc": False, "structured_obs": False, "public_inputs_v2": False}})
+
+    res = graft_control_modules_checkpoint(
+        ck_path,
+        modules=("coop_control_v2", "necro_control_v1", "silent_control_v1"),
+        run_dir=tmp_path,
+        backup=True,
+    )
+    assert res["already_grafted"] is False
+    assert set(res["added_modules"]) == {"coop_control_v2", "necro_control_v1", "silent_control_v1"}
+    assert res["added_params"] > 0
+
+    ck2 = torch.load(ck_path, map_location="cpu", weights_only=False)
+    assert ck2["extra"]["model_config"]["coop_control_v2"] is True
+    assert ck2["extra"]["model_config"]["necro_control_v1"] is True
+    assert ck2["extra"]["model_config"]["silent_control_v1"] is True
+    assert len(ck2["optimizer"]["state"]) >= 1
+    assert any(float(st["step"]) == 42.0 for st in ck2["optimizer"]["state"].values())
 
 
 def test_steam_presence_formats_coop_and_solo() -> None:

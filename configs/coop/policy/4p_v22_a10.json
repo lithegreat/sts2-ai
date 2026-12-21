@@ -1,27 +1,28 @@
 {
   "name": "4p_v22_a10",
-  "description": "4P A10 v2.2 surgical-graft polish policy (preserves 87.5% backbone, gentle lr, high hard-case focus).",
+  "description": "4P A10 v2.2 surgical-graft polish policy (preserves 87.5% backbone, gentle lr, aligned Kind.EVENT=6 / Kind.REST=8).",
   "default_lr": 2.0e-5,
   "v22_shared_lr_mult": 2.5,
   "kl_lr_target": 0.0060,
-  "ent_coef": 0.000015,
-  "ent_coef_by_kind": [[8, 0.008], [5, 0.006], [7, 0.004], [1, 0.007], [6, 0.003]],
-  "exploration_by_kind": [[8, 0.020], [5, 0.020], [7, 0.014], [1, 0.022], [6, 0.008]],
-  "uniform_kl_by_kind": [[8, 0.0012], [5, 0.0010], [7, 0.0005], [1, 0.0010], [3, 0.0001], [6, 0.0003]],
-  "combat_temperature": 0.91,
+  "ema_decay": 0.985,
+  "ent_coef": 0.00015,
+  "ent_coef_by_kind": [[6, 0.008], [5, 0.006], [7, 0.004], [1, 0.007], [8, 0.003]],
+  "exploration_by_kind": [[6, 0.020], [5, 0.020], [7, 0.014], [1, 0.022], [8, 0.008]],
+  "uniform_kl_by_kind": [[6, 0.0012], [5, 0.0010], [7, 0.0005], [1, 0.0010], [2, 0.00015], [3, 0.0001], [8, 0.0003]],
+  "combat_temperature": 0.92,
   "confident_keep": 0.50,
   "confident_tau": 0.97,
   "p_hard": 0.25,
   "max_replays": 3,
   "auto_tune_targets": {
-    "combat_nonargmax_range": [0.07, 0.12],
+    "combat_nonargmax_range": [0.08, 0.14],
     "kept_ratio_range": [0.75, 0.85],
     "macro_entropy_ranges": {
-      "1": [0.08, 0.32],
+      "1": [0.04, 0.32],
       "5": [0.18, 0.50],
-      "6": [0.08, 0.35],
+      "6": [0.04, 0.32],
       "7": [0.14, 0.42],
-      "8": [0.08, 0.32]
+      "8": [0.08, 0.35]
     }
   }
 }

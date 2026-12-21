@@ -1,0 +1,36 @@
+{
+  "name": "2p_a10_fork_polish",
+  "description": "High-WR (>=45%) 2P A10 polish policy with mixed midrun_fork targeting Act 2 late / Act 3 Bosses (floors 26-45).",
+  "default_lr": 1.6e-5,
+  "v22_shared_lr_mult": 1.25,
+  "coop_control_lr_mult": 2.0,
+  "role_control_lr_mult": 1.8,
+  "kl_lr_target": 0.0058,
+  "ema_decay": 0.988,
+  "ent_coef": 0.00018,
+  "ent_coef_by_kind": [[6, 0.006], [5, 0.006], [7, 0.003], [1, 0.005], [8, 0.003]],
+  "exploration_by_kind": [[6, 0.022], [5, 0.022], [7, 0.010], [1, 0.024], [8, 0.010]],
+  "uniform_kl_by_kind": [[6, 0.0014], [5, 0.0012], [7, 0.0005], [1, 0.0012], [2, 0.0001], [3, 0.0001], [8, 0.0004]],
+  "combat_temperature": 0.86,
+  "confident_keep": 0.55,
+  "confident_tau": 0.97,
+  "hard_case_mode": "mixed",
+  "p_hard": 0.25,
+  "p_fork": 0.65,
+  "fork_floor_min": 26,
+  "fork_floor_max": 45,
+  "fork_on_card_reward": true,
+  "max_snapshots_per_ep": 2,
+  "max_replays": 3,
+  "auto_tune_targets": {
+    "combat_nonargmax_range": [0.06, 0.10],
+    "kept_ratio_range": [0.75, 0.85],
+    "macro_entropy_ranges": {
+      "1": [0.04, 0.35],
+      "5": [0.20, 0.52],
+      "6": [0.04, 0.35],
+      "7": [0.15, 0.45],
+      "8": [0.08, 0.35]
+    }
+  }
+}

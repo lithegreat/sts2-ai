@@ -59,9 +59,9 @@ def _find_spire_server_dir(explicit: str | None) -> Path:
         raise FileNotFoundError(f"Spire server directory not found at {p}")
     repo_root = Path(__file__).resolve().parents[2]
     candidates = [
+        repo_root / "third_party" / "spirenet" / "py",
         repo_root / "third_party" / "spire-advisor" / "server",
         repo_root / ".tools" / "spire-advisor" / "server",
-        repo_root / "third_party" / "spirenet" / "py",
     ]
     for c in candidates:
         if (c / "spire" / "model.py").exists():
@@ -74,9 +74,14 @@ def _find_spire_server_dir(explicit: str | None) -> Path:
 def _find_vocab_dir(explicit: str | None, server_dir: Path) -> Path:
     if explicit:
         return Path(explicit)
+    repo_root = Path(__file__).resolve().parents[2]
     candidates = [
         server_dir.parent / "vocab",
-        Path(__file__).resolve().parents[2] / "src" / "Sts2Rl.PlayerMod" / "data" / "spirenet",
+        repo_root / "third_party" / "spire-advisor" / "vocab",
+        repo_root / ".tools" / "spire-advisor" / "vocab",
+        server_dir.parent / "host" / "vocab",
+        repo_root / "third_party" / "spirenet" / "host" / "vocab",
+        repo_root / "src" / "Sts2Rl.PlayerMod" / "data" / "spirenet",
     ]
     for c in candidates:
         if (c / "vocab.json").exists() and (c / "catalog.json").exists():
@@ -536,6 +541,24 @@ def export_spirenet_checkpoint(
             if k != "training" and isinstance(v, (int, bool))
         }
         add_dec_buf("sc1.card_tbl", sc1._card_tbl)
+
+    if getattr(net, "coop_control_v1", None) is not None:
+        cc1 = net.coop_control_v1
+        mech_meta["coop_control_v1"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in cc1.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        add_dec_buf("cc1.card_tbl", cc1._card_tbl)
+
+    if getattr(net, "coop_control_v2", None) is not None:
+        cc2 = net.coop_control_v2
+        mech_meta["coop_control_v2"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in cc2.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        add_dec_buf("cc2.card_tbl", cc2._card_tbl)
 
     if getattr(net, "silent_control_v2", None) is not None:
         sc2 = net.silent_control_v2

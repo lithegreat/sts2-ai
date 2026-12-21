@@ -12,8 +12,9 @@
 |---|---|---|
 | **三层声明式配置与留档** | `configs/coop/{hardware,rewards,policy}/`、`python/sts2_rl/coop_config.py` | 将硬件天花板、按阶段冻结的奖励契约与 PPO 探索策略解耦为 JSON 预设，支持 `--override` 严格覆写与 `manifest.json` / `config_history.jsonl` 自动留档。 |
 | **零重启热更新与闭环控制** | `python/sts2_rl/runtime_overrides.py` | 提供带硬边界校验的 `runtime_overrides.json` 热加载通道（支持 CLI 手调与 `autopilot` 4 个有界闭环控制器：战斗温度 / 宏观屏幕熵护栏 / 有效样本率 / 胜率阶段调度），无需重启 `SpireHost` 或重抓 CUDA Graph。 |
-| **微调启动器** | `python/sts2_rl/spirenet_coop_finetune.py` | 复用 `third_party/spirenet` 异步 PPO 栈（`spire.train`），支持 `--v22-graft` 零冷启动手术嫁接（无损保留 224 主干张量 + 挂载全部 8 个 `v2.2` 共享模块，`rf=134216475`）与三层预设组合。 |
-| **自动驾驶监督器** | `python/sts2_rl/spirenet_coop_autopilot.py` | 围绕 `spire.train` 的无人值守闭环：通过原子写入 `sampling.json` 热更新 4 阶段课程、按周期在独立子进程中执行严格盲测评估、自动导出并门控部署 `COOP.snm`、进程崩溃/卡死看门狗及显存隔离。 |
+| **微调启动器** | `python/sts2_rl/spirenet_coop_finetune.py` | 复用 `third_party/spirenet` 异步 PPO 栈（`spire.train`），支持 `--v22-graft` 零冷启动手术嫁接（无损保留 224 主干张量 + 挂载全部 8 个 `v2.2` 共享模块与 `coop_control_v1/v2` 多人协同控制模块，`rf=134216475`）、`--graft-coop-control` / `--graft-modules` 对既有 checkpoint 无损追加零初始化控制模块（`coop_control_v1/v2`、`necro_control_v1/v2`、`silent_control_v1/v2`，完整保留权重/EMA/AdamW 状态）、独立 `coop_control_lr_mult` 参数组与三层预设组合（含 `2p_a10_fork_polish` 中后期 Boss 分叉精修预设）。 |
+| **多人专精控制模块（`coop_control_v1` / `coop_control_v2`）** | `third_party/spirenet/py/spire/coop_control_v1.py`、`coop_control_v2.py`、`src/Sts2Rl.Inference/SpireNet/SpireNetModel.V22Coop.cs` | 零初始化残差模块：`v1`（4 分支：43 张 `MultiplayerOnly` 牌与出牌时序 + 席位承伤/致死/能量 + 敌人多人易伤/复读 Power + 火堆 `MEND` 救队友）+ `v2`（2 分支：基于公开 `Table.VARS` 的精确救活判定、`INTERCEPT` 双活判定、全队集火斩杀及 `FLANKING`/`KNOCKDOWN`/`TAG_TEAM`/`BELIEVE_IN_YOU` 翻转斩杀标志），单人局精确 `0.0` 短路，PyTorch 与纯 .NET 9 `.snm` 数值对齐 `< 5e-5`。 |
+| **自动驾驶监督器** | `python/sts2_rl/spirenet_coop_autopilot.py` | 围绕 `spire.train` 的无人值守闭环：通过原子写入 `sampling.json` 热更新 4 阶段课程与 2P 极弱阵容定向 A8 桥梁（`lineup_ascensions`）、按周期在独立子进程中执行严格盲测评估（支持 `--eval-device cpu` 零显存争抢）、自动导出并门控部署 `COOP.snm` / `COOP_2P.snm`、进程崩溃/卡死看门狗及显存隔离。 |
 | **6 专精配对盲测基准** | `python/sts2_rl/eval_coop_vs_specialists.py` | 在完全相同的评估种子与 4P A10 随机阵容上，按席位路由 6 个 SpireNet v2.1 专精模型作为对照基线（自动适配不同 `structured_obs` / `public_inputs_v2` 的帧结构）。 |
 | **TensorBoard 桥接** | `python/sts2_rl/spirenet_tb_bridge.py` | 轻量零 PyTorch 写入器（`EventFileWriter`），实时尾部追踪 `metrics.jsonl`、`episodes.jsonl` 与 `autopilot_eval.jsonl`，输出与 `sts2_rl.train` 对齐的标签（含 4P A10 专用指标）。 |
 | **Steam 好友状态** | `python/sts2_rl/steam_presence.py` | 兼容 SpireNet 运行日志（回退读取 `episodes.jsonl` 并过滤 `ep_source == "normal"`），以紧凑单行与标准 46 层分母（`均XX/46层`）展示训练进度。 |
@@ -49,24 +50,26 @@ python -m sts2_rl.spirenet_coop_finetune --profile full_2p --run-name spirenet_c
 |---|---|---|---|
 | `topology` / `actors` | `threads` / `1` | `threads` / `1`（避免 WDDM 跨进程抢占） | `threads` / `1` |
 | `envs_per_actor` | `16` | `58`（Windows Named Pipe `transport="pipe"`） | `64`（Named Pipe，避开 >10.5 GB WDDM 降速） |
-| `max_batch` / `min_group` / `max_wait_ms` | `32` / `10` / `2.0` | `64` / `24` / `8.0` | `64` / `24` / `8.0` |
-| `iteration_samples` / `minibatch` / `micro_batch` | `12288` / `1536` / `384` | `16384` / `4096` / `512` | `16384` / `4096` / `512` |
-| `micro_tokens` | `8192` | `10240` | `10240`（约 7.6 GB VRAM / ~1,100 samples/s） |
+| `max_batch` / `min_group` / `max_wait_ms` | `32` / `10` / `2.0` | `64` / `24` / `8.0` | `64` / `16` / `4.0`（降低 Actor 凑批空等与 Learner `wait_s`） |
+| `iteration_samples` / `minibatch` / `micro_batch` | `12288` / `1536` / `384` | `16384` / `4096` / `512` | `12288` / `3072` / `512`（降低 `wait_s` 与 `staleness_mean`） |
+| `micro_tokens` | `8192` | `10240` | `8192`（避开 v2.2 12 GB WDDM 显存溢出降速） |
 | `use_graphs` / `cuda_graphs` | `True` / `False` | `True` / `True`（Actor + Learner 双图） | `True` / `True`（约 14–16 张图） |
-| `combat_temperature` / `ent_coef` | `0.96` / `1.5e-5` | `0.96` / `1.5e-5` | `0.96` / `1.5e-5`（`default_lr=3.0e-5`） |
+| `combat_temperature` / `ent_coef` | `0.96` / `2e-4` | `0.96` / `2e-4` | `0.87` / `2.5e-4`（`default_lr=2.0e-5`、`v22_shared_lr_mult=1.5`、`coop_control_lr_mult=3.5`、`role_control_lr_mult=3.0`、`ema_decay=0.985`） |
+| `rollout.max_pending_steps` | `4096` | `4096` | `4096`（覆盖全部 2P/4P 完整胜局，零 `win`/`floors` 强制截断） |
 | `shaping_fade_updates` | `300` | `300` | `120`（保留前 120 步 Boss/楼层引导后再退火至 `0.10x`） |
-| `hard_case`（`p_hard` / `max_replays`） | `0.30` / `3` | `0.30` / `3` | `0.12` / `2`（提高新局多样性） |
+| `hard_case`（`p_hard` / `max_replays`） | `0.30` / `3` | `0.30` / `3` | `0.08` / `2`（高胜率后可切 `--policy-preset 2p_a10_fork_polish` 启用 `mixed` 26–45 层中后期 Boss 分叉） |
 | `token_buckets` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` |
 
 公共默认调优：
 - `kl_lr_target = 0.0065`、`confident_tau = 0.95`、`confident_keep = 0.20`（减少高置信度样本丢弃，提升有效吞吐）。
-- `ent_coef_by_kind`：默认 `[[8, 0.006], [5, 0.006], [7, 0.003], [1, 0.003]]`；`full_2p` 提升至 `[[8, 0.008], [5, 0.008], [7, 0.005], [1, 0.005], [6, 0.004]]` 以防止 `MAP`/`EVENT`/`CARD_REWARD`/`SHOP` 宏观探索过早冻结。
-- `exploration_by_kind`：默认 `[[8, 0.025], [5, 0.025], [7, 0.012], [1, 0.025], [6, 0.006]]`；`full_2p` 上调为 `[[8, 0.025], [5, 0.028], [7, 0.022], [1, 0.030], [6, 0.015]]` 并在未显式指定 `--init-checkpoint` 时自动优先从 `best_coop_4p_a10.pt` 热启动。
+- `ent_coef_by_kind`（严格对齐 `spire.schema.Kind`：`1=MAP`、`5=CARD_REWARD`、`6=EVENT`、`7=SHOP`、`8=REST`）：默认 `[[6, 0.006], [5, 0.006], [7, 0.003], [1, 0.004], [8, 0.003]]`；`full_2p` 提升至 `[[6, 0.008], [5, 0.008], [7, 0.004], [1, 0.006], [8, 0.004]]` 并为 `COMBAT`（kind 2）增加温和 `uniform_kl` 护栏（`0.0002`），防止战斗与宏观探索过早冻结。
+- `exploration_by_kind`：默认 `[[6, 0.025], [5, 0.025], [7, 0.012], [1, 0.025], [8, 0.010]]`；`full_2p` 上调为 `[[6, 0.025], [5, 0.028], [7, 0.018], [1, 0.030], [8, 0.015]]` 并在未显式指定 `--init-checkpoint` 时自动优先从 `best_coop_4p_a10.pt` 热启动。
 
 常用 CLI 参数：
 - `--init-checkpoint <path>`：初始权重（`full_2p` 默认优先 `best_coop_4p_a10.pt`）。
-- `--v22-graft`：零冷启动手术嫁接全部 8 个 `v2.2` 共享模块（`rf=134216475`）。
-- `--hw-preset` / `--reward-preset` / `--policy-preset` / `--override key.path=val`：三层预设组合与严格点路径覆写。
+- `--v22-graft`：零冷启动手术嫁接全部 8 个 `v2.2` 共享模块 + `coop_control_v1/v2`（`rf=134216475`）。
+- `--graft-coop-control` / `--graft-modules <csv>`：对 `<run_dir>/ckpt/latest.pt` 无损追加指定零初始化控制模块（如 `coop_control_v2,necro_control_v1,necro_control_v2,silent_control_v1,silent_control_v2`），完整保留已有权重、EMA 与 AdamW 动量。
+- `--hw-preset` / `--reward-preset` / `--policy-preset` / `--override key.path=val`：三层预设组合与严格点路径覆写（高胜率冲刺可选 `--policy-preset 2p_a10_fork_polish`）。
 
 ### 运行中零重启安全热调参（`runtime_overrides.json`）
 

@@ -46,6 +46,8 @@ SCALAR_BOUNDS: dict[str, tuple[float, float]] = {
     "confident_keep": (0.05, 1.0),
     "p_hard": (0.0, 0.60),
     "v22_shared_lr_mult": (0.5, 10.0),
+    "coop_control_lr_mult": (0.5, 10.0),
+    "role_control_lr_mult": (0.5, 10.0),
 }
 
 INT_BOUNDS: dict[str, tuple[int, int]] = {
@@ -61,16 +63,16 @@ KIND_TABLE_BOUNDS: dict[str, tuple[float, float]] = {
 META_KEYS = frozenset({"reason", "updated_at", "source", "update"})
 ALLOWED_KEYS = frozenset(SCALAR_BOUNDS) | frozenset(INT_BOUNDS) | frozenset(KIND_TABLE_BOUNDS)
 
-# Kind integer -> Kind name used in metrics.jsonl entropy_by_kind
+# Kind integer -> Kind name used in metrics.jsonl entropy_by_kind (must match spire.schema.Kind)
 KIND_ID_TO_NAME: dict[int, str] = {
     1: "MAP",
     2: "COMBAT",
     3: "CARD_SELECT",
     4: "REWARD",
     5: "CARD_REWARD",
-    6: "REST",
+    6: "EVENT",
     7: "SHOP",
-    8: "EVENT",
+    8: "REST",
     9: "TREASURE",
 }
 
@@ -255,6 +257,30 @@ def apply_learner_overrides(learner: Any, validated: Mapping[str, Any]) -> dict[
                 for g in opt.param_groups:
                     if g.get("v22_shared") or g.get("crystal_mech") or g.get("class_deck_mech"):
                         g["lr_mult"] = new_m
+    if "coop_control_lr_mult" in validated:
+        new_cm = float(validated["coop_control_lr_mult"])
+        old_cm = float(getattr(learner.cfg, "coop_control_lr_mult", 1.0))
+        if abs(old_cm - new_cm) > 1e-12:
+            diff["coop_control_lr_mult"] = [old_cm, new_cm]
+            if hasattr(learner.cfg, "coop_control_lr_mult"):
+                learner.cfg = dataclasses.replace(learner.cfg, coop_control_lr_mult=new_cm)
+            opt = getattr(learner, "opt", None)
+            if opt is not None:
+                for g in opt.param_groups:
+                    if g.get("coop_control"):
+                        g["lr_mult"] = new_cm
+    if "role_control_lr_mult" in validated:
+        new_rm = float(validated["role_control_lr_mult"])
+        old_rm = float(getattr(learner.cfg, "role_control_lr_mult", 1.0))
+        if abs(old_rm - new_rm) > 1e-12:
+            diff["role_control_lr_mult"] = [old_rm, new_rm]
+            if hasattr(learner.cfg, "role_control_lr_mult"):
+                learner.cfg = dataclasses.replace(learner.cfg, role_control_lr_mult=new_rm)
+            opt = getattr(learner, "opt", None)
+            if opt is not None:
+                for g in opt.param_groups:
+                    if g.get("role_control"):
+                        g["lr_mult"] = new_rm
     return diff
 
 
@@ -304,14 +330,14 @@ def apply_actor_overrides(policy: Any, actor: Any | None, validated: Mapping[str
 # ---------------------------------------------------------------------------
 
 DEFAULT_AUTO_TUNE_TARGETS: dict[str, Any] = {
-    "combat_nonargmax_range": [0.08, 0.13],
+    "combat_nonargmax_range": [0.09, 0.155],
     "kept_ratio_range": [0.75, 0.85],
     "macro_entropy_ranges": {
-        "1": [0.08, 0.38],  # MAP
+        "1": [0.04, 0.38],  # MAP (healthy peak ~0.05)
         "5": [0.22, 0.58],  # CARD_REWARD
-        "6": [0.10, 0.40],  # REST
+        "6": [0.04, 0.38],  # EVENT (Kind.EVENT = 6; healthy peak ~0.05-0.12)
         "7": [0.15, 0.48],  # SHOP
-        "8": [0.08, 0.38],  # EVENT
+        "8": [0.10, 0.38],  # REST (Kind.REST = 8; campfire HEAL/SMITH/MEND)
     },
 }
 
@@ -370,17 +396,25 @@ def compute_closed_loop_overrides(
     # gradient vanishes), escalate uniform_kl_by_kind which maintains non-vanishing O(1/K) gradient.
     macro_ranges: Mapping[str, Sequence[float]] = tgt.get("macro_entropy_ranges", {})
     ent_by_kind_cur = {
-        int(k): float(v) for k, v in current_params.get("ent_coef_by_kind", [[8, 0.006], [5, 0.006], [7, 0.004], [1, 0.004], [6, 0.003]])
+        int(k): float(v) for k, v in current_params.get("ent_coef_by_kind", [[6, 0.008], [5, 0.008], [7, 0.004], [1, 0.006], [8, 0.004]])
     }
     uk_by_kind_cur = {
         int(k): float(v)
         for k, v in current_params.get(
             "uniform_kl_by_kind",
-            [[8, 0.0016], [5, 0.0014], [7, 0.0006], [1, 0.0014], [3, 0.0001], [6, 0.0006]],
+            [[6, 0.0016], [5, 0.0014], [7, 0.0006], [1, 0.0014], [2, 0.0002], [3, 0.0001], [8, 0.0006]],
+        )
+    }
+    exp_by_kind_cur = {
+        int(k): float(v)
+        for k, v in current_params.get(
+            "exploration_by_kind",
+            [[1, 0.030], [5, 0.028], [6, 0.025], [7, 0.012], [8, 0.015]],
         )
     }
     ek_changed = False
     uk_changed = False
+    exp_changed = False
     for kid_str, bounds in macro_ranges.items():
         kid = int(kid_str)
         kname = KIND_ID_TO_NAME.get(kid)
@@ -398,6 +432,7 @@ def compute_closed_loop_overrides(
         e_lo, e_hi = float(bounds[0]), float(bounds[1])
         cur_c = ent_by_kind_cur.get(kid, 0.004)
         cur_uk = uk_by_kind_cur.get(kid, 0.0012)
+        cur_exp = exp_by_kind_cur.get(kid, 0.015)
         if e_mean < e_lo:
             if cur_c < 0.015:
                 new_c = round(min(0.015, max(cur_c + 0.001, cur_c * 1.25)), 6)
@@ -418,6 +453,18 @@ def compute_closed_loop_overrides(
                     uk_by_kind_cur[kid] = new_uk
                     uk_changed = True
                     reasons.append(f"ent[{kname}]={e_mean:.3f}>{e_hi:.2f}: uniform_kl {cur_uk:.4f}->{new_uk:.4f}")
+            elif cur_c > 0.003:
+                new_c = round(max(0.001, cur_c * 0.80), 6)
+                if abs(new_c - cur_c) > 1e-8:
+                    ent_by_kind_cur[kid] = new_c
+                    ek_changed = True
+                    reasons.append(f"ent[{kname}]={e_mean:.3f}>{e_hi:.2f}: ent_coef {cur_c:.4f}->{new_c:.4f}")
+            elif cur_exp > 0.006:
+                new_exp = round(max(0.006, cur_exp * 0.80), 6)
+                if abs(new_exp - cur_exp) > 1e-8:
+                    exp_by_kind_cur[kid] = new_exp
+                    exp_changed = True
+                    reasons.append(f"ent[{kname}]={e_mean:.3f}>{e_hi:.2f}: exploration {cur_exp:.4f}->{new_exp:.4f}")
             elif cur_c > 0.001:
                 new_c = round(max(0.001, cur_c * 0.80), 6)
                 if abs(new_c - cur_c) > 1e-8:
@@ -428,6 +475,8 @@ def compute_closed_loop_overrides(
         patch["ent_coef_by_kind"] = [[k, ent_by_kind_cur[k]] for k in sorted(ent_by_kind_cur)]
     if uk_changed:
         patch["uniform_kl_by_kind"] = [[k, uk_by_kind_cur[k]] for k in sorted(uk_by_kind_cur)]
+    if exp_changed:
+        patch["exploration_by_kind"] = [[k, exp_by_kind_cur[k]] for k in sorted(exp_by_kind_cur)]
 
     # 3. Kept-sample ratio guard (confident_tau + confident_keep): keep kept% inside [0.75, 0.85]
     kept_ratios: list[float] = []

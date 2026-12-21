@@ -130,6 +130,8 @@ public sealed partial class SpireNetModel
     private readonly IroncladControlV2Data? _ironcladControlV2;
     private readonly SilentControlV1Data? _silentControlV1;
     private readonly SilentControlV2Data? _silentControlV2;
+    private readonly CoopControlV1Data? _coopControlV1;
+    private readonly CoopControlV2Data? _coopControlV2;
     private readonly RegentControlV1Data? _regentControlV1;
     private readonly NecroControlV1Data? _necroControlV1;
     private readonly NecroControlV2Data? _necroControlV2;
@@ -259,6 +261,8 @@ public sealed partial class SpireNetModel
             if (mechEl.TryGetProperty("combat_tactical_v2", out var ct2El)) _combatTacticalV2 = LoadCombatTacticalV2(ct2El, decF32, tensors);
             if (mechEl.TryGetProperty("class_deck_mech", out var cdmEl)) _classDeckMech = LoadClassDeckMech(cdmEl, decF32, decU8, tensors);
             if (mechEl.TryGetProperty("macro_obs_v1", out var mo1El)) _macroObsV1 = LoadMacroObsV1(mo1El, decF32, tensors);
+            if (mechEl.TryGetProperty("coop_control_v1", out var cc1El)) _coopControlV1 = LoadCoopControlV1(cc1El, decF32, tensors);
+            if (mechEl.TryGetProperty("coop_control_v2", out var cc2El)) _coopControlV2 = LoadCoopControlV2(cc2El, decF32, tensors);
         }
 
         float[] Req(string name) => tensors.TryGetValue(name, out var t)

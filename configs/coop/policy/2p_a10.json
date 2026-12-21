@@ -1,27 +1,30 @@
 {
   "name": "2p_a10",
-  "description": "Dedicated 2P A10 PPO exploration & bounded auto-tune targets (unfrozen macro exploration, moderate hard-case replay).",
-  "default_lr": 3.0e-5,
-  "v22_shared_lr_mult": 2.5,
+  "description": "Dedicated 2P A10 PPO exploration & bounded auto-tune targets (decoupled coop_control_lr_mult=3.5, tightened combat T=0.87, aligned Kind.EVENT=6 / Kind.REST=8).",
+  "default_lr": 2.0e-5,
+  "v22_shared_lr_mult": 1.5,
+  "coop_control_lr_mult": 3.5,
+  "role_control_lr_mult": 3.0,
   "kl_lr_target": 0.0065,
-  "ent_coef": 0.000015,
-  "ent_coef_by_kind": [[8, 0.015], [5, 0.008], [7, 0.004], [1, 0.015], [6, 0.004]],
-  "exploration_by_kind": [[8, 0.045], [5, 0.028], [7, 0.018], [1, 0.055], [6, 0.015]],
-  "uniform_kl_by_kind": [[8, 0.0045], [5, 0.0014], [7, 0.0006], [1, 0.0045], [3, 0.0001], [6, 0.0006]],
-  "combat_temperature": 0.86,
-  "confident_keep": 0.55,
+  "ema_decay": 0.985,
+  "ent_coef": 0.00025,
+  "ent_coef_by_kind": [[6, 0.008], [5, 0.008], [7, 0.003], [1, 0.006], [8, 0.004]],
+  "exploration_by_kind": [[6, 0.032], [5, 0.028], [7, 0.012], [1, 0.036], [8, 0.015]],
+  "uniform_kl_by_kind": [[6, 0.0022], [5, 0.0014], [7, 0.0006], [1, 0.0018], [2, 0.0001], [3, 0.0001], [8, 0.0006]],
+  "combat_temperature": 0.87,
+  "confident_keep": 0.65,
   "confident_tau": 0.97,
-  "p_hard": 0.22,
+  "p_hard": 0.08,
   "max_replays": 2,
   "auto_tune_targets": {
-    "combat_nonargmax_range": [0.08, 0.13],
+    "combat_nonargmax_range": [0.065, 0.11],
     "kept_ratio_range": [0.75, 0.85],
     "macro_entropy_ranges": {
-      "1": [0.10, 0.40],
+      "1": [0.04, 0.40],
       "5": [0.25, 0.60],
-      "6": [0.12, 0.42],
+      "6": [0.04, 0.40],
       "7": [0.18, 0.50],
-      "8": [0.10, 0.40]
+      "8": [0.10, 0.38]
     }
   }
 }
