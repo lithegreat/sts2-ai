@@ -168,3 +168,27 @@ def test_closed_loop_controllers_cooldown_clamping_and_all_four_guards() -> None
     assert patch["lr"] == pytest.approx(1.5e-5)
     assert patch["kl_lr_target"] == pytest.approx(0.0055)
     assert len(reasons) >= 6
+
+    # When kept/samples is still low and confident_tau is already at its 0.97 cap, nudge confident_keep up
+    low_kept_direct = [{"kept": 11000, "samples": 16400}] * 5  # kept_ratio = 0.671 < 0.75
+    patch_keep, reasons_keep = compute_closed_loop_overrides(
+        recent_trains=[{"combat_nonargmax": 0.10}] * 5,
+        recent_learners=low_kept_direct,
+        current_params={
+            "combat_temperature": 0.90,
+            "ent_coef_by_kind": [[1, 0.015], [5, 0.008], [6, 0.004], [7, 0.004], [8, 0.015]],
+            "confident_tau": 0.97,
+            "confident_keep": 0.35,
+            "p_hard": 0.12,
+            "lr": 1.8e-5,
+            "kl_lr_target": 0.0065,
+        },
+        latest_update=250,
+        last_tune_update=100,
+        best_eval_wr=0.20,
+        cooldown_updates=50,
+    )
+    assert "confident_tau" not in patch_keep
+    assert patch_keep["confident_keep"] == pytest.approx(0.40)
+    assert any("tau at cap" in r for r in reasons_keep)
+

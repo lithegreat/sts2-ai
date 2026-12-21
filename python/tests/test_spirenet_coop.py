@@ -118,6 +118,9 @@ def test_2p_curriculum_ramps_a5_a10_before_graduating() -> None:
         best_eval_wr=0.15,
         party_mode="2p",
     )
+    assert stage_a5m == "hard_lineup_mining_100pct"
+    assert dict(samp_a5m["ascensions"]) == {10: 1.0}
+
     # Once graduated to hard_lineup_mining_100pct, must never demote back to A5 when A5 episodes age out
     stage_stay, samp_stay, _ = compute_curriculum_stage_and_sampling(
         low_wr_eps,
