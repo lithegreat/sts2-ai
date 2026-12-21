@@ -372,6 +372,8 @@ def run_blind_eval_4p_a10(
 
     if eval_device == "cpu":
         device_str = "cpu"
+        # Constrain PyTorch OpenMP threads to avoid severe CPU thrashing alongside 64 training SpireHosts
+        torch.set_num_threads(min(4, max(2, (os.cpu_count() or 8) // 4)))
     else:
         device_str = "cuda:0" if torch.cuda.is_available() else "cpu"
     net, tok, version, extra = load_policy_net(
@@ -453,7 +455,7 @@ def run_blind_eval_4p_a10(
         net,
         tok,
         mode="greedy",
-        use_graphs=True,
+        use_graphs=device_str.startswith("cuda"),
         max_graphs=min(6, max(2, workers)),
         compile_model=False,
         version=version,
@@ -474,7 +476,7 @@ def run_blind_eval_4p_a10(
             JobList(jobs),
             ActorConfig(
                 mode="eval",
-                max_batch=max(2, min(4, workers)),
+                max_batch=max(4, min(8, workers)),
                 min_group=1,
                 reset_flags=rf,
                 max_episode_decisions=12000,
@@ -567,7 +569,7 @@ def _run_blind_eval_subprocess(
         "--eval-out",
         str(out_json),
     ]
-    timeout_s = 1800 if eval_device == "cpu" else 900
+    timeout_s = 3600 if eval_device == "cpu" else 1200
     subprocess.run(cmd, env=env, check=True, timeout=timeout_s, creationflags=_NO_WINDOW)
     return json.loads(out_json.read_text(encoding="utf-8"))
 
@@ -907,7 +909,13 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
             state["eval_round"] = int(state.get("eval_round", 0)) + 1
             tmp_out = run_dir / "autopilot_eval_tmp.json"
             mode_label = "2P" if args.party_mode == "2p" else ("4P" if args.party_mode == "4p" else "2P/3P/4P")
-            log(f"Starting blind eval round #{state['eval_round']} ({args.eval_games} games, {mode_label} A10 random roles, u={latest_updates})...")
+            paused_for_eval = False
+            if getattr(args, "eval_pause_trainer", False):
+                log(f"Pausing trainer for exclusive fast blind eval round #{state['eval_round']} (u={latest_updates})...")
+                _terminate_run_processes(args.run_name)
+                time.sleep(4)
+                paused_for_eval = True
+            log(f"Starting blind eval round #{state['eval_round']} ({args.eval_games} games, {mode_label} A10 random roles, u={latest_updates}, device={args.eval_device}, workers={args.eval_workers})...")
             try:
                 summary = _run_blind_eval_subprocess(
                     checkpoint_path=latest_ckpt,
@@ -1002,6 +1010,12 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 log(f"Blind eval failed (will retry next cycle): {exc!r}")
                 state["last_eval_updates"] = latest_updates
                 state["last_eval_time"] = time.time()
+            finally:
+                if paused_for_eval and not state.get("goal_achieved"):
+                    log(f"Resuming trainer after exclusive blind eval (profile={state['profile']}, lr={cur_lr:.2e})...")
+                    _launch_trainer(args.run_name, args.run_root, state["profile"], lr=cur_lr)
+                    state["last_launch_time"] = time.time()
+                    time.sleep(20)
 
         state["last_tick"] = time.strftime("%Y-%m-%d %H:%M:%S")
         state["latest_updates"] = latest_updates
@@ -1027,7 +1041,8 @@ def main() -> int:
     ap.add_argument("--eval-interval-s", type=float, default=14400.0)
     ap.add_argument("--eval-games", type=int, default=24)
     ap.add_argument("--eval-workers", type=int, default=4)
-    ap.add_argument("--eval-device", choices=("auto", "cpu", "cuda"), default="auto", help="Device for blind eval subprocess (use 'cpu' for zero GPU/VRAM contention during training).")
+    ap.add_argument("--eval-device", choices=("auto", "cpu", "cuda"), default="auto", help="Device for blind eval subprocess (use 'cuda' with --eval-pause-trainer for fast zero-contention eval).")
+    ap.add_argument("--eval-pause-trainer", action="store_true", help="Temporarily pause trainer during periodic blind eval so GPU/CPU are 100% exclusive (prevents WDDM VRAM contention & CPU timeouts), then auto-resume.")
     ap.add_argument("--auto-upgrade-full", action="store_true", default=True)
     ap.add_argument("--no-auto-tune", action="store_true", help="Disable closed-loop runtime_overrides.json auto-tuning.")
     ap.add_argument("--once", action="store_true")

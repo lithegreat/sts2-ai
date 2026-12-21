@@ -14,7 +14,7 @@
 | **零重启热更新与闭环控制** | `python/sts2_rl/runtime_overrides.py` | 提供带硬边界校验的 `runtime_overrides.json` 热加载通道（支持 CLI 手调与 `autopilot` 4 个有界闭环控制器：战斗温度 / 宏观屏幕熵护栏 / 有效样本率 / 胜率阶段调度），无需重启 `SpireHost` 或重抓 CUDA Graph。 |
 | **微调启动器** | `python/sts2_rl/spirenet_coop_finetune.py` | 复用 `third_party/spirenet` 异步 PPO 栈（`spire.train`），支持 `--v22-graft` 零冷启动手术嫁接（无损保留 224 主干张量 + 挂载全部 8 个 `v2.2` 共享模块与 `coop_control_v1/v2` 多人协同控制模块，`rf=134216475`）、`--graft-coop-control` / `--graft-modules` 对既有 checkpoint 无损追加零初始化控制模块（`coop_control_v1/v2`、`necro_control_v1/v2`、`silent_control_v1/v2`，完整保留权重/EMA/AdamW 状态）、独立 `coop_control_lr_mult` 参数组与三层预设组合（含 `2p_a10_fork_polish` 中后期 Boss 分叉精修预设）。 |
 | **多人专精控制模块（`coop_control_v1` / `coop_control_v2`）** | `third_party/spirenet/py/spire/coop_control_v1.py`、`coop_control_v2.py`、`src/Sts2Rl.Inference/SpireNet/SpireNetModel.V22Coop.cs` | 零初始化残差模块：`v1`（4 分支：43 张 `MultiplayerOnly` 牌与出牌时序 + 席位承伤/致死/能量 + 敌人多人易伤/复读 Power + 火堆 `MEND` 救队友）+ `v2`（2 分支：基于公开 `Table.VARS` 的精确救活判定、`INTERCEPT` 双活判定、全队集火斩杀及 `FLANKING`/`KNOCKDOWN`/`TAG_TEAM`/`BELIEVE_IN_YOU` 翻转斩杀标志），单人局精确 `0.0` 短路，PyTorch 与纯 .NET 9 `.snm` 数值对齐 `< 5e-5`。 |
-| **自动驾驶监督器** | `python/sts2_rl/spirenet_coop_autopilot.py` | 围绕 `spire.train` 的无人值守闭环：通过原子写入 `sampling.json` 热更新 4 阶段课程与 2P 极弱阵容定向 A8 桥梁（`lineup_ascensions`）、按周期在独立子进程中执行严格盲测评估（支持 `--eval-device cpu` 零显存争抢）、自动导出并门控部署 `COOP.snm` / `COOP_2P.snm`、进程崩溃/卡死看门狗及显存隔离。 |
+| **自动驾驶监督器** | `python/sts2_rl/spirenet_coop_autopilot.py` | 围绕 `spire.train` 的无人值守闭环：通过原子写入 `sampling.json` 热更新 4 阶段课程与 2P 极弱阵容定向 A8 桥梁（`lineup_ascensions`）、按周期在独立子进程中执行严格盲测评估（支持 `--eval-pause-trainer` 独占 GPU/CPU 极速零争抢评估与 `--eval-device`）、自动导出并门控部署 `COOP.snm` / `COOP_2P.snm`、进程崩溃/卡死看门狗及显存隔离。 |
 | **6 专精配对盲测基准** | `python/sts2_rl/eval_coop_vs_specialists.py` | 在完全相同的评估种子与 4P A10 随机阵容上，按席位路由 6 个 SpireNet v2.1 专精模型作为对照基线（自动适配不同 `structured_obs` / `public_inputs_v2` 的帧结构）。 |
 | **TensorBoard 桥接** | `python/sts2_rl/spirenet_tb_bridge.py` | 轻量零 PyTorch 写入器（`EventFileWriter`），实时尾部追踪 `metrics.jsonl`、`episodes.jsonl` 与 `autopilot_eval.jsonl`，输出与 `sts2_rl.train` 对齐的标签（含 4P A10 专用指标）。 |
 | **Steam 好友状态** | `python/sts2_rl/steam_presence.py` | 兼容 SpireNet 运行日志（回退读取 `episodes.jsonl` 并过滤 `ep_source == "normal"`），以紧凑单行与标准 46 层分母（`均XX/46层`）展示训练进度。 |
@@ -54,7 +54,7 @@ python -m sts2_rl.spirenet_coop_finetune --profile full_2p --run-name spirenet_c
 | `iteration_samples` / `minibatch` / `micro_batch` | `12288` / `1536` / `384` | `16384` / `4096` / `512` | `12288` / `3072` / `512`（降低 `wait_s` 与 `staleness_mean`） |
 | `micro_tokens` | `8192` | `10240` | `6144`（6 控制模块下将峰值显存压稳在 `< 8.5 GB`，避免 WDDM 抖动） |
 | `use_graphs` / `cuda_graphs` | `True` / `False` | `True` / `True`（Actor + Learner 双图） | `True` / `True`（约 14–16 张图） |
-| `combat_temperature` / `ent_coef` | `0.96` / `2e-4` | `0.96` / `2e-4` | `0.87` / `2.5e-4`（`default_lr=2.0e-5`、`potion_exploration=0.03`、`v22_shared_lr_mult=1.5`、`coop_control_lr_mult=3.5`、`role_control_lr_mult=3.0`） |
+| `combat_temperature` / `ent_coef` | `0.96` / `2e-4` | `0.96` / `2e-4` | `0.85` / `2.5e-4`（`default_lr=2.0e-5`、`v22_shared_lr_mult=1.1`、`coop_control_lr_mult=1.25`、`role_control_lr_mult=1.25`、`potion_exploration=0.0`） |
 | `rollout.max_pending_steps` | `4096` | `4096` | `4096`（覆盖全部 2P/4P 完整胜局，零 `win`/`floors` 强制截断） |
 | `shaping_fade_updates` | `300` | `300` | `120`（保留前 120 步 Boss/楼层引导后再退火至 `0.10x`） |
 | `hard_case`（`p_hard` / `max_replays`） | `0.30` / `3` | `0.30` / `3` | `0.08` / `2`（高胜率后可切 `--policy-preset 2p_a10_fork_polish` 启用 `mixed` 26–45 层中后期 Boss 分叉） |

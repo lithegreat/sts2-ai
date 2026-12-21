@@ -152,7 +152,7 @@ def test_full_2p_profile_and_init_checkpoint_resolution(tmp_path: Path) -> None:
     )
     assert cfg["ppo"]["shaping_fade_updates"] == 120
     assert cfg["ppo"]["lr"] == pytest.approx(2.0e-5)
-    assert cfg["ppo"]["potion_exploration"] == pytest.approx(0.03)
+    assert "potion_exploration" not in cfg["ppo"]
     assert cfg["actor"]["min_group"] == 28
     assert cfg["actor"]["max_wait_ms"] == pytest.approx(10.0)
     assert cfg["learner"]["iteration_samples"] == 12288
