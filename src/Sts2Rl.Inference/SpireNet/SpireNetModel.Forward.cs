@@ -45,7 +45,7 @@ public sealed partial class SpireNetModel
 
         SpireNetDecoderTables dec = Decoder;
         int[] missCols = Layout.IntentMissingColumns;
-        bool hasExt = _structuredObs != null || _pubV2 != null;
+        bool hasExt = _structuredObs != null || _pubV2 != null || _calc5 != null || _calc6 != null;
 
         for (int r = 0; r < N; r++)
         {
@@ -177,9 +177,10 @@ public sealed partial class SpireNetModel
             }
         }
 
-        // 1.5. Mechanism modules (RelicMech, ClassMech, TacticalMech, FoolMech)
+        // 1.5. Mechanism modules (RelicMech, ClassMech, TacticalMech, FoolMech, CrystalMech v1/v2)
         float[]? mechGlobalPre = null;
         float[]? mechGlobalPost = null;
+        float[]? cmActDelta = null;
         if (_mechShared != null && (_relicMech != null || _classMech != null || _tacticalMech != null || _foolMech != null))
         {
             mechGlobalPre = new float[d];
@@ -190,6 +191,8 @@ public sealed partial class SpireNetModel
             if (_tacticalMech != null) ApplyTacticalMech(sample, sh, H, mechGlobalPre, mechGlobalPost, tmpD);
             if (_foolMech != null) ApplyFoolMech(sample, sh, H, mechGlobalPre, mechGlobalPost, tmpD);
         }
+        if (_crystalMech != null) ApplyCrystalMech(sample, H, ref cmActDelta, ref mechGlobalPost, tmpD);
+        if (_crystalMechV2 != null) ApplyCrystalMechV2(sample, H, ref cmActDelta, ref mechGlobalPost, tmpD);
 
         // 2. Relations: tok + link_own + link_rel, kid + link_rel, edge = type_emb + link_rel
         float[] P_v0 = new float[v0 * d];
@@ -294,9 +297,12 @@ public sealed partial class SpireNetModel
             AddInPlace(P_v0.AsSpan(owner * d, d), tmpD, d);
         }
 
-        // 3c. Post-phi_kid structured / pub_v2 hooks (FORECAST grouping, AoE vars, Relic Armed, Tables 21 & 23..26)
+        // 3c. Post-phi_kid structured / pub_v2 / calc5 / calc6 / specialist control hooks
         if (_structuredObs != null) ApplyStructuredObsPostKid(sample, P_v0, H, k0, v0, a0, tmpD);
         if (_pubV2 != null) ApplyPublicInputsV2PostKid(sample, P_v0, k0, v0, tmpD);
+        if (_calc5 != null) ApplyCalc5InputsPostKid(sample, P_v0, k0, v0, tmpD);
+        if (_calc6 != null) ApplyCalc6InputsPostKid(sample, P_v0, k0, v0, tmpD);
+        if (_orbControlV1 != null) ApplyOrbControlV1PostKid(sample, P_v0, k0, v0, tmpD);
 
         // 4. Conditioning vector c (d_cond)
         int cDim = DCond;
@@ -541,6 +547,10 @@ public sealed partial class SpireNetModel
             LinearNoBiasInto(refConcat, _actRefsW, tmpD, 3 * d, d);
             AddInPlace(actVec, tmpD, d);
             AddInPlace(actVec, ctxTerm, d);
+            if (cmActDelta != null)
+            {
+                AddInPlace(actVec, cmActDelta.AsSpan(i * d, d), d);
+            }
 
             LayerNormNoAffine(actVec, normBuf);
             LinearInto(normBuf, _actScore1W, _actScore1B, mlpBuf, d, d);

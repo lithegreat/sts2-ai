@@ -20,7 +20,8 @@ public static class SpireNetSchema
     public const int BaseTables = 16;
     public const int TotalTablesWithCalc = 20;
     public const int TotalTablesWithPubV2 = 27; // 0..19 + STRUCT_REF(20) + PUB_V2(21..26)
-    public const int AheadTableSlot = 27;       // virtual table slot for AHEAD
+    public const int TotalTablesWithCalc6 = 32; // 0..26 + CALC5(27..29) + CALC6(30..31)
+    public const int AheadTableSlot = 32;       // virtual table slot for AHEAD
     public const int AheadSlots = 30;
     public const float SymlogClip = 8.0f;
 
@@ -46,6 +47,10 @@ public static class SpireNetSchema
     public const int GPromptSourceId = 26;
     public const int GSeatScreen0 = 52;
     public const int GSeatStatus0 = 56;
+    public const int GSelEnchantId = 60;
+    public const int GSelEnchantAmount = 61;
+    public const int GActDominion = 62;
+    public const int GActDominionFlags = 63;
 
     // Table indices
     public const int TSeats = 0;
@@ -75,6 +80,11 @@ public static class SpireNetSchema
     public const int TPubCardRowExtra = 24;
     public const int TPubMapNodeOdds = 25;
     public const int TPubParentMenu = 26;
+    public const int TPotCalc = 27;
+    public const int TCardXCalc = 28;
+    public const int TFoeCalc5 = 29;
+    public const int TFoeCalc6 = 30;
+    public const int TTurnCalc6 = 31;
 
     public static readonly int[] NCols =
     {
@@ -82,7 +92,9 @@ public static class SpireNetSchema
         17,                                                   // FORECAST 16
         11, 5, 12,                                            // TURN 17, FOE 18, ROUTE 19
         7,                                                    // STRUCT_REF 20
-        12, 13, 5, 6, 7, 8                                    // PUB_V2 21..26
+        12, 13, 5, 6, 7, 8,                                   // PUB_V2 21..26
+        17, 8, 11,                                            // CALC5 27..29 (POT_CALC, CARD_X_CALC, FOE_CALC5)
+        14, 20                                                // CALC6 30..31 (FOE_CALC6, TURN_CALC6)
     };
 
     // Kind & Zone & Enum constants
@@ -90,6 +102,10 @@ public static class SpireNetSchema
     public const int KindCardReward = 5;
     public const int KindShop = 7;
     public const int KindRest = 8;
+    public const int KindCrystal = 12;
+    public const int VerbCrystalClick = 15;
+    public const int CardXSentinelEnergyX = -2;
+    public const int CardXSentinelStarX = -3;
     public const int ZoneHand = 1;
     public const int ZoneDraw = 2;
     public const int ZoneDiscard = 3;
@@ -150,8 +166,13 @@ public static class SpireNetSchema
     public const int EntPubCardRowExtra = 29;
     public const int EntPubMapNodeOdds = 30;
     public const int EntPubParentMenu = 31;
+    public const int EntPotCalc = 32;
+    public const int EntCardXCalc = 33;
+    public const int EntFoeCalc5 = 34;
+    public const int EntFoeCalc6 = 35;
+    public const int EntTurnCalc6 = 36;
 
-    // StructRef & PubV2 owner column indices
+    // StructRef, PubV2 & Calc5/Calc6 owner column indices
     public const int StructRefColOwnerTable = 0;
     public const int StructRefColOwnerRow = 1;
     public const int PubCardMetaColOwnerTable = 0;
@@ -159,6 +180,15 @@ public static class SpireNetSchema
     public const int PubFoePassiveColOwnerRow = 0;
     public const int PubCardRowExtraColOwnerCardRow = 0;
     public const int PubMapNodeOddsColOwnerMapNodeRow = 0;
+    public const int PotCalcColOwnerPotionRow = 0;
+    public const int PotCalcColBestTargetRow = 1;
+    public const int PotCalcColFlags = 16;
+    public const int CardXCalcColOwnerCardRow = 0;
+    public const int CardXCalcColBestFoeRow = 5;
+    public const int FoeCalc5ColOwnerRow = 0;
+    public const int FoeCalc6ColOwnerRow = 0;
+    public const int FoeCalc6ColFlags = 13;
+    public const int TurnCalc6ColOwnerRow = 0;
 
     // FeatureDecoder modes
     public const int ModeLin = 0;
@@ -287,8 +317,8 @@ public sealed class SpireNetFrame
             throw new InvalidOperationException($"Invalid SpireHost frame magic: 0x{words[SpireNetSchema.HMagic]:X8}");
         }
 
-        int[] counts = new int[SpireNetSchema.TotalTablesWithPubV2];
-        int[] offsets = new int[SpireNetSchema.TotalTablesWithPubV2];
+        int[] counts = new int[SpireNetSchema.TotalTablesWithCalc6];
+        int[] offsets = new int[SpireNetSchema.TotalTablesWithCalc6];
 
         int dataEndWord = SpireNetSchema.DataWordOffset;
         for (int t = 0; t < SpireNetSchema.BaseTables; t++)
@@ -302,7 +332,7 @@ public sealed class SpireNetFrame
             dataEndWord += rows * cols;
         }
 
-        // Walk chained trailer directory entries (FORECAST=16, TURN=17, FOE=18, ROUTE=19, STRUCT_REF=20, PUB_V2=21..26, etc.)
+        // Walk chained trailer directory entries (FORECAST=16..PUB_V2=26..CALC5=27..29..CALC6=30..31)
         int cursor = dataEndWord;
         int nTablesHdr = words[SpireNetSchema.HNTables];
         int remaining = Math.Max(0, nTablesHdr - SpireNetSchema.BaseTables);
@@ -313,7 +343,7 @@ public sealed class SpireNetFrame
             int cols = words[cursor + 2];
             int byteOff = words[cursor + 3];
             int wordOff = byteOff >> 2;
-            if (tid >= SpireNetSchema.BaseTables && tid < SpireNetSchema.TotalTablesWithPubV2)
+            if (tid >= SpireNetSchema.BaseTables && tid < SpireNetSchema.TotalTablesWithCalc6)
             {
                 counts[tid] = rows;
                 offsets[tid] = wordOff;

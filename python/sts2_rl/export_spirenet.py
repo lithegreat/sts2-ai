@@ -42,17 +42,12 @@ SNM_MAGIC = 0x314D4E53  # "SNM1"
 SNM_VERSION = 1
 
 SUPPORTED_DISABLED_MODULES = (
-    "crystal_mech",
-    "crystal_mech_v2",
     "class_deck_mech",
     "combat_tactical_v2",
     "pile_forecast_v1",
     "pile_forecast_v2",
-    "calc5_inputs",
-    "calc6_inputs",
     "calc6r6_inputs_v1",
     "macro_obs_v1",
-    "orb_control_v1",
     "fool_control_v1",
     "defect_detail_v1",
     "ironclad_control_v1",
@@ -190,7 +185,16 @@ def export_spirenet_checkpoint(
         merged_id_table = torch.cat([net.ids.weight.detach().float(), static_table], dim=0).cpu().numpy()
 
     n_ent_type_emb = int(layout.n_types)  # 25 for route_summary (type_emb rows 0..24)
-    n_ent_all = 32 if tc.public_inputs_v2 else (26 if tc.structured_obs else n_ent_type_emb)
+    if getattr(tc, "calc6_inputs", False):
+        n_ent_all = 37
+    elif getattr(tc, "calc5_inputs", False):
+        n_ent_all = 35
+    elif tc.public_inputs_v2:
+        n_ent_all = 32
+    elif tc.structured_obs:
+        n_ent_all = 26
+    else:
+        n_ent_all = n_ent_type_emb
 
     # Build metadata JSON describing layout, configs, and lookup tables.
     train_cfg = ckpt.get("config", {})
@@ -417,6 +421,93 @@ def export_spirenet_checkpoint(
             "ppm_cat_lim": [int(x) for x in pv2._ppm_cat_lim.tolist()],
         }
 
+    if getattr(net, "calc5_inputs", None) is not None:
+        c5 = net.calc5_inputs
+        mech_meta["calc5_inputs"] = {
+            "pot_off": int(c5._pot_off), "pot_rows": int(c5._pot_rows),
+            "pot_st_off": int(c5._pot_st_off), "pot_st_rows": int(c5._pot_st_rows),
+            "g_dom_id": int(c5._g_dom_id), "g_dom_flags": int(c5._g_dom_flags),
+            "pot_id": int(c5._pot_id), "cre_hp": int(c5._cre_hp), "cre_block": int(c5._cre_block),
+            "dec_act_seat": int(c5._dec_act_seat), "seat_id": int(c5._seat_id),
+            "seat_hp": int(c5._seat_hp), "seat_max_hp": int(c5._seat_max_hp), "seat_block": int(c5._seat_block),
+            "pc_dmg_s": int(c5._pc_dmg_s), "pc_dmg_a": int(c5._pc_dmg_a), "pc_blk": int(c5._pc_blk),
+            "pc_heal": int(c5._pc_heal), "pc_en": int(c5._pc_en), "pc_draw": int(c5._pc_draw),
+            "pc_vuln": int(c5._pc_vuln), "pc_weak": int(c5._pc_weak), "pc_str": int(c5._pc_str),
+            "pc_dex": int(c5._pc_dex), "pc_poi": int(c5._pc_poi), "pc_aux": int(c5._pc_aux),
+            "pc_hploss": int(c5._pc_hploss), "pc_kills": int(c5._pc_kills),
+            "pc_flo": int(c5._pc_flo), "pc_fhi": int(c5._pc_fhi),
+            "cx_sent": int(c5._cx_sent), "cx_raw": int(c5._cx_raw), "cx_eff_x": int(c5._cx_eff_x),
+            "cx_hits": int(c5._cx_hits), "cx_dmg": int(c5._cx_dmg), "cx_flags": int(c5._cx_flags),
+            "fc5_slip": int(c5._fc5_slip), "fc5_hits": int(c5._fc5_hits), "fc5_hpdmg": int(c5._fc5_hpdmg),
+            "fc5_poi": int(c5._fc5_poi), "fc5_exp": int(c5._fc5_exp), "fc5_exp_now": int(c5._fc5_exp_now),
+            "fc5_exp_min": int(c5._fc5_exp_min), "fc5_db": int(c5._fc5_db), "fc5_cd": int(c5._fc5_cd),
+            "fc5_flags": int(c5._fc5_flags),
+        }
+
+    if getattr(net, "calc6_inputs", None) is not None:
+        c6 = net.calc6_inputs
+        mech_meta["calc6_inputs"] = {
+            "cre_hp": int(c6._cre_hp), "cre_block": int(c6._cre_block), "cre_seat": int(c6._cre_seat),
+            "dec_act_seat": int(c6._dec_act_seat), "seat_id": int(c6._seat_id),
+            "seat_hp": int(c6._seat_hp), "seat_max_hp": int(c6._seat_max_hp), "seat_block": int(c6._seat_block),
+            "fc6_phase_dmg": int(c6._fc6_phase_dmg), "fc6_ko_gap": int(c6._fc6_ko_gap),
+            "fc6_stun_thr": int(c6._fc6_stun_thr), "fc6_hp_to_stun": int(c6._fc6_hp_to_stun),
+            "fc6_stun_def": int(c6._fc6_stun_def), "fc6_doom_play": int(c6._fc6_doom_play),
+            "fc6_doom_gap": int(c6._fc6_doom_gap), "fc6_art": int(c6._fc6_art),
+            "fc6_orb_dmg": int(c6._fc6_orb_dmg), "fc6_bs_now": int(c6._fc6_bs_now),
+            "fc6_bs_flip": int(c6._fc6_bs_flip), "fc6_partner_str": int(c6._fc6_partner_str),
+            "fc6_flo": int(c6._fc6_flo), "fc6_fhi": int(c6._fc6_fhi),
+            "tc6_b_hand": int(c6._tc6_b_hand), "tc6_b_play": int(c6._tc6_b_play),
+            "tc6_b_rem": int(c6._tc6_b_rem), "tc6_b_blk": int(c6._tc6_b_blk), "tc6_b_dmg": int(c6._tc6_b_dmg),
+            "tc6_orb_kind": int(c6._tc6_orb_kind), "tc6_evoke_v": int(c6._tc6_evoke_v),
+            "tc6_frost_blk": int(c6._tc6_frost_blk), "tc6_plasma_en": int(c6._tc6_plasma_en),
+            "tc6_orb_best_dmg": int(c6._tc6_orb_best_dmg), "tc6_orb_hp_min": int(c6._tc6_orb_hp_min),
+            "tc6_osty_hp": int(c6._tc6_osty_hp), "tc6_osty_hp_min": int(c6._tc6_osty_hp_min),
+            "tc6_unpow_dmg": int(c6._tc6_unpow_dmg), "tc6_facing": int(c6._tc6_facing),
+            "tc6_flip_delta": int(c6._tc6_flip_delta), "tc6_hp_now_flip": int(c6._tc6_hp_now_flip),
+            "tc6_hp_min_flip": int(c6._tc6_hp_min_flip), "tc6_flags": int(c6._tc6_flags),
+        }
+
+    if getattr(net, "orb_control_v1", None) is not None:
+        oc = net.orb_control_v1
+        mech_meta["orb_control_v1"] = {
+            "n_card_rows": int(oc._n_card_rows), "id_dark": int(oc._id_dark),
+            "id_loop": int(oc._id_loop), "id_cables": int(oc._id_cables),
+            "dec_act_seat": int(oc._dec_act_seat), "c_zone": int(oc._c_zone),
+            "c_seat": int(oc._c_seat), "c_id": int(oc._c_id), "c_hflags": int(oc._c_hflags),
+            "orb_seat": int(oc._orb_seat), "orb_pos": int(oc._orb_pos),
+            "orb_id": int(oc._orb_id), "orb_evoke": int(oc._orb_evoke),
+            "cr_kind": int(oc._cr_kind), "cr_seat": int(oc._cr_seat), "cr_hp": int(oc._cr_hp),
+            "cr_block": int(oc._cr_block), "cr_alive": int(oc._cr_alive), "cr_hit": int(oc._cr_hit),
+            "pw_pid": int(oc._pw_pid), "pw_amt": int(oc._pw_amt),
+            "r_seat": int(oc._r_seat), "r_zone": int(oc._r_zone), "r_rid": int(oc._r_rid), "r_flags": int(oc._r_flags),
+        }
+        add_dec_buf("oc1.card_is_evoker", oc._card_is_evoker)
+
+    if getattr(net, "crystal_mech", None) is not None:
+        cm1 = net.crystal_mech
+        mech_meta["crystal_mech"] = {
+            "id_curse": int(cm1._id_curse), "id_big_tool": int(cm1._id_big_tool), "id_small_tool": int(cm1._id_small_tool),
+            "g_kind": int(cm1._g_kind), "d_divinations": int(cm1._d_divinations),
+            "cell_x": int(cm1._cell_x), "cell_y": int(cm1._cell_y), "cell_hidden": int(cm1._cell_hidden),
+            "cell_item_type": int(cm1._cell_item_type), "cell_item_good": int(cm1._cell_item_good),
+            "a_verb": int(cm1._a_verb), "a_aux": int(cm1._a_aux),
+        }
+
+    if getattr(net, "crystal_mech_v2", None) is not None:
+        cm2 = net.crystal_mech_v2
+        mech_meta["crystal_mech_v2"] = {
+            "id_card_reward": int(cm2._id_card_reward), "id_curse": int(cm2._id_curse),
+            "id_gold": int(cm2._id_gold), "id_potion": int(cm2._id_potion), "id_relic": int(cm2._id_relic),
+            "id_big_tool": int(cm2._id_big_tool), "id_small_tool": int(cm2._id_small_tool),
+            "g_kind": int(cm2._g_kind), "d_divinations": int(cm2._d_divinations),
+            "s_seat": int(cm2._s_seat), "s_acts": int(cm2._s_acts), "s_pot_slots": int(cm2._s_pot_slots),
+            "pt_zone": int(cm2._pt_zone), "pt_seat": int(cm2._pt_seat),
+            "cell_x": int(cm2._cell_x), "cell_y": int(cm2._cell_y), "cell_hidden": int(cm2._cell_hidden),
+            "cell_item_type": int(cm2._cell_item_type), "cell_item_good": int(cm2._cell_item_good),
+            "cell_item_idx": int(cm2._cell_item_idx), "a_verb": int(cm2._a_verb), "a_aux": int(cm2._a_aux),
+        }
+
     meta: dict[str, Any] = {
         "format": "SNM1",
         "source_checkpoint": checkpoint_path.name,
@@ -444,6 +535,11 @@ def export_spirenet_checkpoint(
             "fool_mech": bool(mc.fool_mech),
             "structured_obs": bool(mc.structured_obs),
             "public_inputs_v2": bool(mc.public_inputs_v2),
+            "calc5_inputs": bool(getattr(mc, "calc5_inputs", False)),
+            "calc6_inputs": bool(getattr(mc, "calc6_inputs", False)),
+            "orb_control_v1": bool(getattr(mc, "orb_control_v1", False)),
+            "crystal_mech": bool(getattr(mc, "crystal_mech", False)),
+            "crystal_mech_v2": bool(getattr(mc, "crystal_mech_v2", False)),
         },
         "tokenizer_config": {
             "pool_children": bool(tc.pool_children),
@@ -459,6 +555,8 @@ def export_spirenet_checkpoint(
             "known_draw_positions": bool(tc.known_draw_positions),
             "structured_obs": bool(tc.structured_obs),
             "public_inputs_v2": bool(tc.public_inputs_v2),
+            "calc5_inputs": bool(getattr(tc, "calc5_inputs", False)),
+            "calc6_inputs": bool(getattr(tc, "calc6_inputs", False)),
         },
         "layout": {
             "n_types": n_ent_type_emb,

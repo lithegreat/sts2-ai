@@ -30,9 +30,9 @@ internal static class SpireNetTokenizer
         SpireNetLayoutMeta L = model.Layout;
         int width = L.Width;
 
-        // Effective row counts per table (0..26) + virtual AHEAD slot (27)
-        int[] effCounts = new int[TotalTablesWithPubV2 + 1];
-        for (int t = 0; t < TotalTablesWithPubV2; t++)
+        // Effective row counts per table (0..31) + virtual AHEAD slot (32)
+        int[] effCounts = new int[TotalTablesWithCalc6 + 1];
+        for (int t = 0; t < TotalTablesWithCalc6; t++)
         {
             effCounts[t] = frame.RowCounts[t];
         }
@@ -51,6 +51,17 @@ internal static class SpireNetTokenizer
         {
             for (int t = TPubRun; t <= TPubParentMenu; t++) effCounts[t] = 0;
         }
+        if (!model.Calc5InputsEnabled)
+        {
+            effCounts[TPotCalc] = 0;
+            effCounts[TCardXCalc] = 0;
+            effCounts[TFoeCalc5] = 0;
+        }
+        if (!model.Calc6InputsEnabled)
+        {
+            effCounts[TFoeCalc6] = 0;
+            effCounts[TTurnCalc6] = 0;
+        }
 
         // 1. Compute AHEAD 30-slot row from ROUTE + MAP_NODES *before* the combat DROP rule.
         int[]? aheadRow = model.RouteSummaryEnabled ? ComputeAheadSlots(frame, L.PtIds) : null;
@@ -66,8 +77,8 @@ internal static class SpireNetTokenizer
 
         effCounts[AheadTableSlot] = model.RouteSummaryEnabled ? 1 : 0;
 
-        // 3. Build segment bases (sample-relative row indices) matching _SEG_TABS_PV2 / _SEG_TABS_SR / _SEG_TABS_AH.
-        int[] bt = new int[TotalTablesWithPubV2 + 1];
+        // 3. Build segment bases (sample-relative row indices) matching _SEG_TABS_C6 / _PV2 / _SR / _AH.
+        int[] bt = new int[TotalTablesWithCalc6 + 1];
         Array.Fill(bt, -1);
 
         int cursor = 2; // 0 = GLOBAL, 1 = DECISION
@@ -82,12 +93,14 @@ internal static class SpireNetTokenizer
         int[] kidTables =
         {
             TPowers, TIntents, TRefs, TForecast, TTurn, TFoe, TRoute, AheadTableSlot,
-            TStructRef, TPubRun, TPubCardMeta, TPubFoePassive, TPubCardRowExtra, TPubMapNodeOdds, TPubParentMenu
+            TStructRef, TPubRun, TPubCardMeta, TPubFoePassive, TPubCardRowExtra, TPubMapNodeOdds, TPubParentMenu,
+            TPotCalc, TCardXCalc, TFoeCalc5, TFoeCalc6, TTurnCalc6
         };
         int[] kidEnts =
         {
             EntPower, EntIntent, EntRef, EntForecast, EntTurn, EntFoe, EntRoute, EntAhead,
-            EntStructRef, EntPubRun, EntPubCardMeta, EntPubFoePassive, EntPubCardRowExtra, EntPubMapNodeOdds, EntPubParentMenu
+            EntStructRef, EntPubRun, EntPubCardMeta, EntPubFoePassive, EntPubCardRowExtra, EntPubMapNodeOdds, EntPubParentMenu,
+            EntPotCalc, EntCardXCalc, EntFoeCalc5, EntFoeCalc6, EntTurnCalc6
         };
         for (int i = 0; i < kidTables.Length; i++)
         {
@@ -151,6 +164,22 @@ internal static class SpireNetTokenizer
         int kindVal = frame.GetGlobal(GKind);
         int subVal = Math.Clamp(frame.GetGlobal(GKindSub), 0, 15);
         raw[0 * width + kindSubSlot] = Sat16(kindVal * 16 + subVal);
+        if (L.DerivedSlots[EntGlobal].TryGetValue("act_dominion", out int actDomSlot))
+        {
+            raw[0 * width + actDomSlot] = Sat16(frame.GetGlobal(GActDominion));
+        }
+        if (L.DerivedSlots[EntGlobal].TryGetValue("act_dominion_flags", out int actDomFlSlot))
+        {
+            raw[0 * width + actDomFlSlot] = Sat16(frame.GetGlobal(GActDominionFlags));
+        }
+        if (L.DerivedSlots[EntGlobal].TryGetValue("sel_enchant_id", out int selEnchIdSlot))
+        {
+            raw[0 * width + selEnchIdSlot] = Sat16(frame.GetGlobal(GSelEnchantId));
+        }
+        if (L.DerivedSlots[EntGlobal].TryGetValue("sel_enchant_amount", out int selEnchAmtSlot))
+        {
+            raw[0 * width + selEnchAmtSlot] = Sat16(frame.GetGlobal(GSelEnchantAmount));
+        }
 
         types[1] = EntDecision;
         CopySlotColsFromGlobal(1, EntDecision);
@@ -428,6 +457,50 @@ internal static class SpireNetTokenizer
                     case TPubParentMenu:
                         rel[r * 3 + 0] = 0; // GLOBAL token
                         break;
+                    case TPotCalc:
+                    {
+                        int opr = frame.GetCell(TPotCalc, i, PotCalcColOwnerPotionRow);
+                        int btr = frame.GetCell(TPotCalc, i, PotCalcColBestTargetRow);
+                        int fl = frame.GetCell(TPotCalc, i, PotCalcColFlags);
+                        int dLo = L.DerivedSlots[EntPotCalc]["flags_lo"];
+                        int dHi = L.DerivedSlots[EntPotCalc]["flags_hi"];
+                        raw[rBase + dLo] = Sat16(fl & 0x7FFF);
+                        raw[rBase + dHi] = Sat16((fl >> 15) & 0x7FFF);
+                        rel[r * 3 + 0] = opr >= 0 && opr < effCounts[TPotions] ? bt[TPotions] + opr : -1;
+                        rel[r * 3 + 1] = btr >= 0 && btr < nCre ? btCre + btr : -1;
+                        break;
+                    }
+                    case TCardXCalc:
+                    {
+                        int ocr = frame.GetCell(TCardXCalc, i, CardXCalcColOwnerCardRow);
+                        int bfr = frame.GetCell(TCardXCalc, i, CardXCalcColBestFoeRow);
+                        rel[r * 3 + 0] = ocr >= 0 && ocr < effCounts[TCards] ? btCards + ocr : -1;
+                        rel[r * 3 + 1] = bfr >= 0 && bfr < nCre ? btCre + bfr : -1;
+                        break;
+                    }
+                    case TFoeCalc5:
+                    {
+                        int orow = frame.GetCell(TFoeCalc5, i, FoeCalc5ColOwnerRow);
+                        rel[r * 3 + 0] = orow >= 0 && orow < nCre ? btCre + orow : -1;
+                        break;
+                    }
+                    case TFoeCalc6:
+                    {
+                        int orow = frame.GetCell(TFoeCalc6, i, FoeCalc6ColOwnerRow);
+                        int fl = frame.GetCell(TFoeCalc6, i, FoeCalc6ColFlags);
+                        int dLo = L.DerivedSlots[EntFoeCalc6]["flags_lo"];
+                        int dHi = L.DerivedSlots[EntFoeCalc6]["flags_hi"];
+                        raw[rBase + dLo] = Sat16(fl & 0x7FFF);
+                        raw[rBase + dHi] = Sat16((fl >> 15) & 0x7FFF);
+                        rel[r * 3 + 0] = orow >= 0 && orow < nCre ? btCre + orow : -1;
+                        break;
+                    }
+                    case TTurnCalc6:
+                    {
+                        int orow = frame.GetCell(TTurnCalc6, i, TurnCalc6ColOwnerRow);
+                        rel[r * 3 + 0] = orow >= 0 && orow < nCre ? btCre + orow : -1;
+                        break;
+                    }
                 }
             }
         }

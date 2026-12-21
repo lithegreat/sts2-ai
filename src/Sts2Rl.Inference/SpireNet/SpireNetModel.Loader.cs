@@ -107,6 +107,8 @@ public sealed partial class SpireNetModel
     public bool MendTarget { get; }
     public bool StructuredObsEnabled { get; }
     public bool PublicInputsV2Enabled { get; }
+    public bool Calc5InputsEnabled { get; }
+    public bool Calc6InputsEnabled { get; }
     public int PlanSlots { get; }
 
     internal SpireNetLayoutMeta Layout { get; }
@@ -119,6 +121,11 @@ public sealed partial class SpireNetModel
     private readonly FoolMechData? _foolMech;
     private readonly StructuredObsData? _structuredObs;
     private readonly PublicInputsV2Data? _pubV2;
+    private readonly Calc5InputsData? _calc5;
+    private readonly Calc6InputsData? _calc6;
+    private readonly OrbControlV1Data? _orbControlV1;
+    private readonly CrystalMechData? _crystalMech;
+    private readonly CrystalMechV2Data? _crystalMechV2;
     private readonly float[]? _planCondEmbW;
     private readonly float[]? _planGlobalEmbW;
     private readonly float[]? _planPostEmbW;
@@ -206,6 +213,8 @@ public sealed partial class SpireNetModel
         MendTarget = tc.TryGetProperty("mend_target", out var mend) && mend.GetBoolean();
         StructuredObsEnabled = tc.TryGetProperty("structured_obs", out var soFlag) && soFlag.GetBoolean();
         PublicInputsV2Enabled = tc.TryGetProperty("public_inputs_v2", out var pv2Flag) && pv2Flag.GetBoolean();
+        Calc5InputsEnabled = tc.TryGetProperty("calc5_inputs", out var c5Flag) && c5Flag.GetBoolean();
+        Calc6InputsEnabled = tc.TryGetProperty("calc6_inputs", out var c6Flag) && c6Flag.GetBoolean();
 
         Layout = layout;
         Decoder = decoder;
@@ -219,6 +228,11 @@ public sealed partial class SpireNetModel
             _foolMech = SpireNetMechParser.ParseFoolMech(mechEl, decF32, tensors);
             _structuredObs = SpireNetMechParser.ParseStructuredObs(mechEl, tensors);
             _pubV2 = SpireNetMechParser.ParsePublicInputsV2(mechEl, tensors);
+            if (mechEl.TryGetProperty("calc5_inputs", out var c5El)) _calc5 = LoadCalc5Inputs(c5El, tensors, DModel);
+            if (mechEl.TryGetProperty("calc6_inputs", out var c6El)) _calc6 = LoadCalc6Inputs(c6El, tensors, DModel);
+            if (mechEl.TryGetProperty("orb_control_v1", out var oc1El)) _orbControlV1 = LoadOrbControlV1(oc1El, decU8, tensors);
+            if (mechEl.TryGetProperty("crystal_mech", out var cm1El)) _crystalMech = LoadCrystalMech(cm1El, tensors);
+            if (mechEl.TryGetProperty("crystal_mech_v2", out var cm2El)) _crystalMechV2 = LoadCrystalMechV2(cm2El, tensors);
         }
 
         float[] Req(string name) => tensors.TryGetValue(name, out var t)
