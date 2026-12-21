@@ -1,0 +1,17 @@
+{
+  "name": "a10_2p_ramp",
+  "description": "2P A10 warm-start reward contract with 120-update shaping fade so dense Boss/floor signal guides scaling before win-dominant polish.",
+  "rewards": {
+    "floor": 0.01,
+    "elite": 0.035,
+    "boss": 0.1,
+    "win": 1.0,
+    "death": -0.25,
+    "hp_coef": 0.1,
+    "gamma": 1.0,
+    "kills": "counters",
+    "caps_as_failure": true
+  },
+  "shaping_end_scale": 0.10,
+  "shaping_fade_updates": 120
+}

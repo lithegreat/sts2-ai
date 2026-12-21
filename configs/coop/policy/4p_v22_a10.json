@@ -1,0 +1,26 @@
+{
+  "name": "4p_v22_a10",
+  "description": "4P A10 v2.2 surgical-graft polish policy (preserves 87.5% backbone, gentle lr, high hard-case focus).",
+  "default_lr": 2.0e-5,
+  "kl_lr_target": 0.0060,
+  "ent_coef": 0.000015,
+  "ent_coef_by_kind": [[8, 0.006], [5, 0.006], [7, 0.004], [1, 0.004], [6, 0.003]],
+  "exploration_by_kind": [[8, 0.018], [5, 0.020], [7, 0.014], [1, 0.018], [6, 0.008]],
+  "uniform_kl_by_kind": [[8, 0.0010], [5, 0.0010], [7, 0.0005], [1, 0.0007], [3, 0.0001], [6, 0.0003]],
+  "combat_temperature": 0.94,
+  "confident_keep": 0.20,
+  "confident_tau": 0.95,
+  "p_hard": 0.25,
+  "max_replays": 3,
+  "auto_tune_targets": {
+    "combat_nonargmax_range": [0.07, 0.12],
+    "kept_ratio_range": [0.75, 0.85],
+    "macro_entropy_ranges": {
+      "1": [0.08, 0.32],
+      "5": [0.18, 0.50],
+      "6": [0.08, 0.35],
+      "7": [0.14, 0.42],
+      "8": [0.08, 0.32]
+    }
+  }
+}

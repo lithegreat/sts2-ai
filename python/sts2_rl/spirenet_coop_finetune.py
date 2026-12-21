@@ -21,6 +21,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .coop_config import (
+    PROFILE_PRESET_MAP,
+    apply_dot_overrides,
+    resolve_preset_triad,
+    write_run_manifest,
+)
 from .spirenet_common import (
     DEFAULT_COOP_4P_BEST,
     DEFAULT_INIT_CKPT,
@@ -60,96 +66,21 @@ COOP_2P_4P_ALL6_LINEUPS: list[list[Any]] = [
     ["IRONCLAD+DEFECT+NECROBINDER+FOOL", 0.05],
 ]
 
-PROFILES: dict[str, dict[str, Any]] = {
-    # Coexists safely alongside an existing background training run on 12 GB VRAM / 32 GB RAM.
-    "lite": {
-        "topology": "threads",
-        "actors": 1,
-        "envs_per_actor": 16,
-        "max_batch": 32,
-        "min_group": 10,
-        "max_wait_ms": 2.0,
-        "iteration_samples": 12288,
-        "minibatch": 1536,
-        "micro_batch": 384,
-        "micro_tokens": 8192,
-        "ring_capacity_samples": 49152,
-        "shm_mb": 64,
-        "use_graphs": True,
-        "cuda_graphs": False,
-        "compile": False,
-        "pipeline_prepare": False,
-        "checkpoint_interval_s": 180.0,
-    },
-    # Dedicated single-RTX-5070 12 GB / 32 GB RAM workstation run:
-    # Single-process shared CUDA context (eliminates Windows WDDM cross-process preemption stalls),
-    # 40 Windows Named Pipe hosts (large batch_mean ~18-20), 6 golden token buckets,
-    # dual Actor+Learner CUDA graphs, and wide micro_tokens=16384.
-    "full": {
-        "topology": "threads",
-        "actors": 1,
-        "envs_per_actor": 58,
-        "max_batch": 64,
-        "min_group": 24,
-        "max_wait_ms": 8.0,
-        "iteration_samples": 16384,
-        "minibatch": 4096,
-        "micro_batch": 512,
-        "micro_tokens": 10240,
-        "ring_capacity_samples": 98304,
-        "shm_mb": 128,
-        "transport": "pipe",
-        "use_graphs": True,
-        "cuda_graphs": True,
-        "actor_compile": False,
-        "compile": False,
-        "pipeline_prepare": False,
-        "blocking_sync": False,
-        "actor_priority": "",
-        "actor_gpu_priority": "",
-        "learner_gpu_priority": "",
-        "checkpoint_interval_s": 300.0,
-    },
-    # Dedicated pure-2P A10 high-speed profile: shorter 2P frames (~14-16 CUDA graphs, ~7.6 GB VRAM)
-    # hit the Windows WDDM sweet spot at 64 Named Pipe workers & micro_tokens=10240 (~2,500 samples/s).
-    # Warm-starts from best_coop_4p_a10.pt when available, uses a 120-update shaping fade so dense
-    # Boss/floor signal guides 2P scaling before shifting to win-focused rewards, and unfreezes macro
-    # exploration (MAP/EVENT/CARD_REWARD/SHOP/REST) to break through Act 2/3 double-HP Boss walls.
-    "full_2p": {
-        "topology": "threads",
-        "actors": 1,
-        "envs_per_actor": 64,
-        "max_batch": 64,
-        "min_group": 24,
-        "max_wait_ms": 8.0,
-        "iteration_samples": 16384,
-        "minibatch": 4096,
-        "micro_batch": 512,
-        "micro_tokens": 10240,
-        "ring_capacity_samples": 98304,
-        "shm_mb": 128,
-        "transport": "pipe",
-        "use_graphs": True,
-        "cuda_graphs": True,
-        "actor_compile": False,
-        "compile": False,
-        "pipeline_prepare": False,
-        "blocking_sync": False,
-        "actor_priority": "",
-        "actor_gpu_priority": "",
-        "learner_gpu_priority": "",
-        "checkpoint_interval_s": 300.0,
-        "default_lr": 3.0e-5,
-        "ent_coef": 0.000015,
-        "ent_coef_by_kind": [[8, 0.008], [5, 0.008], [7, 0.005], [1, 0.005], [6, 0.004]],
-        "combat_temperature": 0.96,
-        "exploration_by_kind": [[8, 0.025], [5, 0.028], [7, 0.022], [1, 0.030], [6, 0.015]],
-        "uniform_kl_by_kind": [[8, 0.0014], [5, 0.0014], [7, 0.0008], [1, 0.0010], [3, 0.0001], [6, 0.0006]],
-        "p_hard": 0.12,
-        "max_replays": 2,
-        "shaping_fade_updates": 120,
-    },
-}
+def _load_legacy_profiles() -> dict[str, dict[str, Any]]:
+    """Build the backward-compatible PROFILES view from declarative configs/coop/{hardware,rewards,policy}."""
+    out: dict[str, dict[str, Any]] = {}
+    for pname in PROFILE_PRESET_MAP:
+        hw, rew, pol, _ = resolve_preset_triad(pname)
+        merged: dict[str, Any] = {}
+        merged.update(hw)
+        merged.update({k: v for k, v in pol.items() if k not in ("name", "description")})
+        merged["shaping_fade_updates"] = rew["shaping_fade_updates"]
+        merged["shaping_end_scale"] = rew["shaping_end_scale"]
+        out[pname] = merged
+    return out
+
+
+PROFILES: dict[str, dict[str, Any]] = _load_legacy_profiles()
 
 
 V22_SHARED_MODULES: tuple[str, ...] = (
@@ -190,8 +121,17 @@ def build_coop_config(
     reset_flags: int,
     seed: int,
     v22_shared: bool = False,
+    hw_preset: str | None = None,
+    reward_preset: str | None = None,
+    policy_preset: str | None = None,
+    overrides: list[str] | tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    prof = PROFILES[profile_name]
+    hw, rew, pol, _ = resolve_preset_triad(
+        profile_name,
+        hw_preset=hw_preset,
+        reward_preset=reward_preset,
+        policy_preset=policy_preset,
+    )
     tok_cfg: dict[str, Any] = {
             "pool_children": True,
             "token_buckets": [64, 128, 192, 256, 384, 512],
@@ -237,10 +177,10 @@ def build_coop_config(
     if v22_shared:
         for mod_name in V22_SHARED_MODULES:
             model_cfg[mod_name] = True
-    return {
+    cfg: dict[str, Any] = {
         "run_name": run_name,
         "run_root": str(run_root),
-        "topology": prof["topology"],
+        "topology": hw["topology"],
         "seed": seed,
         "duration_s": duration_s,
         "max_updates": max_updates,
@@ -250,18 +190,18 @@ def build_coop_config(
         "model": model_cfg,
         "ppo": {
             "epochs": 1,
-            "minibatch": prof["minibatch"],
-            "micro_batch": prof["micro_batch"],
-            "micro_tokens": prof["micro_tokens"],
+            "minibatch": hw["minibatch"],
+            "micro_batch": hw["micro_batch"],
+            "micro_tokens": hw["micro_tokens"],
             "clip": 0.2,
             "adv_norm": True,
-            "ent_coef": prof.get("ent_coef", 0.000015),
-            "ent_coef_by_kind": prof.get("ent_coef_by_kind", [[8, 0.006], [5, 0.006], [7, 0.003], [1, 0.003]]),
+            "ent_coef": pol.get("ent_coef", 0.000015),
+            "ent_coef_by_kind": pol.get("ent_coef_by_kind", [[8, 0.006], [5, 0.006], [7, 0.003], [1, 0.003]]),
             "ent_coef_seat_scaled": False,
-            "exploration_by_kind": prof.get("exploration_by_kind", [[8, 0.025], [5, 0.025], [7, 0.012], [1, 0.025], [6, 0.006]]),
+            "exploration_by_kind": pol.get("exploration_by_kind", [[8, 0.025], [5, 0.025], [7, 0.012], [1, 0.025], [6, 0.006]]),
             "exploration_choice_uniform": True,
             "exclude_discard_potion_uniform": True,
-            "uniform_kl_by_kind": prof.get("uniform_kl_by_kind", [[8, 0.0012], [5, 0.0012], [7, 0.0004], [1, 0.0008], [3, 0.0001], [6, 0.0003]]),
+            "uniform_kl_by_kind": pol.get("uniform_kl_by_kind", [[8, 0.0012], [5, 0.0012], [7, 0.0004], [1, 0.0008], [3, 0.0001], [6, 0.0003]]),
             "ent_normalize": False,
             "vf_coef": 0.5,
             "value_clip": None,
@@ -280,14 +220,14 @@ def build_coop_config(
             "adam_eps": 1e-05,
             "grad_clip": 1.0,
             "target_kl": 0.02,
-            "kl_lr_target": 0.0065,
+            "kl_lr_target": pol.get("kl_lr_target", 0.0065),
             "ema_decay": 0.95,
             "bf16": True,
             "recompute_values": False,
             "decoupled_clip_anchor": False,
             "advice": [],
             "rules": {"coef_removal": 0.0, "fade_updates": 1000, "floor_removal": 0.0},
-            "combat_temperature": prof.get("combat_temperature", 0.96),
+            "combat_temperature": pol.get("combat_temperature", 0.96),
             "gae": {
                 "gamma": 1.0,
                 "lam": 0.99,
@@ -297,20 +237,10 @@ def build_coop_config(
                 "stitch_segments": True,
             },
             "seed": 0,
-            "shaping_end_scale": 0.10,
-            "shaping_fade_updates": prof.get("shaping_fade_updates", 300),
+            "shaping_end_scale": rew.get("shaping_end_scale", 0.10),
+            "shaping_fade_updates": rew.get("shaping_fade_updates", 300),
         },
-        "rewards": {
-            "floor": 0.01,
-            "elite": 0.035,
-            "boss": 0.1,
-            "win": 1.0,
-            "death": -0.25,
-            "hp_coef": 0.1,
-            "gamma": 1.0,
-            "kills": "counters",
-            "caps_as_failure": True,
-        },
+        "rewards": dict(rew["rewards"]),
         "rollout": {
             "segment_len": 256,
             "max_pending_steps": 1024,
@@ -324,76 +254,76 @@ def build_coop_config(
         },
         "hard_case": {
             "mode": "seed_replay",
-            "p_hard": prof.get("p_hard", 0.30),
+            "p_hard": pol.get("p_hard", 0.30),
             "pool_size": 512,
-            "max_replays": prof.get("max_replays", 3),
+            "max_replays": pol.get("max_replays", 3),
             "max_age_updates": 200,
         },
         "actor": {
-            "actors": prof["actors"],
+            "actors": hw["actors"],
             "device": "cuda:0",
             "devices": ["cuda:0"],
-            "use_graphs": prof["use_graphs"],
+            "use_graphs": hw["use_graphs"],
             "temperature": 1.0,
-            "max_batch": prof["max_batch"],
-            "max_wait_ms": prof["max_wait_ms"],
-            "min_group": prof["min_group"],
+            "max_batch": hw["max_batch"],
+            "max_wait_ms": hw["max_wait_ms"],
+            "min_group": hw["min_group"],
             "max_inflight": 2,
             "report_interval": 15.0,
             "weight_poll_interval": 2.0,
             "reset_flags": reset_flags,
             "max_episode_decisions": 12000,
             "pile_cap": 600,
-            "priority": prof.get("actor_priority", ""),
+            "priority": hw.get("actor_priority", ""),
             "cpus": "",
-            "gpu_priority": prof.get("actor_gpu_priority", ""),
-            "switch_interval_ms": 5.0 if prof["topology"] == "threads" else 0.0,
-            "compile": prof.get("actor_compile", False),
+            "gpu_priority": hw.get("actor_gpu_priority", ""),
+            "switch_interval_ms": 5.0 if hw["topology"] == "threads" else 0.0,
+            "compile": hw.get("actor_compile", False),
         },
         "hosts": {
             "command": [],
             "real": True,
             "real_config": str(SPIRENET_PY / "configs" / "hosts" / "windows.toml"),
             "extra_args": [],
-            "envs_per_actor": prof["envs_per_actor"],
+            "envs_per_actor": hw["envs_per_actor"],
             "start_timeout": 180.0,
             "reset_timeout": 90.0,
             "step_timeout": 90.0,
             "max_restarts": 5,
             "restart_window": 600.0,
-            "transport": prof.get("transport", "stdio"),
+            "transport": hw.get("transport", "stdio"),
             "priority": "",
             "cpus": "",
         },
         "learner": {
             "device": "cuda:0",
             "allow_ppo_config_change": True,
-            "iteration_samples": prof["iteration_samples"],
-            "ring_capacity_samples": prof["ring_capacity_samples"],
+            "iteration_samples": hw["iteration_samples"],
+            "ring_capacity_samples": hw["ring_capacity_samples"],
             "max_staleness": 32,
-            "checkpoint_interval_s": prof["checkpoint_interval_s"],
+            "checkpoint_interval_s": hw["checkpoint_interval_s"],
             "milestone_every_updates": 25,
-            "micro_tokens": prof["micro_tokens"],
+            "micro_tokens": hw["micro_tokens"],
             "priority": "",
             "cpus": "",
-            "gpu_priority": prof.get("learner_gpu_priority", ""),
-            "blocking_sync": prof.get("blocking_sync", False),
+            "gpu_priority": hw.get("learner_gpu_priority", ""),
+            "blocking_sync": hw.get("blocking_sync", False),
             "fast": True,
-            "cuda_graphs": prof["cuda_graphs"],
-            "compile": prof["compile"],
+            "cuda_graphs": hw["cuda_graphs"],
+            "compile": hw["compile"],
             "bag_atomic": True,
             "backpressure": "throttle",
             "backlog_high_iterations": 1.75,
             "backlog_low_iterations": 1.25,
             "heartbeat_s": 1800.0,
-            "pipeline_prepare": prof["pipeline_prepare"],
+            "pipeline_prepare": hw["pipeline_prepare"],
             "replica_device": "",
             "acting_weights": "ema",
-            "confident_keep": 0.20,
-            "confident_tau": 0.95,
+            "confident_keep": pol.get("confident_keep", 0.20),
+            "confident_tau": pol.get("confident_tau", 0.95),
             "confident_exempt_kinds": [1, 5, 6, 7, 8],
         },
-        "shm_mb": prof["shm_mb"],
+        "shm_mb": hw["shm_mb"],
         "metrics_interval_s": 15.0,
         "gpu_interval_s": 30.0,
         "outcome_window": 500,
@@ -404,6 +334,9 @@ def build_coop_config(
         "sampling_poll_s": 30.0,
         "dashboard_interval_s": 120.0,
     }
+    if overrides:
+        cfg = apply_dot_overrides(cfg, overrides)
+    return cfg
 
 
 def prepare_seed_checkpoint_and_config(
@@ -418,11 +351,21 @@ def prepare_seed_checkpoint_and_config(
     duration_s: float | None,
     seed: int,
     v22_graft: bool = False,
+    hw_preset: str | None = None,
+    reward_preset: str | None = None,
+    policy_preset: str | None = None,
+    overrides: list[str] | tuple[str, ...] = (),
 ) -> tuple[Path, Path]:
     run_dir = run_root / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     cfg_path = run_dir / "coop_train_config.json"
     seed_ckpt_path = run_dir / "ckpt" / "seed_init.pt"
+    _, _, pol_preset_dict, preset_meta = resolve_preset_triad(
+        profile_name,
+        hw_preset=hw_preset,
+        reward_preset=reward_preset,
+        policy_preset=policy_preset,
+    )
 
     # Zero-PyTorch fast path on resume: reuse existing model architecture flags from saved config
     # so the launcher wrapper consumes ~25 MB RAM instead of ~540 MB.
@@ -447,8 +390,21 @@ def prepare_seed_checkpoint_and_config(
             reset_flags=int(prev_a.get("reset_flags", V22_RESET_FLAGS if prev_v22 else 15131)),
             seed=seed,
             v22_shared=prev_v22,
+            hw_preset=hw_preset,
+            reward_preset=reward_preset,
+            policy_preset=policy_preset,
+            overrides=overrides,
         )
         cfg_path.write_text(json.dumps(cfg_dict, indent=2), encoding="utf-8")
+        write_run_manifest(
+            run_dir,
+            cfg=cfg_dict,
+            presets=preset_meta,
+            init_checkpoint=init_checkpoint,
+            overrides=overrides,
+            v22_graft=prev_v22,
+            auto_tune_targets=pol_preset_dict.get("auto_tune_targets"),
+        )
         print(f"Reusing existing seed checkpoint (zero-torch fast path, v22={prev_v22}) -> {seed_ckpt_path}")
         return cfg_path, seed_ckpt_path
 
@@ -505,9 +461,22 @@ def prepare_seed_checkpoint_and_config(
         reset_flags=rf,
         seed=seed,
         v22_shared=use_v22,
+        hw_preset=hw_preset,
+        reward_preset=reward_preset,
+        policy_preset=policy_preset,
+        overrides=overrides,
     )
 
     cfg_path.write_text(json.dumps(cfg_dict, indent=2), encoding="utf-8")
+    write_run_manifest(
+        run_dir,
+        cfg=cfg_dict,
+        presets=preset_meta,
+        init_checkpoint=init_checkpoint,
+        overrides=overrides,
+        v22_graft=use_v22,
+        auto_tune_targets=pol_preset_dict.get("auto_tune_targets"),
+    )
     if not seed_ckpt_path.exists():
         vocab = Vocab.load(HOST_VOCAB_DIR / "vocab.json")
         catalog = Catalog.load(HOST_VOCAB_DIR / "catalog.json", vocab)
@@ -601,6 +570,10 @@ def main() -> int:
     ap.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
     ap.add_argument("--ascension", type=int, default=10)
     ap.add_argument("--profile", choices=tuple(PROFILES.keys()), default="lite")
+    ap.add_argument("--hw-preset", default=None, help="Hardware preset name or JSON path (configs/coop/hardware/*.json).")
+    ap.add_argument("--reward-preset", default=None, help="Reward preset name or JSON path (configs/coop/rewards/*.json).")
+    ap.add_argument("--policy-preset", default=None, help="Policy preset name or JSON path (configs/coop/policy/*.json).")
+    ap.add_argument("--override", action="append", default=[], help="Dot-path config override (repeatable, e.g. --override ppo.lr=2e-5).")
     ap.add_argument("--lr", type=float, default=None)
     ap.add_argument("--max-updates", type=int, default=None)
     ap.add_argument("--duration", type=float, default=None)
@@ -611,7 +584,13 @@ def main() -> int:
     args = ap.parse_args()
 
     init_ckpt = resolve_default_init_checkpoint(args.profile, args.init_checkpoint)
-    effective_lr = float(args.lr) if args.lr is not None else float(PROFILES[args.profile].get("default_lr", 2.6e-5))
+    _, _, pol_eff, _ = resolve_preset_triad(
+        args.profile,
+        hw_preset=args.hw_preset,
+        reward_preset=args.reward_preset,
+        policy_preset=args.policy_preset,
+    )
+    effective_lr = float(args.lr) if args.lr is not None else float(pol_eff.get("default_lr", 2.6e-5))
 
     cfg_path, seed_ckpt = prepare_seed_checkpoint_and_config(
         init_checkpoint=init_ckpt,
@@ -624,6 +603,10 @@ def main() -> int:
         duration_s=args.duration,
         seed=args.seed,
         v22_graft=bool(args.v22_graft),
+        hw_preset=args.hw_preset,
+        reward_preset=args.reward_preset,
+        policy_preset=args.policy_preset,
+        overrides=list(args.override or ()),
     )
     print(f"Config written -> {cfg_path}")
     if args.prepare_only:
