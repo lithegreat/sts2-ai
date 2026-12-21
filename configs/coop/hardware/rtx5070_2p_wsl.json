@@ -1,6 +1,6 @@
 {
   "name": "rtx5070_2p_wsl",
-  "description": "RTX 5070 12 GB on WSL2/Linux for 2P v2.2 + 6 control modules (stdio transport for POSIX midrun_fork, Triton torch.compile enabled, 6144 micro_tokens VRAM cap).",
+  "description": "RTX 5070 12 GB on WSL2/Linux for 2P v2.2 + 6 control modules (stdio transport for POSIX midrun_fork, Actor+Learner dual CUDA graphs without Inductor GIL stall, 6144 micro_tokens VRAM cap).",
   "topology": "threads",
   "actors": 1,
   "envs_per_actor": 64,
@@ -17,7 +17,7 @@
   "use_graphs": true,
   "cuda_graphs": true,
   "actor_compile": false,
-  "compile": true,
+  "compile": false,
   "pipeline_prepare": false,
   "blocking_sync": false,
   "actor_priority": "",
