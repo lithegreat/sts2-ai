@@ -26,7 +26,8 @@ def _ensure_csharp_runner() -> Path:
     proj = REPO_ROOT / "tests" / "Sts2Rl.Tests" / "Sts2Rl.Tests.csproj"
     env = {**os.environ, "DOTNET_NOLOGO": "1", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
     subprocess.run(["dotnet", "build", str(proj), "-c", "Release"], check=True, env=env)
-    exe = REPO_ROOT / "tests" / "Sts2Rl.Tests" / "bin" / "Release" / "net9.0" / "Sts2Rl.Tests.exe"
+    name = "Sts2Rl.Tests.exe" if sys.platform == "win32" else "Sts2Rl.Tests"
+    exe = REPO_ROOT / "tests" / "Sts2Rl.Tests" / "bin" / "Release" / "net9.0" / name
     assert exe.exists(), f"Missing built C# test runner: {exe}"
     return exe
 

@@ -275,7 +275,7 @@ def test_graft_control_modules_preserves_adamw_and_step0_parity(tmp_path: Path) 
     from sts2_rl.spirenet_common import HOST_VOCAB_DIR, SPIRENET_PY
     from sts2_rl.spirenet_coop_finetune import graft_control_modules_checkpoint
 
-    if not (HOST_VOCAB_DIR / "vocab.json").exists():
+    if not all((HOST_VOCAB_DIR / name).exists() for name in ("vocab.json", "catalog.json")):
         pytest.skip("Requires host vocab")
     for mod in [m for m in list(sys.modules) if m == "spire" or m.startswith("spire.")]:
         del sys.modules[mod]

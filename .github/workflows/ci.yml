@@ -44,17 +44,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Checkout SpireNet submodule
+        run: git submodule update --init --depth 1 third_party/spirenet
+
       - name: Setup Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Install pytest
-        run: python -m pip install --upgrade pip pytest
+      - name: Install test dependencies (CPU torch)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest numpy
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 
-      - name: Run seed-domain unit tests
+      # Parity tests are not run here: they need local model weights.
+      - name: Run Python unit tests
         working-directory: python
-        run: python -m pytest tests/test_seeds.py -q
+        run: >
+          python -m pytest -q
+          tests/test_seeds.py
+          tests/test_coop_config.py
+          tests/test_runtime_overrides.py
+          tests/test_spirenet_coop.py
 
       - name: Validate Mod & Workshop JSON manifests
         run: |
