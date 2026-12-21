@@ -149,8 +149,9 @@ def export_spirenet_checkpoint(
     for mod_flag in SUPPORTED_DISABLED_MODULES:
         if raw_mc.get(mod_flag, False):
             raise ValueError(
-                f"Checkpoint {checkpoint_path.name} enables '{mod_flag}', which is not yet supported by SNM1 base engine. "
-                "Use an rf=795 base checkpoint (e.g., SpireNet v2.0 ironclad-4m-ema.pt)."
+                f"Checkpoint {checkpoint_path.name} enables '{mod_flag}', which is not yet supported by SNM1. "
+                "Supported checkpoints: SpireNet v2.1 (rf=795/6939/15131) and co-op fine-tuned checkpoints; "
+                "v2.2 1207 control modules (rf=134216475) require porting to export_spirenet.py and Sts2Rl.Inference/SpireNet/ first."
             )
 
     if int(extra.get("vocab_hash", vocab.hash)) != vocab.hash:
