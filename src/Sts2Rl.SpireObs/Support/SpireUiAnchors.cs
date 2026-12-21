@@ -24,7 +24,7 @@ using SpireHost.Driver;
 
 namespace Sts2Rl.SpireObs;
 
-public readonly record struct SpireUiAnchor(Control Control, float Probability, bool IsTop);
+public readonly record struct SpireUiAnchor(Control Control, float Probability, bool IsTop, bool PreferLeft = false);
 
 /// <summary>
 /// Resolves on-screen Godot UI Controls for SpireNet Decision actions so the HUD can project
@@ -34,7 +34,7 @@ public static class SpireUiAnchors
 {
     public static List<SpireUiAnchor> Collect(Decision d, float[] probabilities, int bestAction, int localSeat = -1)
     {
-        var byControl = new Dictionary<Control, (float Prob, bool IsTop)>();
+        var byControl = new Dictionary<Control, (float Prob, bool IsTop, bool PreferLeft)>();
         int n = Math.Min(d.Actions.Count, probabilities.Length);
         for (int i = 0; i < n; i++)
         {
@@ -61,22 +61,33 @@ public static class SpireUiAnchors
             }
 
             bool isTop = i == bestAction;
+            bool preferLeft = ShouldPlaceBadgeLeft(d.Kind, act);
             if (byControl.TryGetValue(ctrl, out var existing))
             {
-                byControl[ctrl] = (existing.Prob + p, existing.IsTop || isTop);
+                byControl[ctrl] = (existing.Prob + p, existing.IsTop || isTop, existing.PreferLeft || preferLeft);
             }
             else
             {
-                byControl[ctrl] = (p, isTop);
+                byControl[ctrl] = (p, isTop, preferLeft);
             }
         }
 
         var result = new List<SpireUiAnchor>(byControl.Count);
         foreach (var kv in byControl)
         {
-            result.Add(new SpireUiAnchor(kv.Key, kv.Value.Prob, kv.Value.IsTop));
+            result.Add(new SpireUiAnchor(kv.Key, kv.Value.Prob, kv.Value.IsTop, kv.Value.PreferLeft));
         }
         return result;
+    }
+
+    private static bool ShouldPlaceBadgeLeft(DecisionKind kind, LegalAction action)
+    {
+        return kind switch
+        {
+            DecisionKind.Event => true,
+            DecisionKind.Reward => action.Verb != Verb.Proceed,
+            _ => false
+        };
     }
 
     private static Control? FindControlForAction(Decision d, LegalAction a)

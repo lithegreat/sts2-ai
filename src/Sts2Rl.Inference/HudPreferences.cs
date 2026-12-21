@@ -107,14 +107,61 @@ public static class HudGeometry
         float viewportHeight,
         float margin = 4f)
     {
-        float desiredX = anchorX + 4f;
-        float desiredY = anchorY - badgeHeight - 4f;
-        if (desiredY < margin)
+        return ClampBadgePosition(
+            anchorX,
+            anchorY,
+            anchorWidth: 0f,
+            anchorHeight: 0f,
+            badgeWidth,
+            badgeHeight,
+            viewportWidth,
+            viewportHeight,
+            BadgePlacement.AboveLeft,
+            margin);
+    }
+
+    public static (float X, float Y) ClampBadgePosition(
+        float anchorX,
+        float anchorY,
+        float anchorWidth,
+        float anchorHeight,
+        float badgeWidth,
+        float badgeHeight,
+        float viewportWidth,
+        float viewportHeight,
+        BadgePlacement placement = BadgePlacement.AboveLeft,
+        float margin = 4f)
+    {
+        float desiredX;
+        float desiredY;
+        switch (placement)
         {
-            desiredY = anchorY + 4f;
+            case BadgePlacement.LeftCenter:
+                desiredX = anchorX - badgeWidth - 6f;
+                desiredY = anchorY + MathF.Max(0f, (anchorHeight - badgeHeight) * 0.5f);
+                if (desiredX < margin)
+                {
+                    // No room to the left of the button: fall back inside the right edge, vertically centered.
+                    desiredX = anchorX + MathF.Max(4f, anchorWidth - badgeWidth - 8f);
+                }
+                break;
+            default:
+                desiredX = anchorX + 4f;
+                desiredY = anchorY - badgeHeight - 4f;
+                if (desiredY < margin)
+                {
+                    desiredY = anchorY + 4f;
+                }
+                break;
         }
         return ClampPosition(desiredX, desiredY, viewportWidth, viewportHeight, badgeWidth, badgeHeight, margin);
     }
+}
+
+public enum BadgePlacement
+{
+    AboveLeft = 0,
+    LeftCenter = 1
 }
 
 /// <summary>

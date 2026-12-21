@@ -786,13 +786,17 @@ public sealed class AiModOverlay
             Vector2 badgeSize = badge.GetCombinedMinimumSize();
             float bw = MathF.Max(46f, badgeSize.X);
             float bh = MathF.Max(22f, badgeSize.Y);
+            BadgePlacement placement = rec.PreferLeft ? BadgePlacement.LeftCenter : BadgePlacement.AboveLeft;
             (float bx, float by) = HudGeometry.ClampBadgePosition(
                 rect.Position.X,
                 rect.Position.Y,
+                rect.Size.X,
+                rect.Size.Y,
                 bw,
                 bh,
                 viewportSize.X,
-                viewportSize.Y);
+                viewportSize.Y,
+                placement);
             badge.Position = new Vector2(bx, by);
             badge.Visible = true;
         }

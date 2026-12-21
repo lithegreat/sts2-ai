@@ -122,6 +122,22 @@ internal static partial class Program
         Assert(bx >= 4f && by >= 4f && by > 6f,
             "Floating badge near top viewport edge must flip below top edge.");
 
+        // 2b. Vertically stacked option badges place to the left, vertically centered, avoiding overlap with the row above.
+        var (lx, ly) = HudGeometry.ClampBadgePosition(
+            anchorX: 700f, anchorY: 500f, anchorWidth: 500f, anchorHeight: 64f,
+            badgeWidth: 54f, badgeHeight: 24f, viewportWidth: 1920f, viewportHeight: 1080f,
+            placement: BadgePlacement.LeftCenter, margin: 4f);
+        Assert(MathF.Abs(lx - (700f - 54f - 6f)) < 0.01f && MathF.Abs(ly - 520f) < 0.01f,
+            "LeftCenter badge must sit to the left of the option, vertically centered.");
+
+        // 2c. LeftCenter badge without left margin falls back inside the right edge, still vertically centered.
+        var (fx, fy) = HudGeometry.ClampBadgePosition(
+            anchorX: 10f, anchorY: 500f, anchorWidth: 500f, anchorHeight: 64f,
+            badgeWidth: 54f, badgeHeight: 24f, viewportWidth: 1920f, viewportHeight: 1080f,
+            placement: BadgePlacement.LeftCenter, margin: 4f);
+        Assert(MathF.Abs(fx - (10f + 500f - 54f - 8f)) < 0.01f && MathF.Abs(fy - 520f) < 0.01f,
+            "LeftCenter badge without room on the left must fall back inside the right edge, vertically centered.");
+
         // 3. Pure JSON preferences round-trip & corruption resilience (ModStorage compatible).
         var saved = new HudPreferences
         {
