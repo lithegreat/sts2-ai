@@ -402,11 +402,11 @@ def compute_closed_loop_overrides(
     if ek_changed:
         patch["ent_coef_by_kind"] = [[k, ent_by_kind_cur[k]] for k in sorted(ent_by_kind_cur)]
 
-    # 3. Kept-sample ratio guard (confident_tau): keep kept% inside [0.75, 0.85]
+    # 3. Kept-sample ratio guard (confident_tau + confident_keep): keep kept% inside [0.75, 0.85]
     kept_ratios: list[float] = []
     for lr_rec in recent_learners[-8:]:
         taken = lr_rec.get("conf_taken")
-        kept = lr_rec.get("conf_kept")
+        kept = lr_rec.get("kept") if isinstance(lr_rec.get("kept"), (int, float)) else lr_rec.get("conf_kept")
         total = lr_rec.get("samples") or lr_rec.get("n_samples")
         if isinstance(kept, (int, float)) and isinstance(total, (int, float)) and total > 0:
             kept_ratios.append(float(kept) / float(total))
@@ -417,16 +417,29 @@ def compute_closed_loop_overrides(
         k_mean = sum(kept_ratios) / len(kept_ratios)
         k_lo, k_hi = float(tgt["kept_ratio_range"][0]), float(tgt["kept_ratio_range"][1])
         cur_tau = float(current_params.get("confident_tau", 0.95))
-        if k_mean < k_lo and cur_tau < 0.97:
-            new_tau = round(min(0.97, cur_tau + 0.015), 4)
-            if abs(new_tau - cur_tau) > 1e-6:
-                patch["confident_tau"] = new_tau
-                reasons.append(f"kept_ratio={k_mean:.2f}<{k_lo:.2f}: tau {cur_tau:.3f}->{new_tau:.3f}")
-        elif k_mean > k_hi and cur_tau > 0.82:
-            new_tau = round(max(0.82, cur_tau - 0.015), 4)
-            if abs(new_tau - cur_tau) > 1e-6:
-                patch["confident_tau"] = new_tau
-                reasons.append(f"kept_ratio={k_mean:.2f}>{k_hi:.2f}: tau {cur_tau:.3f}->{new_tau:.3f}")
+        cur_keep = float(current_params.get("confident_keep", 0.35))
+        if k_mean < k_lo:
+            if cur_tau < 0.97:
+                new_tau = round(min(0.97, cur_tau + 0.015), 4)
+                if abs(new_tau - cur_tau) > 1e-6:
+                    patch["confident_tau"] = new_tau
+                    reasons.append(f"kept_ratio={k_mean:.2f}<{k_lo:.2f}: tau {cur_tau:.3f}->{new_tau:.3f}")
+            elif cur_keep < 0.60:
+                new_keep = round(min(0.60, cur_keep + 0.05), 4)
+                if abs(new_keep - cur_keep) > 1e-6:
+                    patch["confident_keep"] = new_keep
+                    reasons.append(f"kept_ratio={k_mean:.2f}<{k_lo:.2f} (tau at cap): keep {cur_keep:.2f}->{new_keep:.2f}")
+        elif k_mean > k_hi:
+            if cur_keep > 0.25:
+                new_keep = round(max(0.25, cur_keep - 0.05), 4)
+                if abs(new_keep - cur_keep) > 1e-6:
+                    patch["confident_keep"] = new_keep
+                    reasons.append(f"kept_ratio={k_mean:.2f}>{k_hi:.2f}: keep {cur_keep:.2f}->{new_keep:.2f}")
+            elif cur_tau > 0.82:
+                new_tau = round(max(0.82, cur_tau - 0.015), 4)
+                if abs(new_tau - cur_tau) > 1e-6:
+                    patch["confident_tau"] = new_tau
+                    reasons.append(f"kept_ratio={k_mean:.2f}>{k_hi:.2f}: tau {cur_tau:.3f}->{new_tau:.3f}")
 
     # 4. Win-rate milestone schedule for hard_case p_hard & polish lr / kl_lr_target
     cur_p_hard = float(current_params.get("p_hard", 0.12))

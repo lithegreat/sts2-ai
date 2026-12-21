@@ -221,12 +221,11 @@ def compute_curriculum_stage_and_sampling(
             stage = "hard_lineup_mining_100pct"
 
     if party_mode == "2p":
-        # Graduate cleanly to 100% pure A10 once A5 is already mastered (wr5 >= 72% over >=25 games),
-        # or 2P A10 breaks through (best_eval_wr >= 35% or recent A10 WR >= 30%), so GPU compute is
-        # never wasted on trivial A5 victories.
+        # Monotonic graduation to 100% pure A10: once graduated, never ping-pong back to A5
+        # just because A5 episodes age out of the rolling 120-episode window.
         graduated_2p = (
-            (n5 >= 25 and wr5 >= 0.72)
-            or (current_stage == "hard_lineup_mining_100pct" and (best_eval_wr >= 0.35 or (n10_2p >= 40 and wr10_2p >= 0.30)))
+            current_stage == "hard_lineup_mining_100pct"
+            or (n5 >= 25 and wr5 >= 0.72)
             or best_eval_wr >= 0.35
             or (n10_2p >= 40 and wr10_2p >= 0.30)
         )
