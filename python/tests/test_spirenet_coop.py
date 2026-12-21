@@ -229,6 +229,32 @@ def test_2p_weak_lineup_a8_bridge_and_fork_polish_policy(tmp_path: Path) -> None
     draws = [pool.sample(rng, current_version=1).seed for _ in range(120)]
     assert draws.count("CCCCCCCCCCCC") > draws.count("BBBBBBBBBBBB") * 1.5
 
+    # Verify WSL2/Linux profile enables Triton compile, stdio transport, and POSIX mixed midrun_fork
+    cfg_wsl = build_coop_config(
+        run_name="test_2p_wsl",
+        run_root=tmp_path,
+        ascension=10,
+        profile_name="full_2p_wsl",
+        lr=1.5e-5,
+        max_updates=100,
+        duration_s=None,
+        use_fool_mech=True,
+        plan_slots=1,
+        structured_obs=True,
+        public_inputs_v2=True,
+        reset_flags=V22_RESET_FLAGS,
+        seed=42,
+        v22_shared=True,
+    )
+    assert cfg_wsl["actor"]["compile"] is True
+    assert cfg_wsl["learner"]["compile"] is True
+    assert cfg_wsl["hosts"]["transport"] == "stdio"
+    assert cfg_wsl["hard_case"]["mode"] == "mixed"
+    assert cfg_wsl["hard_case"]["fork_floor_min"] == 26
+    assert cfg_wsl["hard_case"]["fork_floor_max"] == 45
+    assert cfg_wsl["hard_case"]["seed_min_floor"] == 28
+    assert cfg_wsl["hard_case"]["seed_floor_priority"] is True
+
 
 def test_graft_control_modules_preserves_adamw_and_step0_parity(tmp_path: Path) -> None:
     import sys

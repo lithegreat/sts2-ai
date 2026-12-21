@@ -25,12 +25,14 @@ import math
 import os
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
+from .coop_config import PROFILE_PRESET_MAP
 from .runtime_overrides import (
     RUNTIME_OVERRIDES_FILENAME,
     compute_closed_loop_overrides,
@@ -44,6 +46,7 @@ from .spirenet_common import (
     ALL_21_RANDOM_4P,
     ALL_ROLES,
     DEFAULT_LOC_JSON as LOC_JSON,
+    DEFAULT_RUN_ROOT,
     DUPLICATE_2P,
     DUPLICATE_4P,
     EVAL_SEED_BASE,
@@ -54,6 +57,7 @@ from .spirenet_common import (
     REPO_ROOT,
     SPIRENET_PY,
     SPIRENET_ROOT,
+    default_real_host_config,
 )
 
 PAIRS_2P = ALL_15_DISTINCT_2P
@@ -63,6 +67,16 @@ MIN_MOD_DEPLOY_WR = 0.50
 
 
 def _free_ram_gb() -> float:
+    if sys.platform != "win32":
+        try:
+            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+                if line.startswith("MemAvailable:"):
+                    kb = float(line.split()[1])
+                    return kb / (1024.0 ** 2)
+        except Exception:
+            return 0.0
+        return 0.0
+
     class MEMORYSTATUSEX(ctypes.Structure):
         _fields_ = [
             ("dwLength", ctypes.c_ulong),
@@ -80,6 +94,37 @@ def _free_ram_gb() -> float:
     stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
     ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat))
     return stat.ullAvailPhys / (1024.0 ** 3)
+
+
+def _linux_proc_cmdlines() -> list[tuple[int, str]]:
+    out: list[tuple[int, str]] = []
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return out
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            raw = (entry / "cmdline").read_bytes()
+            if not raw:
+                continue
+            cmd = raw.replace(b"\x00", b" ").decode("utf-8", errors="ignore").strip()
+            out.append((int(entry.name), cmd))
+        except Exception:
+            continue
+    return out
+
+
+def _popen_bg_kwargs() -> dict[str, Any]:
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | _NO_WINDOW}
+    return {"start_new_session": True}
+
+
+def _subproc_quiet_kwargs() -> dict[str, Any]:
+    if sys.platform == "win32":
+        return {"creationflags": _NO_WINDOW}
+    return {}
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -107,6 +152,11 @@ def _read_jsonl(path: Path, max_tail: int | None = None) -> list[dict[str, Any]]
 
 
 def _other_gpu_training_running(current_run_name: str = "") -> bool:
+    if sys.platform != "win32":
+        for _, cmd in _linux_proc_cmdlines():
+            if "spire.train" in cmd and (not current_run_name or current_run_name not in cmd):
+                return True
+        return False
     try:
         filter_clause = (
             f"$_.CommandLine -like '*spire.train*' -and $_.CommandLine -notlike '*{current_run_name}*'"
@@ -129,6 +179,8 @@ def _other_gpu_training_running(current_run_name: str = "") -> bool:
 
 
 def _spire_train_pids(run_name: str) -> list[int]:
+    if sys.platform != "win32":
+        return [pid for pid, cmd in _linux_proc_cmdlines() if "spire.train" in cmd and run_name in cmd]
     try:
         cmd = (
             f"(Get-CimInstance Win32_Process | Where-Object {{ $_.Name -like 'python*' -and "
@@ -141,6 +193,8 @@ def _spire_train_pids(run_name: str) -> list[int]:
 
 
 def _tb_bridge_pids(run_name: str) -> list[int]:
+    if sys.platform != "win32":
+        return [pid for pid, cmd in _linux_proc_cmdlines() if "spirenet_tb_bridge" in cmd and run_name in cmd]
     try:
         cmd = (
             f"(Get-CimInstance Win32_Process | Where-Object {{ $_.Name -like 'python*' -and "
@@ -156,6 +210,25 @@ _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def _terminate_run_processes(run_name: str) -> None:
+    if sys.platform != "win32":
+        my_pid = os.getpid()
+        targets: list[int] = []
+        for pid, cmd in _linux_proc_cmdlines():
+            if pid == my_pid:
+                continue
+            if "SpireHost" in cmd or (
+                ("spire.train" in cmd or "spirenet_coop_finetune" in cmd) and run_name in cmd
+            ):
+                targets.append(pid)
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            for pid in targets:
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    pass
+            if targets and sig == signal.SIGTERM:
+                time.sleep(2.0)
+        return
     try:
         ps = (
             f"Get-CimInstance Win32_Process | Where-Object {{ "
@@ -435,12 +508,12 @@ def run_blind_eval_4p_a10(
 
     hsec = HostSection(
         real=True,
-        real_config=str(SPIRENET_PY / "configs" / "hosts" / "windows.toml"),
+        real_config=str(default_real_host_config(search=False)),
         envs_per_actor=max(1, min(workers, games)),
         start_timeout=180.0,
         reset_timeout=90.0,
         step_timeout=90.0,
-        transport="pipe",
+        transport="pipe" if sys.platform == "win32" else "stdio",
     )
     eval_log_dir = checkpoint_path.parent.parent / "eval-host-logs"
     eval_log_dir.mkdir(parents=True, exist_ok=True)
@@ -570,7 +643,7 @@ def _run_blind_eval_subprocess(
         str(out_json),
     ]
     timeout_s = 3600 if eval_device == "cpu" else 1200
-    subprocess.run(cmd, env=env, check=True, timeout=timeout_s, creationflags=_NO_WINDOW)
+    subprocess.run(cmd, env=env, check=True, timeout=timeout_s, **_subproc_quiet_kwargs())
     return json.loads(out_json.read_text(encoding="utf-8"))
 
 
@@ -592,7 +665,7 @@ def _export_best_snm(checkpoint_path: Path, dst_paths: list[Path]) -> None:
         "--dtype",
         "fp16",
     ]
-    subprocess.run(cmd, env=env, check=True, creationflags=_NO_WINDOW)
+    subprocess.run(cmd, env=env, check=True, **_subproc_quiet_kwargs())
     for other in dst_paths[1:]:
         other.parent.mkdir(parents=True, exist_ok=True)
         tmp = other.with_suffix(".snm.tmp")
@@ -633,7 +706,7 @@ def _launch_trainer(run_name: str, run_root: Path, profile: str, lr: float | Non
         stdout=f,
         stderr=subprocess.STDOUT,
         env=env,
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | _NO_WINDOW,
+        **_popen_bg_kwargs(),
     )
 
 
@@ -649,7 +722,7 @@ def _ensure_tb_bridge(run_name: str, run_dir: Path) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         env=env,
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | _NO_WINDOW,
+        **_popen_bg_kwargs(),
     )
 
 
@@ -668,6 +741,8 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
 
     if state_path.exists():
         state = json.loads(state_path.read_text(encoding="utf-8"))
+        if args.profile and args.profile != "lite":
+            state["profile"] = args.profile
     else:
         state = {
             "stage": "bootstrap_a0_a5_a10",
@@ -1032,8 +1107,8 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Autopilot supervisor for A10 4P random-role co-op PPO training.")
     ap.add_argument("--run-name", default="spirenet_coop_a10_all6")
-    ap.add_argument("--run-root", type=Path, default=Path(r"D:\ss_ai\artifacts\runs"))
-    ap.add_argument("--profile", choices=("lite", "full", "full_2p", "full_4p_v22"), default="lite")
+    ap.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
+    ap.add_argument("--profile", choices=tuple(PROFILE_PRESET_MAP.keys()), default="lite")
     ap.add_argument("--party-mode", choices=("mixed", "2p", "4p"), default="mixed")
     ap.add_argument("--poll-s", type=float, default=30.0)
     ap.add_argument("--stall-timeout-s", type=float, default=900.0)

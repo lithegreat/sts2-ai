@@ -28,6 +28,7 @@ PROFILE_PRESET_MAP: dict[str, tuple[str, str, str]] = {
     "lite": ("lite", "a10_standard", "mixed_a10"),
     "full": ("rtx5070_4p", "a10_standard", "mixed_a10"),
     "full_2p": ("rtx5070_2p", "a10_2p_ramp", "2p_a10"),
+    "full_2p_wsl": ("rtx5070_2p_wsl", "a10_2p_ramp", "2p_a10_wsl_fork"),
     "full_4p_v22": ("rtx5070_4p_v22", "a10_win_polish", "4p_v22_a10"),
 }
 

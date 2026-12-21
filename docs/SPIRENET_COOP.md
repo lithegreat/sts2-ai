@@ -40,8 +40,11 @@ python -m sts2_rl.spirenet_coop_finetune --profile lite --run-name spirenet_coop
 # 3. 独占工作站全速档位（混合 2P/3P/4P，单进程共享 CUDA 上下文 + Named Pipe + 双 CUDA Graphs）
 python -m sts2_rl.spirenet_coop_finetune --profile full --run-name spirenet_coop_a10_all6
 
-# 4. 纯 2P A10 专用高速档位（64 Named Pipe workers / micro_tokens=10240 / 立即 win-focused 奖励）
+# 4. 纯 2P A10 专用高速档位（64 Named Pipe workers / micro_tokens=6144）
 python -m sts2_rl.spirenet_coop_finetune --profile full_2p --run-name spirenet_coop_2p_a10_all6
+
+# 5. WSL2 / Linux 2P A10 极速档位（Triton torch.compile + POSIX midrun_fork 26–45 层三幕 Boss 分叉 + stdio）
+python -m sts2_rl.spirenet_coop_finetune --profile full_2p_wsl --run-name spirenet_coop_2p_v22_a10_all6
 ```
 
 ### 预设档位对比

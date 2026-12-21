@@ -37,6 +37,7 @@ from .spirenet_common import (
     REPO_ROOT,
     SPIRENET_PY,
     SPIRENET_ROOT,
+    default_real_host_config,
 )
 
 
@@ -328,6 +329,8 @@ def build_coop_config(
                     "fork_floor_min": int(pol.get("fork_floor_min", 26)),
                     "fork_floor_max": int(pol.get("fork_floor_max", 45)),
                     "fork_on_card_reward": bool(pol.get("fork_on_card_reward", True)),
+                    "fork_bank_size": int(pol.get("fork_bank_size", 4)),
+                    "max_pending_forks": int(pol.get("max_pending_forks", 4)),
                     "max_snapshots_per_ep": int(pol.get("max_snapshots_per_ep", 2)),
                 }
                 if str(pol.get("hard_case_mode", "seed_replay")) in ("midrun_fork", "mixed")
@@ -358,7 +361,11 @@ def build_coop_config(
         "hosts": {
             "command": [],
             "real": True,
-            "real_config": str(SPIRENET_PY / "configs" / "hosts" / "windows.toml"),
+            "real_config": str(
+                default_real_host_config(
+                    search=str(pol.get("hard_case_mode", "seed_replay")) in ("midrun_fork", "mixed")
+                )
+            ),
             "extra_args": [],
             "envs_per_actor": hw["envs_per_actor"],
             "start_timeout": 180.0,
@@ -366,7 +373,11 @@ def build_coop_config(
             "step_timeout": 90.0,
             "max_restarts": 5,
             "restart_window": 600.0,
-            "transport": hw.get("transport", "stdio"),
+            "transport": (
+                "stdio"
+                if (sys.platform != "win32" or str(pol.get("hard_case_mode", "seed_replay")) in ("midrun_fork", "mixed"))
+                else hw.get("transport", "stdio")
+            ),
             "priority": "",
             "cpus": "",
         },

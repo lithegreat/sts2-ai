@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import itertools
+import sys
 from pathlib import Path
 
 from .seeds import DOMAIN_BIT
@@ -9,8 +10,18 @@ from .seeds import DOMAIN_BIT
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPIRENET_ROOT = REPO_ROOT / "third_party" / "spirenet"
 SPIRENET_PY = SPIRENET_ROOT / "py"
-HOST_EXE = SPIRENET_ROOT / "host" / "out" / "bin" / "SpireHost" / "release" / "SpireHost.exe"
+HOST_EXE = SPIRENET_ROOT / "host" / "out" / "bin" / "SpireHost" / "release" / (
+    "SpireHost.exe" if sys.platform == "win32" else "SpireHost"
+)
 HOST_VOCAB_DIR = SPIRENET_ROOT / "host" / "vocab"
+
+
+def default_real_host_config(*, search: bool = False) -> Path:
+    """Return the platform-appropriate SpireHost launch TOML (windows.toml vs linux.toml / linux_search.toml)."""
+    hosts_dir = SPIRENET_PY / "configs" / "hosts"
+    if sys.platform == "win32":
+        return hosts_dir / "windows.toml"
+    return hosts_dir / ("linux_search.toml" if search else "linux.toml")
 
 DEFAULT_RUN_ROOT = REPO_ROOT / "artifacts" / "runs"
 V21_DIR = REPO_ROOT / ".tools" / "spirenet-weights" / "v2.1"
