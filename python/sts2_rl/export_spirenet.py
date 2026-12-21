@@ -43,8 +43,6 @@ SNM_VERSION = 1
 
 SUPPORTED_DISABLED_MODULES = (
     "class_deck_mech",
-    "combat_tactical_v2",
-    "pile_forecast_v1",
     "pile_forecast_v2",
     "calc6r6_inputs_v1",
     "macro_obs_v1",
@@ -508,6 +506,34 @@ def export_spirenet_checkpoint(
             "cell_item_idx": int(cm2._cell_item_idx), "a_verb": int(cm2._a_verb), "a_aux": int(cm2._a_aux),
         }
 
+    if getattr(net, "pile_forecast_v1", None) is not None:
+        pf1 = net.pile_forecast_v1
+        mech_meta["pile_forecast_v1"] = {
+            "n_card_rows": int(pf1.n_card_rows), "n_relic_rows": int(pf1.n_relic_rows), "n_power_rows": int(pf1.n_power_rows),
+            "id_var_dmg": int(pf1._id_var_dmg), "id_var_blk": int(pf1._id_var_blk), "id_var_psn": int(pf1._id_var_psn),
+            "g_kind": int(pf1._g_kind), "g_in_combat": int(pf1._g_in_combat),
+            "s_max_energy": int(pf1._s_max_energy), "s_turn_num": int(pf1._s_turn_num),
+            "c_zone": int(pf1._c_zone), "c_seat": int(pf1._c_seat), "c_cnt": int(pf1._c_cnt),
+            "c_id": int(pf1._c_id), "c_upg": int(pf1._c_upg), "c_ecost": int(pf1._c_ecost),
+            "c_cflags": int(pf1._c_cflags), "c_star": int(pf1._c_star), "c_kw": int(pf1._c_kw),
+            "r_id": int(pf1._r_id), "pw_pid": int(pf1._pw_pid), "pw_amt": int(pf1._pw_amt),
+            "v_vid": int(pf1._v_vid), "v_shown": int(pf1._v_shown), "v_flags": int(pf1._v_flags), "v_tgt": int(pf1._v_tgt),
+        }
+        add_dec_buf("pf1.card_table", pf1.card_table)
+        add_dec_buf("pf1.relic_table", pf1._relic_table)
+        add_dec_buf("pf1.pw_amt_table", pf1._pw_amt_table)
+        add_dec_buf("pf1.pw_has_table", pf1._pw_has_table)
+
+    if getattr(net, "combat_tactical_v2", None) is not None:
+        ct2 = net.combat_tactical_v2
+        mech_meta["combat_tactical_v2"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in ct2.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        add_dec_buf("ct2.card_table", ct2.card_table)
+        add_dec_buf("ct2.potion_table", ct2.potion_table)
+
     meta: dict[str, Any] = {
         "format": "SNM1",
         "source_checkpoint": checkpoint_path.name,
@@ -540,6 +566,8 @@ def export_spirenet_checkpoint(
             "orb_control_v1": bool(getattr(mc, "orb_control_v1", False)),
             "crystal_mech": bool(getattr(mc, "crystal_mech", False)),
             "crystal_mech_v2": bool(getattr(mc, "crystal_mech_v2", False)),
+            "pile_forecast_v1": bool(getattr(mc, "pile_forecast_v1", False)),
+            "combat_tactical_v2": bool(getattr(mc, "combat_tactical_v2", False)),
         },
         "tokenizer_config": {
             "pool_children": bool(tc.pool_children),
