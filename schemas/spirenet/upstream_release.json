@@ -1,0 +1,7 @@
+{
+  "repository": "YuuLuo/spirenet",
+  "integrated_tag": "v2.1",
+  "integrated_game_version": "v0.114.0",
+  "latest_seen_tag": "v2.2",
+  "notes": "v2.2 (2026-12-04, 91.83% A10 across 6 roles) uses 1207 specialist control modules (defect_detail_v1, ironclad_control_v2, silent_control_v2, regent_control_v2, necro_control_v2, fool_control_v1) that must be ported to export_spirenet.py and Sts2Rl.Inference/SpireNet/ with test_spirenet_parity.py before replacing v2.1 weights."
+}
