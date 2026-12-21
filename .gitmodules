@@ -1,0 +1,6 @@
+[submodule "third_party/spirenet"]
+	path = third_party/spirenet
+	url = https://github.com/YuuLuo/spirenet.git
+[submodule "third_party/spire-advisor"]
+	path = third_party/spire-advisor
+	url = https://github.com/YuuLuo/spire-advisor.git

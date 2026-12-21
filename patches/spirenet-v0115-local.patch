@@ -1,0 +1,277 @@
+diff --git a/host/SpireHost.Core/Boot/Bootstraps.cs b/host/SpireHost.Core/Boot/Bootstraps.cs
+index bc56b06..1341e7e 100644
+--- a/host/SpireHost.Core/Boot/Bootstraps.cs
++++ b/host/SpireHost.Core/Boot/Bootstraps.cs
+@@ -98,11 +98,11 @@ public static class LocalizationBootstrap
+ {
+     public const string BundleName = "fair-localization-eng.json";
+ 
+-    /// <summary>SHA256 of the v0.114.0 English bundle that host\tools\prepare_game_dir.py builds from SlayTheSpire2.pck.</summary>
+-    public const string ExpectedBundleSha256 = "930ad636b677c4088f68aa3490191884b474cc43877fa27d872951e9524fd6eb";
++    /// <summary>SHA256 of the v0.115.0 English bundle that host\tools\prepare_game_dir.py builds from SlayTheSpire2.pck.</summary>
++    public const string ExpectedBundleSha256 = "8032728c0cbe221caa4208aabb7773d76cced0a9ad1981beb87661beae56cf3f";
+ 
+-    /// <summary>SHA256 of the identical v0.114.0 English bundle without a trailing LF.</summary>
+-    public const string ExpectedBundleSha256NoTrailingLf = "dae3f5c34f045ef580fe2ae7731383d3eae8831fa8363829cca35f47e63373b2";
++    /// <summary>SHA256 of the identical v0.115.0 English bundle without a trailing LF.</summary>
++    public const string ExpectedBundleSha256NoTrailingLf = "8032728c0cbe221caa4208aabb7773d76cced0a9ad1981beb87661beae56cf3f";
+ 
+     public static int Tables;
+     public static int Entries;
+@@ -117,9 +117,9 @@ public static class LocalizationBootstrap
+         }
+         using JsonDocument doc = JsonDocument.Parse(bytes);
+         JsonElement root = doc.RootElement;
+-        if (root.GetProperty("version").GetString() != "v0.114.0" || root.GetProperty("language").GetString() != "eng")
++        if (root.GetProperty("version").GetString() != GameAssemblies.PinnedVersion || root.GetProperty("language").GetString() != "eng")
+         {
+-            throw new InvalidOperationException("Localization bundle is not v0.114.0/eng.");
++            throw new InvalidOperationException($"Localization bundle is not {GameAssemblies.PinnedVersion}/eng.");
+         }
+         if (LocManager.Instance != null)
+         {
+diff --git a/host/SpireHost.Core/Boot/GameAssemblies.cs b/host/SpireHost.Core/Boot/GameAssemblies.cs
+index bcb5649..8eba336 100644
+--- a/host/SpireHost.Core/Boot/GameAssemblies.cs
++++ b/host/SpireHost.Core/Boot/GameAssemblies.cs
+@@ -13,13 +13,13 @@ namespace SpireHost.Boot;
+ /// </summary>
+ public static class GameAssemblies
+ {
+-    /// <summary>SHA256 of the unmodified sts2.dll v0.114.0 (commit a7b9a9c0).</summary>
+-    public const string PinnedSts2Sha256 = "ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d";
++    /// <summary>SHA256 of the unmodified sts2.dll v0.115.0 (commit 5b7e59a8).</summary>
++    public const string PinnedSts2Sha256 = "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0";
+ 
+     /// <summary>release_info.json of the pinned build (version and commit).</summary>
+-    public const string PinnedVersion = "v0.114.0";
++    public const string PinnedVersion = "v0.115.0";
+ 
+-    public const string PinnedCommit = "a7b9a9c0";
++    public const string PinnedCommit = "5b7e59a8";
+ 
+     /// <summary>Assemblies that must never be loaded into this process (third-party transport).</summary>
+     private static readonly string[] Forbidden = { "sim", "sts2probe", "sim-ironclad-reference", "FairEngineHost" };
+diff --git a/host/SpireHost.Core/Boot/VeteranProfile.cs b/host/SpireHost.Core/Boot/VeteranProfile.cs
+index 6e2d8da..3c82631 100644
+--- a/host/SpireHost.Core/Boot/VeteranProfile.cs
++++ b/host/SpireHost.Core/Boot/VeteranProfile.cs
+@@ -112,8 +112,8 @@ public static class VeteranProfile
+         foreach (CharacterModel c in characters)
+         {
+             CharacterStats cs = p.GetOrCreateCharacterStats(c.Id);
+-            cs.TotalWins = 1;
+-            cs.TotalLosses = 1;
++            cs.StandardStats.TotalWins = 1;
++            cs.StandardStats.TotalLosses = 1;
+             cs.MaxAscension = 10;
+             cs.PreferredAscension = 10;
+         }
+@@ -165,7 +165,7 @@ public static class VeteranProfile
+         SaveManager.Instance.Progress = p;
+         Restores++;
+         // Cheap per-reset subset of the invariants (the full set is asserted at boot on the same snapshot).
+-        if (p.NumberOfRuns <= 0 || p.EnableFtues || p.Epochs.Count < EpochCount)
++        if (p.GetTotalNumberOfRuns() <= 0 || p.EnableFtues || p.Epochs.Count < EpochCount)
+         {
+             throw new InvalidOperationException("Veteran profile invariants broken after restore.");
+         }
+@@ -215,7 +215,7 @@ public static class VeteranProfile
+         UnlockState unlock = new UnlockState(p);
+         Require(unlock.EpochUnlockCount() == epochs.Count, $"UnlockState epochs {unlock.EpochUnlockCount()} != {epochs.Count}");
+         Require(unlock.IsEpochRevealed<NeowEpoch>(), "NeowEpoch not revealed (StartedWithNeow would be false)");
+-        Require(unlock.NumberOfRuns > 0 && p.NumberOfRuns > 0, "NumberOfRuns must be > 0 (tutorial branches)");
++        Require(unlock.NumberOfRuns > 0 && p.GetTotalNumberOfRuns() > 0, "NumberOfRuns must be > 0 (tutorial branches)");
+         Require(!p.EnableFtues, "FTUEs must be off");
+ 
+         int acts = 0;
+@@ -244,7 +244,7 @@ public static class VeteranProfile
+         {
+             characters++;
+             CharacterStats? cs = p.GetStatsForCharacter(c.Id);
+-            Require(cs != null && cs.MaxAscension == 10 && cs.TotalWins + cs.TotalLosses > 0, "character stats incomplete: " + c.Id.Entry);
++            Require(cs != null && cs.MaxAscension == 10 && cs.StandardStats.TotalWins + cs.StandardStats.TotalLosses > 0, "character stats incomplete: " + c.Id.Entry);
+         }
+         Require(unlock.Characters.Count() == characters, "not every character is unlocked");
+         Require(unlock.SharedAncients.Count() == ModelDb.AllSharedAncients.Count(), "not every shared ancient is unlocked");
+diff --git a/host/SpireHost.Driver/HookCache.Previews.cs b/host/SpireHost.Driver/HookCache.Previews.cs
+index d786a94..15cc9b6 100644
+--- a/host/SpireHost.Driver/HookCache.Previews.cs
++++ b/host/SpireHost.Driver/HookCache.Previews.cs
+@@ -807,7 +807,7 @@ internal sealed partial class HookCache
+ 
+     private static decimal PreviewDamageResultSum(IRunState runState, ICombatState? combatState, Creature target, decimal damage, ValueProp props, Creature? dealer, CardModel cardSource)
+     {
+-        List<DamageResult> list = CreatureCmd.GetDamageResultsPreview(runState, combatState, target, damage, props, dealer, cardSource);
++        List<DamageResult> list = CreatureCmd.GetDamageResultsPreview(runState, combatState, target, damage, props, dealer, cardSource, DamagePreviewTiming.Immediate);
+         int sum = 0;
+         for (int i = 0; i < list.Count; i++)
+         {
+diff --git a/host/SpireHost.Obs/Encoding/ObsEncoder.Calc.cs b/host/SpireHost.Obs/Encoding/ObsEncoder.Calc.cs
+index 33c2f7f..3d6bd29 100644
+--- a/host/SpireHost.Obs/Encoding/ObsEncoder.Calc.cs
++++ b/host/SpireHost.Obs/Encoding/ObsEncoder.Calc.cs
+@@ -2209,7 +2209,7 @@ public sealed partial class ObsEncoder
+                 // SEATS.MELODY_BITS packs Wah=1, Cho=2, Ki=4 for FOOL (ObsEncoder.Combat.cs:32-52).
+                 bool hitsTwice = (melodyBits & 6) != 0
+                     || (melodyBits == 0 && player.Character.Id.Entry != "FOOL"
+-                        && (MelodyCmd.PlayedChoThisTurn(player) || MelodyCmd.PlayedKiThisTurn(player)));
++                        && (MelodyCmd.HasChoMelody(player) || MelodyCmd.HasKiMelody(player)));
+                 h = hitsTwice ? 2 : 1;
+                 if (hitsTwice && card.CombatState != null && card.Owner != null)
+                 {
+@@ -3552,7 +3552,7 @@ public sealed partial class ObsEncoder
+         {
+             num = _hooks.ModifyDamage(_run, _cs, target, player.Creature, baseDmg, ValueProp.Move, shivCard, null, ModifyDamageHookType.All, CardPreviewMode.Normal);
+         }
+-        List<DamageResult> results = CreatureCmd.GetDamageResultsPreview(_run, _cs, target, num, ValueProp.Move, player.Creature, shivCard);
++        List<DamageResult> results = CreatureCmd.GetDamageResultsPreview(_run, _cs, target, num, ValueProp.Move, player.Creature, shivCard, DamagePreviewTiming.Immediate);
+         int sum = 0;
+         for (int i = 0; i < results.Count; i++)
+         {
+@@ -3613,7 +3613,7 @@ public sealed partial class ObsEncoder
+     private int CalcCardDmgWithSkip(Player player, Creature enemy, CardModel card, decimal rawBase, ValueProp props, Creature? dealer, int skipMask)
+     {
+         decimal num = _hooks.ModifyDamageSkipping(_run, _cs, enemy, dealer, rawBase, props, card, skipMask);
+-        List<DamageResult> results = CreatureCmd.GetDamageResultsPreview(_run, _cs, enemy, num, props, player.Creature, card);
++        List<DamageResult> results = CreatureCmd.GetDamageResultsPreview(_run, _cs, enemy, num, props, player.Creature, card, DamagePreviewTiming.Immediate);
+         int sum = 0;
+         for (int i = 0; i < results.Count; i++)
+         {
+diff --git a/host/SpireHost.Obs/Encoding/ObsEncoder.Combat.cs b/host/SpireHost.Obs/Encoding/ObsEncoder.Combat.cs
+index 2d7e476..468d6cb 100644
+--- a/host/SpireHost.Obs/Encoding/ObsEncoder.Combat.cs
++++ b/host/SpireHost.Obs/Encoding/ObsEncoder.Combat.cs
+@@ -36,15 +36,15 @@ public sealed partial class ObsEncoder
+             return 0; // only the Fool's combat UI shows the melody; the history query is pointless for others
+         }
+         int bits = 0;
+-        if (MelodyCmd.PlayedThisTurn(p, CardTag.Wah))
++        if (MelodyCmd.HasMelody(p, CardTag.Wah))
+         {
+             bits |= 1;
+         }
+-        if (MelodyCmd.PlayedThisTurn(p, CardTag.Cho))
++        if (MelodyCmd.HasMelody(p, CardTag.Cho))
+         {
+             bits |= 2;
+         }
+-        if (MelodyCmd.PlayedThisTurn(p, CardTag.Ki))
++        if (MelodyCmd.HasMelody(p, CardTag.Ki))
+         {
+             bits |= 4;
+         }
+diff --git a/host/SpireHost.Obs/Encoding/ObsEncoder.PublicV2.cs b/host/SpireHost.Obs/Encoding/ObsEncoder.PublicV2.cs
+index 5ebf179..4b6efa7 100644
+--- a/host/SpireHost.Obs/Encoding/ObsEncoder.PublicV2.cs
++++ b/host/SpireHost.Obs/Encoding/ObsEncoder.PublicV2.cs
+@@ -69,7 +69,7 @@ public sealed partial class ObsEncoder
+             Permafrost pf => _inCombat && !pf._activatedThisCombat,
+             VenerableTeaSet vts => vts.GainEnergyInNextCombat,
+             FakeVenerableTeaSet fvts => fvts.GainEnergyInNextCombat,
+-            ConductorsBaton cb => _inCombat && !cb._triggeredThisTurn,
++            ConductorsBaton cb => _inCombat && cb._triggeredCompletions.Count == 0,
+             LavaLamp ll => Options.Calc4Truth && _inCombat && !ll.TookDamageThisCombat,
+             MusicBox mb => Options.Calc4Truth && _inCombat && !mb._wasUsedThisTurn,
+             CentennialPuzzle cp => Options.Calc4Truth && _inCombat && !cp.UsedThisCombat,
+diff --git a/host/SpireHost.Obs/Tests/PublicInputsV2Tests.cs b/host/SpireHost.Obs/Tests/PublicInputsV2Tests.cs
+index 10e9ac6..4712178 100644
+--- a/host/SpireHost.Obs/Tests/PublicInputsV2Tests.cs
++++ b/host/SpireHost.Obs/Tests/PublicInputsV2Tests.cs
+@@ -577,7 +577,7 @@ public static class PublicInputsV2Tests
+                             ctx.LocalPlayer.Creature, 1m, ctx.LocalPlayer.Creature, null).GetAwaiter().GetResult();
+                         // Permafrost: mark activated (or play a Power) & ConductorsBaton: mark triggered
+                         ctx.LocalPlayer.Relics.OfType<Permafrost>().First()._activatedThisCombat = true;
+-                        ctx.LocalPlayer.Relics.OfType<ConductorsBaton>().First()._triggeredThisTurn = true;
++                        ctx.LocalPlayer.Relics.OfType<ConductorsBaton>().First()._triggeredCompletions.Add(default);
+ 
+                         EncodedPair epAfter = EncodePair(l, ctx, d, Flags6939);
+                         CheckClean(epAfter, "relics-after");
+diff --git a/host/make-publicized.ps1 b/host/make-publicized.ps1
+index 528048e..0d865b6 100644
+--- a/host/make-publicized.ps1
++++ b/host/make-publicized.ps1
+@@ -3,5 +3,5 @@ $ErrorActionPreference = 'Stop'
+ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+ dotnet run --project "$here\tools\Publicizer\Publicizer.csproj" -c Release -- `
+   "$here\game\sts2.dll" "$here\publicized\sts2.dll" `
+-  --expect-sha256 ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d
++  --expect-sha256 395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0
+ if ($LASTEXITCODE -ne 0) { throw "Publicizer failed with exit code $LASTEXITCODE" }
+diff --git a/host/tools/prepare_game_dir.py b/host/tools/prepare_game_dir.py
+index e5be205..92d7e46 100644
+--- a/host/tools/prepare_game_dir.py
++++ b/host/tools/prepare_game_dir.py
+@@ -26,10 +26,10 @@ import sys
+ from collections import Counter
+ from pathlib import Path
+ 
+-PINNED_VERSION = "v0.114.0"
+-PINNED_STS2_SHA256 = "ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d"
+-# LocalizationBootstrap accepts this bundle (the one this script builds from the v0.114.0 SlayTheSpire2.pck).
+-PINNED_BUNDLE_SHA256 = "930ad636b677c4088f68aa3490191884b474cc43877fa27d872951e9524fd6eb"
++PINNED_VERSION = "v0.115.0"
++PINNED_STS2_SHA256 = "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0"
++# LocalizationBootstrap accepts this bundle (the one this script builds from the v0.115.0 SlayTheSpire2.pck).
++PINNED_BUNDLE_SHA256 = "8032728c0cbe221caa4208aabb7773d76cced0a9ad1981beb87661beae56cf3f"
+ BUNDLE_NAME = "fair-localization-eng.json"
+ 
+ # The game's own managed assemblies the host needs (the .NET runtime assemblies of the data directory are not copied:
+diff --git a/host/vocab/vocab.json b/host/vocab/vocab.json
+index c457ba4..accdc01 100644
+--- a/host/vocab/vocab.json
++++ b/host/vocab/vocab.json
+@@ -1334,7 +1334,8 @@
+     "WahMelody",
+     "ChoMelody",
+     "KiMelody",
+-    "Tarot"
++    "Tarot",
++    "Melody"
+    ],
+    "retired": []
+   },
+@@ -3393,7 +3394,9 @@
+     "pronounObject",
+     "pronounSubject",
+     "turnNumber",
+-    "Amount"
++    "Amount",
++    "CalculatedBlockGains",
++    "TunePower"
+    ],
+    "meta": {
+     "Accelerant": {
+@@ -3523,6 +3526,9 @@
+     "CalculatedBlock": {
+      "var_class": "CalculatedBlockVar"
+     },
++    "CalculatedBlockGains": {
++     "var_class": "CalculatedVar"
++    },
+     "CalculatedCards": {
+      "var_class": "CalculatedVar"
+     },
+@@ -4413,6 +4419,10 @@
+     "TotalWongoBadgeAmount": {
+      "var_class": "DynamicVar"
+     },
++    "TunePower": {
++     "power": "TUNE_POWER",
++     "var_class": "PowerVar"
++    },
+     "Turns": {
+      "var_class": "DynamicVar"
+     },
+@@ -4484,8 +4494,8 @@
+    ]
+   }
+  },
+- "game_version": "v0.114.0",
++ "game_version": "v0.115.0",
+  "schema": 1,
+- "sts2_sha256": "ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d",
+- "vocab_version": 4
++ "sts2_sha256": "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0",
++ "vocab_version": 5
+ }

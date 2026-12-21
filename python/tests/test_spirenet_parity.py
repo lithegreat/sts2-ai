@@ -15,8 +15,10 @@ import torch
 from sts2_rl.export_spirenet import export_spirenet_checkpoint
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SPIRE_SERVER = REPO_ROOT / ".tools" / "spire-advisor" / "server"
-SPIRE_VOCAB = REPO_ROOT / ".tools" / "spire-advisor" / "vocab"
+_ADVISOR_SUBMODULE = REPO_ROOT / "third_party" / "spire-advisor"
+_ADVISOR_ROOT = _ADVISOR_SUBMODULE if (_ADVISOR_SUBMODULE / "server").exists() else (REPO_ROOT / ".tools" / "spire-advisor")
+SPIRE_SERVER = _ADVISOR_ROOT / "server"
+SPIRE_VOCAB = _ADVISOR_ROOT / "vocab"
 IRONCLAD_CKPT = REPO_ROOT / ".tools" / "spirenet-weights" / "ironclad-4m-ema.pt"
 
 

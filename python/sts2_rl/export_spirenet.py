@@ -77,6 +77,7 @@ def _find_spire_server_dir(explicit: str | None) -> Path:
         raise FileNotFoundError(f"Spire server directory not found at {p}")
     repo_root = Path(__file__).resolve().parents[2]
     candidates = [
+        repo_root / "third_party" / "spire-advisor" / "server",
         repo_root / ".tools" / "spire-advisor" / "server",
         repo_root / "third_party" / "spirenet" / "py",
     ]
