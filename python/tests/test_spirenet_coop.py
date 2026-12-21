@@ -151,12 +151,14 @@ def test_full_2p_profile_and_init_checkpoint_resolution(tmp_path: Path) -> None:
         seed=42,
     )
     assert cfg["ppo"]["shaping_fade_updates"] == 120
-    assert cfg["ppo"]["lr"] == pytest.approx(2.0e-5)
+    assert cfg["ppo"]["lr"] == pytest.approx(1.5e-5)
     assert "potion_exploration" not in cfg["ppo"]
     assert cfg["actor"]["min_group"] == 28
     assert cfg["actor"]["max_wait_ms"] == pytest.approx(10.0)
-    assert cfg["learner"]["iteration_samples"] == 12288
-    assert cfg["ppo"]["minibatch"] == 3072
+    assert cfg["learner"]["iteration_samples"] == 16384
+    assert cfg["ppo"]["minibatch"] == 4096
+    assert cfg["hard_case"]["seed_min_floor"] == 28
+    assert cfg["hard_case"]["seed_floor_priority"] is True
     assert cfg["rollout"]["max_pending_steps"] >= 4096
     assert cfg["ppo"]["ema_decay"] >= 0.98
     assert cfg["learner"]["micro_tokens"] <= 6144
@@ -205,10 +207,27 @@ def test_2p_weak_lineup_a8_bridge_and_fork_polish_policy(tmp_path: Path) -> None
     )
     assert cfg_fork["model"]["coop_control_v1"] is True
     assert cfg_fork["model"]["coop_control_v2"] is True
-    assert cfg_fork["ppo"]["coop_control_lr_mult"] == pytest.approx(2.0)
-    assert cfg_fork["hard_case"]["mode"] == "mixed"
-    assert cfg_fork["hard_case"]["fork_floor_min"] == 26
-    assert cfg_fork["hard_case"]["fork_floor_max"] == 45
+    assert cfg_fork["hard_case"]["mode"] == "seed_replay"
+    assert cfg_fork["hard_case"]["seed_min_floor"] == 34
+    assert cfg_fork["hard_case"]["seed_floor_priority"] is True
+
+    # Verify LossSeedPool floor filtering and Act-3-Boss priority weighting
+    import sys
+    import numpy as np
+    from types import SimpleNamespace
+    from sts2_rl.spirenet_common import SPIRENET_PY
+    if str(SPIRENET_PY) not in sys.path:
+        sys.path.insert(0, str(SPIRENET_PY))
+    from spire.hard_case import HardCaseConfig, LossSeedPool
+
+    hc_cfg = HardCaseConfig(mode="seed_replay", p_hard=0.16, seed_min_floor=28, seed_floor_priority=True, max_replays=100)
+    pool = LossSeedPool(hc_cfg)
+    assert pool.add(SimpleNamespace(seed="AAAAAAAAAAAA"), version=1, floor=12) is False  # filtered out
+    assert pool.add(SimpleNamespace(seed="BBBBBBBBBBBB"), version=1, floor=28) is True
+    assert pool.add(SimpleNamespace(seed="CCCCCCCCCCCC"), version=1, floor=46) is True
+    rng = np.random.default_rng(7)
+    draws = [pool.sample(rng, current_version=1).seed for _ in range(120)]
+    assert draws.count("CCCCCCCCCCCC") > draws.count("BBBBBBBBBBBB") * 1.5
 
 
 def test_graft_control_modules_preserves_adamw_and_step0_parity(tmp_path: Path) -> None:

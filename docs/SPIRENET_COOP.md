@@ -51,13 +51,13 @@ python -m sts2_rl.spirenet_coop_finetune --profile full_2p --run-name spirenet_c
 | `topology` / `actors` | `threads` / `1` | `threads` / `1`（避免 WDDM 跨进程抢占） | `threads` / `1` |
 | `envs_per_actor` | `16` | `58`（Windows Named Pipe `transport="pipe"`） | `64`（Named Pipe，避开 >10.5 GB WDDM 降速） |
 | `max_batch` / `min_group` / `max_wait_ms` | `32` / `10` / `2.0` | `64` / `24` / `8.0` | `64` / `28` / `10.0`（合并更大 Actor batch 摊薄多控制模块推理开销） |
-| `iteration_samples` / `minibatch` / `micro_batch` | `12288` / `1536` / `384` | `16384` / `4096` / `512` | `12288` / `3072` / `512`（降低 `wait_s` 与 `staleness_mean`） |
-| `micro_tokens` | `8192` | `10240` | `6144`（6 控制模块下将峰值显存压稳在 `< 8.5 GB`，避免 WDDM 抖动） |
+| `iteration_samples` / `minibatch` / `micro_batch` | `12288` / `1536` / `384` | `16384` / `4096` / `512` | `16384` / `4096` / `512`（降低 `staleness_mean` 与梯度方差） |
+| `micro_tokens` | `8192` | `10240` | `6144`（6 控制模块下将峰值显存压稳在 `~9.1 GB`，避免 WDDM 抖动） |
 | `use_graphs` / `cuda_graphs` | `True` / `False` | `True` / `True`（Actor + Learner 双图） | `True` / `True`（约 14–16 张图） |
-| `combat_temperature` / `ent_coef` | `0.96` / `2e-4` | `0.96` / `2e-4` | `0.85` / `2.5e-4`（`default_lr=2.0e-5`、`v22_shared_lr_mult=1.1`、`coop_control_lr_mult=1.25`、`role_control_lr_mult=1.25`、`potion_exploration=0.0`） |
+| `combat_temperature` / `ent_coef` | `0.96` / `2e-4` | `0.96` / `2e-4` | `0.85` / `2.5e-4`（`default_lr=1.5e-5`、全网统一 `1.0x` 精修、`potion_exploration=0.0`） |
 | `rollout.max_pending_steps` | `4096` | `4096` | `4096`（覆盖全部 2P/4P 完整胜局，零 `win`/`floors` 强制截断） |
 | `shaping_fade_updates` | `300` | `300` | `120`（保留前 120 步 Boss/楼层引导后再退火至 `0.10x`） |
-| `hard_case`（`p_hard` / `max_replays`） | `0.30` / `3` | `0.30` / `3` | `0.08` / `2`（高胜率后可切 `--policy-preset 2p_a10_fork_polish` 启用 `mixed` 26–45 层中后期 Boss 分叉） |
+| `hard_case`（`p_hard` / `max_replays`） | `0.30` / `3` | `0.30` / `3` | `0.16` / `2`（Windows 原生 `seed_min_floor=28` + `seed_floor_priority=True`，专攻 Act 2 末 / Act 3 Boss 惜败局） |
 | `token_buckets` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` |
 
 公共默认调优：

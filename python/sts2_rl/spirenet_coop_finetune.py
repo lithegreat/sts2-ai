@@ -313,6 +313,16 @@ def build_coop_config(
             "max_replays": pol.get("max_replays", 3),
             "max_age_updates": 200,
             **(
+                {"seed_min_floor": int(pol["seed_min_floor"])}
+                if int(pol.get("seed_min_floor", 0)) > 0
+                else {}
+            ),
+            **(
+                {"seed_floor_priority": True}
+                if bool(pol.get("seed_floor_priority", False))
+                else {}
+            ),
+            **(
                 {
                     "p_fork": float(pol.get("p_fork", 0.60)),
                     "fork_floor_min": int(pol.get("fork_floor_min", 26)),
