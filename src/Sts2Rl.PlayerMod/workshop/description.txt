@@ -26,7 +26,7 @@ An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no e
 
 [h2]A10 盲测胜率参考[/h2]
 [list]
-[*] [b]单人（A10，SpireNet v2.1 专精模型）[/b]：铁甲战士 [b]87.6%[/b] | 静默猎手 [b]89.9%[/b] | 故障机器人 [b]90.4%[/b] | 储君 [b]86.8%[/b] | 亡灵契约师 [b]81.7%[/b] | 愚者 [b]72.6%[/b]
+[*] [b]单人（A10，SpireNet v2.2 专精模型，均胜率 91.8%）[/b]：铁甲战士 [b]91.9%[/b] | 静默猎手 [b]94.3%[/b] | 故障机器人 [b]95.6%[/b] | 储君 [b]93.4%[/b] | 亡灵契约师 [b]92.1%[/b] | 愚者 [b]83.7%[/b]
 [*] [b]多人联机（A10 盲测，COOP.snm）[/b]：[b]2P[/b] 10.0%（1/10；2P 专用模型训练中，当前 12.5%，3/24） | [b]3P[/b] 33.3%（2/6） | [b]4P[/b] 87.5%（7/8；24 局最佳 66.7%，16/24）
 [/list]
 
@@ -54,7 +54,7 @@ An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no e
 [/list]
 [b]A10 Blind Eval Win Rates[/b]
 [list]
-[*] [b]Solo (A10, SpireNet v2.1)[/b]: Ironclad [b]87.6%[/b] | Silent [b]89.9%[/b] | Defect [b]90.4%[/b] | Regent [b]86.8%[/b] | Necrobinder [b]81.7%[/b] | Fool [b]72.6%[/b]
+[*] [b]Solo (A10, SpireNet v2.2, 91.8% avg)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
 [*] [b]Multiplayer (A10, COOP.snm)[/b]: [b]2P[/b] 10.0% (1/10; dedicated 2P training at 12.5%, 3/24) | [b]3P[/b] 33.3% (2/6) | [b]4P[/b] 87.5% (7/8; 24-game best 66.7%, 16/24)
 [/list]
 

@@ -25,7 +25,7 @@ Añade un asistente de IA con sugerencias y juego automático a Slay the Spire 2
 
 [h2]Tasas de victoria en evaluación ciega A10[/h2]
 [list]
-[*] [b]Solo (A10, SpireNet v2.1)[/b]: Ironclad [b]87.6%[/b] | Silent [b]89.9%[/b] | Defect [b]90.4%[/b] | Regent [b]86.8%[/b] | Necrobinder [b]81.7%[/b] | Fool [b]72.6%[/b]
+[*] [b]Solo (A10, SpireNet v2.2, 91.8% prom.)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
 [*] [b]Multijugador (A10, COOP.snm)[/b]: [b]2P[/b] 10.0% (1/10; modelo 2P en entrenamiento: 12.5%, 3/24) | [b]3P[/b] 33.3% (2/6) | [b]4P[/b] 87.5% (7/8; mejor en 24 partidas 66.7%, 16/24)
 [/list]
 
