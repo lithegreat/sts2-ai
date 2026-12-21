@@ -8,6 +8,21 @@
 - **面向玩家（Steam 创意工坊公开评论 / ChangeNote）**：通俗易懂的中英双语更新摘要，可直接复制粘贴到创意工坊评论区。
 - **开发者变更**：技术改动与验证说明。
 
+## [0.1.1] - 2026-12-21
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 修复事件选项与奖励列表中悬浮概率角标偏移到上一条选项左下角的问题，现在改为显示在当前选项左侧并垂直居中（左侧空间不足时自动回退到选项右侧内部），对应关系更清晰。
+
+**English**
+- Fixed floating probability badges overlapping the bottom-left corner of the previous option on stacked Event and Reward buttons; badges now sit vertically centered to the left of each option (falling back inside the right edge if near the left viewport edge).
+
+### 开发者变更
+- 新增 `BadgePlacement` 枚举与支持锚点宽高的 `HudGeometry.ClampBadgePosition` 重载（保留原签名向后兼容），在 `SpireUiAnchors` 中为 `DecisionKind.Event` 与非 `Proceed` 的 `DecisionKind.Reward` 启用 `LeftCenter` 布局。
+- 新增独立打包与发布文档 [RELEASE.md](docs/RELEASE.md)，汇总只本地打包、只上传 GitHub、只上传创意工坊与一键全量发布命令。
+- 补充 `PlayerUxTests` 中 `LeftCenter` 布局与左边缘回退的单元测试。
+
 ## [0.1.0] - 2026-12-21
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）

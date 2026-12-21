@@ -105,7 +105,7 @@ The repository uses a dual-track tag convention:
 # ModUploader.exe is auto-detected from PATH or .tools\sts2-mod-uploader\; override with -ModUploaderPath if needed
 ```
 
-> Note: Because `sts2.dll`, `GodotSharp.dll`, and local model weights are not committed to Git, GitHub-hosted runners ([ci.yml](./.github/workflows/ci.yml) / [release.yml](./.github/workflows/release.yml)) run pure .NET 9 inference tests, seed-domain tests, manifest checks, and release note publishing. The complete installable Mod ZIP is uploaded locally via `-PackageAndUpload`.
+> Note: Because `sts2.dll`, `GodotSharp.dll`, and local model weights are not committed to Git, GitHub-hosted runners ([ci.yml](./.github/workflows/ci.yml) / [release.yml](./.github/workflows/release.yml)) run pure .NET 9 inference tests, seed-domain tests, manifest checks, and release note publishing. The complete installable Mod ZIP is uploaded locally via `-PackageAndUpload`. For a standalone command guide covering **local-only packaging**, **GitHub-only release**, and **Steam Workshop-only upload**, see [docs/RELEASE.md](./docs/RELEASE.md).
 
 Build outputs are written to two locations:
 - Local one-click installer: `dist\Sts2AiAutoPlay\` (run `Install_Sts2AiAutoPlay.bat` to install into the game directory)

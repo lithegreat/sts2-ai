@@ -136,6 +136,8 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 
 #### 第 4 步：打包发布与上游模型检查
 
+完整的打包与发布命令（**只本地打包** / **只上传 GitHub** / **只上传创意工坊** / **一键全量发布**）见独立文档 [RELEASE.md](./RELEASE.md)。常用速览：
+
 ```powershell
 # 一键重新打包玩家端 Mod 与 Workshop 工作区
 .\scripts\package_player_mod.ps1 -Dtype fp16
@@ -162,5 +164,6 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 ## 六、延伸阅读
 
 - 项目总览与命令速查：[README.md](../README.md)
+- 打包与发布指南（本地打包 / GitHub Release / 创意工坊）：[RELEASE.md](./RELEASE.md)
 - SpireNet 19M 多人合作微调、自动驾驶与基准评估：[SPIRENET_COOP.md](./SPIRENET_COOP.md)
 - AI 编程代理开发指引：[AGENTS.md](../AGENTS.md)
