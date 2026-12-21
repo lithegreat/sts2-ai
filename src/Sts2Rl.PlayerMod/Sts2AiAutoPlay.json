@@ -3,7 +3,7 @@
   "name": "STS2 AI Helper & Auto-Play",
   "author": "ss_ai",
   "description": "AI helper and auto-play mod for Solo and Multiplayer Co-op: live move suggestions, combat-only auto, or full-run auto-play with a draggable HUD. Uses SpireNet / spire-advisor (YuuLuo, MIT License).",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "has_pck": false,
   "has_dll": true,
   "extra_dlls": [
