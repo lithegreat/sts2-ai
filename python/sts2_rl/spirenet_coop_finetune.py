@@ -714,9 +714,14 @@ def graft_control_modules_checkpoint(
             raise RuntimeError(f"Unexpected EMA graft diff: missing={missing_e}, unexpected={unexpected_e}")
         new_ema_sd = copy.deepcopy(ema_net.state_dict())
 
-    # Preserve per-parameter AdamW moments 1-to-1 by parameter name
+    # Preserve per-parameter AdamW moments 1-to-1 by parameter name.
+    # Always normalize the saved optimizer against old_net via repartition_public_inputs_v2_optimizer
+    # when group count or per-group parameter counts differ (e.g. legacy 10-group checkpoint where
+    # coop_control_v1 lived inside v22_shared), and assert exact tensor shapes on every remapped state.
     new_opt_sd = ck.get("optimizer")
     if isinstance(new_opt_sd, dict) and "param_groups" in new_opt_sd:
+        from spire.migrate_public_inputs_v2 import repartition_public_inputs_v2_optimizer
+
         ppo_cfg = build(PPOConfig, ck["config"]) if isinstance(ck.get("config"), dict) else PPOConfig()
         pg_kwargs = dict(
             weight_decay=ppo_cfg.weight_decay,
@@ -732,6 +737,12 @@ def graft_control_modules_checkpoint(
         old_id_to_name = {id(p): n for n, p in old_net.named_parameters()}
         old_groups = _param_groups(old_net, **pg_kwargs)
         old_opt = torch.optim.AdamW(old_groups, lr=ppo_cfg.lr, betas=ppo_cfg.betas, eps=ppo_cfg.adam_eps)
+
+        saved_lens = [len(g["params"]) for g in new_opt_sd["param_groups"]]
+        live_lens = [len(g["params"]) for g in old_opt.param_groups]
+        if saved_lens != live_lens:
+            new_opt_sd = repartition_public_inputs_v2_optimizer(new_opt_sd, old_net, old_opt)
+
         old_flat_names: list[str] = [old_id_to_name[id(p)] for g in old_opt.param_groups for p in g["params"]]
         old_saved_ids: list[int] = [pid for g in new_opt_sd["param_groups"] for pid in g["params"]]
         if len(old_flat_names) == len(old_saved_ids):
@@ -742,6 +753,7 @@ def graft_control_modules_checkpoint(
                 if pid in old_state
             }
             new_id_to_name = {id(p): n for n, p in new_net.named_parameters()}
+            new_param_by_name = {n: p for n, p in new_net.named_parameters()}
             new_groups = _param_groups(new_net, **pg_kwargs)
             new_opt = torch.optim.AdamW(new_groups, lr=ppo_cfg.lr, betas=ppo_cfg.betas, eps=ppo_cfg.adam_eps)
             new_template = new_opt.state_dict()
@@ -769,7 +781,14 @@ def graft_control_modules_checkpoint(
             remapped_state: dict[int, Any] = {}
             for nm, pid in zip(new_flat_names, new_flat_ids):
                 if nm in state_by_name:
-                    remapped_state[pid] = state_by_name[nm]
+                    st = state_by_name[nm]
+                    p_shape = new_param_by_name[nm].shape
+                    for bk in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq"):
+                        if bk in st and hasattr(st[bk], "shape") and st[bk].shape != p_shape:
+                            raise RuntimeError(
+                                f"AdamW state shape mismatch for {nm}.{bk}: {st[bk].shape} != {p_shape}"
+                            )
+                    remapped_state[pid] = st
             new_template["state"] = remapped_state
             new_opt_sd = new_template
 

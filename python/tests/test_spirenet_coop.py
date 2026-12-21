@@ -266,6 +266,15 @@ def test_graft_control_modules_preserves_adamw_and_step0_parity(tmp_path: Path) 
     assert len(ck2["optimizer"]["state"]) >= 1
     assert any(float(st["step"]) == 42.0 for st in ck2["optimizer"]["state"].values())
 
+    # Verify the grafted checkpoint loads cleanly into Learner with split coop_control + role_control groups
+    mc2 = ModelConfig.from_dict(ck2["extra"]["model_config"])
+    net2 = SpireNet(tok.layout, mc2, catalog)
+    ppo2 = PPOConfig(lr=2.0e-5, v22_shared_lr_mult=1.5, coop_control_lr_mult=3.5, role_control_lr_mult=3.0)
+    lrn2 = Learner(net2, tok, ppo2, device="cpu", fast=False, graphs=False)
+    lrn2.load(ck_path, allow_config_change=True)
+    assert any(g.get("coop_control") and g["lr_mult"] == pytest.approx(3.5) for g in lrn2.opt.param_groups)
+    assert any(g.get("role_control") and g["lr_mult"] == pytest.approx(3.0) for g in lrn2.opt.param_groups)
+
 
 def test_steam_presence_formats_coop_and_solo() -> None:
     act, detail, line = format_training_presence(
