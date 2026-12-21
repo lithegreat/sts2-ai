@@ -23,6 +23,8 @@ $Tag = "v$CleanVersion"
 $ManifestPath = Join-Path $RepoRoot "src\Sts2Rl.PlayerMod\Sts2AiAutoPlay.json"
 $WorkshopJsonPath = Join-Path $RepoRoot "src\Sts2Rl.PlayerMod\workshop\workshop.json"
 $ChangelogPath = Join-Path $RepoRoot "CHANGELOG.md"
+$IsPrerelease = $CleanVersion.Contains("-")
+$TargetVisibility = if ($IsPrerelease) { "friends_only" } else { "public" }
 
 Push-Location $RepoRoot
 try {
@@ -62,16 +64,21 @@ try {
         Write-Host "Updated $ManifestPath version: $oldVersion -> $CleanVersion" -ForegroundColor Green
     }
 
-    # 2. Optionally update workshop.json bilingual changeNote
-    if (-not [string]::IsNullOrWhiteSpace($ChangeNote)) {
-        $ws = Get-Content $WorkshopJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($DryRun) {
+    # 2. Update workshop.json visibility (public for stable, friends_only for pre-release) and optional changeNote
+    $ws = Get-Content $WorkshopJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $oldVisibility = [string]$ws.visibility
+    if ($DryRun) {
+        Write-Host "[DRY-RUN] Would set $WorkshopJsonPath visibility: $oldVisibility -> $TargetVisibility" -ForegroundColor Yellow
+        if (-not [string]::IsNullOrWhiteSpace($ChangeNote)) {
             Write-Host "[DRY-RUN] Would update $WorkshopJsonPath changeNote -> $ChangeNote" -ForegroundColor Yellow
-        } else {
-            $ws.changeNote = $ChangeNote
-            $ws | ConvertTo-Json -Depth 10 | Set-Content -Path $WorkshopJsonPath -Encoding UTF8
-            Write-Host "Updated $WorkshopJsonPath changeNote." -ForegroundColor Green
         }
+    } else {
+        $ws.visibility = $TargetVisibility
+        if (-not [string]::IsNullOrWhiteSpace($ChangeNote)) {
+            $ws.changeNote = $ChangeNote
+        }
+        $ws | ConvertTo-Json -Depth 10 | Set-Content -Path $WorkshopJsonPath -Encoding UTF8
+        Write-Host "Updated $WorkshopJsonPath (visibility=$TargetVisibility)." -ForegroundColor Green
     }
 
     # 3. Commit & tag
@@ -79,8 +86,7 @@ try {
         if ($DryRun) {
             Write-Host "[DRY-RUN] Would commit version bump and create annotated tag '$Tag'" -ForegroundColor Yellow
         } else {
-            $stageFiles = @($ManifestPath)
-            if (-not [string]::IsNullOrWhiteSpace($ChangeNote)) { $stageFiles += $WorkshopJsonPath }
+            $stageFiles = @($ManifestPath, $WorkshopJsonPath)
             if ($hasChangelogEntry) { $stageFiles += $ChangelogPath }
             & git add -- $stageFiles
             $staged = & git diff --cached --name-only
@@ -146,17 +152,18 @@ try {
     }
 
     if ($UploadWorkshop) {
-        # Ensure dist\Sts2AiAutoPlay_Workshop\workshop.json receives the new changeNote
+        # Ensure dist\Sts2AiAutoPlay_Workshop\workshop.json receives the target visibility & new changeNote
         # (package_player_mod.ps1 preserves existing workshop.json at workspace root).
-        if (-not [string]::IsNullOrWhiteSpace($ChangeNote)) {
-            if ($DryRun) {
-                Write-Host "[DRY-RUN] Would sync changeNote into $WorkshopDistJson" -ForegroundColor Yellow
-            } elseif (Test-Path $WorkshopDistJson) {
-                $wsDist = Get-Content $WorkshopDistJson -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($DryRun) {
+            Write-Host "[DRY-RUN] Would sync visibility=$TargetVisibility$(if ($ChangeNote) { ' and changeNote' }) into $WorkshopDistJson" -ForegroundColor Yellow
+        } elseif (Test-Path $WorkshopDistJson) {
+            $wsDist = Get-Content $WorkshopDistJson -Raw -Encoding UTF8 | ConvertFrom-Json
+            $wsDist.visibility = $TargetVisibility
+            if (-not [string]::IsNullOrWhiteSpace($ChangeNote)) {
                 $wsDist.changeNote = $ChangeNote
-                $wsDist | ConvertTo-Json -Depth 10 | Set-Content -Path $WorkshopDistJson -Encoding UTF8
-                Write-Host "Synced changeNote into $WorkshopDistJson." -ForegroundColor Green
             }
+            $wsDist | ConvertTo-Json -Depth 10 | Set-Content -Path $WorkshopDistJson -Encoding UTF8
+            Write-Host "Synced visibility=$TargetVisibility into $WorkshopDistJson." -ForegroundColor Green
         }
 
         $resolvedUploader = $ModUploaderPath
