@@ -307,6 +307,7 @@ public sealed partial class SpireNetModel
         if (_calc5 != null) ApplyCalc5InputsPostKid(sample, P_v0, k0, v0, tmpD);
         if (_calc6 != null) ApplyCalc6InputsPostKid(sample, P_v0, k0, v0, tmpD);
         if (_orbControlV1 != null) ApplyOrbControlV1PostKid(sample, P_v0, k0, v0, tmpD);
+        if (_defectDetailV1 != null) ApplyDefectDetailV1PostKid(sample, P_v0, tmpD);
 
         // 4. Conditioning vector c (d_cond)
         int cDim = DCond;
