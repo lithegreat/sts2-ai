@@ -254,8 +254,8 @@ def compute_curriculum_stage_and_sampling(
                 wr_lu = sum(hist) / len(hist)
                 fl_lu = sum(fl_hist) / len(fl_hist)
             floor_deficit = max(0.0, (46.0 - fl_lu) / 46.0)
-            prior = 1.0 if lu in ALL_15_DISTINCT_2P else 0.55
-            w = prior * max(0.20, ((1.05 - wr_lu) ** 1.3) * (1.0 + 0.55 * floor_deficit))
+            prior = 1.0 if lu in ALL_15_DISTINCT_2P else (0.75 if wr_lu < 0.15 else 0.55)
+            w = prior * min(2.60, max(0.18, ((1.05 - wr_lu) ** 1.8) * (1.0 + 1.10 * floor_deficit)))
             raw_w_2p.append((lu, w))
         tot2 = sum(w for _, w in raw_w_2p) or 1.0
         lineups = [[lu, round(w / tot2, 5)] for lu, w in raw_w_2p]

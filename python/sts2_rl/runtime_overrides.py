@@ -354,8 +354,8 @@ def compute_closed_loop_overrides(
         c_mean = sum(c_vals) / len(c_vals)
         c_lo, c_hi = float(tgt["combat_nonargmax_range"][0]), float(tgt["combat_nonargmax_range"][1])
         cur_t = float(current_params.get("combat_temperature", 0.96))
-        if c_mean > c_hi and cur_t > 0.88:
-            new_t = round(max(0.88, cur_t - 0.01), 4)
+        if c_mean > c_hi and cur_t > 0.84:
+            new_t = round(max(0.84, cur_t - 0.01), 4)
             if abs(new_t - cur_t) > 1e-6:
                 patch["combat_temperature"] = new_t
                 reasons.append(f"combat_nonargmax={c_mean:.3f}>{c_hi:.2f}: T {cur_t:.2f}->{new_t:.2f}")
@@ -365,12 +365,22 @@ def compute_closed_loop_overrides(
                 patch["combat_temperature"] = new_t
                 reasons.append(f"combat_nonargmax={c_mean:.3f}<{c_lo:.2f}: T {cur_t:.2f}->{new_t:.2f}")
 
-    # 2. Per-screen macro entropy guard: prevent MAP/CARD_REWARD/REST/SHOP/EVENT freeze or overheat
+    # 2. Per-screen macro entropy guard: prevent MAP/CARD_REWARD/REST/SHOP/EVENT freeze or overheat.
+    # When ent_coef hits its 0.015 cap on a collapsed screen (p_max ~ 0.99 where Shannon entropy
+    # gradient vanishes), escalate uniform_kl_by_kind which maintains non-vanishing O(1/K) gradient.
     macro_ranges: Mapping[str, Sequence[float]] = tgt.get("macro_entropy_ranges", {})
     ent_by_kind_cur = {
         int(k): float(v) for k, v in current_params.get("ent_coef_by_kind", [[8, 0.006], [5, 0.006], [7, 0.004], [1, 0.004], [6, 0.003]])
     }
+    uk_by_kind_cur = {
+        int(k): float(v)
+        for k, v in current_params.get(
+            "uniform_kl_by_kind",
+            [[8, 0.0016], [5, 0.0014], [7, 0.0006], [1, 0.0014], [3, 0.0001], [6, 0.0006]],
+        )
+    }
     ek_changed = False
+    uk_changed = False
     for kid_str, bounds in macro_ranges.items():
         kid = int(kid_str)
         kname = KIND_ID_TO_NAME.get(kid)
@@ -387,20 +397,37 @@ def compute_closed_loop_overrides(
         e_mean = sum(vals) / len(vals)
         e_lo, e_hi = float(bounds[0]), float(bounds[1])
         cur_c = ent_by_kind_cur.get(kid, 0.004)
-        if e_mean < e_lo and cur_c < 0.015:
-            new_c = round(min(0.015, max(cur_c + 0.001, cur_c * 1.25)), 6)
-            if abs(new_c - cur_c) > 1e-8:
-                ent_by_kind_cur[kid] = new_c
-                ek_changed = True
-                reasons.append(f"ent[{kname}]={e_mean:.3f}<{e_lo:.2f}: ent_coef {cur_c:.4f}->{new_c:.4f}")
-        elif e_mean > e_hi and cur_c > 0.001:
-            new_c = round(max(0.001, cur_c * 0.80), 6)
-            if abs(new_c - cur_c) > 1e-8:
-                ent_by_kind_cur[kid] = new_c
-                ek_changed = True
-                reasons.append(f"ent[{kname}]={e_mean:.3f}>{e_hi:.2f}: ent_coef {cur_c:.4f}->{new_c:.4f}")
+        cur_uk = uk_by_kind_cur.get(kid, 0.0012)
+        if e_mean < e_lo:
+            if cur_c < 0.015:
+                new_c = round(min(0.015, max(cur_c + 0.001, cur_c * 1.25)), 6)
+                if abs(new_c - cur_c) > 1e-8:
+                    ent_by_kind_cur[kid] = new_c
+                    ek_changed = True
+                    reasons.append(f"ent[{kname}]={e_mean:.3f}<{e_lo:.2f}: ent_coef {cur_c:.4f}->{new_c:.4f}")
+            elif cur_uk < 0.008:
+                new_uk = round(min(0.008, max(cur_uk + 0.001, cur_uk * 1.35)), 6)
+                if abs(new_uk - cur_uk) > 1e-8:
+                    uk_by_kind_cur[kid] = new_uk
+                    uk_changed = True
+                    reasons.append(f"ent[{kname}]={e_mean:.3f}<{e_lo:.2f} (ent_coef at cap): uniform_kl {cur_uk:.4f}->{new_uk:.4f}")
+        elif e_mean > e_hi:
+            if cur_uk > 0.0015:
+                new_uk = round(max(0.0015, cur_uk * 0.75), 6)
+                if abs(new_uk - cur_uk) > 1e-8:
+                    uk_by_kind_cur[kid] = new_uk
+                    uk_changed = True
+                    reasons.append(f"ent[{kname}]={e_mean:.3f}>{e_hi:.2f}: uniform_kl {cur_uk:.4f}->{new_uk:.4f}")
+            elif cur_c > 0.001:
+                new_c = round(max(0.001, cur_c * 0.80), 6)
+                if abs(new_c - cur_c) > 1e-8:
+                    ent_by_kind_cur[kid] = new_c
+                    ek_changed = True
+                    reasons.append(f"ent[{kname}]={e_mean:.3f}>{e_hi:.2f}: ent_coef {cur_c:.4f}->{new_c:.4f}")
     if ek_changed:
         patch["ent_coef_by_kind"] = [[k, ent_by_kind_cur[k]] for k in sorted(ent_by_kind_cur)]
+    if uk_changed:
+        patch["uniform_kl_by_kind"] = [[k, uk_by_kind_cur[k]] for k in sorted(uk_by_kind_cur)]
 
     # 3. Kept-sample ratio guard (confident_tau + confident_keep): keep kept% inside [0.75, 0.85]
     kept_ratios: list[float] = []
@@ -424,8 +451,8 @@ def compute_closed_loop_overrides(
                 if abs(new_tau - cur_tau) > 1e-6:
                     patch["confident_tau"] = new_tau
                     reasons.append(f"kept_ratio={k_mean:.2f}<{k_lo:.2f}: tau {cur_tau:.3f}->{new_tau:.3f}")
-            elif cur_keep < 0.60:
-                new_keep = round(min(0.60, cur_keep + 0.05), 4)
+            elif cur_keep < 0.70:
+                new_keep = round(min(0.70, cur_keep + 0.05), 4)
                 if abs(new_keep - cur_keep) > 1e-6:
                     patch["confident_keep"] = new_keep
                     reasons.append(f"kept_ratio={k_mean:.2f}<{k_lo:.2f} (tau at cap): keep {cur_keep:.2f}->{new_keep:.2f}")

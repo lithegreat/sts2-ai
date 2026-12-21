@@ -192,3 +192,35 @@ def test_closed_loop_controllers_cooldown_clamping_and_all_four_guards() -> None
     assert patch_keep["confident_keep"] == pytest.approx(0.40)
     assert any("tau at cap" in r for r in reasons_keep)
 
+    # When MAP/EVENT ent_coef is already at 0.015 cap and entropy is still frozen, escalate uniform_kl_by_kind;
+    # and allow combat_temperature to step below 0.88 down to 0.84 when combat_nonargmax is still hot.
+    frozen_trains = [
+        {
+            "combat_nonargmax": 0.145,
+            "entropy_by_kind": {"MAP": 0.055, "EVENT": 0.052, "REST": 0.18, "SHOP": 0.40, "CARD_REWARD": 0.35},
+        }
+    ] * 5
+    patch_uk, reasons_uk = compute_closed_loop_overrides(
+        recent_trains=frozen_trains,
+        recent_learners=[{"kept": 13000, "samples": 16400}] * 5,
+        current_params={
+            "combat_temperature": 0.88,
+            "ent_coef_by_kind": [[1, 0.015], [5, 0.008], [6, 0.004], [7, 0.004], [8, 0.015]],
+            "uniform_kl_by_kind": [[1, 0.0014], [3, 0.0001], [5, 0.0014], [6, 0.0006], [7, 0.0006], [8, 0.0016]],
+            "confident_tau": 0.97,
+            "confident_keep": 0.55,
+            "p_hard": 0.15,
+            "lr": 1.8e-5,
+            "kl_lr_target": 0.0065,
+        },
+        latest_update=300,
+        last_tune_update=200,
+        best_eval_wr=0.125,
+        cooldown_updates=50,
+    )
+    assert patch_uk["combat_temperature"] == pytest.approx(0.87)
+    uk_map = dict(patch_uk["uniform_kl_by_kind"])
+    assert uk_map[1] > 0.0014
+    assert uk_map[8] > 0.0016
+    assert any("uniform_kl" in r for r in reasons_uk)
+
