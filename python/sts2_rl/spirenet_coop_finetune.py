@@ -254,6 +254,11 @@ def build_coop_config(
             "advice": [],
             "rules": {"coef_removal": 0.0, "fade_updates": 1000, "floor_removal": 0.0},
             "combat_temperature": pol.get("combat_temperature", 0.96),
+            **(
+                {"potion_exploration": float(pol["potion_exploration"])}
+                if float(pol.get("potion_exploration", 0.0)) > 0.0
+                else {}
+            ),
             "gae": {
                 "gamma": 1.0,
                 "lam": 0.99,

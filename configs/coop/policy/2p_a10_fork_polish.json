@@ -12,6 +12,7 @@
   "exploration_by_kind": [[6, 0.022], [5, 0.022], [7, 0.010], [1, 0.024], [8, 0.010]],
   "uniform_kl_by_kind": [[6, 0.0014], [5, 0.0012], [7, 0.0005], [1, 0.0012], [2, 0.0001], [3, 0.0001], [8, 0.0004]],
   "combat_temperature": 0.86,
+  "potion_exploration": 0.02,
   "confident_keep": 0.55,
   "confident_tau": 0.97,
   "hard_case_mode": "mixed",

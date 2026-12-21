@@ -152,13 +152,14 @@ def test_full_2p_profile_and_init_checkpoint_resolution(tmp_path: Path) -> None:
     )
     assert cfg["ppo"]["shaping_fade_updates"] == 120
     assert cfg["ppo"]["lr"] == pytest.approx(2.0e-5)
-    assert cfg["actor"]["min_group"] == 16
-    assert cfg["actor"]["max_wait_ms"] == pytest.approx(4.0)
+    assert cfg["ppo"]["potion_exploration"] == pytest.approx(0.03)
+    assert cfg["actor"]["min_group"] == 28
+    assert cfg["actor"]["max_wait_ms"] == pytest.approx(10.0)
     assert cfg["learner"]["iteration_samples"] == 12288
     assert cfg["ppo"]["minibatch"] == 3072
     assert cfg["rollout"]["max_pending_steps"] >= 4096
     assert cfg["ppo"]["ema_decay"] >= 0.98
-    assert cfg["learner"]["micro_tokens"] <= 8192
+    assert cfg["learner"]["micro_tokens"] <= 6144
     ent_kinds = dict(cfg["ppo"]["ent_coef_by_kind"])
     assert ent_kinds[1] >= 0.005 and ent_kinds[6] >= 0.006 and ent_kinds[8] >= 0.003
 
