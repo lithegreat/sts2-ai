@@ -1,7 +1,7 @@
 {
   "title": "AI 辅助与自动打牌 | AI Helper & Auto-Play",
   "visibility": "friends_only",
-  "changeNote": "修复多人联机模式提示 single-seat 报错且不显示悬浮角标的问题，补全多人队友状态、地图/事件/宝箱投票与本地角标过滤。 / Fix multiplayer single-seat encoding error and missing floating badges; add multiplayer teammate status, map/event/treasure votes, and local-seat badge filtering.",
+  "changeNote": "首个正式版：单人内置 SpireNet v2.2 六角色专精模型（A10 均胜率 91.83%），多人联机自动切换至最佳合作模型（4P 66.7% / 2P 37.5%），纯 .NET 9 零依赖运行。 / Initial release: Solo bundles SpireNet v2.2 specialists (91.83% A10 avg); multiplayer auto-routes to best co-op models (4P 66.7% / 2P 37.5%); pure .NET 9 zero-dependency.",
   "tags": [
     "QoL"
   ],
