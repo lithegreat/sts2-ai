@@ -46,7 +46,7 @@
 训练需要 Python 与 NVIDIA GPU，但游玩不需要。`Sts2Rl.Inference` 用纯托管 C# 完整实现了与 PyTorch 数值对齐的 SpireNet 推理引擎（`.snm`），打包产物仅含 3 个托管 DLL 与模型文件，通过 Steam Workshop 规则 1–5 PE 自检。
 
 ### 3. 训练 / 评估种子域物理隔离
-训练种子 `[0, 0x7FFFFFFF]` 与评估种子 `[0x80000000, 0xFFFFFFFF]` 在底层按最高位物理隔离（`schemas/seed_domains_v1.json` / `python/sts2_rl/seeds.py`），保证多人盲测胜率真实可靠。
+训练种子 `[0, 0x7FFFFFFF]` 与评估种子 `[0x80000000, 0xFFFFFFFF]` 在底层按最高位物理隔离（`schemas/seed_domains_v1.json` / `python/sts2_rl/seeds.py`），保证多人盲测胜率真实可靠。SpireNet 合作管线的游戏种子是字符串，由评估域种子初始化的独立随机流生成，属于概率隔离（撞种概率可忽略），见 [SPIRENET_COOP.md](./SPIRENET_COOP.md)。
 
 ---
 
@@ -129,7 +129,16 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 
 # 纯 2P A10 专用自动驾驶（达标后自动导出 COOP_2P.snm）
 & 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 --profile full_2p --party-mode 2p
+```
 
+WSL2 RTX 5070 2P 高吞吐档位（64 环境；需先将 `.wslconfig` memory 设为 28GB，并在计划重启 WSL 后恢复训练），在 WSL 的 bash 中于仓库根目录执行：
+
+```bash
+PYTHONPATH=python .venv/bin/python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_v22_a10_all6 --profile full_2p_wsl --party-mode 2p --eval-device cuda --eval-workers 8 --eval-pause-trainer
+```
+
+```powershell
+$env:PYTHONPATH = 'D:\ss_ai\python'
 # 6 专精 4P A10 随机阵容配对盲测基线
 & 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.eval_coop_vs_specialists --games 12 --workers 4
 ```

@@ -43,25 +43,27 @@ python -m sts2_rl.spirenet_coop_finetune --profile full --run-name spirenet_coop
 # 4. 纯 2P A10 专用高速档位（64 Named Pipe workers / micro_tokens=6144）
 python -m sts2_rl.spirenet_coop_finetune --profile full_2p --run-name spirenet_coop_2p_a10_all6
 
-# 5. WSL2 / Linux 2P A10 极速档位（Triton torch.compile + POSIX midrun_fork 26–45 层三幕 Boss 分叉 + stdio）
+# 5. WSL2 / Linux 2P A10 极速档位（28 GB WSL 内存上限下 64 个低内存宿主 + POSIX midrun_fork 31–45 层三幕双 Boss 攻坚 + IPW 无偏高置信过滤 + 双 CUDA Graphs）
 python -m sts2_rl.spirenet_coop_finetune --profile full_2p_wsl --run-name spirenet_coop_2p_v22_a10_all6
 ```
 
+`full_2p_wsl` 使用 `64` 个低内存 stdio 环境、`max_batch=64`、`min_group=28`。WSL 用户需在 Windows 用户目录的 `.wslconfig` 设置 `[wsl2] memory=28GB`，并在计划中的 WSL 重启后启动或恢复训练；重启前仍受原内存上限约束，不要在运行中强行关闭 WSL。
+
 ### 预设档位对比
 
-| 参数 | `lite`（共存） | `full`（独占 12 GB VRAM） | `full_2p`（纯 2P 独占 12 GB VRAM） |
-|---|---|---|---|
-| `topology` / `actors` | `threads` / `1` | `threads` / `1`（避免 WDDM 跨进程抢占） | `threads` / `1` |
-| `envs_per_actor` | `16` | `58`（Windows Named Pipe `transport="pipe"`） | `64`（Named Pipe，避开 >10.5 GB WDDM 降速） |
-| `max_batch` / `min_group` / `max_wait_ms` | `32` / `10` / `2.0` | `64` / `24` / `8.0` | `64` / `28` / `10.0`（合并更大 Actor batch 摊薄多控制模块推理开销） |
-| `iteration_samples` / `minibatch` / `micro_batch` | `12288` / `1536` / `384` | `16384` / `4096` / `512` | `16384` / `4096` / `512`（降低 `staleness_mean` 与梯度方差） |
-| `micro_tokens` | `8192` | `10240` | `6144`（6 控制模块下将峰值显存压稳在 `~9.1 GB`，避免 WDDM 抖动） |
-| `use_graphs` / `cuda_graphs` | `True` / `False` | `True` / `True`（Actor + Learner 双图） | `True` / `True`（约 14–16 张图） |
-| `combat_temperature` / `ent_coef` | `0.96` / `2e-4` | `0.96` / `2e-4` | `0.85` / `2.5e-4`（`default_lr=1.5e-5`、全网统一 `1.0x` 精修、`potion_exploration=0.0`） |
-| `rollout.max_pending_steps` | `4096` | `4096` | `4096`（覆盖全部 2P/4P 完整胜局，零 `win`/`floors` 强制截断） |
-| `shaping_fade_updates` | `300` | `300` | `120`（保留前 120 步 Boss/楼层引导后再退火至 `0.10x`） |
-| `hard_case`（`p_hard` / `max_replays`） | `0.30` / `3` | `0.30` / `3` | `0.16` / `2`（Windows 原生 `seed_min_floor=28` + `seed_floor_priority=True`，专攻 Act 2 末 / Act 3 Boss 惜败局） |
-| `token_buckets` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` |
+| 参数 | `lite`（共存） | `full`（独占 12 GB VRAM） | `full_2p`（纯 2P 独占 12 GB VRAM） | `full_2p_wsl`（WSL2 2P，28 GB 内存上限） |
+|---|---|---|---|---|
+| `topology` / `actors` | `threads` / `1` | `threads` / `1`（避免 WDDM 跨进程抢占） | `threads` / `1` | `threads` / `1` |
+| `envs_per_actor` | `16` | `58`（Windows Named Pipe `transport="pipe"`） | `64`（Named Pipe，避开 >10.5 GB WDDM 降速） | `64`（低内存 `stdio` 宿主） |
+| `max_batch` / `min_group` / `max_wait_ms` | `32` / `10` / `2.0` | `64` / `24` / `8.0` | `64` / `28` / `10.0`（合并更大 Actor batch 摊薄多控制模块推理开销） | `64` / `28` / `10.0` |
+| `iteration_samples` / `minibatch` / `micro_batch` | `12288` / `1536` / `384` | `16384` / `4096` / `512` | `16384` / `4096` / `512`（降低 `staleness_mean` 与梯度方差） | `16384` / `4096` / `512` |
+| `micro_tokens` | `8192` | `10240` | `6144`（6 控制模块下将峰值显存压稳在 `~9.1 GB`，避免 WDDM 抖动） | `6144` |
+| `use_graphs` / `cuda_graphs` | `True` / `False` | `True` / `True`（Actor + Learner 双图） | `True` / `True`（约 14–16 张图） | `True` / `True` |
+| `combat_temperature` / `ent_coef` | `0.96` / `2e-4` | `0.96` / `2e-4` | `0.85` / `2.5e-4`（`default_lr=1.5e-5`、全网统一 `1.0x` 精修、`potion_exploration=0.0`） | `0.78` / `1.8e-4`（自动调节下限 `0.70`，`combat_nonargmax` 目标 `[0.065, 0.125]`） |
+| `rollout.max_pending_steps` | `4096` | `4096` | `4096`（覆盖全部 2P/4P 完整胜局，零 `win`/`floors` 强制截断） | `4096` |
+| `shaping_fade_updates` | `300` | `300` | `120`（保留前 120 步 Boss/楼层引导后再退火至 `0.10x`） | `120` |
+| `hard_case`（`p_hard` / `max_replays`） | `0.30` / `3` | `0.30` / `3` | `0.16` / `2`（Windows 原生 `seed_min_floor=28` + `seed_floor_priority=True`，专攻 Act 2 末 / Act 3 Boss 惜败局） | `0.30` / `3`（`mixed`：`p_fork=0.85`，31–45 层分叉） |
+| `token_buckets` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` |
 
 公共默认调优：
 - `kl_lr_target = 0.0065`、`confident_tau = 0.95`、`confident_keep = 0.20`（减少高置信度样本丢弃，提升有效吞吐）。
@@ -104,8 +106,8 @@ python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_a10_all6 --pr
 # 启动纯 2P A10 专用自动驾驶（输出 best_coop_2p_a10.pt 与 COOP_2P.snm）
 python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 --profile full_2p --party-mode 2p
 
-# 单次独立盲测子进程（严格评估种子域 >= 0x80000000，支持 --party-mode {mixed,2p,4p}）
-python -m sts2_rl.spirenet_coop_autopilot --eval-only --party-mode mixed --checkpoint <path\to\latest.pt> --eval-games 24 --eval-workers 4
+# 单次独立盲测子进程（评估抽样器种子取自评估域 >= 0x80000000，支持 --party-mode {mixed,2p,4p}）
+python -m sts2_rl.spirenet_coop_autopilot --eval-only --party-mode mixed --checkpoint <path\to\latest.pt> --eval-games 48 --eval-workers 4
 ```
 
 核心行为：
@@ -117,14 +119,17 @@ python -m sts2_rl.spirenet_coop_autopilot --eval-only --party-mode mixed --check
      - `--party-mode mixed`（默认）：混合 **2P**（15 组互异组合）、**3P**（20 组互异组合）与 **4P**（21 组阵容）全 A10 随机角色，按各人数段实时胜率自适应分配预算（2P 滞后时最高可升至 55%），并在组内按逆胜率与楼层亏空动态加权。
      - `--party-mode 2p`：在 2P A10 胜率尚低（`< 30%`）时自动先走 `ramp_a5_a10_2p`（40% A5 + 60% A10）过渡课程，待 2P 胜率稳定跨越 Boss 墙（盲测 `>= 35%` 或 A10 训练 `>= 30%`）后自动平滑晋级纯 A10，覆盖全部 21 组阵容（15 组互异 + 6 组镜像双人）。
 2. **显存隔离盲测、认证与回归回滚**：
-   - 每 `--eval-every-updates`（默认 `240`）或 `--eval-interval-s`（默认 `14400s`）拉起短生命周期子进程执行贪心 EMA 盲测（默认 `24` 局），完成后立即释放显存：
+   - 每 `--eval-every-updates`（默认 `240`）或 `--eval-interval-s`（默认 `14400s`）拉起短生命周期子进程执行贪心 EMA 盲测（默认 `48` 局），完成后立即释放显存：
      - `mixed` 模式按 ~40% 2P / 25% 3P / 35% 4P 联合盲测，并在 `autopilot_eval.jsonl` 中额外记录 `by_party` 分人数段胜率与均层。
      - `2p` / `4p` 模式分别执行纯 2P / 纯 4P 随机阵容盲测。
-   - 盲测胜率达到 `>= 83%` 时自动升级至 30 局评估，达到 `>= 93%` 时自动升级为 50 局认证测试；达成 50/50（100%）后写入 `GOAL_ACHIEVED.json` 并优雅停止训练。
-   - 自动化退化检测监控范围已扩展至全部 A10 合作对局（2P/3P/4P）。
+   - 周期盲测固定复用同一套种子与阵容（评估面板），不同 checkpoint 在完全相同的对局上比较。面板标识（模式/局数）变化时，会先用新面板给现有 `best_coop_*.pt` 重测基线，再评估 `latest.pt`。每个 best 权重旁写入 `best_coop_*.eval.json` 记录其成绩。
+   - 游戏种子是由评估域种子初始化的随机数发生器生成的 12 位字符串。它与训练种子来自不同的随机流，撞种概率可忽略，但训练端没有逐个排除面板种子。
+   - 盲测胜率达到 `>= 83%` 时（仅当周期局数不足 30）升级至 30 局评估，达到 `>= 93%` 时自动升级为 50 局认证测试（使用面板外的新种子）；达成 50/50（100%）后写入 `GOAL_ACHIEVED.json` 并优雅停止训练。
+   - 课程加权、健康快照与回归回滚只统计 `ep_source == "normal"` 的对局（排除种子重放与中途分叉），覆盖全部 A10 合作对局（2P/3P/4P）。健康快照超过 240 次更新未刷新时放宽胜率要求，避免回滚点停留过旧。首次启用该口径时，旧快照另存为 `ckpt/healthy_best.pre_v2.pt`。
 3. **合作模型门控部署（`COOP.snm` / `COOP_2P.snm`）**：
    - `mixed` / `4p` 模式：每次刷新最佳模型保存 `best_coop_4p_a10.pt` 并导出 `best_COOP.snm` 至运行目录；仅当盲测胜率达到门槛（默认 `MIN_MOD_DEPLOY_WR = 0.50`，若存在 `specialist_4p_a10_baseline.json` 则为 `max(0.30, baseline_wr + 0.05)`）时，才同步部署到 `dist/Sts2AiAutoPlay/models/COOP.snm`。
    - `2p` 模式：每次刷新最佳模型保存 `best_coop_2p_a10.pt` 并导出 `best_COOP_2P.snm`；达到 `0.45` 门槛后同步部署到 `dist/Sts2AiAutoPlay/models/COOP_2P.snm`。
+   - 以上门槛只管训练期间的自动部署；正式打包按下文“打包选模”规则重新导出。
 
 ---
 
@@ -154,11 +159,12 @@ python -m sts2_rl.spirenet_tb_bridge --run-dir D:\ss_ai\artifacts\runs\spirenet_
 
 ## 六、玩家端协同、模型路由与容错护栏
 
-- **按人数合作模型路由（`CharacterModelResolver.ResolveCoopSnm`）**：联机时按 `playerCount` 依次查找 `models/COOP_{2P,3P}_<CHAR>.snm` / `models/<CHAR>_COOP_{2P,3P}.snm` → `models/COOP_{2P,3P}.snm` → `models/COOP_<CHAR>.snm` → `models/COOP.snm` → 单人专精 `models/<CHAR>.snm`（例如 2P 优先使用 `COOP_2P.snm`，3P/4P 使用 `COOP.snm`）。`scripts/package_player_mod.ps1` 会在检测到 `artifacts\runs\spirenet_coop_2p_a10_all6\ckpt\best_coop_2p_a10.pt` 时自动导出 `COOP_2P.snm`。
+- **按人数合作模型路由（`CharacterModelResolver.ResolveCoopSnm`）**：联机时按 `playerCount` 依次查找 `models/COOP_{2P,3P}_<CHAR>.snm` / `models/<CHAR>_COOP_{2P,3P}.snm` → `models/COOP_{2P,3P}.snm` → `models/COOP_<CHAR>.snm` → `models/COOP.snm` → 单人专精 `models/<CHAR>.snm`（例如 2P 优先使用 `COOP_2P.snm`，3P/4P 使用 `COOP.snm`）。
+- **打包选模（`python/sts2_rl/coop_gate.py`）**：`scripts/package_player_mod.ps1` 与 `scripts/check_spirenet_and_release.ps1` 按各权重自身的盲测记录选取每个槽位实测最好的 `best_coop_*.pt`（2P 同时比较 v2.2 与旧版 run）；没有盲测记录的权重不打包。仅当 `COOP.snm` 实测 2P 胜率不低于 2P 专用模型时跳过 `COOP_2P.snm`。显式传入 `-CoopCheckpoint` / `-Coop2pCheckpoint` 可覆盖自动选择。
 - **联机公平观测与悬浮角标修复（`Sts2Rl.SpireObs`）**：
   - `RunContext.SeatScreen` / `SeatStatusBits` 通过公开 UI 可见同步器（`PeerInputSynchronizer`、`CombatManager`、`MapSelectionSynchronizer`、`EventSynchronizer`、`TreasureRoomRelicSynchronizer`、`RestSiteChoices`）补全多人各席位状态，消除原单人桩抛出的异常。
   - `RoomDecisions` 填充多人地图、共享事件与宝箱遗物的 `SeatVotes`（并在联机宝箱房跳过 `Skip` 动作）。
   - `SpireUiAnchors.Collect(..., localSeat)` 过滤为仅渲染本地席位动作的悬浮概率角标，确保联机同时保留队友动作用于 Co-op Yield 判断时界面角标依然准确。
 - **Co-op Yield（`CoopYieldGuard.cs`）**：默认触发阈值为队友动作概率 `>= 0.20`（结束回合让先 `>= 0.25`）、领先比例 `>= 1.15`、超时上限 `6500ms`（避免 AFK 或分歧队友导致死锁）。
 - **Save & Load 韧性（`SaveLoadGuard.cs`）**：整局重载默认宽限期 `1200ms`，战斗重载默认宽限期 `800ms`，防止半同步帧期间误操作。
-- **发布策略**：Steam Workshop 默认可见性为 `friends_only`，打包产物随包分发 6 个 SpireNet 专精 `.snm` 权重；`COOP.snm` / `COOP_2P.snm` 需通过对应盲测胜率门控后才会自动部署。每周可通过 `scripts/check_spirenet_and_release.ps1`（配合 `schemas/spirenet/upstream_release.json`）检查上游 SpireNet 新版本并自动打包发布达标多人模型。
+- **发布策略**：Steam Workshop 可见性由 `scripts/release.ps1` 按版本号决定（正式版 `public`，预发布版 `friends_only`），打包产物随包分发 6 个 SpireNet 专精 `.snm` 权重与按上述规则选出的合作模型。每周可通过 `scripts/check_spirenet_and_release.ps1`（配合 `schemas/spirenet/upstream_release.json`）检查上游 SpireNet 新版本；选中的合作权重有变化且达到 `-MinCoop4pWr`（默认 `0.50`）或 `-MinCoop2pWr`（默认 `0.45`）时自动打包发布。
