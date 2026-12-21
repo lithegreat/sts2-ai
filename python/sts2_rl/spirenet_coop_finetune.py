@@ -239,6 +239,15 @@ def build_coop_config(
             "seed": 0,
             "shaping_end_scale": rew.get("shaping_end_scale", 0.10),
             "shaping_fade_updates": rew.get("shaping_fade_updates", 300),
+            **(
+                {
+                    "crystal_mech_lr_mult": float(pol.get("v22_shared_lr_mult", 1.0)),
+                    "class_deck_mech_lr_mult": float(pol.get("v22_shared_lr_mult", 1.0)),
+                    "v22_shared_lr_mult": float(pol.get("v22_shared_lr_mult", 1.0)),
+                }
+                if v22_shared and float(pol.get("v22_shared_lr_mult", 1.0)) != 1.0
+                else {}
+            ),
         },
         "rewards": dict(rew["rewards"]),
         "rollout": {

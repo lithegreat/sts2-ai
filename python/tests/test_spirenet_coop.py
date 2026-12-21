@@ -107,6 +107,20 @@ def test_2p_curriculum_ramps_a5_a10_before_graduating() -> None:
     assert stage_grad == "hard_lineup_mining_100pct"
     assert dict(samp_grad["ascensions"]) == {10: 1.0}
 
+    # Once A5 itself is mastered (>=72% over >=25 games), graduate directly to 100% A10
+    mastered_a5_eps = [
+        {"ascension": 5, "lineup": "DEFECT+REGENT", "result": "win", "floor": 46},
+        {"ascension": 5, "lineup": "IRONCLAD+SILENT", "result": "win", "floor": 46},
+    ] * 15 + low_wr_eps[:10]
+    stage_a5m, samp_a5m, _ = compute_curriculum_stage_and_sampling(
+        mastered_a5_eps,
+        current_stage="ramp_a5_a10_2p",
+        best_eval_wr=0.15,
+        party_mode="2p",
+    )
+    assert stage_a5m == "hard_lineup_mining_100pct"
+    assert dict(samp_a5m["ascensions"]) == {10: 1.0}
+
 
 def test_full_2p_profile_and_init_checkpoint_resolution(tmp_path: Path) -> None:
     explicit = tmp_path / "custom.pt"

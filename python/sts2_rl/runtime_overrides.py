@@ -45,6 +45,7 @@ SCALAR_BOUNDS: dict[str, tuple[float, float]] = {
     "confident_tau": (0.50, 0.995),
     "confident_keep": (0.05, 1.0),
     "p_hard": (0.0, 0.60),
+    "v22_shared_lr_mult": (0.5, 10.0),
 }
 
 INT_BOUNDS: dict[str, tuple[int, int]] = {
@@ -235,6 +236,25 @@ def apply_learner_overrides(learner: Any, validated: Mapping[str, Any]) -> dict[
     if "confident_keep" in validated and abs(float(learner.confident_keep) - float(validated["confident_keep"])) > 1e-12:
         diff["confident_keep"] = [float(learner.confident_keep), float(validated["confident_keep"])]
         learner.confident_keep = float(validated["confident_keep"])
+    if "v22_shared_lr_mult" in validated:
+        new_m = float(validated["v22_shared_lr_mult"])
+        old_m = float(getattr(learner.cfg, "v22_shared_lr_mult", 1.0))
+        if abs(old_m - new_m) > 1e-12:
+            diff["v22_shared_lr_mult"] = [old_m, new_m]
+            upd = {}
+            if hasattr(learner.cfg, "v22_shared_lr_mult"):
+                upd["v22_shared_lr_mult"] = new_m
+            if hasattr(learner.cfg, "crystal_mech_lr_mult"):
+                upd["crystal_mech_lr_mult"] = new_m
+            if hasattr(learner.cfg, "class_deck_mech_lr_mult"):
+                upd["class_deck_mech_lr_mult"] = new_m
+            if upd:
+                learner.cfg = dataclasses.replace(learner.cfg, **upd)
+            opt = getattr(learner, "opt", None)
+            if opt is not None:
+                for g in opt.param_groups:
+                    if g.get("v22_shared") or g.get("crystal_mech") or g.get("class_deck_mech"):
+                        g["lr_mult"] = new_m
     return diff
 
 
