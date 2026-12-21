@@ -310,6 +310,8 @@ public sealed partial class SpireNetModel
         float[]? fc1PostGlobal = null;
         if (_foolControlV1 != null) ApplyFoolControlV1PostKid(sample, P_v0, ref fc1PostGlobal, tmpD);
         if (_defectDetailV1 != null) ApplyDefectDetailV1PostKid(sample, P_v0, tmpD);
+        if (_ironcladControlV1 != null) ApplyIroncladControlV1PostKid(sample, P_v0, k0, v0, a0, tmpD);
+        if (_ironcladControlV2 != null) ApplyIroncladControlV2PostKid(sample, P_v0, k0, v0, a0, tmpD);
         if (_regentControlV1 != null) ApplyRegentControlV1PostKid(sample, P_v0, tmpD);
 
         // 4. Conditioning vector c (d_cond)

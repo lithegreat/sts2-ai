@@ -44,8 +44,6 @@ SNM_VERSION = 1
 SUPPORTED_DISABLED_MODULES = (
     "pile_forecast_v2",
     "calc6r6_inputs_v1",
-    "ironclad_control_v1",
-    "ironclad_control_v2",
     "silent_control_v1",
     "silent_control_v2",
     "regent_control_v2",
@@ -495,6 +493,44 @@ def export_spirenet_checkpoint(
             if k != "training" and isinstance(v, (int, bool))
         }
         add_dec_buf("fc1.card_tbl", fc1._card_tbl)
+
+    if getattr(net, "ironclad_control_v1", None) is not None:
+        ic1 = net.ironclad_control_v1
+        mech_meta["ironclad_control_v1"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in ic1.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        for bname, buf in (
+            ("ic1.c_bits", ic1._c_bits),
+            ("ic1.c_vals", ic1._c_vals),
+            ("ic1.p_bits", ic1._p_bits),
+            ("ic1.pw_p_vec", ic1._pw_p_vec),
+            ("ic1.pw_p_unit", ic1._pw_p_unit),
+            ("ic1.pw_e_vec", ic1._pw_e_vec),
+            ("ic1.v_vec", ic1._v_vec),
+            ("ic1.pot_vals", ic1._pot_vals),
+        ):
+            add_dec_buf(bname, buf)
+
+    if getattr(net, "ironclad_control_v2", None) is not None:
+        ic2 = net.ironclad_control_v2
+        mech_meta["ironclad_control_v2"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in ic2.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        for bname, buf in (
+            ("ic2.c_bits", ic2._c_bits),
+            ("ic2.c_vals", ic2._c_vals),
+            ("ic2.pw_p_vec", ic2._pw_p_vec),
+            ("ic2.pw_p_unit", ic2._pw_p_unit),
+            ("ic2.pw_e_vec", ic2._pw_e_vec),
+            ("ic2.pw_e_unit", ic2._pw_e_unit),
+            ("ic2.v_vec", ic2._v_vec),
+            ("ic2.pot_vals", ic2._pot_vals),
+        ):
+            add_dec_buf(bname, buf)
 
     if getattr(net, "regent_control_v1", None) is not None:
         rc1 = net.regent_control_v1
