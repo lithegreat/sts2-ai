@@ -347,7 +347,7 @@ def build_coop_config(
             "max_wait_ms": hw["max_wait_ms"],
             "min_group": hw["min_group"],
             "max_inflight": 2,
-            "report_interval": 15.0,
+            "report_interval": 5.0,
             "weight_poll_interval": 2.0,
             "reset_flags": reset_flags,
             "max_episode_decisions": 12000,
@@ -408,6 +408,11 @@ def build_coop_config(
             "confident_keep": pol.get("confident_keep", 0.20),
             "confident_tau": pol.get("confident_tau", 0.95),
             "confident_exempt_kinds": [1, 5, 6, 7, 8],
+            **(
+                {"confident_unbiased_mode": str(pol["confident_unbiased_mode"])}
+                if str(pol.get("confident_unbiased_mode", "off")) != "off"
+                else {}
+            ),
         },
         "shm_mb": hw["shm_mb"],
         "metrics_interval_s": 15.0,

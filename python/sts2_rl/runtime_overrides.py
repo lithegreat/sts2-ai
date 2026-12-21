@@ -41,7 +41,7 @@ SCALAR_BOUNDS: dict[str, tuple[float, float]] = {
     "lr": (1e-6, 1e-4),
     "kl_lr_target": (0.002, 0.025),
     "ent_coef": (0.0, 5e-4),
-    "combat_temperature": (0.75, 1.15),
+    "combat_temperature": (0.70, 1.15),
     "confident_tau": (0.50, 0.995),
     "confident_keep": (0.05, 1.0),
     "p_hard": (0.0, 0.60),
@@ -370,18 +370,24 @@ def compute_closed_loop_overrides(
     patch: dict[str, Any] = {}
     reasons: list[str] = []
 
+    # Filter out empty telemetry windows where no actor report arrived in the interval
+    active_trains = [r for r in recent_trains if r.get("envs_alive", 1) != 0]
+    if not active_trains:
+        return {}, []
+
     # 1. Combat Temperature closed-loop: keep combat_nonargmax inside [lo, hi]
     c_vals = [
         float(r["combat_nonargmax"])
-        for r in recent_trains[-6:]
+        for r in active_trains[-6:]
         if isinstance(r.get("combat_nonargmax"), (int, float))
     ]
     if len(c_vals) >= 3:
         c_mean = sum(c_vals) / len(c_vals)
         c_lo, c_hi = float(tgt["combat_nonargmax_range"][0]), float(tgt["combat_nonargmax_range"][1])
         cur_t = float(current_params.get("combat_temperature", 0.96))
-        if c_mean > c_hi and cur_t > 0.84:
-            new_t = round(max(0.84, cur_t - 0.01), 4)
+        temperature_floor = SCALAR_BOUNDS["combat_temperature"][0]
+        if c_mean > c_hi and cur_t > temperature_floor:
+            new_t = round(max(temperature_floor, cur_t - 0.01), 4)
             if abs(new_t - cur_t) > 1e-6:
                 patch["combat_temperature"] = new_t
                 reasons.append(f"combat_nonargmax={c_mean:.3f}>{c_hi:.2f}: T {cur_t:.2f}->{new_t:.2f}")
@@ -422,7 +428,7 @@ def compute_closed_loop_overrides(
             continue
         vals = [
             float(r["entropy_by_kind"][kname])
-            for r in recent_trains[-6:]
+            for r in active_trains[-6:]
             if isinstance(r.get("entropy_by_kind"), Mapping)
             and isinstance(r["entropy_by_kind"].get(kname), (int, float))
         ]
@@ -506,8 +512,8 @@ def compute_closed_loop_overrides(
                     patch["confident_keep"] = new_keep
                     reasons.append(f"kept_ratio={k_mean:.2f}<{k_lo:.2f} (tau at cap): keep {cur_keep:.2f}->{new_keep:.2f}")
         elif k_mean > k_hi:
-            if cur_keep > 0.25:
-                new_keep = round(max(0.25, cur_keep - 0.05), 4)
+            if cur_keep > 0.15:
+                new_keep = round(max(0.15, cur_keep - 0.05), 4)
                 if abs(new_keep - cur_keep) > 1e-6:
                     patch["confident_keep"] = new_keep
                     reasons.append(f"kept_ratio={k_mean:.2f}>{k_hi:.2f}: keep {cur_keep:.2f}->{new_keep:.2f}")

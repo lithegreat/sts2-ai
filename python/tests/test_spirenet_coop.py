@@ -248,11 +248,24 @@ def test_2p_weak_lineup_a8_bridge_and_fork_polish_policy(tmp_path: Path) -> None
     )
     assert cfg_wsl["actor"]["use_graphs"] is True
     assert cfg_wsl["learner"]["cuda_graphs"] is True
+    assert cfg_wsl["actor"]["report_interval"] == pytest.approx(5.0)
     assert cfg_wsl["hosts"]["transport"] == "stdio"
+    assert cfg_wsl["hosts"]["envs_per_actor"] == 64
+    assert cfg_wsl["actor"]["max_batch"] == 64
+    assert cfg_wsl["actor"]["min_group"] == 28
+    assert cfg_wsl["learner"]["confident_unbiased_mode"] == "ipw_value"
+    assert cfg_wsl["learner"]["confident_tau"] == pytest.approx(0.93)
+    assert cfg_wsl["learner"]["confident_keep"] == pytest.approx(0.30)
+    assert cfg_wsl["ppo"]["combat_temperature"] == pytest.approx(0.78)
+    assert cfg_wsl["ppo"]["ema_decay"] == pytest.approx(0.992)
+    assert cfg_wsl["ppo"]["kl_lr_target"] == pytest.approx(0.0052)
     assert cfg_wsl["hard_case"]["mode"] == "mixed"
-    assert cfg_wsl["hard_case"]["fork_floor_min"] == 26
+    assert cfg_wsl["hard_case"]["p_fork"] == pytest.approx(0.85)
+    assert cfg_wsl["hard_case"]["fork_floor_min"] == 31
     assert cfg_wsl["hard_case"]["fork_floor_max"] == 45
-    assert cfg_wsl["hard_case"]["seed_min_floor"] == 28
+    assert cfg_wsl["hard_case"]["fork_bank_size"] == 6
+    assert cfg_wsl["hard_case"]["max_pending_forks"] == 6
+    assert cfg_wsl["hard_case"]["seed_min_floor"] == 31
     assert cfg_wsl["hard_case"]["seed_floor_priority"] is True
 
 

@@ -299,3 +299,52 @@ def test_coop_control_lr_mult_override_and_shop_exploration_damping() -> None:
     assert any("exploration" in r for r in reasons)
 
 
+def test_combat_temperature_steps_below_084_and_ignores_zero_env_rows() -> None:
+    trains = [
+        {"envs_alive": 0, "combat_nonargmax": None, "entropy_by_kind": {}},
+        {"envs_alive": 56, "combat_nonargmax": 0.140, "entropy_by_kind": {"MAP": 0.15}},
+        {"envs_alive": 0, "combat_nonargmax": None, "entropy_by_kind": {}},
+        {"envs_alive": 56, "combat_nonargmax": 0.138, "entropy_by_kind": {"MAP": 0.15}},
+        {"envs_alive": 56, "combat_nonargmax": 0.142, "entropy_by_kind": {"MAP": 0.15}},
+    ]
+    patch, reasons = compute_closed_loop_overrides(
+        recent_trains=trains,
+        recent_learners=[{"kept": 9500, "samples": 16384}] * 5,
+        current_params={
+            "combat_temperature": 0.84,
+            "confident_tau": 0.93,
+            "confident_keep": 0.30,
+        },
+        latest_update=1800,
+        last_tune_update=1700,
+        best_eval_wr=0.33,
+        targets={"combat_nonargmax_range": [0.065, 0.105], "kept_ratio_range": [0.50, 0.65]},
+        cooldown_updates=50,
+    )
+    assert patch["combat_temperature"] == pytest.approx(0.83)
+    assert any("T 0.84->0.83" in r for r in reasons)
+
+
+def test_combat_temperature_controller_uses_runtime_lower_bound() -> None:
+    trains = [{"envs_alive": 56, "combat_nonargmax": 0.14}] * 5
+    patch, _ = compute_closed_loop_overrides(
+        recent_trains=trains,
+        recent_learners=[],
+        current_params={"combat_temperature": 0.74},
+        latest_update=2100,
+        last_tune_update=2000,
+        best_eval_wr=0.25,
+        targets={"combat_nonargmax_range": [0.065, 0.105]},
+    )
+    assert patch["combat_temperature"] == pytest.approx(0.73)
+
+    floor_patch, _ = compute_closed_loop_overrides(
+        recent_trains=trains,
+        recent_learners=[],
+        current_params={"combat_temperature": 0.70},
+        latest_update=2200,
+        last_tune_update=2100,
+        best_eval_wr=0.25,
+        targets={"combat_nonargmax_range": [0.065, 0.105]},
+    )
+    assert "combat_temperature" not in floor_patch

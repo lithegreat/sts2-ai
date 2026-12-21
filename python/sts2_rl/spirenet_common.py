@@ -17,11 +17,15 @@ HOST_VOCAB_DIR = SPIRENET_ROOT / "host" / "vocab"
 
 
 def default_real_host_config(*, search: bool = False) -> Path:
-    """Return the platform-appropriate SpireHost launch TOML (windows.toml vs linux.toml / linux_search.toml)."""
+    """Return the platform-appropriate SpireHost launch TOML (windows.toml vs low-memory Linux configs)."""
     hosts_dir = SPIRENET_PY / "configs" / "hosts"
     if sys.platform == "win32":
         return hosts_dir / "windows.toml"
-    return hosts_dir / ("linux_search.toml" if search else "linux.toml")
+    if search:
+        lowmem_search = REPO_ROOT / "configs" / "coop" / "hosts" / "linux_search_lowmem.toml"
+        return lowmem_search if lowmem_search.is_file() else (hosts_dir / "linux_search.toml")
+    lowmem_plain = hosts_dir / "linux_lowmem.toml"
+    return lowmem_plain if lowmem_plain.is_file() else (hosts_dir / "linux.toml")
 
 DEFAULT_RUN_ROOT = REPO_ROOT / "artifacts" / "runs"
 V21_DIR = REPO_ROOT / ".tools" / "spirenet-weights" / "v2.1"
