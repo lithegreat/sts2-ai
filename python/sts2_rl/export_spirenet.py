@@ -47,8 +47,6 @@ SUPPORTED_DISABLED_MODULES = (
     "silent_control_v1",
     "silent_control_v2",
     "regent_control_v2",
-    "necro_control_v1",
-    "necro_control_v2",
     "draw_top_select_v1",
     "dominated_and_power_first_v1",
     "enchant_select_v1",
@@ -553,6 +551,38 @@ def export_spirenet_checkpoint(
             ("rc1.card_is_energy_relief", rc1._card_is_energy_relief),
             ("rc1.card_is_future_star", rc1._card_is_future_star),
             ("rc1.prompt_polarity", rc1._prompt_polarity),
+        ):
+            add_dec_buf(bname, buf)
+
+    if getattr(net, "necro_control_v1", None) is not None:
+        nc1 = net.necro_control_v1
+        mech_meta["necro_control_v1"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in nc1.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        for bname, buf in (
+            ("nc1.card_static", nc1._card_static),
+            ("nc1.card_roles", nc1._card_roles),
+            ("nc1.var_slots", nc1._var_slots),
+            ("nc1.prompt_is_remove", nc1._prompt_is_remove),
+            ("nc1.prompt_is_retrieve", nc1._prompt_is_retrieve),
+            ("nc1.in_dmg_slots", nc1._in_dmg_slots),
+        ):
+            add_dec_buf(bname, buf)
+
+    if getattr(net, "necro_control_v2", None) is not None:
+        nc2 = net.necro_control_v2
+        mech_meta["necro_control_v2"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in nc2.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        for bname, buf in (
+            ("nc2.card_static", nc2._card_static),
+            ("nc2.card_roles", nc2._card_roles),
+            ("nc2.var_slots", nc2._var_slots),
+            ("nc2.in_dmg_slots", nc2._in_dmg_slots),
         ):
             add_dec_buf(bname, buf)
 

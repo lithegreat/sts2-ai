@@ -129,6 +129,8 @@ public sealed partial class SpireNetModel
     private readonly IroncladControlV1Data? _ironcladControlV1;
     private readonly IroncladControlV2Data? _ironcladControlV2;
     private readonly RegentControlV1Data? _regentControlV1;
+    private readonly NecroControlV1Data? _necroControlV1;
+    private readonly NecroControlV2Data? _necroControlV2;
     private readonly CrystalMechData? _crystalMech;
     private readonly CrystalMechV2Data? _crystalMechV2;
     private readonly PileForecastV1Data? _pileForecastV1;
@@ -245,6 +247,8 @@ public sealed partial class SpireNetModel
             if (mechEl.TryGetProperty("ironclad_control_v1", out var ic1El)) _ironcladControlV1 = LoadIroncladControlV1(ic1El, decF32, decI32, decU8, tensors);
             if (mechEl.TryGetProperty("ironclad_control_v2", out var ic2El)) _ironcladControlV2 = LoadIroncladControlV2(ic2El, decF32, decI32, decU8, tensors);
             if (mechEl.TryGetProperty("regent_control_v1", out var rc1El)) _regentControlV1 = LoadRegentControlV1(rc1El, decF32, decU8, tensors);
+            if (mechEl.TryGetProperty("necro_control_v1", out var nc1El)) _necroControlV1 = LoadNecroControlV1(nc1El, decF32, decI32, decU8, tensors);
+            if (mechEl.TryGetProperty("necro_control_v2", out var nc2El)) _necroControlV2 = LoadNecroControlV2(nc2El, decF32, decI32, decU8, tensors);
             if (mechEl.TryGetProperty("crystal_mech", out var cm1El)) _crystalMech = LoadCrystalMech(cm1El, tensors);
             if (mechEl.TryGetProperty("crystal_mech_v2", out var cm2El)) _crystalMechV2 = LoadCrystalMechV2(cm2El, tensors);
             if (mechEl.TryGetProperty("pile_forecast_v1", out var pf1El)) _pileForecastV1 = LoadPileForecastV1(pf1El, decF32, tensors);
