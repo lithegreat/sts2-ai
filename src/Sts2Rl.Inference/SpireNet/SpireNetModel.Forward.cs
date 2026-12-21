@@ -181,7 +181,7 @@ public sealed partial class SpireNetModel
         float[]? mechGlobalPre = null;
         float[]? mechGlobalPost = null;
         float[]? cmActDelta = null;
-        if (_mechShared != null && (_relicMech != null || _classMech != null || _tacticalMech != null || _foolMech != null || _combatTacticalV2 != null || _pileForecastV1 != null))
+        if (_mechShared != null && (_relicMech != null || _classMech != null || _tacticalMech != null || _foolMech != null || _classDeckMech != null || _combatTacticalV2 != null || _pileForecastV1 != null))
         {
             mechGlobalPre = new float[d];
             mechGlobalPost = new float[d];
@@ -190,6 +190,7 @@ public sealed partial class SpireNetModel
             if (_classMech != null) ApplyClassMech(sample, sh, H, mechGlobalPre, mechGlobalPost, tmpD);
             if (_tacticalMech != null) ApplyTacticalMech(sample, sh, H, mechGlobalPre, mechGlobalPost, tmpD);
             if (_foolMech != null) ApplyFoolMech(sample, sh, H, mechGlobalPre, mechGlobalPost, tmpD);
+            if (_classDeckMech != null) ApplyClassDeckMech(sample, sh, H, mechGlobalPre, mechGlobalPost, tmpD);
             if (_combatTacticalV2 != null) ApplyCombatTacticalV2(sample, sh, H, mechGlobalPre, mechGlobalPost, tmpD);
             if (_pileForecastV1 != null) ApplyPileForecastV1(sample, sh, H, mechGlobalPre, mechGlobalPost, tmpD);
         }

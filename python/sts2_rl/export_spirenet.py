@@ -42,7 +42,6 @@ SNM_MAGIC = 0x314D4E53  # "SNM1"
 SNM_VERSION = 1
 
 SUPPORTED_DISABLED_MODULES = (
-    "class_deck_mech",
     "pile_forecast_v2",
     "calc6r6_inputs_v1",
     "macro_obs_v1",
@@ -534,6 +533,21 @@ def export_spirenet_checkpoint(
         add_dec_buf("ct2.card_table", ct2.card_table)
         add_dec_buf("ct2.potion_table", ct2.potion_table)
 
+    if getattr(net, "class_deck_mech", None) is not None:
+        cdm = net.class_deck_mech
+        mech_meta["class_deck_mech"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in cdm.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        add_dec_buf("cdm.card_table", cdm.card_table)
+        add_dec_buf("cdm.card_is_attack", cdm._card_is_attack)
+        add_dec_buf("cdm.card_base_cost", cdm._card_base_cost)
+        add_dec_buf("cdm.power_table", cdm.power_table)
+        add_dec_buf("cdm.relic_table", cdm.relic_table)
+        add_dec_buf("cdm.relic_cd_thresh", cdm._relic_cd_thresh)
+        add_dec_buf("cdm.relic_trader_table", cdm.relic_trader_table)
+
     meta: dict[str, Any] = {
         "format": "SNM1",
         "source_checkpoint": checkpoint_path.name,
@@ -568,6 +582,7 @@ def export_spirenet_checkpoint(
             "crystal_mech_v2": bool(getattr(mc, "crystal_mech_v2", False)),
             "pile_forecast_v1": bool(getattr(mc, "pile_forecast_v1", False)),
             "combat_tactical_v2": bool(getattr(mc, "combat_tactical_v2", False)),
+            "class_deck_mech": bool(getattr(mc, "class_deck_mech", False)),
         },
         "tokenizer_config": {
             "pool_children": bool(tc.pool_children),
