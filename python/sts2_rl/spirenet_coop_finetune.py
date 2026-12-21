@@ -5,7 +5,7 @@ losslessly migrates any v2.1 EMA checkpoint to the local v0.115.0 SpireHost voca
 builds a full trainable checkpoint (``model`` + ``ema`` + fresh AdamW ``optimizer``), and
 optionally launches ``spire.train`` alongside ``sts2_rl.spirenet_tb_bridge`` for live TensorBoard.
 
-Usage (from D:\\ss_ai-spirenet\\python):
+Usage (from D:\\ss_ai\\python):
     python -m sts2_rl.spirenet_coop_finetune --prepare-only
     python -m sts2_rl.spirenet_coop_finetune --profile lite --run-name spirenet_coop_a10_all6
     python -m sts2_rl.spirenet_coop_finetune --profile full --run-name spirenet_coop_a10_all6
@@ -21,15 +21,17 @@ import sys
 from pathlib import Path
 from typing import Any
 
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-SPIRENET_ROOT = REPO_ROOT / "third_party" / "spirenet"
-SPIRENET_PY = SPIRENET_ROOT / "py"
-HOST_VOCAB_DIR = SPIRENET_ROOT / "host" / "vocab"
-DEFAULT_RUN_ROOT = Path(r"D:\ss_ai\artifacts\runs")
-DEFAULT_INIT_CKPT = REPO_ROOT / ".tools" / "spirenet-weights" / "v2.1" / "FOOL-S44f-v186154-ema.pt"
-DEFAULT_LOC_JSON = REPO_ROOT / "schemas" / "spirenet" / "fair-localization-eng.json"
-DEFAULT_REMOVAL_RATINGS = SPIRENET_PY / "configs" / "removal-ratings.json"
+from .spirenet_common import (
+    DEFAULT_COOP_4P_BEST,
+    DEFAULT_INIT_CKPT,
+    DEFAULT_LOC_JSON,
+    DEFAULT_REMOVAL_RATINGS,
+    DEFAULT_RUN_ROOT,
+    HOST_VOCAB_DIR,
+    REPO_ROOT,
+    SPIRENET_PY,
+    SPIRENET_ROOT,
+)
 
 
 # Balanced 2P (50%) + 3P (25%) + 4P (25%) A10 co-op lineup curriculum across all 6 roles.

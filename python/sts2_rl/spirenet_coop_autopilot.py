@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-import itertools
 import json
 import math
 import os
@@ -32,34 +31,28 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .spirenet_common import (
+    ALL_15_DISTINCT_2P,
+    ALL_15_DISTINCT_4P,
+    ALL_20_DISTINCT_3P,
+    ALL_21_RANDOM_2P,
+    ALL_21_RANDOM_4P,
+    ALL_ROLES,
+    DEFAULT_LOC_JSON as LOC_JSON,
+    DUPLICATE_2P,
+    DUPLICATE_4P,
+    EVAL_SEED_BASE,
+    HOST_EXE,
+    HOST_VOCAB_DIR,
+    MOD_COOP_2P_SNM,
+    MOD_COOP_SNM,
+    REPO_ROOT,
+    SPIRENET_PY,
+    SPIRENET_ROOT,
+)
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-SPIRENET_ROOT = REPO_ROOT / "third_party" / "spirenet"
-SPIRENET_PY = SPIRENET_ROOT / "py"
-HOST_EXE = SPIRENET_ROOT / "host" / "out" / "bin" / "SpireHost" / "release" / "SpireHost.exe"
-HOST_VOCAB_DIR = SPIRENET_ROOT / "host" / "vocab"
-LOC_JSON = REPO_ROOT / "schemas" / "spirenet" / "fair-localization-eng.json"
-MOD_COOP_SNM = REPO_ROOT / "dist" / "Sts2AiAutoPlay" / "models" / "COOP.snm"
-MOD_COOP_2P_SNM = REPO_ROOT / "dist" / "Sts2AiAutoPlay" / "models" / "COOP_2P.snm"
-
-ALL_ROLES = ["IRONCLAD", "SILENT", "DEFECT", "REGENT", "NECROBINDER", "FOOL"]
-ALL_15_DISTINCT_2P = ["+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 2)]
-DUPLICATE_2P = [f"{r}+{r}" for r in ALL_ROLES]
-ALL_21_RANDOM_2P = ALL_15_DISTINCT_2P + DUPLICATE_2P
-ALL_20_DISTINCT_3P = ["+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 3)]
-ALL_15_DISTINCT_4P = ["+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 4)]
-DUPLICATE_4P = [
-    "+".join(sorted(["IRONCLAD", "IRONCLAD", "SILENT", "DEFECT"])),
-    "+".join(sorted(["SILENT", "SILENT", "REGENT", "NECROBINDER"])),
-    "+".join(sorted(["DEFECT", "DEFECT", "IRONCLAD", "FOOL"])),
-    "+".join(sorted(["REGENT", "REGENT", "SILENT", "FOOL"])),
-    "+".join(sorted(["NECROBINDER", "NECROBINDER", "DEFECT", "REGENT"])),
-    "+".join(sorted(["FOOL", "FOOL", "IRONCLAD", "NECROBINDER"])),
-]
-ALL_21_RANDOM_4P = ALL_15_DISTINCT_4P + DUPLICATE_4P
 PAIRS_2P = ALL_15_DISTINCT_2P
 
-EVAL_SEED_BASE = 0x8000_0000
 # Only auto-deploy COOP.snm into the player mod folder once mixed 2P/3P/4P A10 blind eval beats threshold.
 MIN_MOD_DEPLOY_WR = 0.50
 
@@ -108,14 +101,19 @@ def _read_jsonl(path: Path, max_tail: int | None = None) -> list[dict[str, Any]]
     return out
 
 
-def _other_gpu_training_running() -> bool:
+def _other_gpu_training_running(current_run_name: str = "") -> bool:
     try:
+        filter_clause = (
+            f"$_.CommandLine -like '*spire.train*' -and $_.CommandLine -notlike '*{current_run_name}*'"
+            if current_run_name
+            else "$_.CommandLine -like '*spire.train*'"
+        )
         out = subprocess.check_output(
             [
                 "powershell.exe",
                 "-NoProfile",
                 "-Command",
-                "(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*sts2_rl.train*' }).Count",
+                f"(Get-CimInstance Win32_Process | Where-Object {{ $_.Name -like 'python*' -and {filter_clause} }}).Count",
             ],
             text=True,
             timeout=10,
@@ -646,7 +644,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
         # 2. Check if machine became idle overnight -> auto-upgrade lite -> full (3x faster).
         if args.auto_upgrade_full and state["profile"] == "lite":
             free_gb = _free_ram_gb()
-            other_train = _other_gpu_training_running()
+            other_train = _other_gpu_training_running(args.run_name)
             if (not other_train) and free_gb >= 13.0:
                 state["idle_high_ram_streak"] = int(state.get("idle_high_ram_streak", 0)) + 1
             else:

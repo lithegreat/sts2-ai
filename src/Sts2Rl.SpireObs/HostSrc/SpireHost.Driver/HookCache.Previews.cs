@@ -674,10 +674,15 @@ internal sealed partial class HookCache
         }
         decimal num = default(decimal);
         int num2 = Math.Min(poison.Amount, poison.TriggerCount);
+        var combatState = poison.Owner.CombatState;
+        if (combatState == null)
+        {
+            return 0;
+        }
         for (int i = 0; i < num2; i++)
         {
             decimal damage = poison.Amount - i;
-            damage = ModifyDamage(poison.Owner.CombatState.RunState, poison.Owner.CombatState, poison.Owner, null, damage, ValueProp.Unblockable | ValueProp.Unpowered, null, null, ModifyDamageHookType.All, CardPreviewMode.None);
+            damage = ModifyDamage(combatState.RunState, combatState, poison.Owner, null, damage, ValueProp.Unblockable | ValueProp.Unpowered, null, null, ModifyDamageHookType.All, CardPreviewMode.None);
             num += damage;
         }
         return (int)num;

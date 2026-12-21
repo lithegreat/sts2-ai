@@ -1,0 +1,42 @@
+"""Shared paths, role lineup combinations, and seed constants for SpireNet co-op tooling."""
+from __future__ import annotations
+
+import itertools
+from pathlib import Path
+
+from .seeds import DOMAIN_BIT
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SPIRENET_ROOT = REPO_ROOT / "third_party" / "spirenet"
+SPIRENET_PY = SPIRENET_ROOT / "py"
+HOST_EXE = SPIRENET_ROOT / "host" / "out" / "bin" / "SpireHost" / "release" / "SpireHost.exe"
+HOST_VOCAB_DIR = SPIRENET_ROOT / "host" / "vocab"
+
+DEFAULT_RUN_ROOT = REPO_ROOT / "artifacts" / "runs"
+V21_DIR = REPO_ROOT / ".tools" / "spirenet-weights" / "v2.1"
+DEFAULT_INIT_CKPT = V21_DIR / "FOOL-S44f-v186154-ema.pt"
+DEFAULT_COOP_4P_BEST = DEFAULT_RUN_ROOT / "spirenet_coop_a10_all6" / "ckpt" / "best_coop_4p_a10.pt"
+DEFAULT_LOC_JSON = REPO_ROOT / "schemas" / "spirenet" / "fair-localization-eng.json"
+DEFAULT_REMOVAL_RATINGS = SPIRENET_PY / "configs" / "removal-ratings.json"
+
+MOD_COOP_SNM = REPO_ROOT / "dist" / "Sts2AiAutoPlay" / "models" / "COOP.snm"
+MOD_COOP_2P_SNM = REPO_ROOT / "dist" / "Sts2AiAutoPlay" / "models" / "COOP_2P.snm"
+
+ALL_ROLES: tuple[str, ...] = ("IRONCLAD", "SILENT", "DEFECT", "REGENT", "NECROBINDER", "FOOL")
+ALL_15_DISTINCT_2P: tuple[str, ...] = tuple("+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 2))
+DUPLICATE_2P: tuple[str, ...] = tuple(f"{r}+{r}" for r in ALL_ROLES)
+ALL_21_RANDOM_2P: tuple[str, ...] = ALL_15_DISTINCT_2P + DUPLICATE_2P
+ALL_20_DISTINCT_3P: tuple[str, ...] = tuple("+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 3))
+ALL_15_DISTINCT_4P: tuple[str, ...] = tuple("+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 4))
+DUPLICATE_4P: tuple[str, ...] = (
+    "+".join(sorted(["IRONCLAD", "IRONCLAD", "SILENT", "DEFECT"])),
+    "+".join(sorted(["SILENT", "SILENT", "REGENT", "NECROBINDER"])),
+    "+".join(sorted(["DEFECT", "DEFECT", "IRONCLAD", "FOOL"])),
+    "+".join(sorted(["REGENT", "REGENT", "SILENT", "FOOL"])),
+    "+".join(sorted(["NECROBINDER", "NECROBINDER", "DEFECT", "REGENT"])),
+    "+".join(sorted(["FOOL", "FOOL", "IRONCLAD", "NECROBINDER"])),
+)
+ALL_21_RANDOM_4P: tuple[str, ...] = ALL_15_DISTINCT_4P + DUPLICATE_4P
+
+# Single source of truth for disjoint evaluation seed domain [0x80000000, 0xFFFFFFFF].
+EVAL_SEED_BASE: int = DOMAIN_BIT

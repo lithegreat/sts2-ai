@@ -3,14 +3,13 @@
 Uses disjoint evaluation seeds (>= 0x80000000) and identical random 4-player all-6-role lineups so both
 policies are compared on the exact same game seeds.
 
-Usage (from D:\\ss_ai-spirenet\\python):
+Usage (from D:\\ss_ai\\python):
     python -m sts2_rl.eval_coop_vs_specialists --games 12 --workers 4 --specialists-only
     python -m sts2_rl.eval_coop_vs_specialists --games 12 --workers 4 --coop-ckpt D:\\ss_ai\\artifacts\\runs\\spirenet_coop_a10_all6\\ckpt\\latest.pt
 """
 from __future__ import annotations
 
 import argparse
-import itertools
 import json
 import os
 import random
@@ -22,17 +21,17 @@ from typing import Any
 import numpy as np
 import torch
 
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-SPIRENET_ROOT = REPO_ROOT / "third_party" / "spirenet"
-SPIRENET_PY = SPIRENET_ROOT / "py"
-HOST_VOCAB_DIR = SPIRENET_ROOT / "host" / "vocab"
-V21_DIR = REPO_ROOT / ".tools" / "spirenet-weights" / "v2.1"
-LOC_JSON = REPO_ROOT / "schemas" / "spirenet" / "fair-localization-eng.json"
-
-ALL_ROLES = ["IRONCLAD", "SILENT", "DEFECT", "REGENT", "NECROBINDER", "FOOL"]
-ALL_15_DISTINCT_4P = ["+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 4)]
-EVAL_SEED_BASE = 0x8000_0000
+from .spirenet_common import (
+    ALL_15_DISTINCT_4P,
+    ALL_ROLES,
+    DEFAULT_LOC_JSON as LOC_JSON,
+    EVAL_SEED_BASE,
+    HOST_VOCAB_DIR,
+    REPO_ROOT,
+    SPIRENET_PY,
+    SPIRENET_ROOT,
+    V21_DIR,
+)
 
 
 def build_eval_jobs(vocab: Any, games: int, ascension: int, seed_offset: int) -> list[Any]:
