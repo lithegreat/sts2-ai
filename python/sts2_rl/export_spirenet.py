@@ -44,7 +44,6 @@ SNM_VERSION = 1
 SUPPORTED_DISABLED_MODULES = (
     "pile_forecast_v2",
     "calc6r6_inputs_v1",
-    "macro_obs_v1",
     "fool_control_v1",
     "defect_detail_v1",
     "ironclad_control_v1",
@@ -548,6 +547,23 @@ def export_spirenet_checkpoint(
         add_dec_buf("cdm.relic_cd_thresh", cdm._relic_cd_thresh)
         add_dec_buf("cdm.relic_trader_table", cdm.relic_trader_table)
 
+    if getattr(net, "macro_obs_v1", None) is not None:
+        mo1 = net.macro_obs_v1
+        mech_meta["macro_obs_v1"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in mo1.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        add_dec_buf("mo1.card_upg_delta_tbl", mo1.card_upg_delta_tbl)
+        add_dec_buf("mo1.card_macro_tbl", mo1.card_macro_tbl)
+        add_dec_buf("mo1.event_opt_v2_tbl", mo1.event_opt_v2_tbl)
+        add_dec_buf("mo1.boss_mech_tbl", mo1.boss_mech_tbl)
+        add_dec_buf("mo1.relic_trait_tbl", mo1.relic_trait_tbl)
+        add_dec_buf("mo1.var_role_tbl", mo1.var_role_tbl)
+        add_dec_buf("mo1.mp_type_tbl", mo1._mp_type_tbl)
+        add_dec_buf("mo1.rel_macro_tbl", mo1._rel_macro_tbl)
+        add_dec_buf("mo1.orobas_pool12_tbl", mo1._orobas_pool12_tbl)
+
     meta: dict[str, Any] = {
         "format": "SNM1",
         "source_checkpoint": checkpoint_path.name,
@@ -583,6 +599,7 @@ def export_spirenet_checkpoint(
             "pile_forecast_v1": bool(getattr(mc, "pile_forecast_v1", False)),
             "combat_tactical_v2": bool(getattr(mc, "combat_tactical_v2", False)),
             "class_deck_mech": bool(getattr(mc, "class_deck_mech", False)),
+            "macro_obs_v1": bool(getattr(mc, "macro_obs_v1", False)),
         },
         "tokenizer_config": {
             "pool_children": bool(tc.pool_children),
