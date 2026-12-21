@@ -2,6 +2,10 @@
 
 # STS2 Deep RL (`sts2-rl`)
 
+[![Steam Workshop Subscribers](https://img.shields.io/steam/subscriptions/3858623880?style=flat-square&logo=steam&label=subscribers)](https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880)
+[![Steam Workshop Favorites](https://img.shields.io/steam/favorites/3858623880?style=flat-square&logo=steam&label=favorites)](https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880)
+[![Steam Workshop Views](https://img.shields.io/steam/views/3858623880?style=flat-square&logo=steam&label=views)](https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880)
+
 **SpireNet solo inference + multiplayer co-op deep RL fine-tuning pipeline** and zero-dependency in-game AI advisor / auto-play mod (`Sts2AiAutoPlay`) for **Slay the Spire 2**.
 
 > **Architecture**: Solo mode runs **SpireNet specialist models for all 6 characters (`.snm`)** via pure .NET 9 SIMD inference. Multiplayer co-op fine-tunes **SpireNet 19M** with the `third_party/spirenet` async PPO stack for **2P / 3P / 4P A10**, exporting `COOP.snm` / `COOP_2P.snm` for out-of-the-box use in the player mod.

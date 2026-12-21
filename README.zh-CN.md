@@ -2,6 +2,10 @@
 
 # STS2 Deep RL (`sts2-rl`)
 
+[![Steam 创意工坊订阅](https://img.shields.io/steam/subscriptions/3858623880?style=flat-square&logo=steam&label=subscribers)](https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880)
+[![Steam 创意工坊收藏](https://img.shields.io/steam/favorites/3858623880?style=flat-square&logo=steam&label=favorites)](https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880)
+[![Steam 创意工坊浏览](https://img.shields.io/steam/views/3858623880?style=flat-square&logo=steam&label=views)](https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880)
+
 面向 **《杀戮尖塔 2》（Slay the Spire 2）** 的 **SpireNet 单人推理 + 多人合作（Co-op）深度强化学习微调管线** 与零依赖游戏内 AI 助手 / 自动游玩 Mod（`Sts2AiAutoPlay`）。
 
 > **技术路线**：单人模式直接内置纯 .NET 9 SIMD 推理的 **SpireNet 全 6 角色专精模型（`.snm`）**；多人联机模式基于 **SpireNet 19M** 与 `third_party/spirenet` 异步 PPO 栈进行 **2P / 3P / 4P A10 合作强化学习微调**，导出为 `COOP.snm` / `COOP_2P.snm` 后由玩家端 Mod 开箱即用。
