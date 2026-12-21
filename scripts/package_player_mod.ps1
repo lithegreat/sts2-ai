@@ -86,11 +86,19 @@ if (-not [string]::IsNullOrWhiteSpace($SpireNetCheckpoint) -and (Test-Path $Spir
 
 # Export trained Multiplayer Co-op models (COOP.snm for 3P/4P and COOP_2P.snm for 2P) so multiplayer
 # automatically routes to dedicated RL fine-tuned models while singleplayer keeps the 6 v2.1 specialists.
+# Without an explicit -CoopCheckpoint / -Coop2pCheckpoint, sts2_rl.coop_gate picks the best blind-evaluated ones.
 if (-not $SkipCoopModel) {
-    if ([string]::IsNullOrWhiteSpace($CoopCheckpoint)) {
-        $defaultCoop = "D:\ss_ai\artifacts\runs\spirenet_coop_a10_all6\ckpt\best_coop_4p_a10.pt"
-        if (Test-Path $defaultCoop) { $CoopCheckpoint = $defaultCoop }
+    $RunRoot = Join-Path $RepoRoot "artifacts\runs"
+    if (-not (Test-Path $RunRoot)) { $RunRoot = "D:\ss_ai\artifacts\runs" }
+    if ([string]::IsNullOrWhiteSpace($CoopCheckpoint) -or [string]::IsNullOrWhiteSpace($Coop2pCheckpoint)) {
+        $gateJson = & $PythonExe -m sts2_rl.coop_gate --run-root $RunRoot
+        if ($LASTEXITCODE -ne 0) { throw "sts2_rl.coop_gate failed" }
+        $gate = $gateJson | ConvertFrom-Json
+        foreach ($note in $gate.notes) { Write-Host "  [WARN] $note" -ForegroundColor Yellow }
+        if ([string]::IsNullOrWhiteSpace($CoopCheckpoint) -and $gate.coop) { $CoopCheckpoint = $gate.coop.checkpoint }
+        if ([string]::IsNullOrWhiteSpace($Coop2pCheckpoint) -and $gate.coop_2p) { $Coop2pCheckpoint = $gate.coop_2p.checkpoint }
     }
+
     if (-not [string]::IsNullOrWhiteSpace($CoopCheckpoint) -and (Test-Path $CoopCheckpoint)) {
         New-Item -ItemType Directory -Path $modelsOutDir -Force | Out-Null
         $coopSnmOut = Join-Path $modelsOutDir "COOP.snm"
@@ -101,12 +109,6 @@ if (-not $SkipCoopModel) {
         Write-Host "  [WARN] No CoopCheckpoint found; multiplayer will fall back to per-character specialist .snm models." -ForegroundColor Yellow
     }
 
-    if ([string]::IsNullOrWhiteSpace($Coop2pCheckpoint)) {
-        $v22Coop2p = "D:\ss_ai\artifacts\runs\spirenet_coop_2p_v22_a10_all6\ckpt\best_coop_2p_a10.pt"
-        $defaultCoop2p = "D:\ss_ai\artifacts\runs\spirenet_coop_2p_a10_all6\ckpt\best_coop_2p_a10.pt"
-        if (Test-Path $v22Coop2p) { $Coop2pCheckpoint = $v22Coop2p }
-        elseif (Test-Path $defaultCoop2p) { $Coop2pCheckpoint = $defaultCoop2p }
-    }
     if (-not [string]::IsNullOrWhiteSpace($Coop2pCheckpoint) -and (Test-Path $Coop2pCheckpoint)) {
         New-Item -ItemType Directory -Path $modelsOutDir -Force | Out-Null
         $coop2pSnmOut = Join-Path $modelsOutDir "COOP_2P.snm"

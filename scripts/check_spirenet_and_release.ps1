@@ -63,53 +63,27 @@ try {
     Write-Log "[WARN] Upstream SpireNet check failed: $($_.Exception.Message)" "Yellow"
 }
 
-# 2. Inspect trained co-op checkpoints and latest blind eval records
-function Get-LatestEvalSummary([string]$EvalJsonlPath, [string]$PartyKey = "") {
-    if (-not (Test-Path $EvalJsonlPath)) { return $null }
-    $lines = Get-Content $EvalJsonlPath -ErrorAction SilentlyContinue | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-    if (-not $lines) { return $null }
-    $parsed = $lines | ForEach-Object { $_ | ConvertFrom-Json }
-    $best = $null
-    foreach ($rec in $parsed) {
-        if (-not [string]::IsNullOrWhiteSpace($PartyKey) -and $rec.by_party -and $rec.by_party.$PartyKey) {
-            $wr = [double]$rec.by_party.$PartyKey.win_rate
-            $games = [int]$rec.by_party.$PartyKey.games
-            $wins = [int]$rec.by_party.$PartyKey.wins
-            $floor = [double]$rec.by_party.$PartyKey.mean_floor
-        } else {
-            $wr = [double]$rec.win_rate
-            $games = [int]$rec.games
-            $wins = [int]$rec.wins
-            $floor = [double]$rec.mean_floor
-        }
-        $row = [PSCustomObject]@{
-            Updates = [int]$rec.updates
-            WinRate = $wr
-            Wins = $wins
-            Games = $games
-            MeanFloor = $floor
-            Checkpoint = [string]$rec.checkpoint
-        }
-        if ($null -eq $best -or $row.WinRate -gt $best.WinRate -or ($row.WinRate -eq $best.WinRate -and $row.MeanFloor -gt $best.MeanFloor)) {
-            $best = $row
-        }
-    }
-    return $best
-}
+# 2. Inspect the co-op checkpoints package_player_mod.ps1 will ship, with their own blind-eval records
+$PythonExe = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $PythonExe)) { $PythonExe = "D:\ss_ai\.venv\Scripts\python.exe" }
+$env:PYTHONPATH = Join-Path $RepoRoot "python"
+$RunRoot = Join-Path $RepoRoot "artifacts\runs"
+if (-not (Test-Path $RunRoot)) { $RunRoot = "D:\ss_ai\artifacts\runs" }
+$gateJson = & $PythonExe -m sts2_rl.coop_gate --run-root $RunRoot
+if ($LASTEXITCODE -ne 0) { throw "sts2_rl.coop_gate failed" }
+$gate = $gateJson | ConvertFrom-Json
+foreach ($note in $gate.notes) { Write-Log "[WARN] $note" "Yellow" }
 
-$coop4pPath = Join-Path $RepoRoot "artifacts\runs\spirenet_coop_a10_all6\ckpt\best_coop_4p_a10.pt"
-$coop4pEval = Get-LatestEvalSummary (Join-Path $RepoRoot "artifacts\runs\spirenet_coop_a10_all6\autopilot_eval.jsonl") ""
-$coop2pPath = Join-Path $RepoRoot "artifacts\runs\spirenet_coop_2p_a10_all6\ckpt\best_coop_2p_a10.pt"
-$coop2pEval = Get-LatestEvalSummary (Join-Path $RepoRoot "artifacts\runs\spirenet_coop_2p_a10_all6\autopilot_eval.jsonl") "2p"
-
-$coop4pHash = if (Test-Path $coop4pPath) { (Get-FileHash $coop4pPath -Algorithm SHA256).Hash.ToLowerInvariant() } else { "" }
-$coop2pHash = if (Test-Path $coop2pPath) { (Get-FileHash $coop2pPath -Algorithm SHA256).Hash.ToLowerInvariant() } else { "" }
+$coop4pEval = $gate.coop
+$coop2pEval = $gate.coop_2p
+$coop4pHash = if ($coop4pEval) { (Get-FileHash $coop4pEval.checkpoint -Algorithm SHA256).Hash.ToLowerInvariant() } else { "" }
+$coop2pHash = if ($coop2pEval) { (Get-FileHash $coop2pEval.checkpoint -Algorithm SHA256).Hash.ToLowerInvariant() } else { "" }
 
 if ($coop4pEval) {
-    Write-Log ("Co-op 4P/mixed best: {0:P1} ({1}/{2}, F{3:N1}, u={4}, hash={5})" -f $coop4pEval.WinRate, $coop4pEval.Wins, $coop4pEval.Games, $coop4pEval.MeanFloor, $coop4pEval.Updates, $coop4pHash.Substring(0, [Math]::Min(12, $coop4pHash.Length)))
+    Write-Log ("Co-op 4P/mixed best: {0:P1} ({1}/{2}, F{3:N1}, u={4}, hash={5})" -f $coop4pEval.win_rate, $coop4pEval.wins, $coop4pEval.games, $coop4pEval.mean_floor, $coop4pEval.updates, $coop4pHash.Substring(0, 12))
 }
 if ($coop2pEval) {
-    Write-Log ("Co-op 2P best:       {0:P1} ({1}/{2}, F{3:N1}, u={4}, hash={5})" -f $coop2pEval.WinRate, $coop2pEval.Wins, $coop2pEval.Games, $coop2pEval.MeanFloor, $coop2pEval.Updates, $coop2pHash.Substring(0, [Math]::Min(12, $coop2pHash.Length)))
+    Write-Log ("Co-op 2P best:       {0:P1} ({1}/{2}, F{3:N1}, u={4}, hash={5})" -f $coop2pEval.win_rate, $coop2pEval.wins, $coop2pEval.games, $coop2pEval.mean_floor, $coop2pEval.updates, $coop2pHash.Substring(0, 12))
 }
 
 $prevState = if (Test-Path $StateFile) { Get-Content $StateFile -Raw | ConvertFrom-Json } else { $null }
@@ -118,8 +92,8 @@ $prev2pHash = if ($prevState) { [string]$prevState.coop_2p_sha256 } else { "" }
 
 $min4p = [double]$MinCoop4pWr
 $min2p = [double]$MinCoop2pWr
-$new4pReady = ($coop4pHash -ne "") -and ($coop4pHash -ne $prev4pHash) -and ($null -eq $coop4pEval -or $coop4pEval.WinRate -ge $min4p)
-$new2pReady = ($coop2pHash -ne "") -and ($coop2pHash -ne $prev2pHash) -and ($null -ne $coop2pEval -and $coop2pEval.WinRate -ge $min2p)
+$new4pReady = ($coop4pHash -ne "") -and ($coop4pHash -ne $prev4pHash) -and ($coop4pEval.win_rate -ge $min4p)
+$new2pReady = ($coop2pHash -ne "") -and ($coop2pHash -ne $prev2pHash) -and ($coop2pEval.win_rate -ge $min2p)
 
 if (-not $Force -and -not $new4pReady -and -not $new2pReady) {
     Write-Log "No new qualified co-op model to release (use -Force to package/release anyway)." "Green"
@@ -153,10 +127,10 @@ if (-not $SkipGitHubRelease) {
         "- Upstream SpireNet integrated: **$integratedTag**" + $(if ($hasNewUpstream) { " (newer available: **$latestUpstreamTag** — pending parity port)" } else { " (up to date)" })
     )
     if ($coop4pEval) {
-        $notesLines += ("- **COOP.snm (3P/4P A10 blind best)**: {0:P1} ({1}/{2}, avg F{3:N1}, u={4})" -f $coop4pEval.WinRate, $coop4pEval.Wins, $coop4pEval.Games, $coop4pEval.MeanFloor, $coop4pEval.Updates)
+        $notesLines += ("- **COOP.snm (3P/4P A10 blind best)**: {0:P1} ({1}/{2}, avg F{3:N1}, u={4})" -f $coop4pEval.win_rate, $coop4pEval.wins, $coop4pEval.games, $coop4pEval.mean_floor, $coop4pEval.updates)
     }
     if ($coop2pEval) {
-        $notesLines += ("- **COOP_2P.snm (2P A10 blind best)**: {0:P1} ({1}/{2}, avg F{3:N1}, u={4})" -f $coop2pEval.WinRate, $coop2pEval.Wins, $coop2pEval.Games, $coop2pEval.MeanFloor, $coop2pEval.Updates)
+        $notesLines += ("- **COOP_2P.snm (2P A10 blind best)**: {0:P1} ({1}/{2}, avg F{3:N1}, u={4})" -f $coop2pEval.win_rate, $coop2pEval.wins, $coop2pEval.games, $coop2pEval.mean_floor, $coop2pEval.updates)
     }
     $notes = $notesLines -join "`n"
 

@@ -1,6 +1,7 @@
 """Focused unit tests for SpireNet co-op configuration, curriculum, and shared constants."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from sts2_rl.spirenet_common import (
     ALL_ROLES,
     EVAL_SEED_BASE,
 )
+from sts2_rl.coop_gate import select_coop_models
 from sts2_rl.spirenet_coop_autopilot import assess_training_health, compute_curriculum_stage_and_sampling
 from sts2_rl.spirenet_coop_finetune import (
     COOP_2P_4P_ALL6_LINEUPS,
@@ -115,6 +117,31 @@ def test_stale_healthy_snapshot_is_refreshed_below_peak() -> None:
     stale = assess_training_health(episodes, learners, state, latest_updates=1240, **kwargs)
     assert fresh is not None and fresh["snapshot"] is False
     assert stale is not None and stale["snapshot"] is True and stale["stale_refresh"] is True
+
+
+def test_coop_gate_ranks_checkpoints_by_their_own_eval(tmp_path: Path) -> None:
+    def make_run(run: str, name: str, records: list[dict[str, object]]) -> None:
+        run_dir = tmp_path / run
+        (run_dir / "ckpt").mkdir(parents=True)
+        (run_dir / "ckpt" / name).write_bytes(b"")
+        (run_dir / "autopilot_eval.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+
+    def record(updates: int, wr: float, **extra: object) -> dict[str, object]:
+        return {"updates": updates, "win_rate": wr, "wins": 0, "games": 24, "mean_floor": 40.0, **extra}
+
+    # A higher score from a different update must not be credited to the saved checkpoint.
+    make_run("spirenet_coop_2p_v22_a10_all6", "best_coop_2p_a10.pt", [record(7, 0.33), record(9, 0.9)])
+    make_run("spirenet_coop_2p_a10_all6", "best_coop_2p_a10.pt", [record(7, 0.37)])
+    updates = lambda _ckpt: 7
+
+    picked = select_coop_models(tmp_path, updates)
+    assert picked["coop"] is None
+    assert picked["coop_2p"]["win_rate"] == pytest.approx(0.37)
+
+    make_run("spirenet_coop_a10_all6", "best_coop_4p_a10.pt", [record(7, 0.6, by_party={"2p": {"win_rate": 0.5}})])
+    picked = select_coop_models(tmp_path, updates)
+    assert picked["coop"]["win_rate"] == pytest.approx(0.6)
+    assert picked["coop_2p"] is None  # the universal model is already better at 2P
 
 
 def test_2p_curriculum_ramps_a5_a10_before_graduating() -> None:
