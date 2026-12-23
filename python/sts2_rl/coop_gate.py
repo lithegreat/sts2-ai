@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 from typing import Any, Callable
 
@@ -44,13 +45,20 @@ def checkpoint_eval(checkpoint: Path, read_updates: Callable[[Path], int] = _che
     return found
 
 
+def _wilson_lower(wins: int, games: int, z: float = 1.96) -> float:
+    p = wins / games
+    spread = z * math.sqrt(p * (1 - p) / games + z * z / (4 * games * games))
+    return (p + z * z / (2 * games) - spread) / (1 + z * z / games)
+
+
 def select_coop_models(
     run_root: Path, read_updates: Callable[[Path], int] = _checkpoint_updates
 ) -> dict[str, Any]:
     """Best evaluated checkpoint per slot; unevaluated checkpoints are never shipped.
 
-    The 2P model is dropped only when the universal model it would replace has a measured 2P
-    win rate at least as high.
+    Candidates are ranked by the 95% Wilson lower bound of their win rate, so a lucky short
+    panel cannot outrank a long one. The 2P model is dropped only when the universal model it
+    would replace has a measured 2P win rate at least as high.
     """
     selected: dict[str, Any] = {}
     notes: list[str] = []
@@ -65,15 +73,16 @@ def select_coop_models(
             if record is None or not record.get("games"):
                 notes.append(f"{slot}: {checkpoint} has no blind-eval record, skipped")
                 continue
-            candidates.append((float(record["win_rate"]), float(record.get("mean_floor", 0.0)), checkpoint, record))
+            score = _wilson_lower(int(record.get("wins", 0)), int(record["games"]))
+            candidates.append((score, float(record.get("mean_floor", 0.0)), checkpoint, record))
         if not candidates:
             selected[slot] = None
             continue
-        win_rate, mean_floor, checkpoint, record = max(candidates, key=lambda c: (c[0], c[1]))
+        _, mean_floor, checkpoint, record = max(candidates, key=lambda c: (c[0], c[1]))
         records[slot] = record
         selected[slot] = {
             "checkpoint": str(checkpoint),
-            "win_rate": win_rate,
+            "win_rate": float(record["win_rate"]),
             "wins": int(record.get("wins", 0)),
             "games": int(record["games"]),
             "mean_floor": mean_floor,

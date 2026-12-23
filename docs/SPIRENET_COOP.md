@@ -160,7 +160,7 @@ python -m sts2_rl.spirenet_tb_bridge --run-dir D:\ss_ai\artifacts\runs\spirenet_
 ## 六、玩家端协同、模型路由与容错护栏
 
 - **按人数合作模型路由（`CharacterModelResolver.ResolveCoopSnm`）**：联机时按 `playerCount` 依次查找 `models/COOP_{2P,3P}_<CHAR>.snm` / `models/<CHAR>_COOP_{2P,3P}.snm` → `models/COOP_{2P,3P}.snm` → `models/COOP_<CHAR>.snm` → `models/COOP.snm` → 单人专精 `models/<CHAR>.snm`（例如 2P 优先使用 `COOP_2P.snm`，3P/4P 使用 `COOP.snm`）。
-- **打包选模（`python/sts2_rl/coop_gate.py`）**：`scripts/package_player_mod.ps1` 与 `scripts/check_spirenet_and_release.ps1` 按各权重自身的盲测记录选取每个槽位实测最好的 `best_coop_*.pt`（2P 同时比较 v2.2 与旧版 run）；没有盲测记录的权重不打包。仅当 `COOP.snm` 实测 2P 胜率不低于 2P 专用模型时跳过 `COOP_2P.snm`。显式传入 `-CoopCheckpoint` / `-Coop2pCheckpoint` 可覆盖自动选择。
+- **打包选模（`python/sts2_rl/coop_gate.py`）**：`scripts/package_player_mod.ps1` 与 `scripts/check_spirenet_and_release.ps1` 按各权重自身的盲测记录选取每个槽位最好的 `best_coop_*.pt`（按胜率的 95% Wilson 置信下界排序，避免小样本偶然高分胜出；2P 同时比较 v2.2 与旧版 run）；没有盲测记录的权重不打包。仅当 `COOP.snm` 实测 2P 胜率不低于 2P 专用模型时跳过 `COOP_2P.snm`。显式传入 `-CoopCheckpoint` / `-Coop2pCheckpoint` 可覆盖自动选择。
 - **联机公平观测与悬浮角标修复（`Sts2Rl.SpireObs`）**：
   - `RunContext.SeatScreen` / `SeatStatusBits` 通过公开 UI 可见同步器（`PeerInputSynchronizer`、`CombatManager`、`MapSelectionSynchronizer`、`EventSynchronizer`、`TreasureRoomRelicSynchronizer`、`RestSiteChoices`）补全多人各席位状态，消除原单人桩抛出的异常。
   - `RoomDecisions` 填充多人地图、共享事件与宝箱遗物的 `SeatVotes`（并在联机宝箱房跳过 `Skip` 动作）。

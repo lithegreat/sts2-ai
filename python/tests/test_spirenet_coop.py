@@ -126,17 +126,18 @@ def test_coop_gate_ranks_checkpoints_by_their_own_eval(tmp_path: Path) -> None:
         (run_dir / "ckpt" / name).write_bytes(b"")
         (run_dir / "autopilot_eval.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
 
-    def record(updates: int, wr: float, **extra: object) -> dict[str, object]:
-        return {"updates": updates, "win_rate": wr, "wins": 0, "games": 24, "mean_floor": 40.0, **extra}
+    def record(updates: int, wr: float, games: int = 24, **extra: object) -> dict[str, object]:
+        return {"updates": updates, "win_rate": wr, "wins": round(wr * games), "games": games, "mean_floor": 40.0, **extra}
 
-    # A higher score from a different update must not be credited to the saved checkpoint.
-    make_run("spirenet_coop_2p_v22_a10_all6", "best_coop_2p_a10.pt", [record(7, 0.33), record(9, 0.9)])
-    make_run("spirenet_coop_2p_a10_all6", "best_coop_2p_a10.pt", [record(7, 0.37)])
+    # A higher score from a different update must not be credited to the saved checkpoint,
+    # and a short panel's higher point estimate must not outrank a long one.
+    make_run("spirenet_coop_2p_v22_a10_all6", "best_coop_2p_a10.pt", [record(7, 0.32, games=600), record(9, 0.9)])
+    make_run("spirenet_coop_2p_a10_all6", "best_coop_2p_a10.pt", [record(7, 0.375)])
     updates = lambda _ckpt: 7
 
     picked = select_coop_models(tmp_path, updates)
     assert picked["coop"] is None
-    assert picked["coop_2p"]["win_rate"] == pytest.approx(0.37)
+    assert picked["coop_2p"]["win_rate"] == pytest.approx(0.32)
 
     make_run("spirenet_coop_a10_all6", "best_coop_4p_a10.pt", [record(7, 0.6, by_party={"2p": {"win_rate": 0.5}})])
     picked = select_coop_models(tmp_path, updates)
