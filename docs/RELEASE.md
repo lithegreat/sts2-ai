@@ -90,7 +90,18 @@ ModUploader.exe status -w "dist\Sts2AiAutoPlay_Workshop"
 
 ---
 
-## 5. 上游 SpireNet 模型检查与每周多人模型发布
+## 5. 在 WSL 中发布
+
+`release.ps1` 面向 Windows。仓库位于 WSL 时按步骤手动执行：
+
+- 打包：用 Linux 版 `pwsh` 运行 `scripts/package_player_mod.ps1 -Dtype fp16`（自动使用 `.venv/bin/python`）。
+- 创意工坊：把 `dist/Sts2AiAutoPlay_Workshop` 与 `.tools/sts2-mod-uploader` 复制到 Windows 本地目录后运行 `ModUploader.exe upload`，完成后将 `mod_id.txt` / `uploaded_content.txt` 拷回。
+- 多语言文案：`dotnet build src/Sts2Rl.WorkshopI18n -c Release -r win-x64 --self-contained false -o <Windows 本地目录>`，再运行生成的 `.exe --i18n-dir <i18n> --mod-id-file <mod_id.txt> --app-id 2868840`（可先加 `--dry-run`）。
+- GitHub：推送 `v*` Tag 后，用 `gh release upload` 上传 ZIP。
+
+---
+
+## 6. 上游 SpireNet 模型检查与每周多人模型发布
 
 ```powershell
 # 检查上游 YuuLuo/spirenet 新模型与本地达标多人模型（支持 -DryRun 与 -RegisterWeeklyTask）
