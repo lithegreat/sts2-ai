@@ -26,7 +26,7 @@ Ein KI-Assistent mit Zugvorschlägen und Auto-Play für Slay the Spire 2. Einfac
 [h2]A10-Blindtest-Siegquoten[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% avg)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Mehrspieler (A10, COOP.snm)[/b]: [b]2P[/b] 37.5% (9/24, eigenes 2P-Modell COOP_2P.snm) | [b]3P[/b] 33.3% (2/6) | [b]4P[/b] 87.5% (7/8; 24-Spiele-Bestwert 66.7%, 16/24)
+[*] [b]Mehrspieler (A10, Blindtest)[/b]: [b]2P[/b] 32.2% (193/600 Spiele, eigenes 2P-Modell COOP_2P.snm) | [b]4P[/b] 66.7% (16/24 Spiele, COOP.snm) | [b]3P[/b] nutzt COOP.snm, nicht separat getestet
 [/list]
 
 [h2]Hotkeys[/h2]

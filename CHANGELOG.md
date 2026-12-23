@@ -8,6 +8,27 @@
 - **面向玩家（Steam 创意工坊公开评论 / ChangeNote）**：通俗易懂的中英双语更新摘要，可直接复制粘贴到创意工坊评论区。
 - **开发者变更**：技术改动与验证说明。
 
+## [0.1.2] - 2026-12-23
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 修复模型打包缺陷：此前版本导出时缺少事件选项与能力的文本特征表，导致游戏内模型与评测时的模型不一致（影响全部单人与联机模型），现已修复。
+- 2P 联机模型更换为基于 SpireNet v2.2 合作架构训练的新版本：A10 盲测 **32.2%**（193/600 局）。
+- 更正联机胜率参考：旧的 2P 37.5% 仅来自 24 局小样本；旧的 3P / 4P 数字来自未随包发布的权重。当前随包 `COOP.snm` 的实测值为 4P **66.7%**（16/24 局），3P 尚未单独测试。
+
+**English**
+- Fixed a model packaging bug: earlier builds exported models without the text-derived event-option and power feature tables, so the in-game models differed from the evaluated ones (all solo and co-op models were affected).
+- New 2P co-op model trained on the SpireNet v2.2 co-op architecture: **32.2%** A10 blind win rate (193/600 games).
+- Corrected the multiplayer win-rate reference: the old 2P 37.5% came from only 24 games, and the old 3P / 4P figures came from a checkpoint that was not bundled. The bundled `COOP.snm` measures **66.7%** at 4P (16/24 games); 3P is not benchmarked separately.
+
+### 开发者变更
+- `export_spirenet.py` 默认使用仓库内 `fair-localization-eng.json`（未设置 `SPIREHOST_LOCALIZATION` 时机制表原本静默为空），表缺失时直接报错；新增回归测试。
+- `COOP_2P.snm` 改用 `spirenet_coop_2p_v22_a10_all6` u3305；纯 .NET 9 推理新增 `coop_control_v1/v2`（`SpireNetModel.V22Coop.cs`）。发布前两个合作模型各用 240 帧真实对局核对，top-1 全部一致（fp16 最大 logit 误差 < 8e-3）。
+- 同一批 200 局配对对比：该 2P 模型 31.5%，单人 v2.2 专精按席位路由 34.5%（符号检验 p=0.57，无显著差异）。
+- `coop_gate.py` 按胜率的 95% Wilson 置信下界选模，避免小样本偶然高分胜出。
+- `package_player_mod.ps1` 支持 Linux/WSL 的 `.venv/bin/python`。
+
 ## [0.1.1] - 2026-12-21
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
