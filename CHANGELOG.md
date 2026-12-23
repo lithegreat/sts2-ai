@@ -8,6 +8,11 @@
 - **面向玩家（Steam 创意工坊公开评论 / ChangeNote）**：通俗易懂的中英双语更新摘要，可直接复制粘贴到创意工坊评论区。
 - **开发者变更**：技术改动与验证说明。
 
+## [Unreleased]
+
+### 开发者变更
+- 项目以 `GPL-3.0-or-later` 授权（新增 [LICENSE](LICENSE)，随 Mod 安装包与创意工坊内容分发）；SpireNet / spire-advisor 部分仍为 MIT。
+
 ## [0.1.3] - 2026-12-24
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）

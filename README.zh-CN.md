@@ -142,6 +142,12 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 
 - **SpireNet & spire-advisor (`YuuLuo`, MIT License)**：本仓库纯 .NET 9 推理引擎所支持的 `.snm` 模型架构、6 角色专精预训练权重、`Sts2Rl.SpireObs` 公平观测编码层及 `third_party/spirenet` 无头训练宿主衍生自 [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet) 与 [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor)（MIT License, Copyright (c) 2026 YuuLuo）。完整开源声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
 
+## 许可协议 / License
+
+Copyright (C) 2026 Hengsheng Li。本项目是自由软件，按 [GNU 通用公共许可证 v3.0 或更高版本](./LICENSE)（`GPL-3.0-or-later`）发布，不提供任何担保。
+
+GPL 不覆盖第三方内容：SpireNet / spire-advisor 的代码与权重仍按 MIT 协议授权（见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)）；`schemas/spirenet/vocab.json`、`fair-localization-eng.json` 等游戏数据归《杀戮尖塔 2》权利人所有。
+
 ## 延伸文档
 
 - 面向玩家与开发者的上手指南：[docs/GUIDE.md](./docs/GUIDE.md)

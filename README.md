@@ -142,6 +142,12 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 
 - **SpireNet & spire-advisor (`YuuLuo`, MIT License)**: The `.snm` model architecture, 6-character specialist pretrained weights, `Sts2Rl.SpireObs` fair observation encoder, and `third_party/spirenet` headless training host are derived from [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet) and [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor) (MIT License, Copyright (c) 2026 YuuLuo). See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for the full license text.
 
+## License
+
+Copyright (C) 2026 Hengsheng Li. This project is free software under the [GNU General Public License v3.0 or later](./LICENSE) (`GPL-3.0-or-later`), with no warranty.
+
+The GPL does not cover third-party material: SpireNet / spire-advisor code and weights stay under the MIT License ([THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)), and game data such as `schemas/spirenet/vocab.json` and `fair-localization-eng.json` belongs to the owners of Slay the Spire 2.
+
 ## Further Reading
 
 - Player & developer guide: [docs/GUIDE.md](./docs/GUIDE.md)

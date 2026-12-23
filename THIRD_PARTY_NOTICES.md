@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-This distribution includes components and exported model weights derived from the following MIT-licensed open-source projects:
+Sts2AiAutoPlay is licensed under GPL-3.0-or-later (see `LICENSE`). It includes components and exported model weights derived from the following MIT-licensed open-source projects, which remain under the MIT License:
 
 ## SpireNet & SpireAdvisor (`Sts2Rl.SpireObs`, `Sts2Rl.Inference.SpireNet`, `schemas/spirenet/`, exported `.snm` weights)
 

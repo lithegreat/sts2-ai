@@ -162,6 +162,7 @@ copy /Y "%MOD_SRC%Sts2AiAutoPlay.json" "%DEST%\" >nul
 copy /Y "%MOD_SRC%Sts2Rl.Inference.dll" "%DEST%\" >nul
 copy /Y "%MOD_SRC%Sts2Rl.SpireObs.dll" "%DEST%\" >nul
 if exist "%MOD_SRC%THIRD_PARTY_NOTICES.md" copy /Y "%MOD_SRC%THIRD_PARTY_NOTICES.md" "%DEST%\" >nul
+if exist "%MOD_SRC%LICENSE" copy /Y "%MOD_SRC%LICENSE" "%DEST%\" >nul
 if exist "%MOD_SRC%data\spirenet\vocab.json" copy /Y "%MOD_SRC%data\spirenet\vocab.json" "%DEST%\data\spirenet\" >nul
 if exist "%MOD_SRC%data\spirenet\fair-localization-eng.json" copy /Y "%MOD_SRC%data\spirenet\fair-localization-eng.json" "%DEST%\data\spirenet\" >nul
 if exist "%MOD_SRC%models\*.snm" (
@@ -215,6 +216,9 @@ One-Click Installation:
 Project GitHub:
   https://github.com/lithegreat/sts2-ai
 
+License:
+  GPL-3.0-or-later, no warranty. See LICENSE; source code is at the GitHub address above.
+
 Credits & Open-Source Attribution:
   Built-in 6-character specialist AI weights (v2.2 19M) and fair-play observation encoding are
   derived from SpireNet (https://github.com/YuuLuo/spirenet) and spire-advisor
@@ -237,7 +241,8 @@ $CoreFiles = @(
     "Sts2AiAutoPlay.dll",
     "Sts2Rl.Inference.dll",
     "Sts2Rl.SpireObs.dll",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "LICENSE"
 )
 foreach ($file in $CoreFiles) {
     $src = Join-Path $OutDir $file
