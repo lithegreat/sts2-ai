@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -36,6 +37,8 @@ from typing import Any
 
 import numpy as np
 import torch
+
+from .spirenet_common import DEFAULT_LOC_JSON
 
 
 SNM_MAGIC = 0x314D4E53  # "SNM1"
@@ -107,6 +110,9 @@ def export_spirenet_checkpoint(
     vocab_dir: str | None = None,
     character: str = "",
 ) -> dict[str, Any]:
+    # Event-option and power mech tables are parsed from localisation text; without it they
+    # silently come out empty and the .snm no longer matches the trained model.
+    os.environ.setdefault("SPIREHOST_LOCALIZATION", str(DEFAULT_LOC_JSON))
     server_dir = _find_spire_server_dir(spire_server_dir)
     if str(server_dir) not in sys.path:
         sys.path.insert(0, str(server_dir))
@@ -115,6 +121,13 @@ def export_spirenet_checkpoint(
     from spire.schema import reset_flags_for
     from spire.tokenize import AHEAD_TYPES, Ent, TokenLayout, Tokenizer, TokenizerConfig
     from spire.vocab import Catalog, Vocab
+
+    try:
+        from spire.tactical_mech import require_localization_tables
+    except ImportError:  # older spire-advisor server without text-derived mech tables
+        pass
+    else:
+        require_localization_tables()
 
     if vocab_dir is None:
         # Auto-select v0.115.0 host/vocab when checkpoint was fine-tuned on v0.115.0, else v0.114.0 advisor vocab.
