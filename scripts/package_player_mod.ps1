@@ -15,6 +15,7 @@ $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = Join-Path $RepoRoot "dist\Sts2AiAutoPlay" }
 if ([string]::IsNullOrWhiteSpace($WorkshopDir)) { $WorkshopDir = Join-Path $RepoRoot "dist\Sts2AiAutoPlay_Workshop" }
 $PythonExe = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $PythonExe)) { $PythonExe = Join-Path $RepoRoot ".venv/bin/python" }
 if (-not (Test-Path $PythonExe)) {
     $fallbackPy = "D:\ss_ai\.venv\Scripts\python.exe"
     if (Test-Path $fallbackPy) { $PythonExe = $fallbackPy }
@@ -192,9 +193,9 @@ Features:
   and all asset/settings I/O routed through MegaCrit's official ModStorage API.
 - Supports Singleplayer & Multiplayer Co-op (uses official ActionQueueSynchronizer,
   VoteForMapCoordAction, and MerchantSynchronizer; only controls local player).
-- Automatic mode-aware model loading: singleplayer uses dedicated per-character v2.1 specialist
+- Automatic mode-aware model loading: singleplayer uses dedicated per-character v2.2 specialist
   models (models\<CHARACTER>.snm); multiplayer co-op automatically switches to the RL fine-tuned
-  4P A10 co-op model (models\COOP.snm) when bundled.
+  co-op models when bundled (models\COOP_2P.snm for 2P, models\COOP.snm otherwise).
 - Built-in player-side UXGuard (prevents pointless potion discards, prioritizes free
   gold/relic rewards, bans detected non-combat loops), duplicate-action suppression,
   and auto-pause after 5 consecutive execution failures.
@@ -215,7 +216,7 @@ Project GitHub:
   https://github.com/lithegreat/sts2-ai
 
 Credits & Open-Source Attribution:
-  Built-in 6-character specialist AI weights (v2.1 19M) and fair-play observation encoding are
+  Built-in 6-character specialist AI weights (v2.2 19M) and fair-play observation encoding are
   derived from SpireNet (https://github.com/YuuLuo/spirenet) and spire-advisor
   (https://github.com/YuuLuo/spire-advisor) by YuuLuo, used under the MIT License.
   See THIRD_PARTY_NOTICES.md for the full license text.
