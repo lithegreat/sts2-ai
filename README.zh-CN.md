@@ -60,7 +60,7 @@
 - **.NET SDK**：`9.0.321`（由 `global.json` 锁定）
 - **Python**：`3.12`（推荐使用 `.venv` 虚拟环境；仅训练/导出模型需要，玩家游玩 Mod 无需 Python）
 - **GPU / PyTorch**：支持 CUDA 的 NVIDIA GPU（如 `cu128` 索引安装 `torch`，仅多人微调需要）
-- **游戏**：本地已安装 Steam 版 *Slay the Spire 2*
+- **游戏**：本地已安装 Steam 版 *Slay the Spire 2* 的 `public-beta` 分支，`v0.115.0` 及以上（不支持正式版；Mod 依赖该版本新增的 `extra_dlls` 清单字段与 `ModStorage`）
 
 ## 快速开始
 

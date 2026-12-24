@@ -2,6 +2,8 @@
 
 Añade un asistente de IA con sugerencias y juego automático a Slay the Spire 2. Suscríbete y juega: no requiere software adicional.
 
+[b]Requiere la rama public-beta (juego v0.115.0 o posterior); la rama predeterminada no es compatible[/b]: en Steam, clic derecho en el juego → Propiedades → Betas y elige public-beta.
+
 [hr][/hr]
 [h2]Características — Solo[/h2]
 [list]

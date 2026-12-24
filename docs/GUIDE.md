@@ -64,6 +64,8 @@ python scripts/package_player_mod.py
 脚本会自动完成：编译 `Sts2AiAutoPlay`、导出 6 个单人专精 `.snm` 与达标的多人 `COOP.snm` / `COOP_2P.snm`、在 `dist\Sts2AiAutoPlay\` 生成一键安装脚本，并同步在 `dist\Sts2AiAutoPlay_Workshop\` 构建通过规则 1–5 PE 自检的 Steam Workshop 上传工作区。
 
 #### 第 2 步：安装到游戏
+> 要求游戏使用 `public-beta` 分支（`v0.115.0` 及以上），不支持正式版。Mod 依赖该版本新增的 `extra_dlls` 与 `ModStorage`，旧版游戏加载时会报 `System.Reflection.ReflectionTypeLoadException`；清单中的 `min_game_version` 让旧版游戏改为提示版本不支持。
+
 进入 `dist\Sts2AiAutoPlay\`，双击运行 `Install_Sts2AiAutoPlay.bat`。它会自动查找 Steam 下的《杀戮尖塔 2》目录并将 Mod 复制到 `mods\Sts2AiAutoPlay\`（Steam 玩家也可以直接从创意工坊订阅）。
 
 #### 第 3 步：进游戏体验

@@ -2,6 +2,8 @@
 
 An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no extra software needed.
 
+[b]Requires the public-beta branch (game v0.115.0 or later); the default branch is not supported[/b]: right-click the game in Steam → Properties → Betas and select public-beta.
+
 [hr][/hr]
 [h2]Key Features — Solo[/h2]
 [list]

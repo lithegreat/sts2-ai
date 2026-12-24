@@ -2,6 +2,8 @@
 
 Ein KI-Assistent mit Zugvorschlägen und Auto-Play für Slay the Spire 2. Einfach abonnieren und spielen — keine zusätzliche Software nötig.
 
+[b]Benötigt den Branch public-beta (Spielversion v0.115.0 oder neuer); der Standard-Branch wird nicht unterstützt[/b]: In Steam Rechtsklick auf das Spiel → Eigenschaften → Betas und public-beta auswählen.
+
 [hr][/hr]
 [h2]Funktionen — Solo[/h2]
 [list]

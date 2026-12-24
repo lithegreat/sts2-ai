@@ -60,7 +60,7 @@
 - **.NET SDK**: `9.0.321` (pinned by `global.json`)
 - **Python**: `3.12` (`.venv` recommended; required only for training/exporting models, not for playing the mod)
 - **GPU / PyTorch**: CUDA-capable NVIDIA GPU (e.g., `torch` from `cu128` index; required only for co-op fine-tuning)
-- **Game**: Local Steam installation of *Slay the Spire 2*
+- **Game**: Local Steam installation of *Slay the Spire 2* on the `public-beta` branch, `v0.115.0` or later (the default branch is not supported; the mod relies on the manifest's `extra_dlls` and on `ModStorage`, both added in `v0.115.0`)
 
 ## Quick Start
 
