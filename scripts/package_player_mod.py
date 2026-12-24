@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Build the mod, export the .snm models, create the installer and the audited Steam Workshop workspace."""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+from pathlib import Path
+
+from release_common import (
+    REPO_ROOT, ScriptError, capture, data_path, python_env, run, run_script, venv_python,
+)
+
+MOD_PROJECT = REPO_ROOT / "src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.csproj"
+AUDIT_PROJECT = REPO_ROOT / "src/Sts2Rl.PeAudit/Sts2Rl.PeAudit.csproj"
+WORKSHOP_TEMPLATE_DIR = REPO_ROOT / "src/Sts2Rl.PlayerMod/workshop"
+DEFAULT_OUT_DIR = REPO_ROOT / "dist/Sts2AiAutoPlay"
+DEFAULT_WORKSHOP_DIR = REPO_ROOT / "dist/Sts2AiAutoPlay_Workshop"
+WEIGHTS_DIR = REPO_ROOT / ".tools/spirenet-weights"
+ROLES = ("IRONCLAD", "SILENT", "DEFECT", "REGENT", "NECROBINDER", "FOOL")
+CORE_FILES = (
+    "Sts2AiAutoPlay.json",
+    "Sts2AiAutoPlay.dll",
+    "Sts2Rl.Inference.dll",
+    "Sts2Rl.SpireObs.dll",
+    "THIRD_PARTY_NOTICES.md",
+    "LICENSE",
+)
+DATA_FILES = ("data/spirenet/vocab.json", "data/spirenet/fair-localization-eng.json")
+FORBIDDEN_CONTENT = (".bat", ".cmd", ".exe", ".ps1", ".py", ".sh", ".so", ".dylib", ".pdb", ".deps.json")
+
+INSTALL_BAT = r"""@echo off
+setlocal
+title Install STS2 Deep RL Auto-Play ^& AI Advisor Mod
+
+set "MOD_SRC=%~dp0"
+set "GAME_DIR="
+
+for %%P in (
+    "C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2"
+    "D:\SteamLibrary\steamapps\common\Slay the Spire 2"
+    "E:\SteamLibrary\steamapps\common\Slay the Spire 2"
+    "F:\SteamLibrary\steamapps\common\Slay the Spire 2"
+) do (
+    if exist "%%~P\SlayTheSpire2.exe" (
+        set "GAME_DIR=%%~P"
+        goto :found
+    )
+)
+
+echo Could not auto-detect Slay the Spire 2 folder.
+set /p "GAME_DIR=Please paste your Slay the Spire 2 install path (containing SlayTheSpire2.exe): "
+
+:found
+if not exist "%GAME_DIR%\SlayTheSpire2.exe" (
+    echo [ERROR] SlayTheSpire2.exe not found in: "%GAME_DIR%"
+    pause
+    exit /b 1
+)
+
+set "DEST=%GAME_DIR%\mods\Sts2AiAutoPlay"
+if not exist "%GAME_DIR%\mods" mkdir "%GAME_DIR%\mods"
+if not exist "%DEST%" mkdir "%DEST%"
+
+echo Installing Sts2AiAutoPlay into "%DEST%" ...
+if not exist "%DEST%\data" mkdir "%DEST%\data"
+if not exist "%DEST%\data\spirenet" mkdir "%DEST%\data\spirenet"
+copy /Y "%MOD_SRC%Sts2AiAutoPlay.dll" "%DEST%\" >nul
+copy /Y "%MOD_SRC%Sts2AiAutoPlay.json" "%DEST%\" >nul
+copy /Y "%MOD_SRC%Sts2Rl.Inference.dll" "%DEST%\" >nul
+copy /Y "%MOD_SRC%Sts2Rl.SpireObs.dll" "%DEST%\" >nul
+if exist "%MOD_SRC%THIRD_PARTY_NOTICES.md" copy /Y "%MOD_SRC%THIRD_PARTY_NOTICES.md" "%DEST%\" >nul
+if exist "%MOD_SRC%LICENSE" copy /Y "%MOD_SRC%LICENSE" "%DEST%\" >nul
+if exist "%MOD_SRC%data\spirenet\vocab.json" copy /Y "%MOD_SRC%data\spirenet\vocab.json" "%DEST%\data\spirenet\" >nul
+if exist "%MOD_SRC%data\spirenet\fair-localization-eng.json" copy /Y "%MOD_SRC%data\spirenet\fair-localization-eng.json" "%DEST%\data\spirenet\" >nul
+if exist "%MOD_SRC%models\*.snm" (
+    if not exist "%DEST%\models" mkdir "%DEST%\models"
+    copy /Y "%MOD_SRC%models\*.snm" "%DEST%\models\" >nul
+)
+
+echo.
+echo [SUCCESS] Installed! Launch Slay the Spire 2 and enable Mods in Settings.
+echo Hotkeys in-game:
+echo   F7  = Step Once (execute 1 best AI action immediately)
+echo   F8  = Cycle Mode (OFF / ADVISOR / AUTO COMBAT / AUTO FULL RUN)
+echo   F9  = Cycle Auto-Play Speed (0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s)
+echo   F10 = Collapse / Expand AI HUD Panel
+echo Built-in models: 6 solo SpireNet specialists (models\^<CHARACTER^>.snm) + co-op (models\COOP.snm / COOP_2P.snm).
+echo.
+pause
+"""
+
+README_TXT = r"""STS2 Deep RL Auto-Play & AI Advisor Mod (Sts2AiAutoPlay)
+=======================================================
+
+Features:
+- Zero external dependencies (no Python, PyTorch, CUDA, or native C++ DLLs required).
+- Pure .NET 9 SIMD neural inference (~10 MB FP16 model, ~13 ms on CPU).
+- Full Steam Workshop compliance: pure managed C#, zero native/PInvoke/process calls,
+  and all asset/settings I/O routed through MegaCrit's official ModStorage API.
+- Supports Singleplayer & Multiplayer Co-op (uses official ActionQueueSynchronizer,
+  VoteForMapCoordAction, and MerchantSynchronizer; only controls local player).
+- Automatic mode-aware model loading: singleplayer uses dedicated per-character v2.2 specialist
+  models (models\<CHARACTER>.snm); multiplayer co-op automatically switches to the RL fine-tuned
+  co-op models when bundled (models\COOP_2P.snm for 2P, models\COOP.snm otherwise).
+- Built-in player-side UXGuard (prevents pointless potion discards, prioritizes free
+  gold/relic rewards, bans detected non-combat loops), duplicate-action suppression,
+  and auto-pause after 5 consecutive execution failures.
+- Modern draggable HUD overlay: drag header to reposition (persisted via official
+  ModStorage), double-click header to reset, segmented mode switcher, clickable Top-5
+  recommendations with probability bars, KPI cards (Win% / Value / Est.HP / +Floors),
+  opacity cycle, and floating badge toggle.
+- Hotkeys:
+  - F7  : Step Once (execute 1 best AI action immediately).
+  - F8  : Cycle Mode (OFF / ADVISOR / AUTO COMBAT / AUTO FULL RUN).
+  - F9  : Cycle Auto-Play Speed (0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s).
+  - F10 : Collapse / Expand AI HUD Panel.
+
+One-Click Installation:
+  Run Install_Sts2AiAutoPlay.bat (or copy this folder into <Slay the Spire 2>\mods\Sts2AiAutoPlay\).
+
+Project GitHub:
+  https://github.com/lithegreat/sts2-ai
+
+License:
+  GPL-3.0-or-later, no warranty. See LICENSE; source code is at the GitHub address above.
+
+Credits & Open-Source Attribution:
+  Built-in 6-character specialist AI weights (v2.2 19M) and fair-play observation encoding are
+  derived from SpireNet (https://github.com/YuuLuo/spirenet) and spire-advisor
+  (https://github.com/YuuLuo/spire-advisor) by YuuLuo, used under the MIT License.
+  See THIRD_PARTY_NOTICES.md for the full license text.
+"""
+
+
+def write_installer(out_dir: Path) -> None:
+    # Players run these on Windows: cmd.exe needs CRLF to resolve labels reliably.
+    (out_dir / "Install_Sts2AiAutoPlay.bat").write_text(INSTALL_BAT, encoding="ascii", newline="\r\n")
+    (out_dir / "README.txt").write_text(README_TXT, encoding="utf-8", newline="\r\n")
+
+
+def build_mod(out_dir: Path) -> None:
+    run(["dotnet", "build", MOD_PROJECT, "-c", "Release"])
+    # Drop compiler byproducts and legacy leftovers from the local distribution folder.
+    for stale in (*out_dir.glob("*.pdb"), *out_dir.glob("*.deps.json")):
+        stale.unlink()
+    for legacy in ("model.s2m", "Sts2Rl.Contracts.dll", "Sts2Rl.GameCore.dll", "data/vocab_v1.json"):
+        (out_dir / legacy).unlink(missing_ok=True)
+
+
+def export_snm(checkpoint: Path, models_dir: Path, name: str, dtype: str) -> None:
+    models_dir.mkdir(parents=True, exist_ok=True)
+    run(
+        [venv_python(), "-m", "sts2_rl.export_spirenet", "--checkpoint", checkpoint,
+         "--output", models_dir / f"{name}.snm", "--dtype", dtype, "--character", name],
+        env=python_env(),
+    )
+
+
+def export_solo_models(args: argparse.Namespace, models_dir: Path) -> None:
+    """One explicit checkpoint, else the per-character v2.2/v2.1 directory, else the single v2.0 IRONCLAD."""
+    if args.spirenet_checkpoint and args.spirenet_checkpoint.is_file():
+        export_snm(args.spirenet_checkpoint, models_dir, args.spirenet_character.upper(), args.dtype)
+        return
+    source = args.spirenet_dir
+    if source is None:
+        source = next((d for d in (WEIGHTS_DIR / "v2.2", WEIGHTS_DIR / "v2.1") if d.is_dir()), None)
+    if source is not None and source.is_dir():
+        for role in ROLES:
+            matches = [p for p in source.glob("*.pt") if role in p.stem.upper()]
+            if matches:
+                export_snm(max(matches, key=lambda p: p.stat().st_mtime), models_dir, role, args.dtype)
+    elif (WEIGHTS_DIR / "ironclad-4m-ema.pt").is_file():
+        export_snm(WEIGHTS_DIR / "ironclad-4m-ema.pt", models_dir, "IRONCLAD", args.dtype)
+
+
+def export_coop_models(args: argparse.Namespace, models_dir: Path) -> None:
+    """COOP.snm (3P/4P) and COOP_2P.snm; without explicit paths coop_gate picks the best evaluated ones."""
+    chosen = {"coop": args.coop_checkpoint, "coop_2p": args.coop_2p_checkpoint}
+    if None in chosen.values():
+        output = capture(
+            [venv_python(), "-m", "sts2_rl.coop_gate", "--run-root", data_path("artifacts/runs")],
+            env=python_env(),
+        )
+        if output is None:
+            raise ScriptError("sts2_rl.coop_gate failed (run it by hand to see why)")
+        gate = json.loads(output)
+        for note in gate["notes"]:
+            print(f"  [WARN] {note}")
+        for slot, path in chosen.items():
+            if path is None and gate.get(slot):
+                chosen[slot] = Path(gate[slot]["checkpoint"])
+    for slot, name in (("coop", "COOP"), ("coop_2p", "COOP_2P")):
+        checkpoint = chosen[slot]
+        if checkpoint is not None and checkpoint.is_file():
+            print(f"  Exporting co-op model -> {name}.snm ({checkpoint})...")
+            export_snm(checkpoint, models_dir, name, args.dtype)
+        elif name == "COOP":
+            print("  [WARN] No co-op checkpoint; multiplayer falls back to the per-character .snm models.")
+
+
+def build_workshop(out_dir: Path, workshop_dir: Path) -> None:
+    """Rebuild content/ cleanly; mod_id.txt, uploaded_content.txt and workshop.json at the root are kept."""
+    content = workshop_dir / "content"
+    if content.exists():
+        shutil.rmtree(content)
+    (content / "data/spirenet").mkdir(parents=True)
+    for name in (*CORE_FILES, *DATA_FILES):
+        if not (out_dir / name).is_file():
+            raise ScriptError(f"Missing required mod artifact: {out_dir / name}")
+        shutil.copyfile(out_dir / name, content / name)
+    models = sorted((out_dir / "models").glob("*.snm"))
+    if models:
+        (content / "models").mkdir()
+        for model in models:
+            shutil.copyfile(model, content / "models" / model.name)
+    for name in ("workshop.json", "description.txt", "image.png"):
+        template = WORKSHOP_TEMPLATE_DIR / name
+        if not template.is_file():
+            raise ScriptError(f"Missing Workshop template asset: {template}")
+        if name == "workshop.json" and (workshop_dir / name).exists():
+            continue
+        shutil.copyfile(template, workshop_dir / name)
+
+
+def audit_workshop(workshop_dir: Path) -> None:
+    content = workshop_dir / "content"
+    image_bytes = (workshop_dir / "image.png").stat().st_size
+    if image_bytes >= 2**20:
+        raise ScriptError(f"Workshop image.png must be < 1 MB (actual: {image_bytes} bytes)")
+    forbidden = [p for p in content.rglob("*") if p.is_file() and p.name.lower().endswith(FORBIDDEN_CONTENT)]
+    if forbidden:
+        raise ScriptError(f"Forbidden files inside Workshop content/: {', '.join(map(str, forbidden))}")
+    manifest = json.loads((content / "Sts2AiAutoPlay.json").read_text(encoding="utf-8-sig"))
+    for dll in manifest["extra_dlls"]:
+        if not (content / dll).is_file():
+            raise ScriptError(f"Manifest extra_dll missing in content/: {dll}")
+    run(["dotnet", "run", "--project", AUDIT_PROJECT, "-c", "Release", "--", content])
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--spirenet-dir", type=Path, help="Folder of per-character checkpoints.")
+    parser.add_argument("--spirenet-checkpoint", type=Path, help="Export only this single-character checkpoint.")
+    parser.add_argument("--spirenet-character", default="IRONCLAD")
+    parser.add_argument("--coop-checkpoint", type=Path)
+    parser.add_argument("--coop-2p-checkpoint", type=Path)
+    parser.add_argument("--skip-coop-model", action="store_true")
+    parser.add_argument("--dtype", choices=("fp16", "fp32"), default="fp16")
+    parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument("--workshop-dir", type=Path, default=DEFAULT_WORKSHOP_DIR)
+    args = parser.parse_args(argv)
+    # Child processes run from the repository root, so resolve caller-relative paths first.
+    for name, value in vars(args).items():
+        if isinstance(value, Path):
+            setattr(args, name, value.resolve())
+    out_dir: Path = args.out_dir
+    workshop_dir: Path = args.workshop_dir
+
+    print("[1/5] Building Sts2AiAutoPlay (Release)...")
+    build_mod(out_dir)
+
+    print(f"[2/5] Exporting SpireNet .snm models ({args.dtype})...")
+    models_dir = out_dir / "models"
+    for stale in models_dir.glob("*"):
+        if stale.is_file():
+            stale.unlink()
+    export_solo_models(args, models_dir)
+    if not args.skip_coop_model:
+        export_coop_models(args, models_dir)
+
+    print("[3/5] Generating the one-click installer and README...")
+    write_installer(out_dir)
+
+    print(f"[4/5] Building a clean Steam Workshop workspace ({workshop_dir})...")
+    build_workshop(out_dir, workshop_dir)
+
+    print("[5/5] Running the Steam Workshop rules self-audit...")
+    audit_workshop(workshop_dir)
+
+    print(f"\nLocal installer folder: {out_dir}")
+    print(f"Steam Workshop workspace: {workshop_dir}")
+    for file in sorted(p for p in workshop_dir.rglob("*") if p.is_file()):
+        print(f"  {file.relative_to(workshop_dir).as_posix():<45} {file.stat().st_size:>12}")
+    print("Upload and sync the 10-language text with scripts/release.py or see docs/RELEASE.md.")
+
+
+if __name__ == "__main__":
+    run_script(main)

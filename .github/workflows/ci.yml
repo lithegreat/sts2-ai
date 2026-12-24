@@ -67,6 +67,7 @@ jobs:
           tests/test_coop_config.py
           tests/test_runtime_overrides.py
           tests/test_spirenet_coop.py
+          tests/test_release_scripts.py
 
       - name: Validate Mod & Workshop JSON manifests
         run: |

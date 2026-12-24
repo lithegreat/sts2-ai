@@ -1,6 +1,6 @@
 """Pick the co-op checkpoints worth shipping, ranked by their recorded blind-eval results.
 
-Used by ``scripts/package_player_mod.ps1`` and ``scripts/check_spirenet_and_release.ps1``; prints JSON.
+Used by ``scripts/package_player_mod.py`` and ``scripts/check_spirenet_and_release.py``; prints JSON.
 """
 from __future__ import annotations
 

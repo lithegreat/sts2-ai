@@ -16,7 +16,7 @@
 - **Solo Out of the Box (6 SpireNet Specialists)**: Pure .NET 9 SIMD inference engine (`Sts2Rl.Inference/SpireNet/`) loads compact FP16 `.snm` exports of the MIT-licensed SpireNet `v2.2` checkpoints (91.83% aggregate A10: Defect 95.6% / Silent 94.3% / Regent 93.4% / Necrobinder 92.1% / Ironclad 91.9% / Fool 83.7%) locally in milliseconds with no Python, PyTorch, or CUDA required.
 - **SpireNet Multiplayer Co-op Fine-Tuning & Autopilot Pipeline**: Reuses the `third_party/spirenet` async PPO stack (`spirenet_coop_finetune.py`) for 2P / 3P / 4P all-6-role A10 fine-tuning (`lite`, `full`, dedicated 2P `full_2p`, and 64-environment WSL `full_2p_wsl` profiles) with Named Pipe / stdio throughput and dual CUDA Graphs. The WSL profile is tuned for a 28 GB WSL memory cap. Paired with `spirenet_coop_autopilot.py` (`--party-mode {mixed,2p,4p}`, 4-stage adaptive curriculum hot updates, blind subprocess evaluation on strictly isolated seed domain `[0x80000000, 0xFFFFFFFF]`, and gated `COOP.snm` / `COOP_2P.snm` deployment), `eval_coop_vs_specialists.py` (paired 6-specialist baseline), `spirenet_tb_bridge.py` (lightweight TensorBoard bridge), and `steam_presence.py` (Steam rich presence during training). See [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md).
 - **Zero-Dependency Player Mod (`Sts2AiAutoPlay`)**: Ships only 3 pure managed .NET 9 DLLs (`Sts2AiAutoPlay.dll`, `Sts2Rl.Inference.dll`, `Sts2Rl.SpireObs.dll`), verified against Steam Workshop PE metadata rules 1–5. Solo mode auto-loads `models\<CHARACTER>.snm`; multiplayer routes `models\COOP_2P.snm` → `models\COOP.snm` → specialist `.snm` by party size. Features a draggable, bilingual (EN/ZH) adaptive HUD with persisted position/opacity, segmented mode switcher, KPI cards, clickable Top-5 recommendations with probability bars, local-seat-only floating badges, solo/co-op save/load resilience (`SaveLoadGuard`), non-combat loop protection (`SpireNetCycleGuard`), and co-op turn-yield coordination (`CoopYieldGuard`).
-- **Upstream Tracking & Automated Releases**: Tracks `YuuLuo/spirenet` updates via `schemas/spirenet/upstream_release.json` and `scripts/check_spirenet_and_release.ps1`, with tag-triggered GitHub Actions CI/CD.
+- **Upstream Tracking & Automated Releases**: Tracks `YuuLuo/spirenet` updates via `schemas/spirenet/upstream_release.json` and `scripts/check_spirenet_and_release.py`, with tag-triggered GitHub Actions CI/CD.
 
 ## Project Structure
 
@@ -26,7 +26,8 @@
 │   ├── Sts2Rl.Inference/      # Pure .NET 9 SIMD SpireNet (.snm) inference engine & player guards (SpireNetCycleGuard / CoopYieldGuard / SaveLoadGuard / CharacterModelResolver / HudPreferences)
 │   ├── Sts2Rl.SpireObs/       # MIT-licensed SpireHost.Obs fair observation encoder & live UI scanner/executor (solo + co-op teammate state/votes & local badge filtering, zero System.IO/Win32)
 │   ├── Sts2Rl.PlayerMod/      # Player mod (Sts2AiAutoPlay: draggable EN/ZH HUD, hotkeys, Advisor/AutoPlay scheduler, Steam Workshop assets)
-│   └── Sts2Rl.WorkshopI18n/   # Steamworks ISteamUGC multi-language Workshop description sync tool
+│   ├── Sts2Rl.WorkshopI18n/   # Steamworks ISteamUGC multi-language Workshop description sync tool
+│   └── Sts2Rl.PeAudit/        # Workshop rules 1–5 PE metadata audit used by packaging
 ├── python/
 │   ├── sts2_rl/               # SpireNet .snm exporter, co-op fine-tuning/autopilot, 6-specialist paired eval, TensorBoard bridge, Steam presence & seed-domain isolation
 │   └── tests/                 # Python unit tests (seed isolation, PyTorch <-> pure .NET 9 parity tests)
@@ -38,10 +39,11 @@
 ├── third_party/
 │   └── spirenet/              # MIT-licensed SpireHost headless host & spire.train async PPO stack
 ├── scripts/
-│   ├── package_player_mod.ps1 # Build mod, export solo/co-op .snm models, create installer & run Workshop PE self-audit
-│   ├── release.ps1            # SemVer bump, sync Workshop changeNote, create v* tag, push, package/upload ZIP & optional Workshop publish
-│   ├── check_spirenet_and_release.ps1 # Weekly upstream SpireNet check & automated co-op model release (supports Task Scheduler)
-│   └── sync_workshop_i18n.ps1 # Sync 10-language Workshop titles & descriptions via Steam API
+│   ├── package_player_mod.py  # Build mod, export solo/co-op .snm models, create installer & run Workshop PE self-audit
+│   ├── release.py             # SemVer bump, sync Workshop changeNote, create v* tag, push, package/upload ZIP & optional Workshop publish
+│   ├── check_spirenet_and_release.py # Weekly upstream SpireNet check & automated co-op model release (Task Scheduler / cron)
+│   ├── sync_workshop_i18n.py  # Sync 10-language Workshop titles & descriptions via Steam API
+│   └── release_common.py      # Shared paths, process and Windows/WSL helpers
 ├── .github/workflows/
 │   ├── ci.yml                 # main push/PR CI: pure .NET 9 tests, seed-domain tests & manifest validation
 │   └── release.yml            # v* tag-triggered version check, tests & bilingual GitHub Release publishing
@@ -53,7 +55,7 @@
 
 ## Requirements
 
-- **OS**: Windows 11 native (PowerShell 7)
+- **OS**: Windows 11 or WSL2; packaging and release scripts are cross-platform Python (Steam Workshop upload needs Windows, which WSL calls automatically)
 - **.NET SDK**: `9.0.321` (pinned by `global.json`)
 - **Python**: `3.12` (`.venv` recommended; required only for training/exporting models, not for playing the mod)
 - **GPU / PyTorch**: CUDA-capable NVIDIA GPU (e.g., `torch` from `cu128` index; required only for co-op fine-tuning)
@@ -88,33 +90,33 @@ dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Re
 
 ### 3. Package the Player Mod (`Sts2AiAutoPlay`)
 
-```powershell
-.\scripts\package_player_mod.ps1 -Dtype fp16
+```bash
+python scripts/package_player_mod.py
 # Or specify custom solo / co-op checkpoints:
-.\scripts\package_player_mod.ps1 -SpireNetDir .tools\spirenet-weights\v2.2 -CoopCheckpoint <path\to\best_coop_4p_a10.pt> -Dtype fp16
+python scripts/package_player_mod.py --spirenet-dir .tools/spirenet-weights/v2.2 --coop-checkpoint <path/to/best_coop_4p_a10.pt>
 ```
 
 ### Versioning & Tag-Triggered CI/CD Release
 
 The repository uses a dual-track tag convention:
 - **Mod feature/code releases (SemVer)**: Use `vX.Y.Z` tags matching `version` in [Sts2AiAutoPlay.json](./src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json). Pushing a `v*` tag triggers [release.yml](./.github/workflows/release.yml) to verify version parity, run pure .NET 9 and seed-domain tests, and publish a GitHub Release using [CHANGELOG.md](./CHANGELOG.md) (including a plain-language bilingual summary ready to paste into Steam Workshop comments).
-- **Weekly co-op model drops**: Continue using `coop-models-YYYYMMDD-HHmm` tags via [check_spirenet_and_release.ps1](./scripts/check_spirenet_and_release.ps1).
+- **Weekly co-op model drops**: Continue using `coop-models-YYYYMMDD-HHmm` tags via [check_spirenet_and_release.py](./scripts/check_spirenet_and_release.py).
 
-```powershell
+```bash
 # Preview version bump without modifying files or pushing
-.\scripts\release.ps1 -Version 0.2.0 -DryRun
+python scripts/release.py --version 0.2.0 --dry-run
 
-# Bump version, sync Workshop changeNote, tag, push (triggers GitHub Release CI), package/upload the full Mod ZIP, upload to Steam Workshop, and sync 10-language descriptions (all enabled by default; pass -PackageAndUpload:$false / -UploadWorkshop:$false / -SyncWorkshopI18n:$false to skip)
-.\scripts\release.ps1 -Version 0.2.0 -ChangeNote "中文摘要 / English summary" -Push
-# ModUploader.exe is auto-detected from PATH or .tools\sts2-mod-uploader\; override with -ModUploaderPath if needed
+# Bump version, sync Workshop changeNote, tag, push (triggers GitHub Release CI), package/upload the full Mod ZIP, upload to Steam Workshop, and sync 10-language descriptions (all enabled by default; pass --no-package-upload / --no-workshop / --no-i18n to skip)
+python scripts/release.py --version 0.2.0 --change-note "中文摘要 / English summary" --push
+# ModUploader.exe is auto-detected from PATH or .tools/sts2-mod-uploader/; override with --mod-uploader if needed
 ```
 
-> Note: Because `sts2.dll`, `GodotSharp.dll`, and local model weights are not committed to Git, GitHub-hosted runners ([ci.yml](./.github/workflows/ci.yml) / [release.yml](./.github/workflows/release.yml)) run pure .NET 9 inference tests, seed-domain tests, manifest checks, and release note publishing. The complete installable Mod ZIP is uploaded locally via `-PackageAndUpload`. For a standalone command guide covering **local-only packaging**, **GitHub-only release**, and **Steam Workshop-only upload**, see [docs/RELEASE.md](./docs/RELEASE.md).
+> Note: Because `sts2.dll`, `GodotSharp.dll`, and local model weights are not committed to Git, GitHub-hosted runners ([ci.yml](./.github/workflows/ci.yml) / [release.yml](./.github/workflows/release.yml)) run pure .NET 9 inference tests, seed-domain tests, manifest checks, and release note publishing. The complete installable Mod ZIP is uploaded locally by `scripts/release.py`. For a standalone command guide covering **local-only packaging**, **GitHub-only release**, and **Steam Workshop-only upload**, see [docs/RELEASE.md](./docs/RELEASE.md).
 
 Build outputs are written to two locations:
 - Local one-click installer: `dist\Sts2AiAutoPlay\` (run `Install_Sts2AiAutoPlay.bat` to install into the game directory)
 - Clean Steam Workshop workspace: `dist\Sts2AiAutoPlay_Workshop\` (passes PE rules 1–5 self-audit; upload with `ModUploader.exe upload -w dist\Sts2AiAutoPlay_Workshop` and check with `ModUploader.exe status -w dist\Sts2AiAutoPlay_Workshop`)
-- Multi-language Workshop sync: 10 Steam languages included in [workshop/i18n/](src/Sts2Rl.PlayerMod/workshop/i18n/); after uploading the main package, run `.\scripts\sync_workshop_i18n.ps1` (supports `-DryRun` and `-Languages schinese,english`)
+- Multi-language Workshop sync: 10 Steam languages included in [workshop/i18n/](src/Sts2Rl.PlayerMod/workshop/i18n/); after uploading the main package, run `python scripts/sync_workshop_i18n.py` (supports `--dry-run` and `--languages schinese,english`)
 
 In-game hotkeys & HUD controls:
 - `F7`: Execute 1 best AI action immediately (also clickable via `Step [F7]` or any item in the Top-5 list)

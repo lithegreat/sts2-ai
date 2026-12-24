@@ -1,0 +1,128 @@
+"""Shared helpers for the packaging and release scripts (Windows, WSL and Linux)."""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DOTNET_ENV = {"DOTNET_NOLOGO": "1", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+IS_WINDOWS = sys.platform == "win32"
+IS_WSL = sys.platform == "linux" and "microsoft" in platform.release().lower()
+
+
+class ScriptError(RuntimeError):
+    """A failure with a message meant for the person running the script."""
+
+
+def run(command: list[Any], *, cwd: Path = REPO_ROOT, env: dict[str, str] | None = None) -> None:
+    args = [str(part) for part in command]
+    try:
+        code = subprocess.run(args, cwd=cwd, env={**os.environ, **DOTNET_ENV, **(env or {})}).returncode
+    except FileNotFoundError as exc:
+        raise ScriptError(f"Command not found: {args[0]}") from exc
+    if code != 0:
+        raise ScriptError(f"Command failed with exit code {code}: {' '.join(args)}")
+
+
+def capture(command: list[Any], *, cwd: Path = REPO_ROOT, env: dict[str, str] | None = None) -> str | None:
+    """Stdout of a command, or None when it is missing or fails."""
+    try:
+        done = subprocess.run(
+            [str(part) for part in command], cwd=cwd, env={**os.environ, **(env or {})},
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+    except FileNotFoundError:
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def data_path(relative: str) -> Path:
+    """An untracked path (venv, run artifacts); git worktrees fall back to the main checkout."""
+    local = REPO_ROOT / relative
+    if local.exists():
+        return local
+    common = capture(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"])
+    if common:
+        main = Path(common.strip()).parent / relative
+        if main.exists():
+            return main
+    return local
+
+
+def venv_python() -> str:
+    python = data_path(".venv") / ("Scripts/python.exe" if IS_WINDOWS else "bin/python")
+    return str(python) if python.exists() else sys.executable
+
+
+def python_env() -> dict[str, str]:
+    return {"PYTHONPATH": str(REPO_ROOT / "python"), "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+
+
+def read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+
+def make_zip(source: Path, archive: Path) -> None:
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zipped:
+        for file in sorted(source.rglob("*")):
+            if file.is_file():
+                zipped.write(file, file.relative_to(source).as_posix())
+    print(f"Created archive: {archive} ({archive.stat().st_size / 2**20:.1f} MB)")
+
+
+def windows_path(path: Path) -> str:
+    """``path`` as a Windows program expects it."""
+    if not IS_WSL:
+        return str(path)
+    converted = capture(["wslpath", "-w", path])
+    if converted is None:
+        raise ScriptError(f"wslpath could not convert {path}")
+    return converted.strip()
+
+
+def copy_files(source: Path, target: Path) -> None:
+    """Copy contents only: metadata calls can fail on Windows drives mounted in WSL."""
+    for file in source.rglob("*"):
+        if file.is_file():
+            destination = target / file.relative_to(source)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, destination)
+
+
+@contextmanager
+def windows_stage() -> Iterator[Path]:
+    """A temporary folder on the Windows drive: Windows tools are unreliable on \\\\wsl.localhost paths."""
+    temp = capture(["cmd.exe", "/d", "/c", "echo %TEMP%"], cwd=Path("/mnt/c"))
+    linux_temp = capture(["wslpath", "-u", temp.strip()]) if temp else None
+    if not linux_temp:
+        raise ScriptError("Could not locate the Windows %TEMP% folder through cmd.exe")
+    stage = Path(tempfile.mkdtemp(prefix="sts2-release-", dir=linux_temp.strip()))
+    try:
+        yield stage
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def run_script(main: Any) -> None:
+    for stream in (sys.stdout, sys.stderr):
+        # Keep our output ordered with the child processes' and printable on any console code page.
+        stream.reconfigure(line_buffering=True, errors="replace")
+    try:
+        main()
+    except ScriptError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None

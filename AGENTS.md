@@ -18,12 +18,12 @@
 3. **种子域物理隔离**
    - 训练种子 `[0, 0x7FFFFFFF]` 与评估种子 `[0x80000000, 0xFFFFFFFF]` 严格互斥（见 `schemas/seed_domains_v1.json` 与 `python/sts2_rl/seeds.py`）；评估集不得进入训练采样。
 4. **运行环境与安全边界**
-   - Windows 11 原生环境，PowerShell 7，使用 Windows 路径分隔符；.NET SDK 锁定为 `global.json` 中的 `9.0.321`。
-   - 玩家端 Mod 必须保持纯托管 .NET 9（零原生 DLL / P/Invoke / `System.IO` / `System.Net` / 进程调用，全部读写经 `ModStorage`），并保证 `package_player_mod.ps1` 的 Steam Workshop 规则 1–5 PE 自检通过。
+   - 支持 Windows 11 原生与 WSL2；`scripts/` 下的打包发布脚本是跨平台 Python，不要新增 PowerShell 脚本；.NET SDK 锁定为 `global.json` 中的 `9.0.321`。
+   - 玩家端 Mod 必须保持纯托管 .NET 9（零原生 DLL / P/Invoke / `System.IO` / `System.Net` / 进程调用，全部读写经 `ModStorage`），并保证 `package_player_mod.py` 的 Steam Workshop 规则 1–5 PE 自检（`src/Sts2Rl.PeAudit`）通过。
    - 严禁向游戏原始安装目录或用户个人 Steam 存档写入任何测试/训练文件。
 5. **文档与代码同步**
    - 凡新增模块、改动架构/协议/导出格式、增删 CLI 参数或变更用户可见行为，必须在同一任务中及时更新 `README.md`、`docs/GUIDE.md`、`docs/SPIRENET_COOP.md` 与 `AGENTS.md`（保持 `AGENTS.md` 渐进式披露的精简结构）。
-   - 凡玩家端 Mod（`Sts2Rl.PlayerMod` / `Sts2Rl.Inference` / `Sts2Rl.SpireObs` 或内置模型胜率）有功能或表现改变，必须在同一任务中同步更新创意工坊描述（`src/Sts2Rl.PlayerMod/workshop/description.txt` 与 `src/Sts2Rl.PlayerMod/workshop/i18n/` 下全部语言文件），并在需要时通过 `scripts/sync_workshop_i18n.ps1` 校验/同步。
+   - 凡玩家端 Mod（`Sts2Rl.PlayerMod` / `Sts2Rl.Inference` / `Sts2Rl.SpireObs` 或内置模型胜率）有功能或表现改变，必须在同一任务中同步更新创意工坊描述（`src/Sts2Rl.PlayerMod/workshop/description.txt` 与 `src/Sts2Rl.PlayerMod/workshop/i18n/` 下全部语言文件），并在需要时通过 `scripts/sync_workshop_i18n.py` 校验/同步。
 6. **原子化 Git 提交**
    - 每次提交只包含一个逻辑完整、可独立回滚的变更；提交前确认 `git status` 与 `git diff` 干净准确。
 
@@ -39,7 +39,7 @@ $env:DOTNET_NOLOGO = '1'; $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Release
 
 # 玩家端 Mod 编译与打包自检（cwd: D:\ss_ai）
-.\scripts\package_player_mod.ps1 -Dtype fp16
+python scripts/package_player_mod.py
 ```
 
 ---
@@ -52,7 +52,7 @@ dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Re
 |---|---|---|---|
 | **SpireNet 多人合作训练 / 评估 / 监控** | `configs/coop/`（WSL RTX 5070 `full_2p_wsl` 需要 28GB WSL 内存上限，64 环境；低内存宿主见 `configs/coop/hosts/`）、`python/sts2_rl/coop_config.py`、`coop_gate.py`（打包选模）、`runtime_overrides.py`、`spirenet_coop_finetune.py`、`spirenet_coop_autopilot.py`、`eval_coop_vs_specialists.py`、`spirenet_tb_bridge.py`、`steam_presence.py`、`seeds.py`、`third_party/spirenet/` | `docs/SPIRENET_COOP.md`、`schemas/seed_domains_v1.json` | `pytest tests/test_seeds.py tests/test_coop_config.py tests/test_runtime_overrides.py tests/test_spirenet_coop.py` + `--prepare-only` 冒烟 |
 | **纯 .NET 9 SpireNet 推理引擎 / `.snm` 导出** | `src/Sts2Rl.Inference/`（`SpireNet/`、`TensorOps.cs`、`CharacterModelResolver.cs`、`CoopYieldGuard.cs`、`SaveLoadGuard.cs`、`ActionStabilityGuard.cs`、`PlayerUxGuard.cs`、`HudPreferences.cs`）、`python/sts2_rl/export_spirenet.py`、`python/sts2_rl/codegen_snm_loader.py`、`schemas/spirenet/upstream_release.json` | `python/tests/test_spirenet_parity.py`、`schemas/spirenet/upstream_release.json` | `dotnet run --project tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj -c Release` + `pytest tests/test_spirenet_parity.py` |
-| **玩家端 Mod（HUD / 观测 / 打包 / 工坊发布）** | `src/Sts2Rl.PlayerMod/`（`PlayerAiMod*.cs`、`AiModOverlay.cs`、`HudTheme.cs`、`HudStrings.cs`、`workshop/`）、`src/Sts2Rl.SpireObs/`（`SpireUiAnchors.cs`、`DrawKnowledgeTracker.cs`）、`src/Sts2Rl.WorkshopI18n/`、`scripts/package_player_mod.ps1`、`scripts/release.ps1`、`scripts/check_spirenet_and_release.ps1`、`scripts/sync_workshop_i18n.ps1`、`.github/workflows/`、`CHANGELOG.md` | `scripts/package_player_mod.ps1`（产物清单、PE 规则 1–5 自检与安装布局） | `dotnet build src\Sts2Rl.PlayerMod\Sts2AiAutoPlay.csproj -c Release` + `.\scripts\package_player_mod.ps1 -Dtype fp16` |
+| **玩家端 Mod（HUD / 观测 / 打包 / 工坊发布）** | `src/Sts2Rl.PlayerMod/`（`PlayerAiMod*.cs`、`AiModOverlay.cs`、`HudTheme.cs`、`HudStrings.cs`、`workshop/`）、`src/Sts2Rl.SpireObs/`（`SpireUiAnchors.cs`、`DrawKnowledgeTracker.cs`）、`src/Sts2Rl.WorkshopI18n/`、`src/Sts2Rl.PeAudit/`、`scripts/`（`package_player_mod.py`、`release.py`、`check_spirenet_and_release.py`、`sync_workshop_i18n.py`、`release_common.py`）、`.github/workflows/`、`CHANGELOG.md` | `scripts/package_player_mod.py`（产物清单、PE 规则 1–5 自检与安装布局） | `python scripts/package_player_mod.py` + `pytest tests/test_release_scripts.py` |
 
 ---
 

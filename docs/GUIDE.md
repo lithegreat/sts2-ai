@@ -55,10 +55,10 @@
 ### 场景 A：我想在游戏里直接体验 AI 助手 / 自动游玩
 
 #### 第 1 步：打包或获取 Mod
-如果你从源码打包，在项目根目录 `D:\ss_ai` 打开 PowerShell 7 运行：
+如果你从源码打包，在项目根目录运行（Windows 与 WSL2 相同）：
 
-```powershell
-.\scripts\package_player_mod.ps1 -Dtype fp16
+```bash
+python scripts/package_player_mod.py
 ```
 
 脚本会自动完成：编译 `Sts2AiAutoPlay`、导出 6 个单人专精 `.snm` 与达标的多人 `COOP.snm` / `COOP_2P.snm`、在 `dist\Sts2AiAutoPlay\` 生成一键安装脚本，并同步在 `dist\Sts2AiAutoPlay_Workshop\` 构建通过规则 1–5 PE 自检的 Steam Workshop 上传工作区。
@@ -87,7 +87,7 @@
 
 #### 第 1 步：准备环境
 确保本机已安装：
-- Windows 11 + PowerShell 7
+- Windows 11 或 WSL2
 - .NET 9 SDK（`9.0.321`，仓库内 `global.json` 已锁定）
 - Python 3.12 与支持 CUDA 的 NVIDIA 显卡
 
@@ -147,12 +147,12 @@ $env:PYTHONPATH = 'D:\ss_ai\python'
 
 完整的打包与发布命令（**只本地打包** / **只上传 GitHub** / **只上传创意工坊** / **一键全量发布**）见独立文档 [RELEASE.md](./RELEASE.md)。常用速览：
 
-```powershell
+```bash
 # 一键重新打包玩家端 Mod 与 Workshop 工作区
-.\scripts\package_player_mod.ps1 -Dtype fp16
+python scripts/package_player_mod.py
 
-# 检查上游 YuuLuo/spirenet 新模型与本地达标多人模型（支持 -DryRun 与 -RegisterWeeklyTask）
-.\scripts\check_spirenet_and_release.ps1 -DryRun
+# 检查上游 YuuLuo/spirenet 新模型与本地达标多人模型（支持 --dry-run 与 --register-weekly-task）
+python scripts/check_spirenet_and_release.py --dry-run
 ```
 
 ---

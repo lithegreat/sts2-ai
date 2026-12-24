@@ -127,7 +127,7 @@ jobs:
               "\n---\n"
               "> **安装包说明 / Artifact Note**：由于 `sts2.dll`、`GodotSharp.dll` 与本地模型权重不纳入 Git 仓库，"
               "云端 CI 负责校验与发布版本说明。完整可安装 Mod 压缩包可在本地运行 "
-              f"`.\\scripts\\release.ps1 -Version {version} -PackageAndUpload` 打包并上传到本 Release。"
+              f"`python scripts/release.py --version {version}` 打包并上传到本 Release。"
           )
 
           Path("release_notes.md").write_text("\n\n".join(notes_parts) + "\n", encoding="utf-8")

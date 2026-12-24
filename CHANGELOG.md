@@ -2,7 +2,7 @@
 
 本项目采用 [Semantic Versioning](https://semver.org/) 管理 Mod 版本：
 - Mod 代码与功能发版使用 `vX.Y.Z` tag（与 [Sts2AiAutoPlay.json](src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json) 的 `version` 严格一致），推送 tag 后自动触发 [release.yml](.github/workflows/release.yml)。
-- 每周自动多人模型包继续由 [check_spirenet_and_release.ps1](scripts/check_spirenet_and_release.ps1) 使用 `coop-models-YYYYMMDD-HHmm` tag 发布。
+- 每周自动多人模型包继续由 [check_spirenet_and_release.py](scripts/check_spirenet_and_release.py) 使用 `coop-models-YYYYMMDD-HHmm` tag 发布。
 
 每个版本建议包含：
 - **面向玩家（Steam 创意工坊公开评论 / ChangeNote）**：通俗易懂的中英双语更新摘要，可直接复制粘贴到创意工坊评论区。
@@ -12,6 +12,8 @@
 
 ### 开发者变更
 - 项目以 `GPL-3.0-or-later` 授权（新增 [LICENSE](LICENSE)，随 Mod 安装包与创意工坊内容分发）；SpireNet / spire-advisor 部分仍为 MIT。
+- 打包与发布脚本由 PowerShell 改为跨平台 Python（`scripts/*.py`，参数改为 `--kebab-case`），PE 合规检查移入 `src/Sts2Rl.PeAudit`。
+- 修复安装脚本两处转义错误（标题中的 `&`、末行的 `<CHARACTER>`），安装文件固定使用 CRLF 换行。
 
 ## [0.1.3] - 2026-12-24
 
@@ -81,5 +83,5 @@
 
 ### 开发者变更
 - 完成 SpireNet `v2.2` 纯 .NET 9 全 6 角色移植与数值对齐（`reset_flags=134216475`），并向后兼容 `v2.1` 多人权重（`reset_flags=15131`）。
-- 建立基于 `v*` tag 的版本管理、GitHub Actions CI/CD（[ci.yml](.github/workflows/ci.yml)、[release.yml](.github/workflows/release.yml)）与本地发布辅助脚本（[release.ps1](scripts/release.ps1)）。
+- 建立基于 `v*` tag 的版本管理、GitHub Actions CI/CD（[ci.yml](.github/workflows/ci.yml)、[release.yml](.github/workflows/release.yml)）与本地发布辅助脚本（当时为 `release.ps1`）。
 - 修复 Windows 下 `spirenet_coop_autopilot` / `spirenet_coop_finetune` 启动子进程弹出 `python.exe` 终端窗口的问题。
