@@ -5,6 +5,7 @@ using Godot;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Runs;
+using SpireAdvisor.Decisions;
 using Sts2Rl.Inference;
 
 namespace Sts2AiAutoPlay;
@@ -48,6 +49,7 @@ public static partial class PlayerAiMod
         try
         {
             _storage = ModStorage.For(ModId);
+            Labels.Translate = key => HudLocalization.Current.ActionLabel(key);
             InitSpireNetSubsystem(_storage);
             bool hasSpireNet = _spireScanner != null && (_activeSnm != null || HasAnySpireNetModel(_storage));
             if (!hasSpireNet)
@@ -180,7 +182,7 @@ public static partial class PlayerAiMod
             _stepOnceRequested = false;
             _pendingManualActionId = -1;
             CircuitBreaker.Reset();
-            _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
+            _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
             _overlay?.SetDecisionTransition(strings.StatusTransition);
             return true;
         }
@@ -231,12 +233,6 @@ public static partial class PlayerAiMod
     private static void CycleSpeed()
     {
         StepSpeed(1);
-    }
-
-    private static void ToggleGuard()
-    {
-        GuardOptions.Enabled = !GuardOptions.Enabled;
-        GD.Print($"[Sts2AiAutoPlay] UXGuard -> {(GuardOptions.Enabled ? "ON" : "OFF")}");
     }
 
     private static void PollHotkeys()
@@ -300,7 +296,6 @@ public static partial class PlayerAiMod
                 _overlay.SpeedCycleRequested += CycleSpeed;
                 _overlay.SpeedStepRequested += StepSpeed;
                 _overlay.StepOnceRequested += RequestStepOnce;
-                _overlay.GuardToggleRequested += ToggleGuard;
                 _overlay.ActionSelected += RequestManualAction;
             }
 
@@ -308,11 +303,11 @@ public static partial class PlayerAiMod
             PollHotkeys();
             _overlay?.Tick();
 
-            HudStrings strings = HudStrings.Current;
+            HudStrings strings = HudLocalization.Current;
             float delaySec = HudPreferences.GetDelaySeconds(_delayIdx);
             if (!string.IsNullOrEmpty(_loadError))
             {
-                _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, _loadError);
+                _overlay?.UpdateHeader(_mode, delaySec, _loadError);
                 _overlay?.ClearRecommendations(_loadError);
                 continue;
             }
@@ -321,7 +316,7 @@ public static partial class PlayerAiMod
             {
                 _stepOnceRequested = false;
                 _pendingManualActionId = -1;
-                _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, strings.StatusPaused);
+                _overlay?.UpdateHeader(_mode, delaySec, strings.StatusPaused);
                 _overlay?.ClearRecommendations(strings.StatusPaused);
                 continue;
             }
@@ -354,7 +349,7 @@ public static partial class PlayerAiMod
                 v => notReadySinceMs = v,
                 () => notReadySinceMs))
             {
-                _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, strings.StatusWaiting);
+                _overlay?.UpdateHeader(_mode, delaySec, strings.StatusWaiting);
                 _overlay?.ClearRecommendations(strings.StatusWaiting);
             }
             }

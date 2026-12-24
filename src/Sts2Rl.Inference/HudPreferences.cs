@@ -12,6 +12,7 @@ public sealed class HudPreferences
     public float PosX { get; set; }
     public float PosY { get; set; }
     public bool Collapsed { get; set; }
+    public bool Compact { get; set; }
     public int OpacityLevel { get; set; }
     public bool ShowFloatingBadges { get; set; } = true;
     public int DelayPresetIndex { get; set; } = DefaultDelayPresetIndex;
@@ -20,6 +21,7 @@ public sealed class HudPreferences
     {
         1 => 0.86f,
         2 => 0.68f,
+        3 => 0.50f,
         _ => 1.00f
     };
 
@@ -27,13 +29,14 @@ public sealed class HudPreferences
     {
         1 => "85%",
         2 => "70%",
+        3 => "50%",
         _ => "100%"
     };
 
     public static int NormalizeOpacityLevel(int level)
     {
-        int normalized = level % 3;
-        return normalized < 0 ? normalized + 3 : normalized;
+        int normalized = level % 4;
+        return normalized < 0 ? normalized + 4 : normalized;
     }
 
     public static int NormalizeDelayPresetIndex(int index)
@@ -56,6 +59,7 @@ public sealed class HudPreferences
             PosX = validPos ? PosX : 0f,
             PosY = validPos ? PosY : 0f,
             Collapsed = Collapsed,
+            Compact = Compact,
             OpacityLevel = NormalizeOpacityLevel(OpacityLevel),
             ShowFloatingBadges = ShowFloatingBadges,
             DelayPresetIndex = NormalizeDelayPresetIndex(DelayPresetIndex)

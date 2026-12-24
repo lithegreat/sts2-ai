@@ -12,7 +12,7 @@ Ein KI-Assistent mit Zugvorschlägen und Auto-Play für Slay the Spire 2. Einfac
   — [b]ADV[/b]: Nur Empfehlungen und Wahrscheinlichkeiten
   — [b]CMBT[/b]: Nur Kämpfe automatisch spielen
   — [b]FULL[/b]: Kompletter Lauf automatisch (Kämpfe, Belohnungen, Karte, Läden, Lagerfeuer und Ereignisse)
-[*] [b]Klar & sicher[/b]: Geschätzte Siegquote, LP nach dem Kampf, Prozent-Badges und [b]Klick zum sofortigen Ausführen[/b]; verschieb-/einklappbares Panel; Schutz vor Trank-Fehlern und Auto-Pause bei Problemen.
+[*] [b]Klar & sicher[/b]: Geschätzte Siegquote, LP nach dem Kampf, Prozent-Badges und [b]Klick zum sofortigen Ausführen[/b]; verschieb-/einklappbares Panel mit Kompaktmodus, der nur den besten Zug zeigt; Schutz vor Trank-Fehlern und Auto-Pause bei Problemen. Panel und Zugnamen folgen der Spielsprache. [i]Hinweis: Alle Sprachen außer Chinesisch und Englisch (auch diese Beschreibung) sind KI-Übersetzungen.[/i]
 [/list]
 
 [h2]Funktionen — Koop / Mehrspieler[/h2]
@@ -32,7 +32,7 @@ Ein KI-Assistent mit Zugvorschlägen und Auto-Play für Slay the Spire 2. Einfac
 [h2]Hotkeys[/h2]
 [list]
 [*] [b]F7[/b]: Sofort 1 Zug ausführen
-[*] [b]F8[/b]: Modus wechseln (OFF / ADV / CMBT / FULL)
+[*] [b]F8[/b]: Modus wechseln (OFF / ADV / CMBT / FULL) oder auf den Modus in der Titelleiste klicken
 [*] [b]F9[/b]: Geschwindigkeit ändern (6 Stufen, 0,10–2,50 s; Links-/Rechtsklick)
 [*] [b]F10[/b]: Panel ein-/ausklappen
 [/list]

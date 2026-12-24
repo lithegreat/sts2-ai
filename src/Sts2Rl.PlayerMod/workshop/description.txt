@@ -13,7 +13,7 @@ An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no e
   — [b]ADV（提示）[/b]：只给建议和推荐比例，不出牌
   — [b]CMBT（自动战斗）[/b]：战斗交给 AI，选牌、买东西和走地图自己来
   — [b]FULL（全程代打）[/b]：战斗、选牌、走地图、商店、营火和事件全部自动打
-[*] [b]直观好用 & 防手滑[/b]：面板显示预估胜率和战后血量，牌面与选项直接标出推荐比例，[b]点一下建议就能打出[/b]；面板可拖动、双击复位、调透明度或折叠；防乱丢有用药水，先拿齐金币和遗物再走，异常自动暂停。
+[*] [b]直观好用 & 防手滑[/b]：面板显示预估胜率和战后血量，牌面与选项直接标出推荐比例，[b]点一下建议就能打出[/b]；面板可拖动、双击复位、调透明度或折叠，还有只显示首选推荐的精简模式；防乱丢有用药水，先拿齐金币和遗物再走，异常自动暂停。面板与动作名称跟随游戏语言（10 种语言，除中文和英文外均为 AI 翻译）。
 [/list]
 
 [h2]主要功能（联机）[/h2]
@@ -33,7 +33,7 @@ An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no e
 [h2]快捷键 / Hotkeys[/h2]
 [list]
 [*] [b]F7[/b]：让 AI 立刻走一步 / Take 1 action now
-[*] [b]F8[/b]：切换模式（OFF / ADV / CMBT / FULL） / Switch mode
+[*] [b]F8[/b]：切换模式（OFF / ADV / CMBT / FULL），也可点击标题栏的模式名 / Switch mode, or click the mode label
 [*] [b]F9[/b]：调节出牌速度（0.10s ~ 2.50s 共 6 档，支持左/右键切换） / Change speed (6 steps, 0.10s–2.50s)
 [*] [b]F10[/b]：折叠 / 展开面板 / Collapse or expand panel
 [/list]
@@ -44,7 +44,7 @@ An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no e
 [list]
 [*] [b]Fair Play Only[/b]: Only sees what is visible on screen (hand, HP, enemy intents, and map). No peeking at draw order or hidden events.
 [*] [b]6 Character Specialists[/b]: Dedicated model for Ironclad, Silent, Defect, Regent, Necrobinder, and Fool.
-[*] [b]4 Modes & Safety Nets[/b]: [b]OFF[/b], [b]ADV[/b], [b]CMBT[/b] (combat only), and [b]FULL[/b] (entire run). Shows win rate, post-fight HP, clickable Top-5 suggestions, draggable/foldable panel, and auto-pause guards.
+[*] [b]4 Modes & Safety Nets[/b]: [b]OFF[/b], [b]ADV[/b], [b]CMBT[/b] (combat only), and [b]FULL[/b] (entire run). Shows win rate, post-fight HP, clickable Top-5 suggestions, draggable/foldable panel with a compact top-move mode, and auto-pause guards. The panel follows the game language (10 languages; all except Chinese and English are AI translations).
 [/list]
 [b]Co-op / Multiplayer Features[/b]
 [list]

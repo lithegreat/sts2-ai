@@ -1,4 +1,3 @@
-using System;
 using Godot;
 
 namespace SpireAdvisor
@@ -8,18 +7,6 @@ namespace SpireAdvisor
         public static void Info(string msg) => GD.Print($"[Sts2AiAutoPlay/SpireObs] {msg}");
         public static void Warn(string msg) => GD.Print($"[Sts2AiAutoPlay/SpireObs][WARN] {msg}");
         public static void Error(string msg) => GD.PrintErr($"[Sts2AiAutoPlay/SpireObs][ERR] {msg}");
-    }
-
-    internal static class Config
-    {
-        public static string NormalizeLanguage(string? setting)
-        {
-            if (string.IsNullOrWhiteSpace(setting)) return "auto";
-            string s = setting.Trim().ToLowerInvariant();
-            if (s.StartsWith("zh", StringComparison.Ordinal)) return "zh";
-            if (s.StartsWith("en", StringComparison.Ordinal)) return "en";
-            return "auto";
-        }
     }
 }
 

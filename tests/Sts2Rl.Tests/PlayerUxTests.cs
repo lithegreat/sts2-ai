@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Sts2Rl.Inference;
 using Sts2Rl.Inference.SpireNet;
 
@@ -145,7 +148,8 @@ internal static partial class Program
             PosX = 412.5f,
             PosY = 96.25f,
             Collapsed = true,
-            OpacityLevel = 5, // normalizes mod 3 -> 2
+            Compact = true,
+            OpacityLevel = 7, // normalizes mod 4 -> 3
             ShowFloatingBadges = false,
             DelayPresetIndex = -1 // normalizes wrap-around -> last preset (2.50s)
         };
@@ -155,7 +159,8 @@ internal static partial class Program
             && MathF.Abs(loaded.PosX - 412.5f) < 0.01f
             && MathF.Abs(loaded.PosY - 96.25f) < 0.01f
             && loaded.Collapsed
-            && loaded.OpacityLevel == 2
+            && loaded.Compact
+            && loaded.OpacityLevel == 3
             && !loaded.ShowFloatingBadges
             && loaded.DelayPresetIndex == HudPreferences.DelayPresets.Length - 1
             && MathF.Abs(HudPreferences.GetDelaySeconds(loaded.DelayPresetIndex) - 2.50f) < 0.001f,
@@ -164,10 +169,74 @@ internal static partial class Program
         HudPreferences fallback = HudPreferencesCodec.Deserialize("{ invalid json");
         Assert(!fallback.HasCustomPosition
             && !fallback.Collapsed
+            && !fallback.Compact
             && fallback.ShowFloatingBadges
             && fallback.OpacityLevel == 0
             && fallback.DelayPresetIndex == HudPreferences.DefaultDelayPresetIndex,
             "Corrupted HUD preferences JSON must fall back safely to defaults.");
+    }
+
+    private static void HudLocalizationTest()
+    {
+        Assert(HudStrings.NormalizeLanguageCode("zh_TW") == "zht"
+            && HudStrings.NormalizeLanguageCode("zh_CN") == "zhs"
+            && HudStrings.NormalizeLanguageCode("en-US") == "eng"
+            && HudStrings.NormalizeLanguageCode("deu") == "deu"
+            && HudStrings.NormalizeLanguageCode("spa") == "esp"
+            && HudStrings.NormalizeLanguageCode(null) == "eng",
+            "Game language codes and OS locales must map to HUD table names.");
+
+        var partial = new HudStrings("{\"Title\":\"T\"}", new HudStrings("{\"Title\":\"E\",\"StepButton\":\"Step\"}"));
+        Assert(partial.Title == "T" && partial.StepButton == "Step", "Missing HUD entries must fall back to English.");
+
+        string dir = Path.Combine(AppContext.BaseDirectory, "i18n");
+        var english = new HudStrings(File.ReadAllText(Path.Combine(dir, "eng.json")));
+        const BindingFlags members = BindingFlags.Public | BindingFlags.Instance;
+        foreach (PropertyInfo property in typeof(HudStrings).GetProperties(members))
+        {
+            Assert((string)property.GetValue(english)! != property.Name, $"eng.json is missing {property.Name}.");
+        }
+        foreach (MethodInfo method in typeof(HudStrings).GetMethods(members | BindingFlags.DeclaredOnly))
+        {
+            if (method.IsSpecialName)
+            {
+                continue;
+            }
+            ParameterInfo[] parameters = method.GetParameters();
+            Type first = parameters[0].ParameterType;
+            object[] variants = first.IsEnum ? Enum.GetValues(first).Cast<object>().ToArray()
+                : first == typeof(bool) ? new object[] { false, true }
+                : new object[] { first == typeof(string) ? "x" : Convert.ChangeType(1, first) };
+            foreach (object variant in variants)
+            {
+                object[] args = parameters
+                    .Select(p => p.ParameterType == typeof(string) ? "x" : Convert.ChangeType(1, p.ParameterType.IsEnum ? typeof(int) : p.ParameterType))
+                    .ToArray();
+                args[0] = variant;
+                Assert(!((string)method.Invoke(english, args)!).StartsWith(method.Name, StringComparison.Ordinal),
+                    $"eng.json is missing {method.Name}({variant}).");
+            }
+        }
+
+        static Dictionary<string, string> Placeholders(string path) =>
+            JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path))!.ToDictionary(
+                pair => pair.Key,
+                pair => string.Join(",", Regex.Matches(pair.Value, @"\{(\d+)").Select(m => m.Groups[1].Value).Order()));
+
+        Dictionary<string, string> expected = Placeholders(Path.Combine(dir, "eng.json"));
+        foreach (string file in Directory.GetFiles(dir, "*.json"))
+        {
+            Dictionary<string, string> actual = Placeholders(file);
+            Assert(actual.Count == expected.Count
+                && expected.All(pair => actual.GetValueOrDefault(pair.Key) == pair.Value),
+                $"{Path.GetFileName(file)} must define the same keys and placeholders as eng.json.");
+        }
+
+        // Every fixed word the action list asks for must exist in the tables.
+        foreach (Match m in Regex.Matches(File.ReadAllText(Path.Combine(dir, "Labels.cs")), @"\bL\(""(\w+)"""))
+        {
+            Assert(expected.ContainsKey("Label." + m.Groups[1].Value), $"eng.json is missing Label.{m.Groups[1].Value}.");
+        }
     }
 
     private static void SaveLoadAndMultiplayerResyncTest()

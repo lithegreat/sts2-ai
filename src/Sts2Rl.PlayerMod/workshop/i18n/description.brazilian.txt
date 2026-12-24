@@ -12,7 +12,7 @@ Adiciona um assistente de IA com sugestões e jogo automático ao Slay the Spire
   — [b]ADV[/b]: apenas sugestões e probabilidades
   — [b]CMBT[/b]: jogo automático apenas no combate
   — [b]FULL[/b]: partida inteira automática (combates, recompensas, mapa, lojas, fogueiras e eventos)
-[*] [b]Claro e seguro[/b]: taxa de vitória estimada, PV após combate, porcentagens e [b]clique para jogar na hora[/b]; painel móvel/recolhível; proteções e pausa automática em caso de erro.
+[*] [b]Claro e seguro[/b]: taxa de vitória estimada, PV após combate, porcentagens e [b]clique para jogar na hora[/b]; painel móvel/recolhível, com modo compacto que mostra só a melhor jogada; proteções e pausa automática em caso de erro. O painel e os nomes das jogadas seguem o idioma do jogo. [i]Obs.: todos os idiomas exceto chinês e inglês (incluindo esta descrição) são traduções feitas por IA.[/i]
 [/list]
 
 [h2]Recursos — Cooperativo / Multijogador[/h2]
@@ -32,7 +32,7 @@ Adiciona um assistente de IA com sugestões e jogo automático ao Slay the Spire
 [h2]Atalhos[/h2]
 [list]
 [*] [b]F7[/b]: executar 1 ação agora
-[*] [b]F8[/b]: alternar modo (OFF / ADV / CMBT / FULL)
+[*] [b]F8[/b]: alternar modo (OFF / ADV / CMBT / FULL); ou clique no modo na barra de título
 [*] [b]F9[/b]: alterar velocidade (6 níveis, 0.10–2.50 s; clique esq./dir.)
 [*] [b]F10[/b]: recolher / expandir o painel
 [/list]

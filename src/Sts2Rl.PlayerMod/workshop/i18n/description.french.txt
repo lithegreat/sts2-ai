@@ -12,7 +12,7 @@ Ajoute un assistant IA offrant des suggestions et un mode de jeu automatique à 
   — [b]ADV[/b] : suggestions et probabilités uniquement
   — [b]CMBT[/b] : combats automatiques uniquement
   — [b]FULL[/b] : partie complète automatique (combats, récompenses, carte, boutiques, feux de camp et événements)
-[*] [b]Clair et sécurisé[/b] : taux de victoire estimé, PV après combat, pourcentages sur cartes/boutons et [b]clic pour jouer immédiatement[/b] ; panneau déplaçable/repliable ; protections anti-erreur et pause auto en cas de blocage.
+[*] [b]Clair et sécurisé[/b] : taux de victoire estimé, PV après combat, pourcentages sur cartes/boutons et [b]clic pour jouer immédiatement[/b] ; panneau déplaçable/repliable, avec un mode compact limité au meilleur coup ; protections anti-erreur et pause auto en cas de blocage. Le panneau et le nom des coups suivent la langue du jeu. [i]Remarque : toutes les langues hormis le chinois et l'anglais (y compris cette description) sont traduites par IA.[/i]
 [/list]
 
 [h2]Fonctionnalités — Coop / Multijoueur[/h2]
@@ -32,7 +32,7 @@ Ajoute un assistant IA offrant des suggestions et un mode de jeu automatique à 
 [h2]Raccourcis[/h2]
 [list]
 [*] [b]F7[/b] : exécuter 1 action maintenant
-[*] [b]F8[/b] : changer de mode (OFF / ADV / CMBT / FULL)
+[*] [b]F8[/b] : changer de mode (OFF / ADV / CMBT / FULL), ou cliquer sur le mode dans la barre de titre
 [*] [b]F9[/b] : changer la vitesse (6 paliers, 0,10–2,50 s ; clic gauche/droit)
 [*] [b]F10[/b] : replier / déplier le panneau
 [/list]

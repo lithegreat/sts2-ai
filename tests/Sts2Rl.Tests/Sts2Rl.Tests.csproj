@@ -11,4 +11,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Sts2Rl.Inference\Sts2Rl.Inference.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="..\..\src\Sts2Rl.PlayerMod\i18n\*.json" Link="i18n\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\Sts2Rl.SpireObs\Decisions\Labels.cs" Link="i18n\Labels.cs" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

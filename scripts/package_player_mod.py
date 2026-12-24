@@ -26,7 +26,11 @@ CORE_FILES = (
     "THIRD_PARTY_NOTICES.md",
     "LICENSE",
 )
-DATA_FILES = ("data/spirenet/vocab.json", "data/spirenet/fair-localization-eng.json")
+DATA_FILES = (
+    "data/spirenet/vocab.json",
+    "data/spirenet/fair-localization-eng.json",
+    *sorted(f"data/i18n/{p.name}" for p in (REPO_ROOT / "src/Sts2Rl.PlayerMod/i18n").glob("*.json")),
+)
 FORBIDDEN_CONTENT = (".bat", ".cmd", ".exe", ".ps1", ".py", ".sh", ".so", ".dylib", ".pdb", ".deps.json")
 
 INSTALL_BAT = r"""@echo off
@@ -66,6 +70,7 @@ if not exist "%DEST%" mkdir "%DEST%"
 echo Installing Sts2AiAutoPlay into "%DEST%" ...
 if not exist "%DEST%\data" mkdir "%DEST%\data"
 if not exist "%DEST%\data\spirenet" mkdir "%DEST%\data\spirenet"
+if not exist "%DEST%\data\i18n" mkdir "%DEST%\data\i18n"
 copy /Y "%MOD_SRC%Sts2AiAutoPlay.dll" "%DEST%\" >nul
 copy /Y "%MOD_SRC%Sts2AiAutoPlay.json" "%DEST%\" >nul
 copy /Y "%MOD_SRC%Sts2Rl.Inference.dll" "%DEST%\" >nul
@@ -74,6 +79,7 @@ if exist "%MOD_SRC%THIRD_PARTY_NOTICES.md" copy /Y "%MOD_SRC%THIRD_PARTY_NOTICES
 if exist "%MOD_SRC%LICENSE" copy /Y "%MOD_SRC%LICENSE" "%DEST%\" >nul
 if exist "%MOD_SRC%data\spirenet\vocab.json" copy /Y "%MOD_SRC%data\spirenet\vocab.json" "%DEST%\data\spirenet\" >nul
 if exist "%MOD_SRC%data\spirenet\fair-localization-eng.json" copy /Y "%MOD_SRC%data\spirenet\fair-localization-eng.json" "%DEST%\data\spirenet\" >nul
+if exist "%MOD_SRC%data\i18n\*.json" copy /Y "%MOD_SRC%data\i18n\*.json" "%DEST%\data\i18n\" >nul
 if exist "%MOD_SRC%models\*.snm" (
     if not exist "%DEST%\models" mkdir "%DEST%\models"
     copy /Y "%MOD_SRC%models\*.snm" "%DEST%\models\" >nul
@@ -117,7 +123,7 @@ Features:
 - Modern draggable HUD overlay: drag header to reposition (persisted via official
   ModStorage), double-click header to reset, segmented mode switcher, clickable Top-5
   recommendations with probability bars, KPI cards (Win% / Value / Est.HP / +Floors),
-  opacity cycle, and floating badge toggle.
+  opacity cycle, floating badge toggle, and a compact top-move mode.
 - Hotkeys:
   - F7  : Step Once (execute 1 best AI action immediately).
   - F8  : Cycle Mode (OFF / ADVISOR / AUTO COMBAT / AUTO FULL RUN).
@@ -212,10 +218,11 @@ def build_workshop(out_dir: Path, workshop_dir: Path) -> None:
     content = workshop_dir / "content"
     if content.exists():
         shutil.rmtree(content)
-    (content / "data/spirenet").mkdir(parents=True)
+    content.mkdir(parents=True)
     for name in (*CORE_FILES, *DATA_FILES):
         if not (out_dir / name).is_file():
             raise ScriptError(f"Missing required mod artifact: {out_dir / name}")
+        (content / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(out_dir / name, content / name)
     models = sorted((out_dir / "models").glob("*.snm"))
     if models:

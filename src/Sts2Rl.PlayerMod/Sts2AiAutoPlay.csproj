@@ -26,6 +26,7 @@
     <Content Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\schemas\spirenet\vocab.json" Link="data\spirenet\vocab.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\schemas\spirenet\fair-localization-eng.json" Link="data\spirenet\fair-localization-eng.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="i18n\*.json" Link="data\i18n\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="sts2">

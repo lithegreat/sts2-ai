@@ -15,7 +15,7 @@
 - **严格 POMDP 公平观测**：仅提取玩家 UI 可见的白名单状态（通过 `Sts2Rl.SpireObs` 编码当前手牌、血量、敌人意图、公开牌堆多重集、地图与联机队友可见状态/投票），不读取 RNG、抽牌顺序、未揭示事件或未来掉落。
 - **单人开箱即用（SpireNet 6 角色专精）**：内置纯 .NET 9 SIMD 推理引擎（`Sts2Rl.Inference/SpireNet/`），将 MIT 许可的 SpireNet `v2.2` 全 6 角色专精权重导出为紧凑 FP16 `.snm` 文件（A10 综合胜率 91.83%：机器人 95.6% / 静默 94.3% / 储君 93.4% / 亡灵 92.1% / 铁甲 91.9% / 愚者 83.7%），无需 Python / PyTorch / CUDA 即可在游戏内以毫秒级延迟本地推理。
 - **基于 SpireNet 的多人合作（Co-op）微调与自动驾驶管线**：复用 `third_party/spirenet` 异步 PPO 栈（`spirenet_coop_finetune.py`），支持 2P / 3P / 4P 全 6 角色 A10 微调（含 `lite`、`full`、纯 2P `full_2p` 与 28GB WSL 内存档 `full_2p_wsl`；WSL 档使用 64 个并行环境）、Named Pipe / stdio 高吞吐与双 CUDA Graphs；配套 `spirenet_coop_autopilot.py`（`--party-mode {mixed,2p,4p}`、4 阶段自适应课程热更新、严格隔离评估种子域 `[0x80000000, 0xFFFFFFFF]` 的子进程盲测与 `COOP.snm` / `COOP_2P.snm` 门控部署）、`eval_coop_vs_specialists.py`（6 专精配对盲测基线）、`train_ab.py`（训练 A/B 与吞吐对比）、`spirenet_tb_bridge.py`（轻量 TensorBoard 桥接）与 `steam_presence.py`（Steam 好友训练状态展示）。详见 [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md)。
-- **零外部依赖玩家 Mod（`Sts2AiAutoPlay`）**：仅包含 3 个纯托管 .NET 9 DLL（`Sts2AiAutoPlay.dll`、`Sts2Rl.Inference.dll`、`Sts2Rl.SpireObs.dll`，通过 Steam Workshop 规则 1–5 PE 元数据自检）；单人按角色自动加载 `models\<CHARACTER>.snm`，多人联机按人数优先路由 `models\COOP_2P.snm` → `models\COOP.snm` → 角色专精 `.snm`；提供可自由拖动、自动记忆位置与透明度的中英自适应 HUD（分段模式切换、KPI 卡片、带概率条可点击执行的 Top-5 推荐列表、仅本地席位的分级悬浮角标），内置单人/多人 Save & Load 重载韧性（`SaveLoadGuard`）、非战斗防循环（`SpireNetCycleGuard`）与联机协同让先（`CoopYieldGuard`）。
+- **零外部依赖玩家 Mod（`Sts2AiAutoPlay`）**：仅包含 3 个纯托管 .NET 9 DLL（`Sts2AiAutoPlay.dll`、`Sts2Rl.Inference.dll`、`Sts2Rl.SpireObs.dll`，通过 Steam Workshop 规则 1–5 PE 元数据自检）；单人按角色自动加载 `models\<CHARACTER>.snm`，多人联机按人数优先路由 `models\COOP_2P.snm` → `models\COOP.snm` → 角色专精 `.snm`；提供可自由拖动、自动记忆位置与透明度的跟随游戏语言（10 种）的自适应 HUD（分段模式切换、KPI 卡片、带概率条可点击执行的 Top-5 推荐列表、仅本地席位的分级悬浮角标），内置单人/多人 Save & Load 重载韧性（`SaveLoadGuard`）、非战斗防循环（`SpireNetCycleGuard`）与联机协同让先（`CoopYieldGuard`）。
 - **上游版本追踪与发布**：GitHub Actions 每周对照 `schemas/spirenet/upstream_release.json` 检查 `YuuLuo/spirenet` 新版本；`v*` tag 触发发版 CI/CD，多人模型包在本机运行 `scripts/check_spirenet_and_release.py` 发布。
 
 ## 目录结构
@@ -25,7 +25,7 @@
 ├── src/
 │   ├── Sts2Rl.Inference/      # 纯 .NET 9 SIMD SpireNet (.snm) 推理引擎与玩家端护栏（SpireNetCycleGuard / CoopYieldGuard / SaveLoadGuard / CharacterModelResolver / HudPreferences）
 │   ├── Sts2Rl.SpireObs/       # MIT 许可 SpireHost.Obs 公平观测编码与实时界面扫描/执行适配层（支持单人 + 联机队友状态/投票与本地角标过滤，零 System.IO/Win32）
-│   ├── Sts2Rl.PlayerMod/      # 玩家端 Mod（Sts2AiAutoPlay：可拖动中英自适应 HUD、热键、Advisor/AutoPlay 调度与 Steam Workshop 文案）
+│   ├── Sts2Rl.PlayerMod/      # 玩家端 Mod（Sts2AiAutoPlay：可拖动多语言 HUD、热键、Advisor/AutoPlay 调度与 Steam Workshop 文案）
 │   ├── Sts2Rl.WorkshopI18n/   # Steamworks ISteamUGC 多语言创意工坊文案同步工具
 │   └── Sts2Rl.PeAudit/        # 打包时使用的 Workshop 规则 1–5 PE 元数据检查
 ├── python/
@@ -118,9 +118,9 @@ python scripts/release.py --version 0.2.0 --change-note "中文摘要 / English 
 
 游戏内热键与 HUD 交互：
 - `F7`：单步执行当前 AI 最优动作（也可在 HUD 中点击 `Step [F7]` 或直接点击 Top-5 推荐列表中的任意动作立即执行）
-- `F8`：切换模式（`OFF` / `ADVISOR` / `AUTO COMBAT` / `AUTO FULL RUN`，HUD 顶部提供一键直达分段切换条）
+- `F8`：切换模式（`OFF` / `ADVISOR` / `AUTO COMBAT` / `AUTO FULL RUN`，HUD 顶部提供一键直达分段切换条；点击标题栏的模式标签也可循环切换，右键反向）
 - `F9`：切换自动操作速度（`0.10s` / `0.25s` / `0.45s` / `0.80s` / `1.50s` / `2.50s`，HUD 速度按钮支持左键下一档、右键上一档并自动记忆）
-- `F10`：折叠 / 展开 AI HUD 面板（拖动标题栏可自由移动并经由官方 `ModStorage` 自动保存位置与偏好，双击标题栏复位至右上角；支持透明度切换与 `Guard` / `Tags` 悬浮角标开关）
+- `F10`：折叠 / 展开 AI HUD 面板（拖动标题栏可自由移动并经由官方 `ModStorage` 自动保存位置与偏好，双击标题栏复位至右上角；支持透明度切换、`Tags` 悬浮角标开关，以及只显示排名第一推荐操作的 `精简` 模式；防呆保护始终开启）
 - 自动模型路由：单人优先加载 `models\<CHARACTER>.snm`（6 角色 SpireNet 专精权重）；多人联机按人数优先路由 `models\COOP_2P.snm` → 通用 `models\COOP.snm` → 角色专精 `.snm`（以 `TEAM` 视角编码队友可见手牌/牌堆/状态/投票，仅控制本地席位并过滤本地悬浮角标）
 
 ### 4. 启动多人合作微调（Co-op RL）

@@ -11,26 +11,21 @@ using Sts2Rl.SpireObs;
 
 namespace Sts2AiAutoPlay;
 
-public enum AiModMode
-{
-    Off = 0,
-    Advisor = 1,
-    AutoCombat = 2,
-    AutoFullRun = 3,
-}
-
 /// <summary>
 /// Modern, draggable Godot CanvasLayer HUD providing:
 /// 1) Draggable glassmorphic header with viewport clamping, double-click reset, opacity toggle &amp; layout persistence,
-/// 2) Direct segmented mode switcher (OFF / ADV / CMBT / FULL) &amp; quick toolbar (Step / Speed / Guard / Tags),
+/// 2) Direct segmented mode switcher (OFF / ADV / CMBT / FULL) &amp; quick toolbar (Step / Speed / Tags),
 /// 3) Structured KPI telemetry cards (Win %, Value, Est.HP, +Floors) &amp; dynamic Guard/Alert banner,
 /// 4) Clickable Top-5 recommended action rows with probability fill bars,
 /// 5) Tiered floating probability badges projected onto on-screen cards/buttons/map nodes.
+/// Compact mode reduces the body to the top recommendation row (plus status and alert banners).
 /// </summary>
 public sealed class AiModOverlay
 {
     private const float ExpandedWidth = 344f;
-    private const float CollapsedMinWidth = 248f;
+    private const float NarrowWidth = 248f;
+    // Wider than the collapsed bar so the compact title bar fits mode, win rate and three buttons without resizing.
+    private const float CompactWidth = 288f;
     private const float ViewportMargin = 14f;
     private const int MaxRecommendations = 5;
 
@@ -43,13 +38,17 @@ public sealed class AiModOverlay
     private readonly PanelContainer _modeBadgePanel;
     private readonly Label _modeBadgeLabel;
     private readonly Button _opacityBtn;
+    private readonly Button _compactBtn;
     private readonly Button _collapseBtn;
 
     private readonly MarginContainer _bodyMargin;
+    private readonly PanelContainer _modeSwitcherPanel;
+    private readonly HBoxContainer _toolRow;
+    private readonly HBoxContainer _recHeaderRow;
+    private readonly VBoxContainer _extraRowsBox;
     private readonly Button[] _modeButtons = new Button[4];
     private readonly Button _stepBtn;
     private readonly Button _speedBtn;
-    private readonly Button _guardBtn;
     private readonly Button _badgesBtn;
 
     private readonly PanelContainer _alertBannerPanel;
@@ -80,33 +79,33 @@ public sealed class AiModOverlay
     private readonly ModStorage _storage;
     private readonly HudPreferences _prefs;
 
-    private HudLanguage _activeLang;
+    private string _activeLang;
     private bool _isDragging;
     private bool _isPanelHovered;
+    // Set after clicking the opacity button so the chosen level is visible while the cursor is still on the panel.
+    private bool _isPreviewingOpacity;
     private float _currentAlpha = 1.0f;
     private Vector2 _dragGrabOffset;
 
     private AiModMode _currentMode = (AiModMode)(-1);
     private float _currentDelaySec = -1f;
-    private bool _currentGuardEnabled = true;
     private bool _headerInitialized;
     private string _lastIdleStatus = string.Empty;
-    private string _lastCompactMetric = string.Empty;
+    private float _lastWinPct = float.NaN;
 
     public event Action? ModeCycleRequested;
     public event Action<AiModMode>? ModeSelected;
     public event Action? SpeedCycleRequested;
     public event Action<int>? SpeedStepRequested;
     public event Action? StepOnceRequested;
-    public event Action? GuardToggleRequested;
     public event Action<int>? ActionSelected;
 
     public AiModOverlay(Node parent, ModStorage? storage = null)
     {
         _storage = storage ?? ModStorage.For(PlayerAiMod.ModId);
         _prefs = LoadPreferences(_storage);
-        _activeLang = HudStrings.DetectGameLanguage();
-        HudStrings s = HudStrings.For(_activeLang);
+        _activeLang = HudLocalization.DetectGameLanguage();
+        HudStrings s = HudLocalization.For(_activeLang);
 
         _badgeStyleTop = HudTheme.CreateFloatingBadgeStyle(isTop: true, probability: 1f);
         _badgeStyleSecondary = HudTheme.CreateFloatingBadgeStyle(isTop: false, probability: 0.25f);
@@ -129,8 +128,7 @@ public sealed class AiModOverlay
         _panel = new PanelContainer
         {
             Name = "ControlPanel",
-            MouseFilter = Control.MouseFilterEnum.Stop,
-            CustomMinimumSize = new Vector2(_prefs.Collapsed ? CollapsedMinWidth : ExpandedWidth, 0)
+            MouseFilter = Control.MouseFilterEnum.Stop
         };
         _panel.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
 
@@ -187,16 +185,17 @@ public sealed class AiModOverlay
 
         _modeBadgePanel = new PanelContainer
         {
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-            SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin
+            MouseFilter = Control.MouseFilterEnum.Stop,
+            MouseDefaultCursorShape = Control.CursorShape.PointingHand,
+            SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin,
+            TooltipText = s.ModeBadgeTooltip
         };
+        _modeBadgePanel.GuiInput += OnModeBadgeGuiInput;
         _modeBadgeLabel = new Label
         {
             Text = s.ModeDisplay(AiModMode.Advisor),
             MouseFilter = Control.MouseFilterEnum.Ignore,
-            VerticalAlignment = VerticalAlignment.Center,
-            ClipText = true,
-            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+            VerticalAlignment = VerticalAlignment.Center
         };
         _modeBadgeLabel.AddThemeFontSizeOverride("font_size", 11);
         _modeBadgePanel.AddChild(_modeBadgeLabel);
@@ -226,6 +225,24 @@ public sealed class AiModOverlay
             padY: 2);
         _opacityBtn.Pressed += CycleOpacity;
         headerRow.AddChild(_opacityBtn);
+
+        _compactBtn = new Button
+        {
+            Text = s.CompactButton(_prefs.Compact),
+            CustomMinimumSize = new Vector2(40, 22),
+            TooltipText = s.CompactTooltip
+        };
+        HudTheme.ApplyButtonTheme(
+            _compactBtn,
+            bg: new Color(0.14f, 0.17f, 0.25f, 0.80f),
+            border: new Color(0.28f, 0.34f, 0.48f, 0.55f),
+            fontColor: HudTheme.TextSecondary,
+            fontSize: 10,
+            radius: 5,
+            padX: 5,
+            padY: 2);
+        _compactBtn.Pressed += ToggleCompact;
+        headerRow.AddChild(_compactBtn);
 
         _collapseBtn = new Button
         {
@@ -262,8 +279,8 @@ public sealed class AiModOverlay
         bodyBox.AddThemeConstantOverride("separation", 8);
 
         // 2a. Segmented Mode Switcher.
-        var segPanel = new PanelContainer();
-        segPanel.AddThemeStyleboxOverride(
+        _modeSwitcherPanel = new PanelContainer();
+        _modeSwitcherPanel.AddThemeStyleboxOverride(
             "panel",
             HudTheme.CreateCardStyle(
                 bg: new Color(0.045f, 0.058f, 0.095f, 0.90f),
@@ -297,12 +314,12 @@ public sealed class AiModOverlay
             _modeButtons[i] = btn;
             segRow.AddChild(btn);
         }
-        segPanel.AddChild(segRow);
-        bodyBox.AddChild(segPanel);
+        _modeSwitcherPanel.AddChild(segRow);
+        bodyBox.AddChild(_modeSwitcherPanel);
 
         // 2b. Quick Action Toolbar.
-        var toolRow = new HBoxContainer();
-        toolRow.AddThemeConstantOverride("separation", 5);
+        _toolRow = new HBoxContainer();
+        _toolRow.AddThemeConstantOverride("separation", 5);
 
         _stepBtn = new Button
         {
@@ -320,7 +337,7 @@ public sealed class AiModOverlay
             padX: 8,
             padY: 5);
         _stepBtn.Pressed += () => StepOnceRequested?.Invoke();
-        toolRow.AddChild(_stepBtn);
+        _toolRow.AddChild(_stepBtn);
 
         _speedBtn = new Button
         {
@@ -349,16 +366,7 @@ public sealed class AiModOverlay
             }
         };
         _speedBtn.GuiInput += OnSpeedButtonGuiInput;
-        toolRow.AddChild(_speedBtn);
-
-        _guardBtn = new Button
-        {
-            Text = s.GuardButton(true),
-            CustomMinimumSize = new Vector2(62, 0),
-            TooltipText = s.GuardTooltip
-        };
-        _guardBtn.Pressed += () => GuardToggleRequested?.Invoke();
-        toolRow.AddChild(_guardBtn);
+        _toolRow.AddChild(_speedBtn);
 
         _badgesBtn = new Button
         {
@@ -367,9 +375,9 @@ public sealed class AiModOverlay
             TooltipText = s.BadgesTooltip
         };
         _badgesBtn.Pressed += ToggleFloatingBadges;
-        toolRow.AddChild(_badgesBtn);
+        _toolRow.AddChild(_badgesBtn);
 
-        bodyBox.AddChild(toolRow);
+        bodyBox.AddChild(_toolRow);
 
         // 2c. Dynamic Alert / Guard Banner (collapsed unless active).
         _alertBannerPanel = new PanelContainer
@@ -425,7 +433,7 @@ public sealed class AiModOverlay
         _metaLabel.AddThemeColorOverride("font_color", HudTheme.TextMuted);
         _activeSection.AddChild(_metaLabel);
 
-        var recHeaderRow = new HBoxContainer();
+        _recHeaderRow = new HBoxContainer();
         _recHeadingLabel = new Label
         {
             Text = s.RecHeading,
@@ -439,18 +447,21 @@ public sealed class AiModOverlay
         };
         _recHintLabel.AddThemeFontSizeOverride("font_size", 10);
         _recHintLabel.AddThemeColorOverride("font_color", new Color(0.45f, 0.56f, 0.72f, 0.85f));
-        recHeaderRow.AddChild(_recHeadingLabel);
-        recHeaderRow.AddChild(_recHintLabel);
-        _activeSection.AddChild(recHeaderRow);
+        _recHeaderRow.AddChild(_recHeadingLabel);
+        _recHeaderRow.AddChild(_recHintLabel);
+        _activeSection.AddChild(_recHeaderRow);
 
         var recListBox = new VBoxContainer();
         recListBox.AddThemeConstantOverride("separation", 4);
+        _extraRowsBox = new VBoxContainer();
+        _extraRowsBox.AddThemeConstantOverride("separation", 4);
         for (int i = 0; i < MaxRecommendations; i++)
         {
             var row = new ActionRowView(i + 1, actionId => ActionSelected?.Invoke(actionId));
             _actionRows[i] = row;
-            recListBox.AddChild(row.Root);
+            (i == 0 ? recListBox : _extraRowsBox).AddChild(row.Root);
         }
+        recListBox.AddChild(_extraRowsBox);
         _activeSection.AddChild(recListBox);
         bodyBox.AddChild(_activeSection);
 
@@ -473,8 +484,9 @@ public sealed class AiModOverlay
         parent.AddChild(_layer);
 
         ApplyBadgesButtonStyle();
+        ApplyLayoutMode();
         ApplyPanelOpacity();
-        UpdateHeader(AiModMode.Advisor, 0.45f, true, s.StatusWaiting);
+        UpdateHeader(AiModMode.Advisor, 0.45f, s.StatusWaiting);
 
         try
         {
@@ -553,10 +565,9 @@ public sealed class AiModOverlay
         Rect2 panelRect = _panel.GetGlobalRect();
         bool hovered = panelRect.HasPoint(_panel.GetGlobalMousePosition());
         _isPanelHovered = hovered;
+        _isPreviewingOpacity &= hovered;
 
-        float targetAlpha = (_isPanelHovered || _isDragging)
-            ? 1.0f
-            : HudPreferences.GetOpacityAlpha(_prefs.OpacityLevel);
+        float targetAlpha = TargetPanelAlpha;
         if (MathF.Abs(_currentAlpha - targetAlpha) > 0.005f)
         {
             _currentAlpha = Mathf.Lerp(_currentAlpha, targetAlpha, 0.22f);
@@ -591,22 +602,52 @@ public sealed class AiModOverlay
     {
         if (!IsValid) return;
         _prefs.Collapsed = !_prefs.Collapsed;
-        _bodyMargin.Visible = !_prefs.Collapsed;
-        _collapseBtn.Text = _prefs.Collapsed ? "+" : "-";
-        _panel.CustomMinimumSize = new Vector2(_prefs.Collapsed ? CollapsedMinWidth : ExpandedWidth, 0);
         _headerPanel.AddThemeStyleboxOverride("panel", HudTheme.CreateHeaderStyle(_isDragging, _prefs.Collapsed));
+        ApplyLayoutMode();
         RefreshCompactBadgeText();
         SavePreferences();
         Callable.From(ResetAndClampLayout).CallDeferred();
     }
 
-    public void UpdateHeader(AiModMode mode, float delaySec, bool guardEnabled, string status)
+    private void ToggleCompact()
+    {
+        if (!IsValid) return;
+        _prefs.Compact = !_prefs.Compact;
+        ApplyLayoutMode();
+        RefreshCompactBadgeText();
+        SavePreferences();
+        Callable.From(ResetAndClampLayout).CallDeferred();
+    }
+
+    private float PanelWidth => _prefs.Collapsed ? NarrowWidth : _prefs.Compact ? CompactWidth : ExpandedWidth;
+
+    private void ApplyLayoutMode()
+    {
+        bool full = !_prefs.Compact;
+        // The collapsed title bar looks the same in both layouts.
+        _titleLabel.Visible = full || _prefs.Collapsed;
+        _compactBtn.Visible = !_prefs.Collapsed;
+        _compactBtn.Text = HudLocalization.For(_activeLang).CompactButton(_prefs.Compact);
+        _collapseBtn.Text = _prefs.Collapsed ? "+" : "-";
+
+        _bodyMargin.Visible = !_prefs.Collapsed;
+        _modeSwitcherPanel.Visible = full;
+        _toolRow.Visible = full;
+        _kpiRow.Visible = full;
+        _metaLabel.Visible = full;
+        _recHeaderRow.Visible = full;
+        _extraRowsBox.Visible = full;
+        _footerLabel.Visible = full;
+
+        _panel.CustomMinimumSize = new Vector2(PanelWidth, 0);
+    }
+
+    public void UpdateHeader(AiModMode mode, float delaySec, string status)
     {
         if (!IsValid) return;
 
         bool modeChanged = !_headerInitialized || _currentMode != mode;
         bool delayChanged = !_headerInitialized || MathF.Abs(_currentDelaySec - delaySec) > 0.001f;
-        bool guardChanged = !_headerInitialized || _currentGuardEnabled != guardEnabled;
 
         if (modeChanged)
         {
@@ -629,12 +670,6 @@ public sealed class AiModOverlay
         {
             _currentDelaySec = delaySec;
             _speedBtn.Text = $"{delaySec:0.00}s";
-        }
-
-        if (guardChanged)
-        {
-            _currentGuardEnabled = guardEnabled;
-            ApplyGuardButtonVisuals();
         }
 
         _headerInitialized = true;
@@ -666,8 +701,7 @@ public sealed class AiModOverlay
         if (!IsValid) return;
 
         SyncLanguageIfNeeded();
-        HudStrings s = HudStrings.For(_activeLang);
-        Labels.Chinese = _activeLang != HudLanguage.En;
+        HudStrings s = HudLocalization.For(_activeLang);
 
         bool wasActive = _activeSection.Visible;
         _idleCard.Visible = false;
@@ -683,39 +717,38 @@ public sealed class AiModOverlay
             _alertBannerPanel.Visible = false;
         }
 
-        float winPct = Math.Clamp(pred.WinProbability, 0f, 1f);
-        _kpiWin.Root.Visible = true;
+        // Forced single-action steps skip inference (NaN win probability): keep the last real evaluation.
+        bool evaluated = float.IsFinite(pred.WinProbability);
+        if (evaluated)
+        {
+            float winPct = Math.Clamp(pred.WinProbability, 0f, 1f);
+            _kpiWin.SetValue($"{winPct * 100f:0.0}%", HudTheme.GetWinRateColor(winPct));
+            _kpiValue.SetValue($"{pred.Value:+0.00;-0.00}", HudTheme.GetValueColor(pred.Value));
+            _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, pred.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
+            _lastWinPct = winPct;
+        }
+        RefreshCompactBadgeText();
         _kpiWin.SetCaption(s.KpiWin);
-        _kpiWin.SetValue($"{winPct * 100f:0.0}%", HudTheme.GetWinRateColor(winPct));
-
         _kpiValue.SetCaption(s.KpiValue);
-        _kpiValue.SetValue($"{pred.Value:+0.00;-0.00}", HudTheme.GetValueColor(pred.Value));
+        _kpiFloors.SetCaption(s.KpiRemFloors);
 
         if (decision.Kind == DecisionKind.Combat && playerMaxHp > 0 && float.IsFinite(pred.PredictedPostHpRatio))
         {
             float hpRatio = Math.Clamp(pred.PredictedPostHpRatio, 0f, 1f);
             int estHp = (int)MathF.Round(hpRatio * playerMaxHp);
-            _kpiHp.Root.Visible = true;
             _kpiHp.SetCaption(s.KpiEstHp);
             _kpiHp.SetValue($"{estHp}/{playerMaxHp}", HudTheme.GetWinRateColor(hpRatio));
         }
-        else
+        else if (evaluated || decision.Kind != DecisionKind.Combat)
         {
-            _kpiHp.Root.Visible = true;
             _kpiHp.SetCaption(s.KpiFloor);
             _kpiHp.SetValue(s.FormatFloorShort(totalFloor), HudTheme.GoldAccent);
         }
 
-        _kpiFloors.Root.Visible = true;
-        _kpiFloors.SetCaption(s.KpiRemFloors);
-        _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, pred.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
-
-        _lastCompactMetric = s.CompactWin(winPct);
-        RefreshCompactBadgeText();
-
         string mpPart = playerCount > 1 ? $" · {s.FormatCoop(playerCount)}" : string.Empty;
         string modelPart = string.IsNullOrEmpty(modelTag) ? string.Empty : $" · {modelTag}";
-        _metaLabel.Text = $"{Labels.Kind(decision.Kind)} · {s.FormatFloorShort(totalFloor)}{mpPart}{modelPart} · {inferMs:0.0}ms";
+        string latencyPart = evaluated ? $" · {inferMs:0.0}ms" : string.Empty;
+        _metaLabel.Text = $"{Labels.Kind(decision.Kind)} · {s.FormatFloorShort(totalFloor)}{mpPart}{modelPart}{latencyPart}";
         _metaLabel.TooltipText = _metaLabel.Text;
 
         List<(int ActionId, float Probability)> top = TopActions(pred.Probabilities, MaxRecommendations);
@@ -822,11 +855,7 @@ public sealed class AiModOverlay
             _idleStatusLabel.AddThemeColorOverride("font_color", isErr ? HudTheme.AccentDanger : HudTheme.TextSecondary);
         }
 
-        if (!string.IsNullOrEmpty(_lastCompactMetric))
-        {
-            _lastCompactMetric = string.Empty;
-            RefreshCompactBadgeText();
-        }
+        RefreshCompactBadgeText();
 
         for (int i = 0; i < MaxRecommendations; i++)
         {
@@ -839,6 +868,17 @@ public sealed class AiModOverlay
         {
             Callable.From(ResetAndClampLayout).CallDeferred();
         }
+    }
+
+    public void ResetEvaluation()
+    {
+        if (!IsValid) return;
+        _kpiWin.SetValue("-", HudTheme.TextPrimary);
+        _kpiValue.SetValue("-", HudTheme.TextPrimary);
+        _kpiHp.SetValue("-", HudTheme.TextPrimary);
+        _kpiFloors.SetValue("-", HudTheme.TextPrimary);
+        _lastWinPct = float.NaN;
+        RefreshCompactBadgeText();
     }
 
     public void ClearBadges()
@@ -870,10 +910,10 @@ public sealed class AiModOverlay
 
     private void RefreshCompactBadgeText()
     {
-        HudStrings s = HudStrings.For(_activeLang);
-        if (_prefs.Collapsed && !string.IsNullOrEmpty(_lastCompactMetric))
+        HudStrings s = HudLocalization.For(_activeLang);
+        if ((_prefs.Collapsed || _prefs.Compact) && _activeSection.Visible && float.IsFinite(_lastWinPct))
         {
-            _modeBadgeLabel.Text = $"{s.ModeShort(_currentMode)} · {_lastCompactMetric}";
+            _modeBadgeLabel.Text = $"{s.ModeShort(_currentMode)} · {s.CompactWin(_lastWinPct)}";
         }
         else
         {
@@ -890,7 +930,7 @@ public sealed class AiModOverlay
     private void SyncLanguageIfNeeded()
     {
         if (!IsValid) return;
-        HudLanguage detected = HudStrings.DetectGameLanguage();
+        string detected = HudLocalization.DetectGameLanguage();
         if (detected == _activeLang)
         {
             return;
@@ -901,9 +941,10 @@ public sealed class AiModOverlay
 
     private void ApplyLocalizedStaticTexts()
     {
-        HudStrings s = HudStrings.For(_activeLang);
+        HudStrings s = HudLocalization.For(_activeLang);
         _headerPanel.TooltipText = s.HeaderDragTooltip;
         _titleLabel.Text = s.Title;
+        _modeBadgePanel.TooltipText = s.ModeBadgeTooltip;
         _opacityBtn.TooltipText = s.OpacityTooltip;
         _collapseBtn.TooltipText = s.CollapseTooltip;
 
@@ -917,9 +958,9 @@ public sealed class AiModOverlay
         _stepBtn.Text = s.StepButton;
         _stepBtn.TooltipText = s.StepTooltip;
         _speedBtn.TooltipText = s.SpeedTooltip;
-        _guardBtn.TooltipText = s.GuardTooltip;
         _badgesBtn.TooltipText = s.BadgesTooltip;
-        ApplyGuardButtonVisuals();
+        _compactBtn.Text = s.CompactButton(_prefs.Compact);
+        _compactBtn.TooltipText = s.CompactTooltip;
         ApplyBadgesButtonStyle();
 
         _recHeadingLabel.Text = s.RecHeading;
@@ -928,33 +969,13 @@ public sealed class AiModOverlay
         RefreshCompactBadgeText();
     }
 
-    private void ApplyGuardButtonVisuals()
+    private void OnModeBadgeGuiInput(InputEvent @event)
     {
-        HudStrings s = HudStrings.For(_activeLang);
-        _guardBtn.Text = s.GuardButton(_currentGuardEnabled);
-        if (_currentGuardEnabled)
+        if (@event is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left or MouseButton.Right } mb)
         {
-            HudTheme.ApplyButtonTheme(
-                _guardBtn,
-                bg: new Color(0.08f, 0.28f, 0.22f, 0.88f),
-                border: new Color(0.14f, 0.76f, 0.54f, 0.80f),
-                fontColor: new Color(0.76f, 0.98f, 0.88f),
-                fontSize: 11,
-                radius: 7,
-                padX: 6,
-                padY: 5);
-        }
-        else
-        {
-            HudTheme.ApplyButtonTheme(
-                _guardBtn,
-                bg: new Color(0.12f, 0.14f, 0.20f, 0.80f),
-                border: new Color(0.32f, 0.36f, 0.45f, 0.50f),
-                fontColor: HudTheme.TextMuted,
-                fontSize: 11,
-                radius: 7,
-                padX: 6,
-                padY: 5);
+            int step = mb.ButtonIndex == MouseButton.Left ? 1 : 3;
+            ModeSelected?.Invoke((AiModMode)(((int)_currentMode + step) % 4));
+            _modeBadgePanel.AcceptEvent();
         }
     }
 
@@ -1101,7 +1122,7 @@ public sealed class AiModOverlay
     {
         Vector2 min = _panel.GetCombinedMinimumSize();
         Vector2 cur = _panel.Size;
-        float w = MathF.Max(cur.X, MathF.Max(min.X, _prefs.Collapsed ? CollapsedMinWidth : ExpandedWidth));
+        float w = MathF.Max(cur.X, MathF.Max(min.X, PanelWidth));
         float h = MathF.Max(cur.Y, MathF.Max(min.Y, 40f));
         return new Vector2(w, h);
     }
@@ -1110,6 +1131,7 @@ public sealed class AiModOverlay
     {
         _prefs.OpacityLevel = HudPreferences.NormalizeOpacityLevel(_prefs.OpacityLevel + 1);
         _opacityBtn.Text = HudPreferences.GetOpacityLabel(_prefs.OpacityLevel);
+        _isPreviewingOpacity = true;
         ApplyPanelOpacity();
         SavePreferences();
     }
@@ -1127,7 +1149,7 @@ public sealed class AiModOverlay
 
     private void ApplyBadgesButtonStyle()
     {
-        HudStrings s = HudStrings.For(_activeLang);
+        HudStrings s = HudLocalization.For(_activeLang);
         _badgesBtn.Text = s.BadgesButton(_prefs.ShowFloatingBadges);
         if (_prefs.ShowFloatingBadges)
         {
@@ -1155,14 +1177,15 @@ public sealed class AiModOverlay
         }
     }
 
+    private float TargetPanelAlpha => _isDragging || (_isPanelHovered && !_isPreviewingOpacity)
+        ? 1.0f
+        : HudPreferences.GetOpacityAlpha(_prefs.OpacityLevel);
+
     private void ApplyPanelOpacity()
     {
         if (!IsValid) return;
-        float alpha = (_isPanelHovered || _isDragging)
-            ? 1.0f
-            : HudPreferences.GetOpacityAlpha(_prefs.OpacityLevel);
-        _currentAlpha = alpha;
-        _panel.Modulate = new Color(1f, 1f, 1f, alpha);
+        _currentAlpha = TargetPanelAlpha;
+        _panel.Modulate = new Color(1f, 1f, 1f, _currentAlpha);
     }
 
     private static HudPreferences LoadPreferences(ModStorage storage)

@@ -1,4 +1,5 @@
 using Godot;
+using Sts2Rl.Inference;
 
 namespace Sts2AiAutoPlay;
 
@@ -35,24 +36,6 @@ internal static class HudTheme
         AiModMode.AutoCombat => AccentCombat,
         AiModMode.AutoFullRun => AccentFull,
         _ => AccentOff
-    };
-
-    public static string GetModeShortLabel(AiModMode mode) => mode switch
-    {
-        AiModMode.Off => "OFF",
-        AiModMode.Advisor => "ADV",
-        AiModMode.AutoCombat => "CMBT",
-        AiModMode.AutoFullRun => "FULL",
-        _ => "?"
-    };
-
-    public static string GetModeDisplayName(AiModMode mode) => mode switch
-    {
-        AiModMode.Off => "OFF",
-        AiModMode.Advisor => "ADVISOR",
-        AiModMode.AutoCombat => "AUTO COMBAT",
-        AiModMode.AutoFullRun => "AUTO FULL",
-        _ => "?"
     };
 
     public static Color GetWinRateColor(float winProb)

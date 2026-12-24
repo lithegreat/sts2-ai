@@ -15,7 +15,7 @@
 - **Strict POMDP Fair Observations**: Extracts only UI-visible whitelisted state via `Sts2Rl.SpireObs` (current hand, HP, enemy intents, public pile multisets, map, and visible multiplayer teammate states/votes). Never reads RNG, draw-pile order, unrevealed events, or future rewards.
 - **Solo Out of the Box (6 SpireNet Specialists)**: Pure .NET 9 SIMD inference engine (`Sts2Rl.Inference/SpireNet/`) loads compact FP16 `.snm` exports of the MIT-licensed SpireNet `v2.2` checkpoints (91.83% aggregate A10: Defect 95.6% / Silent 94.3% / Regent 93.4% / Necrobinder 92.1% / Ironclad 91.9% / Fool 83.7%) locally in milliseconds with no Python, PyTorch, or CUDA required.
 - **SpireNet Multiplayer Co-op Fine-Tuning & Autopilot Pipeline**: Reuses the `third_party/spirenet` async PPO stack (`spirenet_coop_finetune.py`) for 2P / 3P / 4P all-6-role A10 fine-tuning (`lite`, `full`, dedicated 2P `full_2p`, and 64-environment WSL `full_2p_wsl` profiles) with Named Pipe / stdio throughput and dual CUDA Graphs. The WSL profile is tuned for a 28 GB WSL memory cap. Paired with `spirenet_coop_autopilot.py` (`--party-mode {mixed,2p,4p}`, 4-stage adaptive curriculum hot updates, blind subprocess evaluation on strictly isolated seed domain `[0x80000000, 0xFFFFFFFF]`, and gated `COOP.snm` / `COOP_2P.snm` deployment), `eval_coop_vs_specialists.py` (paired 6-specialist baseline), `spirenet_tb_bridge.py` (lightweight TensorBoard bridge), and `steam_presence.py` (Steam rich presence during training). See [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md).
-- **Zero-Dependency Player Mod (`Sts2AiAutoPlay`)**: Ships only 3 pure managed .NET 9 DLLs (`Sts2AiAutoPlay.dll`, `Sts2Rl.Inference.dll`, `Sts2Rl.SpireObs.dll`), verified against Steam Workshop PE metadata rules 1–5. Solo mode auto-loads `models\<CHARACTER>.snm`; multiplayer routes `models\COOP_2P.snm` → `models\COOP.snm` → specialist `.snm` by party size. Features a draggable, bilingual (EN/ZH) adaptive HUD with persisted position/opacity, segmented mode switcher, KPI cards, clickable Top-5 recommendations with probability bars, local-seat-only floating badges, solo/co-op save/load resilience (`SaveLoadGuard`), non-combat loop protection (`SpireNetCycleGuard`), and co-op turn-yield coordination (`CoopYieldGuard`).
+- **Zero-Dependency Player Mod (`Sts2AiAutoPlay`)**: Ships only 3 pure managed .NET 9 DLLs (`Sts2AiAutoPlay.dll`, `Sts2Rl.Inference.dll`, `Sts2Rl.SpireObs.dll`), verified against Steam Workshop PE metadata rules 1–5. Solo mode auto-loads `models\<CHARACTER>.snm`; multiplayer routes `models\COOP_2P.snm` → `models\COOP.snm` → specialist `.snm` by party size. Features a draggable adaptive HUD in 10 languages (follows the game language) with persisted position/opacity, segmented mode switcher, KPI cards, clickable Top-5 recommendations with probability bars, local-seat-only floating badges, solo/co-op save/load resilience (`SaveLoadGuard`), non-combat loop protection (`SpireNetCycleGuard`), and co-op turn-yield coordination (`CoopYieldGuard`).
 - **Upstream Tracking & Releases**: A weekly GitHub Actions job checks `YuuLuo/spirenet` against `schemas/spirenet/upstream_release.json`; `v*` tags trigger release CI/CD, and co-op model packs are published by running `scripts/check_spirenet_and_release.py` locally.
 
 ## Project Structure
@@ -25,7 +25,7 @@
 ├── src/
 │   ├── Sts2Rl.Inference/      # Pure .NET 9 SIMD SpireNet (.snm) inference engine & player guards (SpireNetCycleGuard / CoopYieldGuard / SaveLoadGuard / CharacterModelResolver / HudPreferences)
 │   ├── Sts2Rl.SpireObs/       # MIT-licensed SpireHost.Obs fair observation encoder & live UI scanner/executor (solo + co-op teammate state/votes & local badge filtering, zero System.IO/Win32)
-│   ├── Sts2Rl.PlayerMod/      # Player mod (Sts2AiAutoPlay: draggable EN/ZH HUD, hotkeys, Advisor/AutoPlay scheduler, Steam Workshop assets)
+│   ├── Sts2Rl.PlayerMod/      # Player mod (Sts2AiAutoPlay: draggable multilingual HUD, hotkeys, Advisor/AutoPlay scheduler, Steam Workshop assets)
 │   ├── Sts2Rl.WorkshopI18n/   # Steamworks ISteamUGC multi-language Workshop description sync tool
 │   └── Sts2Rl.PeAudit/        # Workshop rules 1–5 PE metadata audit used by packaging
 ├── python/
@@ -118,9 +118,9 @@ Build outputs are written to two locations:
 
 In-game hotkeys & HUD controls:
 - `F7`: Execute 1 best AI action immediately (also clickable via `Step [F7]` or any item in the Top-5 list)
-- `F8`: Cycle mode (`OFF` / `ADVISOR` / `AUTO COMBAT` / `AUTO FULL RUN`, or click the segmented bar at the top of the HUD)
+- `F8`: Cycle mode (`OFF` / `ADVISOR` / `AUTO COMBAT` / `AUTO FULL RUN`, or click the segmented bar at the top of the HUD; clicking the mode label in the title bar also cycles, right-click reverses)
 - `F9`: Cycle auto-play speed (`0.10s` / `0.25s` / `0.45s` / `0.80s` / `1.50s` / `2.50s`; left/right-click the speed button to step forward/back, persisted automatically)
-- `F10`: Collapse / expand the AI HUD panel (drag the header to reposition and auto-save via `ModStorage`, double-click header to reset; includes opacity toggle and `Guard` / `Tags` floating badge switches)
+- `F10`: Collapse / expand the AI HUD panel (drag the header to reposition and auto-save via `ModStorage`, double-click header to reset; includes opacity toggle, `Tags` floating badge switch and a `Mini` compact mode that shows only the top recommended move; safety guards are always on)
 - Automatic model routing: solo loads `models\<CHARACTER>.snm` (6 SpireNet specialists); multiplayer routes `models\COOP_2P.snm` → `models\COOP.snm` → specialist `.snm` (encoding teammate visible hands/piles/status/votes from the `TEAM` perspective while controlling only the local seat and filtering badges to local actions)
 
 ### 4. Launch Multiplayer Co-op Fine-Tuning (Co-op RL)

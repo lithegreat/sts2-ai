@@ -10,7 +10,33 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-24
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 面板新增精简模式：点标题栏的“精简”按钮后只显示排名第一的推荐操作（标题栏保留胜率和透明度按钮），点“完整”切回；选择会自动记住。
+- 移除“防呆”按钮，防呆保护现在始终开启。
+- 修复胜率等数值偶尔显示为默认 50% 的问题。
+- 修复点击透明度按钮后面板看起来没有变化的问题。
+- 透明度新增 50% 档位。
+- 点击标题栏的模式标签即可切换模式（右键反向）。
+- 面板和推荐动作名称支持 10 种语言（新增德、法、日、韩、葡(巴西)、俄、西语）；繁体中文的动作名称不再显示为简体。中文和英文以外的语言为 AI 翻译。
+
+**English**
+- New compact mode: press “Mini” in the panel title bar to show only the top recommended move (the title bar keeps the win rate and opacity button), “More” to switch back. The choice is remembered.
+- Removed the “Guard” button; the safety guards are now always on.
+- Fixed win rate and other numbers occasionally showing a placeholder 50%.
+- Fixed the opacity button appearing to do nothing while the cursor was on the panel.
+- Added a 50% opacity level.
+- Click the mode label in the title bar to switch modes (right-click goes back).
+- The panel and move names now come in 10 languages (adds German, French, Japanese, Korean, Brazilian Portuguese, Russian and Spanish); Traditional Chinese move names no longer show in Simplified Chinese. Languages other than Chinese and English are AI translations.
+
 ### 开发者变更
+- `HudPreferences` 新增持久化字段 `Compact`；精简模式下仍保留空闲状态与告警/让先横幅。
+- 修复胜率等指标偶尔显示默认值 50% / 0 的问题：只有一个合法动作时不做推理，面板改为沿用上一次模型评估（没有则显示 `-`）。
+- HUD 文案从代码内联改为按游戏语言代码加载的 `data/i18n/*.json`（经 `ModStorage`，缺项回退英文）；顺带修复推荐项悬停提示的百分比格式错误。
+- `Labels` 的固定词改为经 `Labels.Translate` 取 `Label.*` 词条，删除中英开关与无调用方的角色名函数。
 - 项目以 `GPL-3.0-or-later` 授权（新增 [LICENSE](LICENSE)，随 Mod 安装包与创意工坊内容分发）；SpireNet / spire-advisor 部分仍为 MIT。
 - 打包与发布脚本由 PowerShell 改为跨平台 Python（`scripts/*.py`，参数改为 `--kebab-case`），PE 合规检查移入 `src/Sts2Rl.PeAudit`。
 - 移除仓库内的硬编码机器路径（并加测试防止回归）；安装脚本改为向 Steam 注册表与 `libraryfolders.vdf` 查询游戏位置，任意盘符的 Steam 库都能识别。

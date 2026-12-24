@@ -20,6 +20,7 @@ internal static partial class Program
             ("player_failure_circuit_breaker", PlayerFailureCircuitBreakerTest),
             ("character_model_resolver", CharacterModelResolverTest),
             ("hud_geometry_and_preferences", HudGeometryAndPreferencesTest),
+            ("hud_localization", HudLocalizationTest),
             ("save_load_and_multiplayer_resync", SaveLoadAndMultiplayerResyncTest),
             ("coop_yield_guard", CoopYieldGuardTest)
         };

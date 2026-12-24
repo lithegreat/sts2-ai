@@ -184,6 +184,7 @@ public static partial class PlayerAiMod
         SpireCycleGuard.Reset();
         CoopYield.Reset();
         Assist.CurrentSelection = null;
+        _overlay?.ResetEvaluation();
     }
 
     private static void TrackCardRewardSkipState(Decision decision, Player localPlayer)
@@ -401,7 +402,7 @@ public static partial class PlayerAiMod
         }
         catch (Exception ex)
         {
-            _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
+            _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
             _overlay?.SetDecisionTransition($"Scan wait: {ex.Message}");
             return true;
         }
@@ -423,7 +424,7 @@ public static partial class PlayerAiMod
             }
             long now = clock.ElapsedMilliseconds;
             if (getNotReadySince() < 0) setNotReadySince(now);
-            _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
+            _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
             if (now - getNotReadySince() >= 2000)
             {
                 _overlay?.ClearRecommendations(strings.StatusWaiting);
@@ -457,12 +458,12 @@ public static partial class PlayerAiMod
                 Logits = autoProbs,
                 Probabilities = autoProbs,
                 BestAction = scan.AutoIndex,
-                Value = 0f,
-                WinProbability = 0.5f,
-                PredictedRemainingFloors = 0f,
+                Value = float.NaN,
+                WinProbability = float.NaN,
+                PredictedRemainingFloors = float.NaN,
                 PredictedPostHpRatio = float.NaN,
             };
-            _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
+            _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
             _overlay?.UpdateSpireNetRecommendations(
                 scan.Decision,
                 autoPred,
@@ -505,7 +506,7 @@ public static partial class PlayerAiMod
         }
         catch (Exception ex)
         {
-            _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
+            _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
             _overlay?.SetDecisionTransition($"Encode wait: {ex.Message}");
             return true;
         }
@@ -535,7 +536,7 @@ public static partial class PlayerAiMod
         }
         catch (Exception ex)
         {
-            _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, $"SpireNet err: {ex.Message}");
+            _overlay?.UpdateHeader(_mode, delaySec, $"SpireNet err: {ex.Message}");
             return true;
         }
 
@@ -621,7 +622,7 @@ public static partial class PlayerAiMod
         int totalFloor = run.TotalFloor;
         int maxHp = localPlayer.Creature.MaxHp;
 
-        _overlay?.UpdateHeader(_mode, delaySec, GuardOptions.Enabled, string.Empty);
+        _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
         _overlay?.UpdateSpireNetRecommendations(
             scan.Decision,
             displayPred,
@@ -776,7 +777,7 @@ public static partial class PlayerAiMod
                 SaveLoadTracker.RecordAutoPause((int)_mode);
                 _mode = AiModMode.Advisor;
             }
-            _pauseBanner = HudStrings.Current.StatusAutoPaused(MaxConsecutiveFailures, message);
+            _pauseBanner = HudLocalization.Current.StatusAutoPaused(MaxConsecutiveFailures, message);
             GD.PrintErr($"[Sts2AiAutoPlay] {_pauseBanner}");
         }
     }

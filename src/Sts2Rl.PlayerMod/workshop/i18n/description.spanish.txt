@@ -12,7 +12,7 @@ Añade un asistente de IA con sugerencias y juego automático a Slay the Spire 2
   — [b]ADV[/b]: solo sugerencias y probabilidades
   — [b]CMBT[/b]: juego automático solo en combate
   — [b]FULL[/b]: partida completa automática (combates, recompensas, mapa, tiendas, fogatas y eventos)
-[*] [b]Claro y seguro[/b]: tasa de victoria estimada, PV tras el combate, porcentajes y [b]clic para ejecutar al instante[/b]; panel arrastrable/plegable; protecciones y pausa automática ante bloqueos.
+[*] [b]Claro y seguro[/b]: tasa de victoria estimada, PV tras el combate, porcentajes y [b]clic para ejecutar al instante[/b]; panel arrastrable/plegable, con modo compacto que muestra solo la mejor jugada; protecciones y pausa automática ante bloqueos. El panel y los nombres de las jugadas usan el idioma del juego. [i]Nota: todos los idiomas salvo el chino y el inglés (incluida esta descripción) son traducciones hechas con IA.[/i]
 [/list]
 
 [h2]Características — Cooperativo / Multijugador[/h2]
@@ -32,7 +32,7 @@ Añade un asistente de IA con sugerencias y juego automático a Slay the Spire 2
 [h2]Atajos[/h2]
 [list]
 [*] [b]F7[/b]: ejecutar 1 acción ahora
-[*] [b]F8[/b]: cambiar modo (OFF / ADV / CMBT / FULL)
+[*] [b]F8[/b]: cambiar modo (OFF / ADV / CMBT / FULL); o haz clic en el modo en la barra de título
 [*] [b]F9[/b]: cambiar velocidad (6 niveles, 0.10–2.50 s; clic izq./der.)
 [*] [b]F10[/b]: contraer / expandir el panel
 [/list]
