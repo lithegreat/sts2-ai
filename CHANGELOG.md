@@ -10,6 +10,22 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-24
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 模组体积缩小约三分之一（约 359 MB → 233 MB）。
+- 本模组要求 public-beta 测试分支（游戏 v0.115.0 及以上），不支持正式版：旧版游戏会提示版本不支持，不再报 ReflectionTypeLoadException 异常。
+
+**English**
+- The mod is about a third smaller (roughly 359 MB → 233 MB).
+- The mod requires the public-beta branch (game v0.115.0 or later); the default branch is not supported. Older versions report it as unsupported instead of throwing ReflectionTypeLoadException.
+
+### 开发者变更
+- 打包默认 `--dtype int8`：Transformer 块矩阵按行量化为 int8（fp16 缩放系数），其余矩阵仍为 fp16；`.snm` 权重 dtype 新增 `2`，纯 .NET 端加载时还原为 float，推理路径不变。8 个模型合计 340 MB → 220 MB。
+- 与原 fp16 模型在相同局面上对比（评估种子域，每个模型约 2300–2500 个有效决策）：贪心动作一致率 99.8–99.96%，胜率预测平均偏差 ≤0.03 个百分点，没有原模型置信度 >80% 却改选的情况。未做胜率对局测试。
+
 ## [0.2.0] - 2026-12-24
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
