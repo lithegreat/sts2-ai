@@ -15,6 +15,7 @@ from immutable per-phase reward contracts:
     - confident_keep:      [0.05, 1.0]
     - p_hard:              [0.0, 0.60]
     - max_replays:         int in [1, 6]
+    - seat_distil_coef:    [0.0, 2.0] (only on a run started with ppo.seat_distil_dir)
 
   Explicitly forbidden here (require explicit Phase handoff to protect Critic calibration):
     rewards.*, gamma, model.*, tokenizer.*
@@ -48,6 +49,7 @@ SCALAR_BOUNDS: dict[str, tuple[float, float]] = {
     "v22_shared_lr_mult": (0.5, 10.0),
     "coop_control_lr_mult": (0.5, 10.0),
     "role_control_lr_mult": (0.5, 10.0),
+    "seat_distil_coef": (0.0, 2.0),
 }
 
 INT_BOUNDS: dict[str, tuple[int, int]] = {
@@ -200,6 +202,10 @@ def apply_learner_overrides(learner: Any, validated: Mapping[str, Any]) -> dict[
     if "ent_coef" in validated and abs(float(cfg.ent_coef) - float(validated["ent_coef"])) > 1e-12:
         diff["ent_coef"] = [float(cfg.ent_coef), float(validated["ent_coef"])]
         cfg_updates["ent_coef"] = float(validated["ent_coef"])
+    new_sd = validated.get("seat_distil_coef")
+    if new_sd is not None and getattr(cfg, "seat_distil_dir", "") and float(cfg.seat_distil_coef) != float(new_sd):
+        diff["seat_distil_coef"] = [float(cfg.seat_distil_coef), float(new_sd)]
+        cfg_updates["seat_distil_coef"] = float(new_sd)
     if "ent_coef_by_kind" in validated:
         new_ek = tuple((int(k), float(v)) for k, v in validated["ent_coef_by_kind"])
         if tuple(cfg.ent_coef_by_kind) != new_ek:

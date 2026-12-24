@@ -37,6 +37,7 @@ from .spirenet_common import (
     REPO_ROOT,
     SPIRENET_PY,
     SPIRENET_ROOT,
+    V22_DIR,
     default_real_host_config,
 )
 
@@ -271,6 +272,11 @@ def build_coop_config(
             "seed": 0,
             "shaping_end_scale": rew.get("shaping_end_scale", 0.10),
             "shaping_fade_updates": rew.get("shaping_fade_updates", 300),
+            # per-seat distillation from the six single-character specialists ("" = off)
+            "seat_distil_dir": str(V22_DIR) if float(pol.get("seat_distil_coef", 0.0)) > 0.0 else "",
+            "seat_distil_coef": float(pol.get("seat_distil_coef", 0.0)),
+            "seat_distil_rows": int(pol.get("seat_distil_rows", 256)),
+            "seat_distil_every": int(pol.get("seat_distil_every", 4)),
             **(
                 {
                     "crystal_mech_lr_mult": float(pol.get("v22_shared_lr_mult", 1.0)),

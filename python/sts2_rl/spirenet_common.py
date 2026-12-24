@@ -29,6 +29,7 @@ def default_real_host_config(*, search: bool = False) -> Path:
 
 DEFAULT_RUN_ROOT = REPO_ROOT / "artifacts" / "runs"
 V21_DIR = REPO_ROOT / ".tools" / "spirenet-weights" / "v2.1"
+V22_DIR = REPO_ROOT / ".tools" / "spirenet-weights" / "v2.2"
 DEFAULT_INIT_CKPT = V21_DIR / "FOOL-S44f-v186154-ema.pt"
 DEFAULT_COOP_4P_BEST = DEFAULT_RUN_ROOT / "spirenet_coop_a10_all6" / "ckpt" / "best_coop_4p_a10.pt"
 DEFAULT_LOC_JSON = REPO_ROOT / "schemas" / "spirenet" / "fair-localization-eng.json"
