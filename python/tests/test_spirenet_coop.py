@@ -435,7 +435,7 @@ def test_v22_graft_config_enables_all_shared_modules_and_reset_flags(tmp_path: P
 
 
 def test_v22_graft_prepare_and_export_snm(tmp_path: Path) -> None:
-    src = Path(r"D:\ss_ai\artifacts\runs\spirenet_coop_2p_a10_all6\ckpt\best_coop_2p_a10.pt")
+    src = Path(__file__).resolve().parents[2] / "artifacts/runs/spirenet_coop_2p_a10_all6/ckpt/best_coop_2p_a10.pt"
     if not src.exists():
         pytest.skip("best_coop_2p_a10.pt not present")
     from sts2_rl.export_spirenet import export_spirenet_checkpoint

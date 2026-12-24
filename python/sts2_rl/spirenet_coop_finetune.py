@@ -5,7 +5,7 @@ losslessly migrates any v2.1 EMA checkpoint to the local v0.115.0 SpireHost voca
 builds a full trainable checkpoint (``model`` + ``ema`` + fresh AdamW ``optimizer``), and
 optionally launches ``spire.train`` alongside ``sts2_rl.spirenet_tb_bridge`` for live TensorBoard.
 
-Usage (from D:\\ss_ai\\python):
+Usage (from the repository's python/ directory):
     python -m sts2_rl.spirenet_coop_finetune --prepare-only
     python -m sts2_rl.spirenet_coop_finetune --profile lite --run-name spirenet_coop_a10_all6
     python -m sts2_rl.spirenet_coop_finetune --profile full --run-name spirenet_coop_a10_all6

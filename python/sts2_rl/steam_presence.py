@@ -18,12 +18,12 @@ import time
 from pathlib import Path
 from typing import Sequence
 
+from .spirenet_common import REPO_ROOT
+
 logger = logging.getLogger(__name__)
 
 STS2_STEAM_APP_ID = 2868840
-DEFAULT_STEAM_API_DLL = Path(
-    r"D:\ss_ai\runtime\game\data_sts2_windows_x86_64\steam_api64.dll"
-)
+DEFAULT_STEAM_API_DLL = REPO_ROOT / "runtime/game/data_sts2_windows_x86_64/steam_api64.dll"
 
 
 def _is_pid_alive(pid: int) -> bool:

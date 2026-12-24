@@ -76,16 +76,13 @@ $env:PYTHONIOENCODING = "utf-8"
 
 ### 2. Run Tests
 
-```powershell
+```bash
+# Activate .venv first; on Windows also set PYTHONUTF8=1
 # Python tests (seed-domain isolation + PyTorch <-> pure .NET 9 SIMD parity across all 6 solo roles & co-op)
-$env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
-Push-Location python
-& 'D:\ss_ai\.venv\Scripts\python.exe' -m pytest -q
-Pop-Location
+cd python && python -m pytest -q && cd ..
 
 # C# unit tests
-$env:DOTNET_NOLOGO = '1'; $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
-dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Release
+dotnet run --project tests/Sts2Rl.Tests/Sts2Rl.Tests.csproj --configuration Release
 ```
 
 ### 3. Package the Player Mod (`Sts2AiAutoPlay`)
@@ -129,15 +126,15 @@ In-game hotkeys & HUD controls:
 
 See [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md) for details:
 
-```powershell
-$env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
-$env:PYTHONPATH = 'D:\ss_ai\python'
+```bash
+# Run from python/ with .venv activated
+cd python
 
 # Mixed 2P / 3P / 4P A10 autopilot fine-tuning (produces COOP.snm)
-& 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_a10_all6 --profile full
+python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_a10_all6 --profile full
 
 # Dedicated 2P A10 autopilot fine-tuning (produces COOP_2P.snm)
-& 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 --profile full_2p --party-mode 2p
+python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 --profile full_2p --party-mode 2p
 ```
 
 ## Credits & Open-Source Attribution

@@ -76,16 +76,13 @@ $env:PYTHONIOENCODING = "utf-8"
 
 ### 2. 运行测试
 
-```powershell
+```bash
+# 先激活 .venv；Windows 下建议设置 PYTHONUTF8=1
 # Python 测试（种子域隔离 + 全 6 角色单人 & 多人 PyTorch ↔ 纯 .NET 9 SIMD 数值对齐）
-$env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
-Push-Location python
-& 'D:\ss_ai\.venv\Scripts\python.exe' -m pytest -q
-Pop-Location
+cd python && python -m pytest -q && cd ..
 
 # C# 单元测试
-$env:DOTNET_NOLOGO = '1'; $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
-dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Release
+dotnet run --project tests/Sts2Rl.Tests/Sts2Rl.Tests.csproj --configuration Release
 ```
 
 ### 3. 打包玩家端 Mod（`Sts2AiAutoPlay`）
@@ -129,15 +126,15 @@ python scripts/release.py --version 0.2.0 --change-note "中文摘要 / English 
 
 详见 [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md)：
 
-```powershell
-$env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
-$env:PYTHONPATH = 'D:\ss_ai\python'
+```bash
+# 激活 .venv 后在 python/ 目录运行
+cd python
 
 # 混合 2P / 3P / 4P A10 自动驾驶微调（产出 COOP.snm）
-& 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_a10_all6 --profile full
+python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_a10_all6 --profile full
 
 # 纯 2P A10 专用自动驾驶微调（产出 COOP_2P.snm）
-& 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 --profile full_2p --party-mode 2p
+python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 --profile full_2p --party-mode 2p
 ```
 
 ## 致谢与开源署名 / Credits

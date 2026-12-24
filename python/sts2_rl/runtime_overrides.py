@@ -21,7 +21,7 @@ from immutable per-phase reward contracts:
 
 CLI usage (tweak a running training job without restarting 64 SpireHost workers):
     python -m sts2_rl.runtime_overrides \\
-        --run-dir D:\\ss_ai\\artifacts\\runs\\spirenet_coop_2p_v22_a10_all6 \\
+        --run-dir ../artifacts/runs/spirenet_coop_2p_v22_a10_all6 \\
         --set combat_temperature=0.94 --set lr=1.5e-5 \\
         --reason "tighten combat sampling at u=400"
 """

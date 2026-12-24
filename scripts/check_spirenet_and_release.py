@@ -18,7 +18,7 @@ from xml.sax.saxutils import escape
 import package_player_mod
 from release_common import (
     IS_WINDOWS, IS_WSL, REPO_ROOT, ScriptError, capture, data_path, make_zip, python_env, read_json, run,
-    run_script, venv_python, windows_path, write_json,
+    run_script, venv_python, windows_path, windows_temp_dir, write_json,
 )
 
 UPSTREAM_FILE = REPO_ROOT / "schemas/spirenet/upstream_release.json"
@@ -76,11 +76,7 @@ def register_weekly_task(name: str, day: str, time_of_day: str) -> None:
     if IS_WINDOWS or IS_WSL:
         command, arguments = scheduled_command()
         # schtasks reads the XML from a Windows path; keep it on the Windows drive under WSL.
-        folder = None
-        if IS_WSL:
-            temp = capture(["cmd.exe", "/d", "/c", "echo %TEMP%"], cwd=Path("/mnt/c"))
-            folder = (capture(["wslpath", "-u", temp.strip()]) or "").strip() if temp else None
-        with tempfile.TemporaryDirectory(dir=folder or None) as directory:
+        with tempfile.TemporaryDirectory(dir=windows_temp_dir() if IS_WSL else None) as directory:
             xml = Path(directory) / "task.xml"
             xml.write_text(task_xml(command, subprocess.list2cmdline(arguments), day, time_of_day), encoding="utf-16")
             run(["schtasks.exe", "/Create", "/TN", name, "/XML", windows_path(xml), "/F"])

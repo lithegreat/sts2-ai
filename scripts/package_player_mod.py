@@ -32,22 +32,23 @@ FORBIDDEN_CONTENT = (".bat", ".cmd", ".exe", ".ps1", ".py", ".sh", ".so", ".dyli
 INSTALL_BAT = r"""@echo off
 setlocal
 title Install STS2 Deep RL Auto-Play ^& AI Advisor Mod
+chcp 65001 >nul
 
 set "MOD_SRC=%~dp0"
 set "GAME_DIR="
+set "STEAM="
 
-for %%P in (
-    "C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2"
-    "D:\SteamLibrary\steamapps\common\Slay the Spire 2"
-    "E:\SteamLibrary\steamapps\common\Slay the Spire 2"
-    "F:\SteamLibrary\steamapps\common\Slay the Spire 2"
-) do (
-    if exist "%%~P\SlayTheSpire2.exe" (
-        set "GAME_DIR=%%~P"
-        goto :found
-    )
+rem Ask Steam where it is installed, then search every library it knows about.
+for /f "tokens=2,*" %%A in ('reg query "HKCU\Software\Valve\Steam" /v SteamPath 2^>nul ^| find "SteamPath"') do set "STEAM=%%B"
+if not defined STEAM goto :ask
+set "STEAM=%STEAM:/=\%"
+call :check_library "%STEAM%"
+if exist "%STEAM%\steamapps\libraryfolders.vdf" (
+    for /f "usebackq tokens=1,*" %%A in ("%STEAM%\steamapps\libraryfolders.vdf") do if "%%~A"=="path" call :check_library %%B
 )
+if defined GAME_DIR goto :found
 
+:ask
 echo Could not auto-detect Slay the Spire 2 folder.
 set /p "GAME_DIR=Please paste your Slay the Spire 2 install path (containing SlayTheSpire2.exe): "
 
@@ -88,6 +89,13 @@ echo   F10 = Collapse / Expand AI HUD Panel
 echo Built-in models: 6 solo SpireNet specialists (models\^<CHARACTER^>.snm) + co-op (models\COOP.snm / COOP_2P.snm).
 echo.
 pause
+exit /b 0
+
+:check_library
+set "LIB=%~1"
+set "LIB=%LIB:\\=\%"
+if exist "%LIB%\steamapps\common\Slay the Spire 2\SlayTheSpire2.exe" set "GAME_DIR=%LIB%\steamapps\common\Slay the Spire 2"
+exit /b 0
 """
 
 README_TXT = r"""STS2 Deep RL Auto-Play & AI Advisor Mod (Sts2AiAutoPlay)

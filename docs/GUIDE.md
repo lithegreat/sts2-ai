@@ -104,31 +104,28 @@ $env:PYTHONIOENCODING = "utf-8"
 
 #### 第 2 步：运行测试，确认环境健康
 
-```powershell
+```bash
+# 先激活 .venv；Windows 下建议设置 PYTHONUTF8=1
 # 1. Python 单元测试（种子域隔离 + 全 6 角色单人 & 多人 PyTorch ↔ 纯 .NET 9 数值对齐）
-$env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
-Push-Location python
-& 'D:\ss_ai\.venv\Scripts\python.exe' -m pytest -q
-Pop-Location
+cd python && python -m pytest -q && cd ..
 
 # 2. C# 单元测试
-$env:DOTNET_NOLOGO = '1'; $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
-dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Release
+dotnet run --project tests/Sts2Rl.Tests/Sts2Rl.Tests.csproj --configuration Release
 ```
 
 #### 第 3 步：启动 SpireNet 19M 多人合作微调与自动驾驶
 
 详细参数与课程说明见 [SPIRENET_COOP.md](./SPIRENET_COOP.md)：
 
-```powershell
-$env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
-$env:PYTHONPATH = 'D:\ss_ai\python'
+```bash
+# 激活 .venv 后在 python/ 目录运行
+cd python
 
 # 混合 2P / 3P / 4P A10 无人值守自动驾驶（达标后自动导出 COOP.snm）
-& 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_a10_all6 --profile full
+python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_a10_all6 --profile full
 
 # 纯 2P A10 专用自动驾驶（达标后自动导出 COOP_2P.snm）
-& 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 --profile full_2p --party-mode 2p
+python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 --profile full_2p --party-mode 2p
 ```
 
 WSL2 RTX 5070 2P 高吞吐档位（64 环境；需先将 `.wslconfig` memory 设为 28GB，并在计划重启 WSL 后恢复训练），在 WSL 的 bash 中于仓库根目录执行：
@@ -137,10 +134,9 @@ WSL2 RTX 5070 2P 高吞吐档位（64 环境；需先将 `.wslconfig` memory 设
 PYTHONPATH=python .venv/bin/python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_v22_a10_all6 --profile full_2p_wsl --party-mode 2p --eval-device cuda --eval-workers 8 --eval-pause-trainer
 ```
 
-```powershell
-$env:PYTHONPATH = 'D:\ss_ai\python'
-# 6 专精 4P A10 随机阵容配对盲测基线
-& 'D:\ss_ai\.venv\Scripts\python.exe' -m sts2_rl.eval_coop_vs_specialists --games 12 --workers 4
+```bash
+# 6 专精 4P A10 随机阵容配对盲测基线（在 python/ 目录运行）
+python -m sts2_rl.eval_coop_vs_specialists --games 12 --workers 4
 ```
 
 #### 第 4 步：打包发布与上游模型检查

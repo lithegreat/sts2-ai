@@ -3,9 +3,9 @@
 Uses disjoint evaluation seeds (>= 0x80000000) and identical random 4-player all-6-role lineups so both
 policies are compared on the exact same game seeds.
 
-Usage (from D:\\ss_ai\\python):
+Usage (from the repository's python/ directory):
     python -m sts2_rl.eval_coop_vs_specialists --games 12 --workers 4 --specialists-only
-    python -m sts2_rl.eval_coop_vs_specialists --games 12 --workers 4 --coop-ckpt D:\\ss_ai\\artifacts\\runs\\spirenet_coop_a10_all6\\ckpt\\latest.pt
+    python -m sts2_rl.eval_coop_vs_specialists --games 12 --workers 4 --coop-ckpt ../artifacts/runs/spirenet_coop_a10_all6/ckpt/latest.pt
 """
 from __future__ import annotations
 
@@ -271,7 +271,7 @@ def main() -> int:
     ap.add_argument("--seed-offset", type=int, default=1)
     ap.add_argument("--ascension", type=int, default=10)
     ap.add_argument("--device", default="cpu")
-    ap.add_argument("--out", type=Path, default=Path(r"D:\ss_ai\artifacts\runs\spirenet_coop_a10_all6\specialist_4p_a10_baseline.json"))
+    ap.add_argument("--out", type=Path, default=REPO_ROOT / "artifacts/runs/spirenet_coop_a10_all6/specialist_4p_a10_baseline.json")
     args = ap.parse_args()
 
     res = run_specialists_eval(

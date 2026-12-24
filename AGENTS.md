@@ -19,6 +19,7 @@
    - 训练种子 `[0, 0x7FFFFFFF]` 与评估种子 `[0x80000000, 0xFFFFFFFF]` 严格互斥（见 `schemas/seed_domains_v1.json` 与 `python/sts2_rl/seeds.py`）；评估集不得进入训练采样。
 4. **运行环境与安全边界**
    - 支持 Windows 11 原生与 WSL2；`scripts/` 下的打包发布脚本是跨平台 Python，不要新增 PowerShell 脚本；.NET SDK 锁定为 `global.json` 中的 `9.0.321`。
+   - 仓库内不得硬编码机器路径（盘符、用户主目录、WSL 挂载点等）：代码相对仓库根目录或运行时探测，文档用相对路径；由 `python/tests/test_release_scripts.py` 检查。
    - 玩家端 Mod 必须保持纯托管 .NET 9（零原生 DLL / P/Invoke / `System.IO` / `System.Net` / 进程调用，全部读写经 `ModStorage`），并保证 `package_player_mod.py` 的 Steam Workshop 规则 1–5 PE 自检（`src/Sts2Rl.PeAudit`）通过。
    - 严禁向游戏原始安装目录或用户个人 Steam 存档写入任何测试/训练文件。
 5. **文档与代码同步**
@@ -29,16 +30,14 @@
 
 ### 核心验证命令
 
-```powershell
-# Python 测试（cwd: D:\ss_ai\python）
-$env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
-& 'D:\ss_ai\.venv\Scripts\python.exe' -m pytest -q
+```bash
+# Python 测试（先激活 .venv；Windows 下建议设置 PYTHONUTF8=1）
+cd python && python -m pytest -q && cd ..
 
-# C# 单元测试（cwd: D:\ss_ai）
-$env:DOTNET_NOLOGO = '1'; $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
-dotnet run --project 'tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj' --configuration Release
+# C# 单元测试（仓库根目录）
+dotnet run --project tests/Sts2Rl.Tests/Sts2Rl.Tests.csproj --configuration Release
 
-# 玩家端 Mod 编译与打包自检（cwd: D:\ss_ai）
+# 玩家端 Mod 编译与打包自检（仓库根目录）
 python scripts/package_player_mod.py
 ```
 

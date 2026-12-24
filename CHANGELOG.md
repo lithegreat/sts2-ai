@@ -13,6 +13,7 @@
 ### 开发者变更
 - 项目以 `GPL-3.0-or-later` 授权（新增 [LICENSE](LICENSE)，随 Mod 安装包与创意工坊内容分发）；SpireNet / spire-advisor 部分仍为 MIT。
 - 打包与发布脚本由 PowerShell 改为跨平台 Python（`scripts/*.py`，参数改为 `--kebab-case`），PE 合规检查移入 `src/Sts2Rl.PeAudit`。
+- 移除仓库内的硬编码机器路径（并加测试防止回归）；安装脚本改为向 Steam 注册表与 `libraryfolders.vdf` 查询游戏位置，任意盘符的 Steam 库都能识别。
 - 修复安装脚本两处转义错误（标题中的 `&`、末行的 `<CHARACTER>`），安装文件固定使用 CRLF 换行。
 
 ## [0.1.3] - 2026-12-24

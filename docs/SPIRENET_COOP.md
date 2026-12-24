@@ -25,13 +25,10 @@
 
 ## 二、微调启动（`spirenet_coop_finetune.py`）
 
-在 `D:\ss_ai\python` 下运行：
-
-```powershell
-$env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
-$env:PYTHONPATH = 'D:\ss_ai\python'
+激活 `.venv` 后，在仓库的 `python/` 目录下运行（本节及后续命令相同；Windows 下建议设置 `PYTHONUTF8=1`）：
 
 # 1. 仅生成配置与迁移后的可训练种子 checkpoint
+```bash
 python -m sts2_rl.spirenet_coop_finetune --prepare-only
 
 # 2. 轻量档位（与其他后台 GPU 训练共存）
@@ -78,16 +75,15 @@ python -m sts2_rl.spirenet_coop_finetune --profile full_2p_wsl --run-name spiren
 
 ### 运行中零重启安全热调参（`runtime_overrides.json`）
 
-```powershell
+```bash
 # 无需重启 64 个 SpireHost / CUDA Graph，带硬边界校验 + config_history.jsonl 审计留痕
-python -m sts2_rl.runtime_overrides `
-    --run-dir D:\ss_ai\artifacts\runs\spirenet_coop_2p_v22_a10_all6 `
-    --set combat_temperature=0.94 --set lr=1.5e-5 `
+python -m sts2_rl.runtime_overrides --run-dir ../artifacts/runs/spirenet_coop_2p_v22_a10_all6 \
+    --set combat_temperature=0.94 --set lr=1.5e-5 \
     --reason "tighten combat sampling at u=400"
 ```
 
 > 注：`rewards.*` 与网络/词表结构字段被白名单严格禁止热改，以保护 Value Head 标定；如需修改奖励，请通过 `--reward-preset` 开启新的 Phase 接力微调。
-- `--run-name` / `--run-root`：运行名称与根目录（默认 `D:\ss_ai\artifacts\runs`）。
+- `--run-name` / `--run-root`：运行名称与根目录（默认仓库内的 `artifacts/runs`）。
 - `--ascension`：目标进阶等级（默认 `10`）。
 - `--lr`：学习率（默认 `2.6e-5`）。
 - `--max-updates` / `--duration`：按更新步数或墙钟时间上限停止。
@@ -147,12 +143,12 @@ python -m sts2_rl.eval_coop_vs_specialists --games 12 --workers 4 --device cpu
 
 ## 五、TensorBoard 桥接（`spirenet_tb_bridge.py`）
 
-```powershell
+```bash
 # 持续监听并增量写入 <run_dir>/tb
-python -m sts2_rl.spirenet_tb_bridge --run-dir D:\ss_ai\artifacts\runs\spirenet_coop_a10_all6
+python -m sts2_rl.spirenet_tb_bridge --run-dir ../artifacts/runs/spirenet_coop_a10_all6
 
 # 清理旧事件文件并从 JSONL 日志干净重建
-python -m sts2_rl.spirenet_tb_bridge --run-dir D:\ss_ai\artifacts\runs\spirenet_coop_a10_all6 --rebuild --once
+python -m sts2_rl.spirenet_tb_bridge --run-dir ../artifacts/runs/spirenet_coop_a10_all6 --rebuild --once
 ```
 
 ---

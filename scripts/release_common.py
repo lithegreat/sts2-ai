@@ -103,14 +103,23 @@ def copy_files(source: Path, target: Path) -> None:
             shutil.copyfile(file, destination)
 
 
+def windows_temp_dir() -> Path:
+    """The Windows %TEMP% folder as seen from WSL."""
+    cmd = shutil.which("cmd.exe")
+    if not cmd:
+        raise ScriptError("cmd.exe is not on PATH; enable Windows interop PATH in WSL")
+    # Start in a Windows-drive folder: cmd.exe rejects \\wsl.localhost working directories.
+    temp = capture([cmd, "/d", "/c", "echo %TEMP%"], cwd=Path(cmd).parent)
+    converted = capture(["wslpath", "-u", temp.strip()]) if temp else None
+    if not converted:
+        raise ScriptError("Could not locate the Windows %TEMP% folder through cmd.exe")
+    return Path(converted.strip())
+
+
 @contextmanager
 def windows_stage() -> Iterator[Path]:
     """A temporary folder on the Windows drive: Windows tools are unreliable on \\\\wsl.localhost paths."""
-    temp = capture(["cmd.exe", "/d", "/c", "echo %TEMP%"], cwd=Path("/mnt/c"))
-    linux_temp = capture(["wslpath", "-u", temp.strip()]) if temp else None
-    if not linux_temp:
-        raise ScriptError("Could not locate the Windows %TEMP% folder through cmd.exe")
-    stage = Path(tempfile.mkdtemp(prefix="sts2-release-", dir=linux_temp.strip()))
+    stage = Path(tempfile.mkdtemp(prefix="sts2-release-", dir=windows_temp_dir()))
     try:
         yield stage
     finally:
