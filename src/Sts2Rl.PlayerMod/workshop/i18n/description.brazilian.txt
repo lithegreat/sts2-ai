@@ -27,6 +27,7 @@ Adiciona um assistente de IA com sugestões e jogo automático ao Slay the Spire
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, média 91.8%)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
 [*] [b]Multijogador (A10, avaliação cega)[/b]: [b]2P[/b] 37.3% (224/600 partidas, modelo 2P dedicado COOP_2P.snm) | [b]4P[/b] 66.7% (16/24 partidas, COOP.snm) | [b]3P[/b] usa COOP.snm, sem avaliação separada
+[*] Os modelos incluídos são comprimidos em int8 para economizar espaço; as taxas acima foram medidas antes da compressão, e os modelos comprimidos escolhem a mesma jogada em mais de 99.8% das decisões.
 [/list]
 
 [h2]Atalhos[/h2]

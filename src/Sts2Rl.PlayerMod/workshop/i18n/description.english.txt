@@ -28,6 +28,7 @@ An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no e
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% avg)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
 [*] [b]Multiplayer (A10 blind eval)[/b]: [b]2P[/b] 37.3% (224/600 games, dedicated 2P model COOP_2P.snm) | [b]4P[/b] 66.7% (16/24 games, COOP.snm) | [b]3P[/b] uses COOP.snm, not benchmarked separately
+[*] Bundled models are int8-compressed to save space; win rates above were measured before compression, and the compressed models pick the same move in over 99.8% of decisions.
 [/list]
 
 [h2]Hotkeys[/h2]

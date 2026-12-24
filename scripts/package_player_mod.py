@@ -109,7 +109,7 @@ README_TXT = r"""STS2 Deep RL Auto-Play & AI Advisor Mod (Sts2AiAutoPlay)
 
 Features:
 - Zero external dependencies (no Python, PyTorch, CUDA, or native C++ DLLs required).
-- Pure .NET 9 SIMD neural inference (~10 MB FP16 model, ~13 ms on CPU).
+- Pure .NET 9 SIMD neural inference on CPU.
 - Full Steam Workshop compliance: pure managed C#, zero native/PInvoke/process calls,
   and all asset/settings I/O routed through MegaCrit's official ModStorage API.
 - Supports Singleplayer & Multiplayer Co-op (uses official ActionQueueSynchronizer,
@@ -261,7 +261,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--coop-checkpoint", type=Path)
     parser.add_argument("--coop-2p-checkpoint", type=Path)
     parser.add_argument("--skip-coop-model", action="store_true")
-    parser.add_argument("--dtype", choices=("fp16", "fp32"), default="fp16")
+    parser.add_argument("--dtype", choices=("int8", "fp16", "fp32"), default="int8")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument("--workshop-dir", type=Path, default=DEFAULT_WORKSHOP_DIR)
     args = parser.parse_args(argv)

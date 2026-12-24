@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import torch
 
-from sts2_rl.export_spirenet import export_spirenet_checkpoint
+from sts2_rl.export_spirenet import INT8_TENSORS, export_spirenet_checkpoint, quantize_int8_rows
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _ADVISOR_SUBMODULE = REPO_ROOT / "third_party" / "spire-advisor"
@@ -500,7 +500,8 @@ def test_spirenet_v22_all_six_roles_parity(
     from spire.vocab import Catalog, Vocab
     from test_server import _pack_obs_frame
 
-    dtype = "fp32" if character in ("DEFECT", "SILENT") else "fp16"
+    # int8 is what ships; DEFECT / SILENT stay fp32 for tight coverage of their operators.
+    dtype = "fp32" if character in ("DEFECT", "SILENT") else "int8"
     logit_tol = 5e-5 if dtype == "fp32" else 1.5e-2
     val_tol = 5e-5 if dtype == "fp32" else 5e-3
 
@@ -529,6 +530,14 @@ def test_spirenet_v22_all_six_roles_parity(
     net = SpireNet(tok.layout, mc, catalog)
     net.load_state_dict(ckpt["ema"], strict=True)
     net.eval()
+    if dtype == "int8":
+        # Give PyTorch the same dequantized block weights the .snm carries.
+        with torch.no_grad():
+            for name, param in net.named_parameters():
+                if param.dim() >= 2 and INT8_TENSORS.match(name):
+                    scales, values = quantize_int8_rows(param.numpy())
+                    rows = values.reshape(len(scales), -1) * scales.astype(np.float32)[:, None]
+                    param.copy_(torch.from_numpy(rows.reshape(param.shape).astype(np.float32)))
 
     char_id = vocab["character"].index[character]
     cids = [vocab["card"].index[c] for c in card_names if c in vocab["card"].index]

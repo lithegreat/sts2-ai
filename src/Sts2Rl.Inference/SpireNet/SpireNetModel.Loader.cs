@@ -476,6 +476,21 @@ public sealed partial class SpireNetModel
                 byte[] raw = br.ReadBytes((int)(numel * 4));
                 Buffer.BlockCopy(raw, 0, data, 0, raw.Length);
             }
+            else if (dtype == 2) // int8, one fp16 scale per row
+            {
+                int rows = shape[0];
+                int cols = (int)(numel / rows);
+                byte[] scales = br.ReadBytes(rows * 2);
+                byte[] raw = br.ReadBytes((int)numel);
+                for (int r = 0; r < rows; r++)
+                {
+                    float scale = (float)BitConverter.ToHalf(scales, r * 2);
+                    for (int k = r * cols; k < (r + 1) * cols; k++)
+                    {
+                        data[k] = (sbyte)raw[k] * scale;
+                    }
+                }
+            }
             else
             {
                 throw new InvalidDataException($"Unknown weight dtype {dtype} for '{name}'.");

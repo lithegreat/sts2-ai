@@ -130,7 +130,7 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     log("Packaging Sts2AiAutoPlay with the latest co-op models...")
-    package_player_mod.main(["--dtype", "fp16"])
+    package_player_mod.main([])
     make_zip(package_player_mod.DEFAULT_OUT_DIR, archive)
 
     if not args.skip_github_release:

@@ -22,7 +22,7 @@
 ```text
 【单人游玩（开箱即用）】
   上游 SpireNet 6 角色专精权重 (.pt)
-        │  export_spirenet.py (FP16 导出 + PyTorch ↔ .NET 9 数值对齐测试)
+        │  export_spirenet.py (int8/FP16 导出 + PyTorch ↔ .NET 9 数值对齐测试)
         ▼
   models/<CHARACTER>.snm ──► Sts2AiAutoPlay（纯 .NET 9 SIMD 本地推理）
 

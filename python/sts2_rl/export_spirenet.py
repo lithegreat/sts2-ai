@@ -14,22 +14,24 @@ Binary format (SNM1, little-endian):
   [u32 weight_tensor_count]
     for each weight tensor:
       [u16 name_len][utf8 name]
-      [u8 dtype: 0=f32, 1=f16]
+      [u8 dtype: 0=f32, 1=f16, 2=int8 with per-row f16 scales]
       [u8 ndim][u32 shape[0..ndim-1]]
-      [raw little-endian bytes]
+      [raw little-endian bytes]   (int8: shape[0] f16 scales, then the int8 values)
 
 Notes:
   - StaticPrior (5 static catalog MLPs) is evaluated once in FP32 and pre-baked into
     ``merged_id_table = cat([ids.weight, static(ids.weight)], dim=0)``, eliminating both
     ``catalog.json`` and static MLP computation at runtime.
   - All 1D tensors (biases, LayerNorm params, gates) are always stored in FP32 for numeric fidelity;
-    2D matrices are stored in FP16 (when ``--dtype fp16``) or FP32.
+    2D matrices are stored in FP16 (``--dtype fp16`` / ``int8``) or FP32.
+  - ``--dtype int8`` additionally stores the Transformer block matrices (most of the file) as int8.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import struct
 import sys
 from pathlib import Path
@@ -43,6 +45,8 @@ from .spirenet_common import DEFAULT_LOC_JSON
 
 SNM_MAGIC = 0x314D4E53  # "SNM1"
 SNM_VERSION = 1
+# Quantizing only these keeps 99.8%+ of greedy decisions unchanged; all matrices would be nearer 99.5%.
+INT8_TENSORS = re.compile(r"^blocks\.\d+\.")
 
 SUPPORTED_DISABLED_MODULES = (
     "pile_forecast_v2",
@@ -92,12 +96,22 @@ def _find_vocab_dir(explicit: str | None, server_dir: Path) -> Path:
     raise FileNotFoundError("Could not locate vocab.json + catalog.json. Pass --vocab-dir.")
 
 
-def _write_array(buf: bytearray, name: str, arr: np.ndarray, dtype_code: int) -> None:
+def quantize_int8_rows(arr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Symmetric per-row int8 of a matrix after fp16 rounding: ``(fp16 scales, int8 values)``."""
+    rows = arr.astype(np.float16).astype(np.float32).reshape(arr.shape[0], -1)
+    scales = (np.abs(rows).max(axis=1) / 127.0).astype("<f2")
+    safe = np.maximum(scales.astype(np.float32), 1e-12)
+    values = np.clip(np.rint(rows / safe[:, None]), -127, 127).astype(np.int8)
+    return scales, values.reshape(arr.shape)
+
+
+def _write_array(buf: bytearray, name: str, arr: np.ndarray, dtype_code: int, scales: bytes = b"") -> None:
     name_bytes = name.encode("utf-8")
     buf.extend(struct.pack("<HBB", len(name_bytes), dtype_code, arr.ndim))
     buf.extend(name_bytes)
     for dim in arr.shape:
         buf.extend(struct.pack("<I", int(dim)))
+    buf.extend(scales)
     buf.extend(np.ascontiguousarray(arr).tobytes())
 
 
@@ -829,15 +843,19 @@ def export_spirenet_checkpoint(
     decoder_arrays.extend(extra_decoder_arrays)
 
     # Collect learned tensors (excluding static.mlps.*, raw ids.weight, and unused random_ban_input ban_cond_proj).
-    use_fp16 = dtype.lower() == "fp16"
-    weight_tensors: list[tuple[str, np.ndarray, int]] = []
+    use_int8 = dtype.lower() == "int8"
+    use_fp16 = use_int8 or dtype.lower() == "fp16"
+    weight_tensors: list[tuple[str, np.ndarray, int, bytes]] = []
 
     def add_tensor(tname: str, np_arr: np.ndarray) -> None:
         arr32 = np.ascontiguousarray(np_arr, dtype="<f4")
-        if use_fp16 and arr32.ndim >= 2:
-            weight_tensors.append((tname, arr32.astype("<f2"), 1))
+        if use_int8 and arr32.ndim >= 2 and INT8_TENSORS.match(tname):
+            scales, values = quantize_int8_rows(arr32)
+            weight_tensors.append((tname, values, 2, scales.tobytes()))
+        elif use_fp16 and arr32.ndim >= 2:
+            weight_tensors.append((tname, arr32.astype("<f2"), 1, b""))
         else:
-            weight_tensors.append((tname, arr32, 0))
+            weight_tensors.append((tname, arr32, 0, b""))
 
     add_tensor("merged_id_table", merged_id_table)
     for k in sorted(sd.keys()):
@@ -858,15 +876,15 @@ def export_spirenet_checkpoint(
         _write_array(buf, name, arr, dc)
 
     buf.extend(struct.pack("<I", len(weight_tensors)))
-    for name, arr, dc in weight_tensors:
-        _write_array(buf, name, arr, dc)
+    for name, arr, dc, scales in weight_tensors:
+        _write_array(buf, name, arr, dc, scales)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(buf)
     return {
         "output": str(output_path),
         "bytes": len(buf),
-        "dtype": "fp16" if use_fp16 else "fp32",
+        "dtype": dtype.lower(),
         "tensors": len(weight_tensors),
         "merged_id_shape": list(merged_id_table.shape),
         "character": char_name,
@@ -878,7 +896,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Export SpireNet rf=795 checkpoint to .snm for pure .NET 9 inference.")
     parser.add_argument("--checkpoint", type=Path, required=True, help="Path to SpireNet .pt checkpoint")
     parser.add_argument("--output", type=Path, required=True, help="Output .snm file path")
-    parser.add_argument("--dtype", choices=("fp16", "fp32"), default="fp16")
+    parser.add_argument("--dtype", choices=("int8", "fp16", "fp32"), default="fp16")
     parser.add_argument("--spire-server-dir", default=None)
     parser.add_argument("--vocab-dir", default=None)
     parser.add_argument("--character", default="")

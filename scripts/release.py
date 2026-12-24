@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--no-workshop", dest="upload_workshop", action="store_false")
     parser.add_argument("--no-i18n", dest="sync_i18n", action="store_false")
     parser.add_argument("--mod-uploader", type=Path)
-    parser.add_argument("--dtype", choices=("fp16", "fp32"), default="fp16")
+    parser.add_argument("--dtype", choices=("int8", "fp16", "fp32"), default="int8")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true")
     args = parser.parse_args(argv)
