@@ -10,6 +10,18 @@
 
 ## [Unreleased]
 
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 大幅降低 CPU 占用：画面不变时（如停在地图界面）不再反复推理；单次推理最多使用 4 个线程。AI 决策结果不变。
+
+**English**
+- Much lower CPU usage: an unchanged screen (e.g. sitting on the map) is no longer re-inferred, and each inference uses at most 4 threads. AI decisions are unchanged.
+
+### 开发者变更
+- 新增 `SpireNetPredictionCache`：按模型实例、帧内容哈希与禁用动作缓存上一次预测，命中时 HUD 复用结果与耗时。此前静态画面每 150ms 重复推理一次。
+- `SpireNetModel.Forward` 的三处 `Parallel.For` 限为 4 个 worker，每个 worker 复用一组缓冲区。地图帧实测（20 线程 CPU、铁甲战士 int8）：单次 CPU 时间约 190 → 130 ms，分配 7.5 → 1.0 MB，单次耗时约 28 → 39 ms，输出逐位一致。
+
 ## [0.2.1] - 2026-12-24
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）

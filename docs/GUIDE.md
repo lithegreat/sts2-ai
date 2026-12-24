@@ -43,7 +43,7 @@
 通过 `Sts2Rl.SpireObs` 仅读取玩家肉眼可见的牌面、血量、敌人意图、公开抽牌堆多重集、地图与队友可见状态/投票。绝不偷看随机数种子、抽牌顺序、未揭示事件或未来掉落。
 
 ### 2. 纯 .NET 9 SIMD 推理（零依赖分发）
-训练需要 Python 与 NVIDIA GPU，但游玩不需要。`Sts2Rl.Inference` 用纯托管 C# 完整实现了与 PyTorch 数值对齐的 SpireNet 推理引擎（`.snm`），打包产物仅含 3 个托管 DLL 与模型文件，通过 Steam Workshop 规则 1–5 PE 自检。
+训练需要 Python 与 NVIDIA GPU，但游玩不需要。`Sts2Rl.Inference` 用纯托管 C# 完整实现了与 PyTorch 数值对齐的 SpireNet 推理引擎（`.snm`），打包产物仅含 3 个托管 DLL 与模型文件，通过 Steam Workshop 规则 1–5 PE 自检。游戏内为控制功耗，画面内容与禁用动作不变时复用上一次预测（`SpireNetPredictionCache`），单次推理最多 4 个线程（自检禁止读取 `Environment.ProcessorCount`，故为固定值）。
 
 ### 3. 训练 / 评估种子域物理隔离
 训练种子 `[0, 0x7FFFFFFF]` 与评估种子 `[0x80000000, 0xFFFFFFFF]` 在底层按最高位物理隔离（`schemas/seed_domains_v1.json` / `python/sts2_rl/seeds.py`），保证多人盲测胜率真实可靠。SpireNet 合作管线的游戏种子是字符串，由评估域种子初始化的独立随机流生成，属于概率隔离（撞种概率可忽略），见 [SPIRENET_COOP.md](./SPIRENET_COOP.md)。

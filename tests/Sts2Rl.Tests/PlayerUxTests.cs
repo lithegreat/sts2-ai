@@ -307,6 +307,29 @@ internal static partial class Program
             "Changed CombatState during async inference must fail generation check.");
     }
 
+    private static void PredictionCacheTest()
+    {
+        var cache = new SpireNetPredictionCache();
+        var model = new object();
+        var pred = new SpireNetPrediction
+        {
+            Logits = [0f],
+            Probabilities = [1f],
+            BestAction = 0,
+            Value = 0f,
+            WinProbability = 0f,
+            PredictedRemainingFloors = 0f,
+            PredictedPostHpRatio = 0f,
+        };
+        cache.Store(model, 0xABCUL, [2], pred, 12.5);
+
+        Assert(cache.TryGet(model, 0xABCUL, [2], out var hit, out double ms) && ReferenceEquals(hit, pred) && ms == 12.5,
+            "Unchanged frame must reuse the stored prediction.");
+        Assert(!cache.TryGet(model, 0xABDUL, [2], out _, out _), "Changed frame must re-infer.");
+        Assert(!cache.TryGet(model, 0xABCUL, [2, 3], out _, out _), "Changed bans must re-infer.");
+        Assert(!cache.TryGet(new object(), 0xABCUL, [2], out _, out _), "Switched model must re-infer.");
+    }
+
     private static void CoopYieldGuardTest()
     {
         var guard = new CoopYieldGuard(minTeammateProb: 0.20f, endTurnYieldMinProb: 0.25f, leadRatio: 1.15f, timeoutMs: 6500);

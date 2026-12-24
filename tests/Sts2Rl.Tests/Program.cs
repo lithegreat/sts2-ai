@@ -22,7 +22,8 @@ internal static partial class Program
             ("hud_geometry_and_preferences", HudGeometryAndPreferencesTest),
             ("hud_localization", HudLocalizationTest),
             ("save_load_and_multiplayer_resync", SaveLoadAndMultiplayerResyncTest),
-            ("coop_yield_guard", CoopYieldGuardTest)
+            ("coop_yield_guard", CoopYieldGuardTest),
+            ("prediction_cache", PredictionCacheTest)
         };
 
         var failed = 0;

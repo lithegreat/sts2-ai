@@ -26,6 +26,7 @@ public static partial class PlayerAiMod
 {
     private static readonly Dictionary<string, SpireNetModel> SnmCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly SpireNetCycleGuard SpireCycleGuard = new();
+    private static readonly SpireNetPredictionCache SpirePredictionCache = new();
     private static readonly CoopYieldGuard CoopYield = new();
     private static readonly HashSet<CardReward> SkippedCardRewards = new();
 
@@ -525,19 +526,23 @@ public static partial class PlayerAiMod
 
         SpireNetModel activeSnm = _activeSnm;
         SaveLoadSnapshot genBefore = CaptureSaveLoadSnapshot();
-        SpireNetPrediction pred;
+        SpireNetPrediction? pred;
         double inferMs;
-        try
+        if (!SpirePredictionCache.TryGet(activeSnm, frameHash, bannedActions, out pred, out inferMs))
         {
-            var sw = Stopwatch.StartNew();
-            pred = await Task.Run(() => activeSnm.Predict(parsedFrame, bannedActions));
-            sw.Stop();
-            inferMs = sw.Elapsed.TotalMilliseconds;
-        }
-        catch (Exception ex)
-        {
-            _overlay?.UpdateHeader(_mode, delaySec, $"SpireNet err: {ex.Message}");
-            return true;
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                pred = await Task.Run(() => activeSnm.Predict(parsedFrame, bannedActions));
+                sw.Stop();
+                inferMs = sw.Elapsed.TotalMilliseconds;
+            }
+            catch (Exception ex)
+            {
+                _overlay?.UpdateHeader(_mode, delaySec, $"SpireNet err: {ex.Message}");
+                return true;
+            }
+            SpirePredictionCache.Store(activeSnm, frameHash, bannedActions, pred, inferMs);
         }
 
         // Strict SL/reload generation check after async inference: never dispatch a pre-SL prediction

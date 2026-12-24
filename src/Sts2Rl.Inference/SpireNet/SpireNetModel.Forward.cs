@@ -8,6 +8,9 @@ namespace Sts2Rl.Inference.SpireNet;
 
 public sealed partial class SpireNetModel
 {
+    // Fixed because the Workshop PE audit forbids reading Environment.ProcessorCount.
+    private const int MaxWorkers = 4;
+
     public SpireNetPrediction Predict(ReadOnlySpan<byte> frameBytes, ReadOnlySpan<int> bannedActions = default)
         => Predict(SpireNetFrame.Parse(frameBytes), bannedActions);
 
@@ -375,6 +378,22 @@ public sealed partial class SpireNetModel
         float attnScale = 1f / MathF.Sqrt(HeadDim);
         bool useParallel = T >= 16 && d >= 256;
 
+        // A fixed, small worker count with one scratch buffer set each: using every hardware thread
+        // costs several times the CPU per move for almost no latency gain.
+        int workers = useParallel ? MaxWorkers : 0;
+        var parallelOptions = new ParallelOptions { MaxDegreeOfParallelism = MaxWorkers };
+        float[][] lnScratch = new float[workers][];
+        float[][] projScratch = new float[workers][];
+        float[][] ffnScratch = new float[workers][];
+        float[][] scoreScratch = new float[workers][];
+        for (int w = 0; w < workers; w++)
+        {
+            lnScratch[w] = new float[d];
+            projScratch[w] = new float[d];
+            ffnScratch[w] = new float[DFf];
+            scoreScratch[w] = new float[T];
+        }
+
         for (int layer = 0; layer < NLayers; layer++)
         {
             BlockWeights blk = _blocks[layer];
@@ -383,12 +402,15 @@ public sealed partial class SpireNetModel
             // 5a. Attention sublayer: QKV projection
             if (useParallel)
             {
-                Parallel.For(0, T, i =>
+                Parallel.For(0, workers, parallelOptions, w =>
                 {
-                    float[] lnLocal = new float[d];
-                    LayerNormNoAffine(h.AsSpan(i * d, d), lnLocal);
-                    ApplyFilm(lnLocal, film4.AsSpan(0, d), film4.AsSpan(d, d), d);
-                    LinearInto(lnLocal, blk.QkvW, blk.QkvB, qkv.AsSpan(i * 3 * d, 3 * d), d, 3 * d);
+                    float[] lnLocal = lnScratch[w];
+                    for (int i = w; i < T; i += workers)
+                    {
+                        LayerNormNoAffine(h.AsSpan(i * d, d), lnLocal);
+                        ApplyFilm(lnLocal, film4.AsSpan(0, d), film4.AsSpan(d, d), d);
+                        LinearInto(lnLocal, blk.QkvW, blk.QkvB, qkv.AsSpan(i * 3 * d, 3 * d), d, 3 * d);
+                    }
                 });
             }
             else
@@ -408,32 +430,35 @@ public sealed partial class SpireNetModel
 
             if (useParallel)
             {
-                Parallel.For(0, NHeads, hd =>
+                Parallel.For(0, workers, parallelOptions, w =>
                 {
-                    float[] scLocal = new float[T];
-                    int hdOff = hd * HeadDim;
-                    for (int i = 0; i < T; i++)
+                    float[] scLocal = scoreScratch[w];
+                    for (int hd = w; hd < NHeads; hd += workers)
                     {
-                        ReadOnlySpan<float> qi = qkv.AsSpan(i * stride3 + hdOff, HeadDim);
-                        float maxS = float.NegativeInfinity;
-                        for (int j = 0; j < T; j++)
+                        int hdOff = hd * HeadDim;
+                        for (int i = 0; i < T; i++)
                         {
-                            float sc = Dot(qi, qkv.AsSpan(j * stride3 + kOffBase + hdOff, HeadDim)) * attnScale;
-                            scLocal[j] = sc;
-                            if (sc > maxS) maxS = sc;
-                        }
-                        float sumExp = 0f;
-                        for (int j = 0; j < T; j++)
-                        {
-                            float ex = MathF.Exp(scLocal[j] - maxS);
-                            scLocal[j] = ex;
-                            sumExp += ex;
-                        }
-                        float invSum = 1f / sumExp;
-                        Span<float> outSlice = attnOut.AsSpan(i * d + hdOff, HeadDim);
-                        for (int j = 0; j < T; j++)
-                        {
-                            Axpy(outSlice, qkv.AsSpan(j * stride3 + vOffBase + hdOff, HeadDim), scLocal[j] * invSum);
+                            ReadOnlySpan<float> qi = qkv.AsSpan(i * stride3 + hdOff, HeadDim);
+                            float maxS = float.NegativeInfinity;
+                            for (int j = 0; j < T; j++)
+                            {
+                                float sc = Dot(qi, qkv.AsSpan(j * stride3 + kOffBase + hdOff, HeadDim)) * attnScale;
+                                scLocal[j] = sc;
+                                if (sc > maxS) maxS = sc;
+                            }
+                            float sumExp = 0f;
+                            for (int j = 0; j < T; j++)
+                            {
+                                float ex = MathF.Exp(scLocal[j] - maxS);
+                                scLocal[j] = ex;
+                                sumExp += ex;
+                            }
+                            float invSum = 1f / sumExp;
+                            Span<float> outSlice = attnOut.AsSpan(i * d + hdOff, HeadDim);
+                            for (int j = 0; j < T; j++)
+                            {
+                                Axpy(outSlice, qkv.AsSpan(j * stride3 + vOffBase + hdOff, HeadDim), scLocal[j] * invSum);
+                            }
                         }
                     }
                 });
@@ -474,21 +499,24 @@ public sealed partial class SpireNetModel
             // 5b. Output projection + FFN sublayer (fused per-token parallel pass)
             if (useParallel)
             {
-                Parallel.For(0, T, i =>
+                Parallel.For(0, workers, parallelOptions, w =>
                 {
-                    float[] projLocal = new float[d];
-                    float[] lnLocal = new float[d];
-                    float[] ffnLocal = new float[DFf];
-                    Span<float> hi = h.AsSpan(i * d, d);
-                    LinearInto(attnOut.AsSpan(i * d, d), blk.ProjW, blk.ProjB, projLocal, d, d);
-                    AddInPlace(hi, projLocal, d);
+                    float[] projLocal = projScratch[w];
+                    float[] lnLocal = lnScratch[w];
+                    float[] ffnLocal = ffnScratch[w];
+                    for (int i = w; i < T; i += workers)
+                    {
+                        Span<float> hi = h.AsSpan(i * d, d);
+                        LinearInto(attnOut.AsSpan(i * d, d), blk.ProjW, blk.ProjB, projLocal, d, d);
+                        AddInPlace(hi, projLocal, d);
 
-                    LayerNormNoAffine(hi, lnLocal);
-                    ApplyFilm(lnLocal, film4.AsSpan(2 * d, d), film4.AsSpan(3 * d, d), d);
-                    LinearInto(lnLocal, blk.Ff1W, blk.Ff1B, ffnLocal, d, DFf);
-                    GeluTanhInPlace(ffnLocal);
-                    LinearInto(ffnLocal, blk.Ff2W, blk.Ff2B, projLocal, DFf, d);
-                    AddInPlace(hi, projLocal, d);
+                        LayerNormNoAffine(hi, lnLocal);
+                        ApplyFilm(lnLocal, film4.AsSpan(2 * d, d), film4.AsSpan(3 * d, d), d);
+                        LinearInto(lnLocal, blk.Ff1W, blk.Ff1B, ffnLocal, d, DFf);
+                        GeluTanhInPlace(ffnLocal);
+                        LinearInto(ffnLocal, blk.Ff2W, blk.Ff2B, projLocal, DFf, d);
+                        AddInPlace(hi, projLocal, d);
+                    }
                 });
             }
             else
