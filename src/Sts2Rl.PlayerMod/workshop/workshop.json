@@ -1,7 +1,7 @@
 {
   "title": "AI 辅助与自动打牌 | AI Helper & Auto-Play",
   "visibility": "public",
-  "changeNote": "修复模型打包缺少事件选项/能力文本特征的问题（影响全部内置模型）；2P 联机模型换为新的 SpireNet v2.2 合作架构版本（A10 盲测 32.2%，600 局）；更正联机胜率参考（旧的 2P 37.5% 仅 24 局样本，3P/4P 数字并非随包模型的成绩）。 / Fixed a packaging bug that left event-option and power text features out of all bundled models. New 2P co-op model on the SpireNet v2.2 co-op architecture (32.2% A10 blind over 600 games). Corrected the multiplayer win-rate reference: the old 2P 37.5% came from only 24 games, and the old 3P/4P figures were not from the bundled model.",
+  "changeNote": "更新 2P 联机模型：同一组 600 局 A10 评估中胜率由 32.2% 提升到 37.3%。 / Updated the 2P co-op model: win rate on the same 600-game A10 evaluation set rose from 32.2% to 37.3%.",
   "tags": [
     "QoL"
   ],

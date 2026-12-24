@@ -2,51 +2,51 @@
   "english": {
     "title": "AI Helper & Auto-Play",
     "descriptionFile": "description.english.txt",
-    "changeNote": "Fixed missing event/power features in all bundled models; new 2P co-op model (SpireNet v2.2 co-op architecture, 32.2% A10 blind over 600 games) and corrected multiplayer win-rate references."
+    "changeNote": "Updated 2P co-op model: A10 win rate 32.2% → 37.3% on the same 600-game evaluation set."
   },
   "schinese": {
     "title": "AI 辅助与自动打牌",
     "descriptionFile": "description.schinese.txt",
-    "changeNote": "修复全部内置模型缺少事件/能力特征的问题；更新 2P 联机模型（SpireNet v2.2 合作架构，A10 盲测 32.2%，600 局），并更正联机胜率参考。"
+    "changeNote": "更新 2P 联机模型：同一组 600 局 A10 评估中胜率由 32.2% 提升到 37.3%。"
   },
   "tchinese": {
     "title": "AI 輔助與自動打牌",
     "descriptionFile": "description.tchinese.txt",
-    "changeNote": "修復全部內建模型缺少事件/能力特徵的問題；更新 2P 連線模型（SpireNet v2.2 合作架構，A10 盲測 32.2%，600 局），並更正連線勝率參考。"
+    "changeNote": "更新 2P 連線模型：同一組 600 局 A10 評估中勝率由 32.2% 提升到 37.3%。"
   },
   "japanese": {
     "title": "AI アシスト＆自動プレイ",
     "descriptionFile": "description.japanese.txt",
-    "changeNote": "全内蔵モデルで欠けていたイベント/パワー特徴を修正。新しい 2P 協力モデル（SpireNet v2.2 協力アーキテクチャ、A10 ブラインド評価 32.2%・600 戦）に更新し、マルチプレイの勝率表記を訂正しました。"
+    "changeNote": "2P 協力モデルを更新：同じ 600 戦の A10 評価で勝率が 32.2% から 37.3% に向上しました。"
   },
   "koreana": {
     "title": "AI 도우미 & 자동 플레이",
     "descriptionFile": "description.koreana.txt",
-    "changeNote": "모든 내장 모델에서 누락된 이벤트/파워 특성을 수정했습니다. 새 2P 협동 모델(SpireNet v2.2 협동 아키텍처, A10 블라인드 32.2%, 600판)로 교체하고 멀티플레이 승률 표기를 바로잡았습니다."
+    "changeNote": "2P 협동 모델 업데이트: 동일한 600판 A10 평가에서 승률이 32.2%에서 37.3%로 올랐습니다."
   },
   "russian": {
     "title": "ИИ-помощник и автоигра",
     "descriptionFile": "description.russian.txt",
-    "changeNote": "Исправлены отсутствовавшие признаки событий и эффектов во всех моделях. Новая 2P-модель (кооперативная архитектура SpireNet v2.2, 32.2% на A10 в слепой оценке за 600 игр) и исправленные данные о винрейте в мультиплеере."
+    "changeNote": "Обновлена 2P-модель: винрейт на A10 в том же наборе из 600 игр вырос с 32.2% до 37.3%."
   },
   "german": {
     "title": "KI-Helfer & Auto-Play",
     "descriptionFile": "description.german.txt",
-    "changeNote": "Fehlende Ereignis-/Kraft-Merkmale in allen Modellen behoben. Neues 2P-Koop-Modell (SpireNet-v2.2-Koop-Architektur, 32.2% A10-Blindtest über 600 Spiele) und korrigierte Mehrspieler-Siegraten."
+    "changeNote": "2P-Koop-Modell aktualisiert: A10-Siegrate im selben 600-Spiele-Testsatz von 32.2% auf 37.3% gestiegen."
   },
   "french": {
     "title": "Assistant IA & Auto-Play",
     "descriptionFile": "description.french.txt",
-    "changeNote": "Correction des caractéristiques d'événements/pouvoirs manquantes dans tous les modèles. Nouveau modèle coop 2P (architecture coop SpireNet v2.2, 32.2% en A10 à l'aveugle sur 600 parties) et taux de victoire multijoueur corrigés."
+    "changeNote": "Modèle coop 2P mis à jour : le taux de victoire A10 sur le même jeu de 600 parties passe de 32.2% à 37.3%."
   },
   "spanish": {
     "title": "Asistente IA y Juego Automático",
     "descriptionFile": "description.spanish.txt",
-    "changeNote": "Corregidas las características de eventos/poderes ausentes en todos los modelos. Nuevo modelo cooperativo 2P (arquitectura cooperativa SpireNet v2.2, 32.2% en A10 a ciegas en 600 partidas) y porcentajes de victoria multijugador corregidos."
+    "changeNote": "Modelo cooperativo 2P actualizado: la victoria en A10 sobre el mismo conjunto de 600 partidas sube del 32.2% al 37.3%."
   },
   "brazilian": {
     "title": "Assistente IA e Jogo Automático",
     "descriptionFile": "description.brazilian.txt",
-    "changeNote": "Corrigidas as características de eventos/poderes ausentes em todos os modelos. Novo modelo cooperativo 2P (arquitetura cooperativa SpireNet v2.2, 32.2% em A10 cego em 600 partidas) e taxas de vitória multijogador corrigidas."
+    "changeNote": "Modelo cooperativo 2P atualizado: a taxa de vitória em A10 no mesmo conjunto de 600 partidas subiu de 32.2% para 37.3%."
   }
 }
