@@ -242,7 +242,9 @@ public static class Labels
         Creature c = a.Target.Creature;
         if (c.IsPlayer)
         {
-            return L("TargetSelf");
+            // "Self" is relative to whoever plays the card or potion; co-op allies go by name.
+            Player actor = a.Verb == Verb.UsePotion ? a.Source.PotionOwner : a.Source.Card.Owner;
+            return c == actor.Creature ? L("TargetSelf") : " -> " + c.Name;
         }
         string name = c.Name;
         int same = 0, mine = 0;

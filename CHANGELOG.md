@@ -14,9 +14,11 @@
 
 **中文**
 - 大幅降低 CPU 占用：画面不变时（如停在地图界面）不再反复推理；单次推理最多使用 4 个线程。AI 决策结果不变。
+- 修复联机时把药水或牌用给队友的推荐也显示为“自己”：现在显示队友名字。
 
 **English**
 - Much lower CPU usage: an unchanged screen (e.g. sitting on the map) is no longer re-inferred, and each inference uses at most 4 threads. AI decisions are unchanged.
+- Fixed co-op recommendations showing "self" when a potion or card targets a teammate: they now show the teammate's name.
 
 ### 开发者变更
 - 新增 `SpireNetPredictionCache`：按模型实例、帧内容哈希与禁用动作缓存上一次预测，命中时 HUD 复用结果与耗时。此前静态画面每 150ms 重复推理一次。
