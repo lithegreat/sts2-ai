@@ -131,12 +131,12 @@ python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 -
 WSL2 RTX 5070 2P 高吞吐档位（64 环境；需先将 `.wslconfig` memory 设为 28GB，并在计划重启 WSL 后恢复训练），在 WSL 的 bash 中于仓库根目录执行：
 
 ```bash
-PYTHONPATH=python .venv/bin/python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_v22_a10_all6 --profile full_2p_wsl --party-mode 2p --eval-device cuda --eval-workers 8 --eval-pause-trainer
+PYTHONPATH=python .venv/bin/python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_v22_a10_all6 --profile full_2p_wsl --party-mode 2p --eval-device cuda --eval-pause-trainer
 ```
 
 ```bash
-# 6 专精 4P A10 随机阵容配对盲测基线（在 python/ 目录运行）
-python -m sts2_rl.eval_coop_vs_specialists --games 12 --workers 4
+# 6 专精与合作模型的 2P A10 配对盲测（需独占 GPU；在 python/ 目录运行）
+python -m sts2_rl.eval_coop_vs_specialists --party-mode 2p --games 200 --workers 48 --coop-ckpt <path/to/latest.pt>
 ```
 
 #### 第 4 步：打包发布与上游模型检查

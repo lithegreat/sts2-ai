@@ -15,7 +15,8 @@
 | **微调启动器** | `python/sts2_rl/spirenet_coop_finetune.py` | 复用 `third_party/spirenet` 异步 PPO 栈（`spire.train`），支持 `--v22-graft` 零冷启动手术嫁接（无损保留 224 主干张量 + 挂载全部 8 个 `v2.2` 共享模块与 `coop_control_v1/v2` 多人协同控制模块，`rf=134216475`）、`--graft-coop-control` / `--graft-modules` 对既有 checkpoint 无损追加零初始化控制模块（`coop_control_v1/v2`、`necro_control_v1/v2`、`silent_control_v1/v2`，完整保留权重/EMA/AdamW 状态）、独立 `coop_control_lr_mult` 参数组与三层预设组合（含 `2p_a10_fork_polish` 中后期 Boss 分叉精修预设）。 |
 | **多人专精控制模块（`coop_control_v1` / `coop_control_v2`）** | `third_party/spirenet/py/spire/coop_control_v1.py`、`coop_control_v2.py`、`src/Sts2Rl.Inference/SpireNet/SpireNetModel.V22Coop.cs` | 零初始化残差模块：`v1`（4 分支：43 张 `MultiplayerOnly` 牌与出牌时序 + 席位承伤/致死/能量 + 敌人多人易伤/复读 Power + 火堆 `MEND` 救队友）+ `v2`（2 分支：基于公开 `Table.VARS` 的精确救活判定、`INTERCEPT` 双活判定、全队集火斩杀及 `FLANKING`/`KNOCKDOWN`/`TAG_TEAM`/`BELIEVE_IN_YOU` 翻转斩杀标志），单人局精确 `0.0` 短路，PyTorch 与纯 .NET 9 `.snm` 数值对齐 `< 5e-5`。 |
 | **自动驾驶监督器** | `python/sts2_rl/spirenet_coop_autopilot.py` | 围绕 `spire.train` 的无人值守闭环：通过原子写入 `sampling.json` 热更新 4 阶段课程与 2P 极弱阵容定向 A8 桥梁（`lineup_ascensions`）、按周期在独立子进程中执行严格盲测评估（支持 `--eval-pause-trainer` 独占 GPU/CPU 极速零争抢评估与 `--eval-device`）、自动导出并门控部署 `COOP.snm` / `COOP_2P.snm`、进程崩溃/卡死看门狗及显存隔离。 |
-| **6 专精配对盲测基准** | `python/sts2_rl/eval_coop_vs_specialists.py` | 在完全相同的评估种子与 4P A10 随机阵容上，按席位路由 6 个 SpireNet v2.1 专精模型作为对照基线（自动适配不同 `structured_obs` / `public_inputs_v2` 的帧结构）。 |
+| **6 专精配对盲测基准** | `python/sts2_rl/eval_coop_vs_specialists.py` | 在 autopilot 固定面板上，将按席位路由的 6 个 SpireNet v2.2 专精模型与合作 checkpoint 逐局配对比较（见第四节）。 |
+| **训练 A/B 与吞吐对比** | `python/sts2_rl/train_ab.py` | 从同一 checkpoint 逐个运行只改指定键的变体，汇总吞吐、显存、采样胜率与可选盲测（见第四节）。 |
 | **TensorBoard 桥接** | `python/sts2_rl/spirenet_tb_bridge.py` | 轻量零 PyTorch 写入器（`EventFileWriter`），实时尾部追踪 `metrics.jsonl`、`episodes.jsonl` 与 `autopilot_eval.jsonl`，输出与 `sts2_rl.train` 对齐的标签（含 4P A10 专用指标）。 |
 | **Steam 好友状态** | `python/sts2_rl/steam_presence.py` | 兼容 SpireNet 运行日志（回退读取 `episodes.jsonl` 并过滤 `ep_source == "normal"`），以紧凑单行与标准 46 层分母（`均XX/46层`）展示训练进度。 |
 | **联机让先护栏** | `src/Sts2Rl.Inference/CoopYieldGuard.cs` | 评估合作模型联合多席位概率，当队友有高优先级增益/减益/支援牌或药水待打时短暂暂停本地自动操作，并内置超时防死锁机制。 |
@@ -27,8 +28,8 @@
 
 激活 `.venv` 后，在仓库的 `python/` 目录下运行（本节及后续命令相同；Windows 下建议设置 `PYTHONUTF8=1`）：
 
-# 1. 仅生成配置与迁移后的可训练种子 checkpoint
 ```bash
+# 1. 仅生成配置与迁移后的可训练种子 checkpoint
 python -m sts2_rl.spirenet_coop_finetune --prepare-only
 
 # 2. 轻量档位（与其他后台 GPU 训练共存）
@@ -115,13 +116,16 @@ python -m sts2_rl.spirenet_coop_autopilot --eval-only --party-mode mixed --check
      - `--party-mode mixed`（默认）：混合 **2P**（15 组互异组合）、**3P**（20 组互异组合）与 **4P**（21 组阵容）全 A10 随机角色，按各人数段实时胜率自适应分配预算（2P 滞后时最高可升至 55%），并在组内按逆胜率与楼层亏空动态加权。
      - `--party-mode 2p`：在 2P A10 胜率尚低（`< 30%`）时自动先走 `ramp_a5_a10_2p`（40% A5 + 60% A10）过渡课程，待 2P 胜率稳定跨越 Boss 墙（盲测 `>= 35%` 或 A10 训练 `>= 30%`）后自动平滑晋级纯 A10，覆盖全部 21 组阵容（15 组互异 + 6 组镜像双人）。
 2. **显存隔离盲测、认证与回归回滚**：
-   - 每 `--eval-every-updates`（默认 `240`）或 `--eval-interval-s`（默认 `14400s`）拉起短生命周期子进程执行贪心 EMA 盲测（默认 `48` 局），完成后立即释放显存：
+   - 每 `--eval-every-updates`（默认 `240`），或距上次评测超过 `--eval-interval-s`（默认 `14400s`）且至少推进 `--eval-min-updates`（默认 `120`）次更新时，拉起短生命周期子进程执行贪心 EMA 盲测，完成后立即释放显存。默认 `48` 局 / 4 环境；使用 `--eval-pause-trainer` 时为 `200` 局 / 48 环境（按可用内存自动下调环境数，标准误约 3pp）。
+   - Linux 下停止训练器时先发 `SIGINT` 并最多等待 120 秒，让其写完最终 checkpoint；超时才强制结束，且只结束本 run 的进程。
+   - 盲测内容：
      - `mixed` 模式按 ~40% 2P / 25% 3P / 35% 4P 联合盲测，并在 `autopilot_eval.jsonl` 中额外记录 `by_party` 分人数段胜率与均层。
      - `2p` / `4p` 模式分别执行纯 2P / 纯 4P 随机阵容盲测。
    - 周期盲测固定复用同一套种子与阵容（评估面板），不同 checkpoint 在完全相同的对局上比较。面板标识（模式/局数）变化时，会先用新面板给现有 `best_coop_*.pt` 重测基线，再评估 `latest.pt`。每个 best 权重旁写入 `best_coop_*.eval.json` 记录其成绩。
    - 游戏种子是由评估域种子初始化的随机数发生器生成的 12 位字符串。它与训练种子来自不同的随机流，撞种概率可忽略，但训练端没有逐个排除面板种子。
    - 盲测胜率达到 `>= 83%` 时（仅当周期局数不足 30）升级至 30 局评估，达到 `>= 93%` 时自动升级为 50 局认证测试（使用面板外的新种子）；达成 50/50（100%）后写入 `GOAL_ACHIEVED.json` 并优雅停止训练。
    - 课程加权、健康快照与回归回滚只统计 `ep_source == "normal"` 的对局（排除种子重放与中途分叉），覆盖全部 A10 合作对局（2P/3P/4P）。健康快照超过 240 次更新未刷新时放宽胜率要求，避免回滚点停留过旧。首次启用该口径时，旧快照另存为 `ckpt/healthy_best.pre_v2.pt`。
+   - `--target-win-rate 0.5`：固定面板胜率达到目标后，再用面板外的新种子跑一次同样局数的确认评估；两次都达标才写入 `GOAL_ACHIEVED.json`、保存 `ckpt/achieved_target_<mode>_a10.pt` 并停止训练，否则继续训练。
 3. **合作模型门控部署（`COOP.snm` / `COOP_2P.snm`）**：
    - `mixed` / `4p` 模式：每次刷新最佳模型保存 `best_coop_4p_a10.pt` 并导出 `best_COOP.snm` 至运行目录；仅当盲测胜率达到门槛（默认 `MIN_MOD_DEPLOY_WR = 0.50`，若存在 `specialist_4p_a10_baseline.json` 则为 `max(0.30, baseline_wr + 0.05)`）时，才同步部署到 `dist/Sts2AiAutoPlay/models/COOP.snm`。
    - `2p` 模式：每次刷新最佳模型保存 `best_coop_2p_a10.pt` 并导出 `best_COOP_2P.snm`；达到 `0.45` 门槛后同步部署到 `dist/Sts2AiAutoPlay/models/COOP_2P.snm`。
@@ -129,15 +133,38 @@ python -m sts2_rl.spirenet_coop_autopilot --eval-only --party-mode mixed --check
 
 ---
 
-## 四、6 专精配对盲测基线（`eval_coop_vs_specialists.py`）
+## 四、6 专精配对盲测、席位蒸馏与训练 A/B
 
-用于在相同评估种子（`>= 0x80000000`）与随机 4P A10 阵容上评估 6 个单人 v2.1 专精模型组合的表现：
+### 1. 配对盲测（`eval_coop_vs_specialists.py`）
 
-```powershell
-python -m sts2_rl.eval_coop_vs_specialists --games 12 --workers 4 --device cpu
+6 个单人 v2.2 专精模型按席位角色路由，与合作 checkpoint 在 autopilot 的同一套固定面板（评估域种子、相同阵容）上逐局配对，输出胜率、分角色胜率、分歧局数与符号检验 p 值：
+
+```bash
+PYTHONPATH=python .venv/bin/python -m sts2_rl.eval_coop_vs_specialists --party-mode 2p --games 200 --workers 48 \
+    --coop-ckpt artifacts/runs/<run>/ckpt/latest.pt
 ```
 
-`PerSeatSpecialistPolicy` 会根据每个席位角色 ID 路由到对应专精模型，并自动裁剪帧尾表（`structured_obs` / `public_inputs_v2`），兼容混合特征版本的 v2.1 权重。
+- 路由策略是 `third_party/spirenet/py/spire/seat_specialists.py` 的 `SeatSpecialistPolicy`：每个网络只推理含自己角色的帧；席位内归一化后再跨席位比较，`UNDO_END_TURN` 只在没有其他动作时选择。
+- 专精权重必须与训练线读取相同的 tokenizer 输入。v0.114.0 词表是 v0.115.0 的前缀（仅末尾追加），因此列入 `APPEND_ONLY_ANCESTORS` 白名单；其他不一致一律报错。
+- 需要独占 GPU，请先停止或暂停训练。
+
+### 2. 席位蒸馏（`ppo.seat_distil_*`，默认关闭）
+
+- `ppo.seat_distil_dir`（6 个 `<ROLE>*.pt` 的目录）、`ppo.seat_distil_coef`（相对 `lr` 的步长）、`ppo.seat_distil_rows`（每步抽样行数，默认 `256`）、`ppo.seat_distil_every`（每几次更新做一步，默认 `4`；一步约耗时 7 秒）。策略预设可写 `seat_distil_coef` 开启。
+- 在 PPO 更新之后做一个独立的辅助步：每行随机选一个有选择余地的席位，只让学生在**该席位内部**的动作分布靠近对应专精；席位之间的先后顺序没有梯度。不改 PPO 的 CUDA Graph，可在既有训练线上直接开启，也可与 `confident_keep` 同用。
+- 单步 KL 超过 `seat_distil_max_kl`，或 PPO 的 `approx_kl` 超过 `target_kl` 一半时，自动缩小步长。`seat_distil_coef` 支持 `runtime_overrides.json` 热调（须以 `seat_distil_dir` 启动）；指标写入 learner 行的 `seat_distil`。
+- **实测（2P A10，`coef=0.3`、每 4 次一步、训练 90 分钟）不建议开启**：固定面板 41/200，同批基线 63/200；采样胜率无显著差异（20.5% 对 21.6%），蒸馏 KL 仅从 1.51 降到 1.36。仅单次运行。
+
+### 3. 训练 A/B 与吞吐对比（`train_ab.py`）
+
+每个变体从同一 checkpoint 起跑，使用独立 run 目录，只改列出的键，不写入基准 run：
+
+```bash
+PYTHONPATH=python .venv/bin/python -m sts2_rl.train_ab --base-run artifacts/runs/<run> --tag ab1 \
+    --duration-s 7200 --eval-games 200 --variant base --variant guided:ppo.shaping_end_scale=0.3
+```
+
+结果写入 `artifacts/runs/ab/<tag>.json`（吞吐、显存峰值、普通 A10 对局采样胜率及 95% 区间、可选盲测）。
 
 ---
 

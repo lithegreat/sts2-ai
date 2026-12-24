@@ -29,7 +29,7 @@
 │   ├── Sts2Rl.WorkshopI18n/   # Steamworks ISteamUGC multi-language Workshop description sync tool
 │   └── Sts2Rl.PeAudit/        # Workshop rules 1–5 PE metadata audit used by packaging
 ├── python/
-│   ├── sts2_rl/               # SpireNet .snm exporter, co-op fine-tuning/autopilot, 6-specialist paired eval, TensorBoard bridge, Steam presence & seed-domain isolation
+│   ├── sts2_rl/               # SpireNet .snm exporter, co-op fine-tuning/autopilot, 6-specialist paired eval, training A/B, TensorBoard bridge, Steam presence & seed-domain isolation
 │   └── tests/                 # Python unit tests (seed isolation, PyTorch <-> pure .NET 9 parity tests)
 ├── tests/
 │   └── Sts2Rl.Tests/          # C# unit tests & --infer-snm cross-runtime parity runner
