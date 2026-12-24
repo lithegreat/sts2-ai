@@ -1,7 +1,7 @@
 {
   "title": "AI 辅助与自动打牌 | AI Helper & Auto-Play",
   "visibility": "public",
-  "changeNote": "更新 2P 联机模型：同一组 600 局 A10 评估中胜率由 32.2% 提升到 37.3%。 / Updated the 2P co-op model: win rate on the same 600-game A10 evaluation set rose from 32.2% to 37.3%.",
+  "changeNote": "中文：新增精简模式（只显示首选操作）；点标题栏的模式名即可切换模式；面板支持 10 种语言（中英文以外为 AI 翻译）；透明度增加 50% 档并修复点击无变化；修复胜率偶尔显示 50%；移除“防呆”按钮（保护常开）。 / English: New compact mode (top move only); click the mode label to switch modes; panel in 10 languages (other than Chinese and English they are AI translations); added 50% opacity and fixed the opacity button; fixed a placeholder 50% win rate; removed the Guard button (guards always on).",
   "tags": [
     "QoL"
   ],
