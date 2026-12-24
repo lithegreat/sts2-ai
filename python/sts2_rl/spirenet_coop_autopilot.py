@@ -68,6 +68,19 @@ MIN_MOD_DEPLOY_WR = 0.50
 # Periodic evals replay one fixed seed/lineup panel so checkpoints are compared on identical games.
 EVAL_PANEL_SEED_OFFSET = 1
 
+# With the trainer paused the GPU is free, so evals run wide and use a panel large enough to rank checkpoints
+# (standard error ~3pp at 200 games vs ~6.5pp at 48).
+PAUSED_EVAL_GAMES = 200
+PAUSED_EVAL_WORKERS = 48
+
+# --target-win-rate is confirmed on seeds outside the periodic panel, a fresh set per eval round.
+TARGET_CONFIRM_SEED_OFFSET = 2000
+EVAL_HOST_RAM_GB = 0.26
+EVAL_RAM_RESERVE_GB = 3.0
+
+# spire.train writes a final checkpoint on SIGINT; anything harder loses up to checkpoint_interval_s of updates.
+GRACEFUL_STOP_TIMEOUT_S = 120.0
+
 # v2: health statistics come from normal episodes only.
 HEALTH_METRIC_VERSION = 2
 HEALTHY_MAX_AGE_UPDATES = 240
@@ -195,6 +208,58 @@ def _linux_proc_cmdlines() -> list[tuple[int, str]]:
     return out
 
 
+def _linux_stat_fields(pid: int) -> list[str]:
+    """``/proc/<pid>/stat`` from the state field on (empty when the process is gone)."""
+    try:
+        stat = (Path("/proc") / str(pid) / "stat").read_text(encoding="utf-8", errors="ignore")
+        return stat.rsplit(")", 1)[1].split()
+    except (OSError, IndexError):
+        return []
+
+
+def _linux_alive(pid: int) -> bool:
+    fields = _linux_stat_fields(pid)
+    return bool(fields) and fields[0] != "Z"
+
+
+def _linux_descendants(roots: list[int]) -> list[int]:
+    children: dict[int, list[int]] = {}
+    for pid, _ in _linux_proc_cmdlines():
+        fields = _linux_stat_fields(pid)
+        if len(fields) > 1:
+            children.setdefault(int(fields[1]), []).append(pid)
+    out: list[int] = []
+    stack = list(roots)
+    while stack:
+        for pid in children.get(stack.pop(), []):
+            if pid not in out:
+                out.append(pid)
+                stack.append(pid)
+    return out
+
+
+def eval_is_due(
+    state: dict[str, Any],
+    *,
+    latest_updates: int,
+    now: float,
+    every_updates: int,
+    interval_s: float,
+    min_updates: int,
+) -> bool:
+    """The wall-clock trigger also needs ``min_updates`` of progress: the clock keeps running while training is down."""
+    if latest_updates <= 0:
+        return False
+    progress = latest_updates - int(state["last_eval_updates"])
+    if progress >= every_updates:
+        return True
+    return progress >= max(1, min_updates) and now - float(state["last_eval_time"]) >= interval_s
+
+
+def _eval_workers_for_ram(workers: int, free_gb: float) -> int:
+    return max(1, min(workers, max(4, int((free_gb - EVAL_RAM_RESERVE_GB) / EVAL_HOST_RAM_GB))))
+
+
 def _popen_bg_kwargs() -> dict[str, Any]:
     if sys.platform == "win32":
         return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | _NO_WINDOW}
@@ -289,26 +354,34 @@ def _tb_bridge_pids(run_name: str) -> list[int]:
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def _terminate_run_processes(run_name: str) -> None:
+def _terminate_run_processes(run_name: str, grace_s: float = GRACEFUL_STOP_TIMEOUT_S) -> bool:
+    """Stop the run's trainer and its hosts. True when the trainer exited by itself (final checkpoint written)."""
     if sys.platform != "win32":
         my_pid = os.getpid()
-        targets: list[int] = []
-        for pid, cmd in _linux_proc_cmdlines():
-            if pid == my_pid:
-                continue
-            if "SpireHost" in cmd or (
-                ("spire.train" in cmd or "spirenet_coop_finetune" in cmd) and run_name in cmd
-            ):
-                targets.append(pid)
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            for pid in targets:
+        cmdlines = [(pid, cmd) for pid, cmd in _linux_proc_cmdlines() if pid != my_pid and run_name in cmd]
+        trainers = [pid for pid, cmd in cmdlines if "-m spire.train" in cmd]
+        launchers = [pid for pid, cmd in cmdlines if "sts2_rl.spirenet_coop_finetune" in cmd]
+        targets = list(dict.fromkeys([*launchers, *trainers, *_linux_descendants([*launchers, *trainers])]))
+
+        def send(pids: list[int], sig: int) -> None:
+            for pid in pids:
                 try:
                     os.kill(pid, sig)
                 except OSError:
                     pass
-            if targets and sig == signal.SIGTERM:
-                time.sleep(2.0)
-        return
+
+        send(trainers, signal.SIGINT)
+        deadline = time.monotonic() + grace_s
+        while any(_linux_alive(p) for p in trainers) and time.monotonic() < deadline:
+            time.sleep(0.5)
+        graceful = bool(trainers) and not any(_linux_alive(p) for p in trainers)
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            left = [p for p in targets if _linux_alive(p)]
+            if not left:
+                break
+            send(left, sig)
+            time.sleep(2.0)
+        return graceful
     try:
         ps = (
             f"Get-CimInstance Win32_Process | Where-Object {{ "
@@ -324,6 +397,7 @@ def _terminate_run_processes(run_name: str) -> None:
         )
     except Exception:
         pass
+    return False
 
 
 def compute_curriculum_stage_and_sampling(
@@ -511,8 +585,12 @@ def run_blind_eval_4p_a10(
     ascension: int = 10,
     party_mode: str = "mixed",
     eval_device: str = "auto",
+    specialists_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Strict blind greedy EMA evaluation on random co-op all-6-role lineups (eval seed domain)."""
+    """Strict blind greedy EMA evaluation on random co-op all-6-role lineups (eval seed domain).
+
+    ``specialists_dir``: play the same panel with that directory's six single-character networks routed by seat;
+    ``checkpoint_path`` then only supplies the tokenizer and input options."""
     if str(SPIRENET_PY) not in sys.path:
         sys.path.insert(0, str(SPIRENET_PY))
     os.environ["SPIREHOST_LOCALIZATION"] = str(LOC_JSON)
@@ -605,21 +683,33 @@ def run_blind_eval_4p_a10(
         log_dir=eval_log_dir,
         name=f"eval{seed_offset}",
     )
-    policy = TorchPolicy(
-        net,
-        tok,
-        mode="greedy",
-        use_graphs=device_str.startswith("cuda"),
-        max_graphs=min(6, max(2, workers)),
-        compile_model=False,
-        version=version,
-    )
+    policy: Any
+    if specialists_dir is not None:
+        from spire.seat_specialists import SeatSpecialistPolicy, load_seat_specialists
+        from spire.vocab import Catalog
+
+        catalog = Catalog.load(HOST_VOCAB_DIR / "catalog.json", vocab)
+        specialists = load_seat_specialists(specialists_dir, tok, catalog, net.config)[0]
+        policy = SeatSpecialistPolicy({c: n.to(device_str) for c, n in specialists.items()}, tok, version=version)
+    else:
+        policy = TorchPolicy(
+            net,
+            tok,
+            mode="greedy",
+            use_graphs=device_str.startswith("cuda"),
+            max_graphs=160 if workers > 8 else min(6, max(2, workers)),
+            compile_model=False,
+            version=version,
+        )
     records: list[dict[str, Any]] = []
 
     def on_ep(rec: Any) -> None:
         d = rec.as_dict()
         if d.get("result") != "shutdown":
             records.append(d)
+            if len(records) % 20 == 0:
+                won = sum(1 for x in records if x.get("result") == "win")
+                print(f"  eval {len(records)}/{len(jobs)} games, {won} wins, {time.monotonic() - t0:.0f}s", flush=True)
 
     t0 = time.monotonic()
     try:
@@ -630,8 +720,8 @@ def run_blind_eval_4p_a10(
             JobList(jobs),
             ActorConfig(
                 mode="eval",
-                max_batch=max(4, min(8, workers)),
-                min_group=1,
+                max_batch=max(4, min(64, workers)),
+                min_group=max(1, workers // 4),
                 reset_flags=rf,
                 max_episode_decisions=12000,
             ),
@@ -664,7 +754,7 @@ def run_blind_eval_4p_a10(
     counters = ck_meta.get("counters", {})
     return {
         "t": time.time(),
-        "checkpoint": str(checkpoint_path),
+        "checkpoint": str(specialists_dir or checkpoint_path),
         "version": int(version),
         "updates": int(counters.get("updates", version)),
         "samples_seen": int(counters.get("samples_seen", 0)),
@@ -838,17 +928,19 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
         }
 
     target_lbl = "2P" if args.party_mode == "2p" else ("4P" if args.party_mode == "4p" else "2P/3P/4P")
-    log(f"Autopilot started for {run_dir} (stage={state['stage']}, profile={state['profile']}, target=100% {target_lbl} A10 random)")
+    log(f"Autopilot started for {run_dir} (stage={state['stage']}, profile={state['profile']}, target={(args.target_win_rate or 1.0) * 100:.0f}% {target_lbl} A10 random)")
 
     while True:
         if state.get("goal_achieved"):
-            log("Goal already achieved (100% 50-game 4P A10 random-role blind eval). Exiting.")
+            log("Goal already achieved (see GOAL_ACHIEVED.json). Exiting.")
             return 0
 
         # 1. Watchdog: ensure trainer & TB bridge are alive and making progress.
         train_pids = _spire_train_pids(args.run_name)
         metrics_path = run_dir / "metrics.jsonl"
         stale_s = (time.time() - metrics_path.stat().st_mtime) if metrics_path.exists() else 0.0
+        # Time spent paused for an eval (or down) before the last launch is not a stall.
+        stale_s = min(stale_s, time.time() - float(state.get("last_launch_time", 0.0)))
         cur_lr = float(state.get("lr", 1.8e-5))
         if not train_pids:
             log(f"Trainer not running; launching with profile={state['profile']} lr={cur_lr:.2e} (--resume)...")
@@ -1044,27 +1136,32 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
 
         # 4. Periodic strict blind eval on A10 4P random roles (disjoint eval seeds, greedy EMA).
         latest_ckpt = run_dir / "ckpt" / "latest.pt"
-        due_by_updates = latest_updates > 0 and (latest_updates - int(state["last_eval_updates"])) >= args.eval_every_updates
-        due_by_time = (
-            latest_updates > int(state["last_eval_updates"])
-            and (time.time() - float(state["last_eval_time"])) >= args.eval_interval_s
+        eval_due = eval_is_due(
+            state,
+            latest_updates=latest_updates,
+            now=time.time(),
+            every_updates=args.eval_every_updates,
+            interval_s=args.eval_interval_s,
+            min_updates=args.eval_min_updates,
         )
-        if latest_ckpt.exists() and (due_by_updates or due_by_time):
+        if latest_ckpt.exists() and eval_due:
             state["eval_round"] = int(state.get("eval_round", 0)) + 1
             tmp_out = run_dir / "autopilot_eval_tmp.json"
             mode_label = "2P" if args.party_mode == "2p" else ("4P" if args.party_mode == "4p" else "2P/3P/4P")
             paused_for_eval = False
             if getattr(args, "eval_pause_trainer", False):
                 log(f"Pausing trainer for exclusive fast blind eval round #{state['eval_round']} (u={latest_updates})...")
-                _terminate_run_processes(args.run_name)
+                if not _terminate_run_processes(args.run_name):
+                    log("Trainer did not stop gracefully; updates since the last periodic checkpoint are lost.")
                 time.sleep(4)
                 paused_for_eval = True
-            log(f"Starting blind eval round #{state['eval_round']} ({args.eval_games} games, {mode_label} A10 random roles, u={latest_updates}, device={args.eval_device}, workers={args.eval_workers})...")
+            eval_workers = _eval_workers_for_ram(args.eval_workers, _free_ram_gb())
+            log(f"Starting blind eval round #{state['eval_round']} ({args.eval_games} games, {mode_label} A10 random roles, u={latest_updates}, device={args.eval_device}, workers={eval_workers})...")
             try:
                 is_2p_mode = args.party_mode == "2p"
                 best_pt = run_dir / "ckpt" / ("best_coop_2p_a10.pt" if is_2p_mode else "best_coop_4p_a10.pt")
                 eval_kwargs = {
-                    "workers": args.eval_workers,
+                    "workers": eval_workers,
                     "out_json": tmp_out,
                     "party_mode": args.party_mode,
                     "eval_device": args.eval_device,
@@ -1146,6 +1243,28 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 state["last_eval_updates"] = latest_updates
                 state["last_eval_time"] = time.time()
 
+                target_wr = args.target_win_rate
+                if target_wr is not None and wr >= target_wr:
+                    log(f"Panel win rate {wr*100:.1f}% >= target {target_wr*100:.1f}%; confirming on {args.eval_games} fresh seeds...")
+                    confirm = _run_blind_eval_subprocess(
+                        checkpoint_path=latest_ckpt,
+                        games=args.eval_games,
+                        seed_offset=TARGET_CONFIRM_SEED_OFFSET + state["eval_round"],
+                        **eval_kwargs,
+                    )
+                    log(f"TARGET CONFIRMATION (u={latest_updates}): {confirm['wins']}/{confirm['games']} ({confirm['win_rate']*100:.1f}%)")
+                    if confirm["win_rate"] >= target_wr:
+                        shutil.copy2(latest_ckpt, run_dir / "ckpt" / f"achieved_target_{args.party_mode}_a10.pt")
+                        _atomic_write_json(
+                            run_dir / "GOAL_ACHIEVED.json",
+                            {"target_win_rate": target_wr, "panel": panel_summary, "confirmation": confirm},
+                        )
+                        state["goal_achieved"] = True
+                        _atomic_write_json(state_path, state)
+                        log(f"GOAL ACHIEVED: {target_wr*100:.1f}% {mode_label} A10 win rate confirmed. Stopping trainer cleanly.")
+                        _terminate_run_processes(args.run_name)
+                        return 0
+
                 # Goal check: 50/50 = 100.0% certified blind eval!
                 if summary["games"] >= 50 and summary["wins"] == summary["games"]:
                     achieved_pt = run_dir / "ckpt" / "achieved_100pct_4p_a10.pt"
@@ -1190,10 +1309,12 @@ def main() -> int:
     ap.add_argument("--stall-timeout-s", type=float, default=900.0)
     ap.add_argument("--eval-every-updates", type=int, default=240)
     ap.add_argument("--eval-interval-s", type=float, default=14400.0)
-    ap.add_argument("--eval-games", type=int, default=48)
-    ap.add_argument("--eval-workers", type=int, default=4)
+    ap.add_argument("--eval-min-updates", type=int, default=120, help="Updates required before --eval-interval-s may trigger an eval.")
+    ap.add_argument("--eval-games", type=int, default=None, help=f"Default: {PAUSED_EVAL_GAMES} with --eval-pause-trainer, else 48.")
+    ap.add_argument("--eval-workers", type=int, default=None, help=f"Default: {PAUSED_EVAL_WORKERS} with --eval-pause-trainer, else 4 (capped by free RAM).")
     ap.add_argument("--eval-device", choices=("auto", "cpu", "cuda"), default="auto", help="Device for blind eval subprocess (use 'cuda' with --eval-pause-trainer for fast zero-contention eval).")
     ap.add_argument("--eval-pause-trainer", action="store_true", help="Temporarily pause trainer during periodic blind eval so GPU/CPU are 100% exclusive (prevents WDDM VRAM contention & CPU timeouts), then auto-resume.")
+    ap.add_argument("--target-win-rate", type=float, default=None, help="Stop once the panel win rate reaches this (0-1) and an equally large eval on fresh seeds confirms it.")
     ap.add_argument("--auto-upgrade-full", action="store_true", default=True)
     ap.add_argument("--no-auto-tune", action="store_true", help="Disable closed-loop runtime_overrides.json auto-tuning.")
     ap.add_argument("--once", action="store_true")
@@ -1203,6 +1324,10 @@ def main() -> int:
     ap.add_argument("--eval-seed-offset", type=int, default=1)
     ap.add_argument("--eval-out", type=Path, default=None)
     args = ap.parse_args()
+    if args.eval_games is None:
+        args.eval_games = PAUSED_EVAL_GAMES if args.eval_pause_trainer else 48
+    if args.eval_workers is None:
+        args.eval_workers = PAUSED_EVAL_WORKERS if args.eval_pause_trainer else 4
 
     if args.eval_only:
         ckpt = args.checkpoint or (args.run_root / args.run_name / "ckpt" / "latest.pt")

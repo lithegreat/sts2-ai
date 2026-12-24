@@ -2,6 +2,11 @@
 from __future__ import annotations
 
 import json
+import math
+import os
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -15,9 +20,17 @@ from sts2_rl.spirenet_common import (
     ALL_21_RANDOM_4P,
     ALL_ROLES,
     EVAL_SEED_BASE,
+    SPIRENET_PY,
 )
+from sts2_rl.eval_coop_vs_specialists import paired_summary
 from sts2_rl.coop_gate import select_coop_models
-from sts2_rl.spirenet_coop_autopilot import assess_training_health, compute_curriculum_stage_and_sampling
+from sts2_rl.spirenet_coop_autopilot import (
+    _linux_alive,
+    _terminate_run_processes,
+    assess_training_health,
+    compute_curriculum_stage_and_sampling,
+    eval_is_due,
+)
 from sts2_rl.spirenet_coop_finetune import (
     COOP_2P_4P_ALL6_LINEUPS,
     PROFILES,
@@ -28,6 +41,7 @@ from sts2_rl.spirenet_coop_finetune import (
     resolve_default_init_checkpoint,
 )
 from sts2_rl.steam_presence import format_training_presence
+from sts2_rl.train_ab import variant_config
 
 
 def test_shared_lineups_and_eval_seed_domain() -> None:
@@ -456,3 +470,143 @@ def test_v22_graft_prepare_and_export_snm(tmp_path: Path) -> None:
     snm = tmp_path / "COOP_2P_v22.snm"
     export_spirenet_checkpoint(seed_ckpt, snm, dtype="fp16", character="COOP_2P")
     assert snm.exists() and snm.stat().st_size > 35 * 1024 * 1024
+
+
+def test_eval_time_trigger_needs_training_progress() -> None:
+    state = {"last_eval_updates": 2185, "last_eval_time": 0.0}
+    due = lambda updates, now: eval_is_due(  # noqa: E731
+        state, latest_updates=updates, now=now, every_updates=240, interval_s=14400.0, min_updates=120
+    )
+    assert not due(2192, 14_401.0)  # downtime alone must not trigger an eval
+    assert not due(2305, 14_399.0)
+    assert due(2305, 14_401.0)
+    assert due(2425, 1.0)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="POSIX signal path")
+@pytest.mark.parametrize("obeys_sigint", [True, False])
+def test_terminate_is_graceful_and_scoped_to_the_run(tmp_path: Path, obeys_sigint: bool) -> None:
+    run_name = f"pytest_term_{os.getpid()}_{obeys_sigint}"
+    saved, ready = tmp_path / "saved", tmp_path / "ready"
+    on_sigint = f"open({str(saved)!r}, 'w').close(); sys.exit(0)" if obeys_sigint else "None"
+    trainer_code = (
+        "import signal, subprocess, sys, time\n"
+        f"def h(*_):\n    {on_sigint}\n"
+        "signal.signal(signal.SIGINT, h)\n"
+        "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', 'SpireHost'], start_new_session=True)\n"
+        f"open({str(ready)!r}, 'w').write(str(c.pid))\n"
+        "while True: time.sleep(0.05)\n"
+    )
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "SpireHost"])
+    trainer = subprocess.Popen([sys.executable, "-c", trainer_code, "-m", "spire.train", run_name])
+    try:
+        deadline = time.monotonic() + 20
+        while not (ready.exists() and ready.read_text()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        child = int(ready.read_text())
+        assert _terminate_run_processes(run_name, grace_s=5.0 if obeys_sigint else 0.5) is obeys_sigint
+        assert saved.exists() is obeys_sigint
+        assert trainer.wait(timeout=5) is not None
+        assert not _linux_alive(child)
+        assert other.poll() is None  # another run's hosts are untouched
+    finally:
+        for p in (trainer, other):
+            p.kill()
+            p.wait()
+
+
+def test_paired_summary_uses_only_shared_games() -> None:
+    def summary(results: dict[str, str]) -> dict[str, object]:
+        return {"details": [{"seed": k, "lineup": "FOOL+SILENT", "result": v} for k, v in results.items()]}
+
+    a = summary({"s1": "win", "s2": "win", "s3": "win", "s4": "loss", "only_a": "win"})
+    b = summary({"s1": "win", "s2": "loss", "s3": "loss", "s4": "loss"})
+    out = paired_summary(a, b)
+    assert (out["games"], out["only_a_wins"], out["only_b_wins"]) == (4, 2, 0)
+    assert out["win_rate_a"] == 0.75 and out["win_rate_b"] == 0.25
+    assert out["p_value"] == 0.5
+
+
+def test_seat_kl_teaches_only_the_choice_within_one_seat() -> None:
+    torch = pytest.importorskip("torch")
+    if str(SPIRENET_PY) not in sys.path:
+        sys.path.insert(0, str(SPIRENET_PY))
+    from spire.schema import Verb
+    from spire.seat_specialists import seat_kl
+
+    inf, play, undo = float("inf"), int(Verb.PLAY_CARD), int(Verb.UNDO_END_TURN)
+    student = torch.tensor([[2.0, 0.0, 1.0, -inf, 0.5, 9.0]] * 3, requires_grad=True)
+    seat = torch.tensor([[0, 0, 1, 1, 1, 1]] * 3)
+    verb = torch.tensor([[play, play, play, play, play, undo]] * 3)
+    teacher = torch.tensor([[0.0, 1.0, 100.0, 105.0, 101.0, 100.0]] * 3)
+    kl, valid, agree = seat_kl(student, teacher, seat, verb, torch.tensor([0, 1, 2]))
+
+    p, q = torch.tensor([0.0, 1.0]).softmax(0), torch.tensor([2.0, 0.0]).softmax(0)
+    assert kl[0].item() == pytest.approx((p * (p / q).log()).sum().item(), rel=1e-5)
+    assert valid.tolist() == [True, True, False] and kl[2].item() == 0.0
+    assert not agree[0]
+    kl.sum().backward()
+    grad = student.grad
+    assert grad is not None and torch.isfinite(grad).all()
+    assert grad[0, 2:].abs().max() == 0.0  # seat 0's lesson leaves seat 1 alone
+    assert grad[0, :2].sum().item() == pytest.approx(0.0, abs=1e-6)  # and never shifts weight between seats
+    assert grad[1, 3] == 0.0 and grad[1, 5] == 0.0  # illegal and UNDO_END_TURN rows
+
+
+def test_train_ab_variant_changes_only_the_listed_keys(tmp_path: Path) -> None:
+    base = build_coop_config(
+        run_name="base", run_root=tmp_path, ascension=10, profile_name="full_2p_wsl", lr=1.5e-5, max_updates=None,
+        duration_s=None, use_fool_mech=True, plan_slots=1, structured_obs=True, public_inputs_v2=True,
+        reset_flags=V22_RESET_FLAGS, seed=1, v22_shared=True,
+    )
+    plain = variant_config(base, run_root=tmp_path, name="a", duration_s=60, overrides=[])
+    changed = variant_config(
+        base, run_root=tmp_path, name="a", duration_s=60,
+        overrides=["topology=processes", "ppo.shaping_end_scale=0.3", "learner.confident_unbiased_mode=state_only"],
+    )
+    assert (changed["topology"], changed["ppo"]["shaping_end_scale"]) == ("processes", 0.3)
+    changed["topology"] = plain["topology"]
+    changed["ppo"]["shaping_end_scale"] = plain["ppo"]["shaping_end_scale"]
+    changed["learner"]["confident_unbiased_mode"] = plain["learner"]["confident_unbiased_mode"]
+    assert changed == plain
+    with pytest.raises(KeyError):
+        variant_config(base, run_root=tmp_path, name="a", duration_s=60, overrides=["ppo.no_such_key=1"])
+
+
+@pytest.mark.parametrize("confirm_wr", [0.48, 0.51])
+def test_target_win_rate_needs_confirmation_on_fresh_seeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, confirm_wr: float
+) -> None:
+    from sts2_rl import spirenet_coop_autopilot as ap
+
+    run_dir = tmp_path / "run"
+    (run_dir / "ckpt").mkdir(parents=True)
+    (run_dir / "ckpt" / "latest.pt").write_bytes(b"x")
+    metrics = run_dir / "metrics.jsonl"
+    metrics.write_text(json.dumps({"kind": "learner", "updates": 600, "samples_seen": 1}) + "\n", encoding="utf-8")
+    os.utime(metrics, (0, 0))  # stale from an eval pause, but the trainer was only just launched
+    (run_dir / "autopilot_state.json").write_text(json.dumps({
+        "stage": "hard_lineup_mining_100pct", "profile": "full_2p_wsl", "best_eval_wr": 0.4, "best_eval_floor": 40.0,
+        "last_eval_updates": 0, "last_eval_time": 0.0, "eval_panel": "fixed1:2p:600", "last_launch_time": time.time(),
+    }), encoding="utf-8")
+    offsets, stops = [], []
+
+    def fake_eval(*, seed_offset: int, games: int, **_: object) -> dict[str, object]:
+        offsets.append(seed_offset)
+        wr = 0.52 if seed_offset == ap.EVAL_PANEL_SEED_OFFSET else confirm_wr
+        return {"win_rate": wr, "wins": int(wr * games), "games": games, "mean_floor": 42.0, "elapsed_s": 1.0}
+
+    monkeypatch.setattr(ap, "_run_blind_eval_subprocess", fake_eval)
+    monkeypatch.setattr(ap, "_spire_train_pids", lambda *_: [1])
+    monkeypatch.setattr(ap, "_terminate_run_processes", lambda *_: stops.append(1) or True)
+    monkeypatch.setattr(ap, "_export_best_snm", lambda *_: None)
+    monkeypatch.setattr(ap, "_ensure_tb_bridge", lambda *_: None)
+    monkeypatch.setattr("sys.argv", [
+        "autopilot", "--run-name", "run", "--run-root", str(tmp_path), "--profile", "full_2p_wsl", "--party-mode", "2p",
+        "--eval-games", "600", "--no-auto-tune", "--target-win-rate", "0.5", "--once",
+    ])
+    assert ap.main() == 0
+    assert offsets == [1, 2001]
+    reached = confirm_wr >= 0.5
+    assert (run_dir / "GOAL_ACHIEVED.json").exists() == reached
+    assert len(stops) == int(reached)
