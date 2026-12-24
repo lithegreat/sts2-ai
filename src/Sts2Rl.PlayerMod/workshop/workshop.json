@@ -1,7 +1,7 @@
 {
   "title": "AI 辅助与自动打牌 | AI Helper & Auto-Play",
   "visibility": "public",
-  "changeNote": "中文：新增精简模式（只显示首选操作）；点标题栏的模式名即可切换模式；面板支持 10 种语言（中英文以外为 AI 翻译）；透明度增加 50% 档并修复点击无变化；修复胜率偶尔显示 50%；移除“防呆”按钮（保护常开）。 / English: New compact mode (top move only); click the mode label to switch modes; panel in 10 languages (other than Chinese and English they are AI translations); added 50% opacity and fixed the opacity button; fixed a placeholder 50% win rate; removed the Guard button (guards always on).",
+  "changeNote": "中文：本模组要求 public-beta 测试分支（游戏 v0.115.0 及以上），不支持正式版；旧版游戏会提示版本不支持，不再报 ReflectionTypeLoadException 异常。模组体积缩小约三分之一（约 359 MB → 233 MB）。 / English: The mod requires the public-beta branch (game v0.115.0 or later); the default branch is not supported, and older versions report it as unsupported instead of throwing ReflectionTypeLoadException. The mod is about a third smaller (roughly 359 MB → 233 MB).",
   "tags": [
     "QoL"
   ],
