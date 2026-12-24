@@ -147,7 +147,7 @@ python -m sts2_rl.eval_coop_vs_specialists --party-mode 2p --games 200 --workers
 # 一键重新打包玩家端 Mod 与 Workshop 工作区
 python scripts/package_player_mod.py
 
-# 检查上游 YuuLuo/spirenet 新模型与本地达标多人模型（支持 --dry-run 与 --register-weekly-task）
+# 手动发布本地达标的多人模型（先用 --dry-run 预览）；上游新版本由 GitHub Actions 每周检查
 python scripts/check_spirenet_and_release.py --dry-run
 ```
 

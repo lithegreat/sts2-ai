@@ -1,6 +1,7 @@
 """Packaging and release scripts, plus the repository-wide ban on hardcoded machine paths."""
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -32,6 +33,21 @@ def test_repository_has_no_machine_specific_paths() -> None:
             if MACHINE_PATH.search(line):
                 found.append(f"{name}:{number}: {line.strip()[:100]}")
     assert not found, "\n".join(found)
+
+
+def test_upstream_check_opens_one_issue_per_new_release(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import check_spirenet_and_release as check
+
+    issues: list[str] = []
+    monkeypatch.setattr(check, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(check, "capture", lambda command, **_: json.dumps(
+        {"tag_name": "v9"} if command[1] == "api" else [{"title": title} for title in issues]))
+    monkeypatch.setattr(check, "run", lambda command, **_: issues.append(command[command.index("--title") + 1]))
+    check.report_upstream({"integrated_tag": "v9"}, dry_run=False)
+    assert issues == []
+    check.report_upstream({"integrated_tag": "v8"}, dry_run=False)
+    check.report_upstream({"integrated_tag": "v8"}, dry_run=False)
+    assert issues == ["Upstream SpireNet v9 is available"]
 
 
 def test_installer_is_safe_for_cmd_exe(tmp_path: Path) -> None:

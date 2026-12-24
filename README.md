@@ -16,7 +16,7 @@
 - **Solo Out of the Box (6 SpireNet Specialists)**: Pure .NET 9 SIMD inference engine (`Sts2Rl.Inference/SpireNet/`) loads compact FP16 `.snm` exports of the MIT-licensed SpireNet `v2.2` checkpoints (91.83% aggregate A10: Defect 95.6% / Silent 94.3% / Regent 93.4% / Necrobinder 92.1% / Ironclad 91.9% / Fool 83.7%) locally in milliseconds with no Python, PyTorch, or CUDA required.
 - **SpireNet Multiplayer Co-op Fine-Tuning & Autopilot Pipeline**: Reuses the `third_party/spirenet` async PPO stack (`spirenet_coop_finetune.py`) for 2P / 3P / 4P all-6-role A10 fine-tuning (`lite`, `full`, dedicated 2P `full_2p`, and 64-environment WSL `full_2p_wsl` profiles) with Named Pipe / stdio throughput and dual CUDA Graphs. The WSL profile is tuned for a 28 GB WSL memory cap. Paired with `spirenet_coop_autopilot.py` (`--party-mode {mixed,2p,4p}`, 4-stage adaptive curriculum hot updates, blind subprocess evaluation on strictly isolated seed domain `[0x80000000, 0xFFFFFFFF]`, and gated `COOP.snm` / `COOP_2P.snm` deployment), `eval_coop_vs_specialists.py` (paired 6-specialist baseline), `spirenet_tb_bridge.py` (lightweight TensorBoard bridge), and `steam_presence.py` (Steam rich presence during training). See [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md).
 - **Zero-Dependency Player Mod (`Sts2AiAutoPlay`)**: Ships only 3 pure managed .NET 9 DLLs (`Sts2AiAutoPlay.dll`, `Sts2Rl.Inference.dll`, `Sts2Rl.SpireObs.dll`), verified against Steam Workshop PE metadata rules 1–5. Solo mode auto-loads `models\<CHARACTER>.snm`; multiplayer routes `models\COOP_2P.snm` → `models\COOP.snm` → specialist `.snm` by party size. Features a draggable, bilingual (EN/ZH) adaptive HUD with persisted position/opacity, segmented mode switcher, KPI cards, clickable Top-5 recommendations with probability bars, local-seat-only floating badges, solo/co-op save/load resilience (`SaveLoadGuard`), non-combat loop protection (`SpireNetCycleGuard`), and co-op turn-yield coordination (`CoopYieldGuard`).
-- **Upstream Tracking & Automated Releases**: Tracks `YuuLuo/spirenet` updates via `schemas/spirenet/upstream_release.json` and `scripts/check_spirenet_and_release.py`, with tag-triggered GitHub Actions CI/CD.
+- **Upstream Tracking & Releases**: A weekly GitHub Actions job checks `YuuLuo/spirenet` against `schemas/spirenet/upstream_release.json`; `v*` tags trigger release CI/CD, and co-op model packs are published by running `scripts/check_spirenet_and_release.py` locally.
 
 ## Project Structure
 
@@ -41,12 +41,13 @@
 ├── scripts/
 │   ├── package_player_mod.py  # Build mod, export solo/co-op .snm models, create installer & run Workshop PE self-audit
 │   ├── release.py             # SemVer bump, sync Workshop changeNote, create v* tag, push, package/upload ZIP & optional Workshop publish
-│   ├── check_spirenet_and_release.py # Weekly upstream SpireNet check & automated co-op model release (Task Scheduler / cron)
+│   ├── check_spirenet_and_release.py # Upstream SpireNet check (run weekly by GitHub Actions) & manual co-op model release
 │   ├── sync_workshop_i18n.py  # Sync 10-language Workshop titles & descriptions via Steam API
 │   └── release_common.py      # Shared paths, process and Windows/WSL helpers
 ├── .github/workflows/
 │   ├── ci.yml                 # main push/PR CI: pure .NET 9 tests, seed-domain tests & manifest validation
-│   └── release.yml            # v* tag-triggered version check, tests & bilingual GitHub Release publishing
+│   ├── release.yml            # v* tag-triggered version check, tests & bilingual GitHub Release publishing
+│   └── upstream-check.yml     # Weekly SpireNet upstream check (opens an issue for a new release)
 ├── CHANGELOG.md               # Unified changelog with player-friendly EN/ZH Steam Workshop comment blocks & dev notes
 └── docs/
     ├── GUIDE.md               # Player & developer quickstart guide
@@ -97,7 +98,7 @@ python scripts/package_player_mod.py --spirenet-dir .tools/spirenet-weights/v2.2
 
 The repository uses a dual-track tag convention:
 - **Mod feature/code releases (SemVer)**: Use `vX.Y.Z` tags matching `version` in [Sts2AiAutoPlay.json](./src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json). Pushing a `v*` tag triggers [release.yml](./.github/workflows/release.yml) to verify version parity, run pure .NET 9 and seed-domain tests, and publish a GitHub Release using [CHANGELOG.md](./CHANGELOG.md) (including a plain-language bilingual summary ready to paste into Steam Workshop comments).
-- **Weekly co-op model drops**: Continue using `coop-models-YYYYMMDD-HHmm` tags via [check_spirenet_and_release.py](./scripts/check_spirenet_and_release.py).
+- **Co-op model drops** (manual): `coop-models-YYYYMMDD-HHmm` tags via [check_spirenet_and_release.py](./scripts/check_spirenet_and_release.py).
 
 ```bash
 # Preview version bump without modifying files or pushing

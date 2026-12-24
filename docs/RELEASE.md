@@ -70,13 +70,15 @@ WSL 中若 `git push` 无法读取 HTTPS 凭据，先运行一次 `gh auth setup
 
 ---
 
-## 4. 上游 SpireNet 模型检查与每周多人模型发布
+## 4. 上游 SpireNet 模型检查与多人模型发布
+
+**上游检查**由 GitHub Actions 每周运行（[upstream-check.yml](../.github/workflows/upstream-check.yml)，周日 08:00 UTC，也可在 Actions 页面手动触发）。发现新版本时开一个 issue，每个版本只开一次。定时任务只用 GitHub Actions，不在本机创建计划任务或 cron。
+
+**多人模型发布**需要本地权重与游戏程序集，GitHub 托管 runner 上没有，在本机手动运行：
 
 ```bash
 python scripts/check_spirenet_and_release.py --dry-run
-python scripts/check_spirenet_and_release.py --register-weekly-task
+python scripts/check_spirenet_and_release.py
 ```
 
-每周多人模型发布使用 `coop-models-YYYYMMDD-HHmm` Tag，与 Mod 功能版本（`vX.Y.Z`）并行。
-
-`--register-weekly-task` 在 Windows 与 WSL2 中注册 Windows 计划任务（WSL 下经 `wsl.exe` 启动），纯 Linux 写入 `crontab`。仓库移动位置后需重新注册。
+有达标的新权重时，发布 `coop-models-YYYYMMDD-HHmm` Tag，与 Mod 功能版本（`vX.Y.Z`）并行。

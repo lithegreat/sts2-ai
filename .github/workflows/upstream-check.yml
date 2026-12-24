@@ -1,0 +1,26 @@
+name: SpireNet upstream check
+
+# Weekly check for new YuuLuo/spirenet releases; opens one issue per new release.
+# Co-op model packaging needs local weights and game assemblies, so it is not done here.
+on:
+  schedule:
+    - cron: "0 8 * * 0" # Sundays 08:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  upstream-check:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: python scripts/check_spirenet_and_release.py --upstream-only

@@ -16,7 +16,7 @@
 - **单人开箱即用（SpireNet 6 角色专精）**：内置纯 .NET 9 SIMD 推理引擎（`Sts2Rl.Inference/SpireNet/`），将 MIT 许可的 SpireNet `v2.2` 全 6 角色专精权重导出为紧凑 FP16 `.snm` 文件（A10 综合胜率 91.83%：机器人 95.6% / 静默 94.3% / 储君 93.4% / 亡灵 92.1% / 铁甲 91.9% / 愚者 83.7%），无需 Python / PyTorch / CUDA 即可在游戏内以毫秒级延迟本地推理。
 - **基于 SpireNet 的多人合作（Co-op）微调与自动驾驶管线**：复用 `third_party/spirenet` 异步 PPO 栈（`spirenet_coop_finetune.py`），支持 2P / 3P / 4P 全 6 角色 A10 微调（含 `lite`、`full`、纯 2P `full_2p` 与 28GB WSL 内存档 `full_2p_wsl`；WSL 档使用 64 个并行环境）、Named Pipe / stdio 高吞吐与双 CUDA Graphs；配套 `spirenet_coop_autopilot.py`（`--party-mode {mixed,2p,4p}`、4 阶段自适应课程热更新、严格隔离评估种子域 `[0x80000000, 0xFFFFFFFF]` 的子进程盲测与 `COOP.snm` / `COOP_2P.snm` 门控部署）、`eval_coop_vs_specialists.py`（6 专精配对盲测基线）、`train_ab.py`（训练 A/B 与吞吐对比）、`spirenet_tb_bridge.py`（轻量 TensorBoard 桥接）与 `steam_presence.py`（Steam 好友训练状态展示）。详见 [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md)。
 - **零外部依赖玩家 Mod（`Sts2AiAutoPlay`）**：仅包含 3 个纯托管 .NET 9 DLL（`Sts2AiAutoPlay.dll`、`Sts2Rl.Inference.dll`、`Sts2Rl.SpireObs.dll`，通过 Steam Workshop 规则 1–5 PE 元数据自检）；单人按角色自动加载 `models\<CHARACTER>.snm`，多人联机按人数优先路由 `models\COOP_2P.snm` → `models\COOP.snm` → 角色专精 `.snm`；提供可自由拖动、自动记忆位置与透明度的中英自适应 HUD（分段模式切换、KPI 卡片、带概率条可点击执行的 Top-5 推荐列表、仅本地席位的分级悬浮角标），内置单人/多人 Save & Load 重载韧性（`SaveLoadGuard`）、非战斗防循环（`SpireNetCycleGuard`）与联机协同让先（`CoopYieldGuard`）。
-- **上游版本追踪与每周自动发布**：通过 `schemas/spirenet/upstream_release.json` 与 `scripts/check_spirenet_and_release.py` 自动追踪 `YuuLuo/spirenet` 上游新模型并在本地多人模型达标时一键打包发布。
+- **上游版本追踪与发布**：GitHub Actions 每周对照 `schemas/spirenet/upstream_release.json` 检查 `YuuLuo/spirenet` 新版本；`v*` tag 触发发版 CI/CD，多人模型包在本机运行 `scripts/check_spirenet_and_release.py` 发布。
 
 ## 目录结构
 
@@ -41,12 +41,13 @@
 ├── scripts/
 │   ├── package_player_mod.py  # 一键编译 Mod、导出单人/多人 .snm 模型、生成安装包并执行 Workshop PE 自检
 │   ├── release.py             # SemVer 版本号更新、同步工坊 changeNote、打 v* tag 并可选推送/上传 Mod ZIP
-│   ├── check_spirenet_and_release.py # 每周检查上游 SpireNet 新模型并自动打包发布达标多人模型（计划任务 / cron）
+│   ├── check_spirenet_and_release.py # 上游 SpireNet 检查（GitHub Actions 每周运行）与手动多人模型发布
 │   ├── sync_workshop_i18n.py  # 按 Steam API 语言逐个同步创意工坊 10 国语言标题与描述
 │   └── release_common.py      # 路径、子进程与 Windows/WSL 公共辅助
 ├── .github/workflows/
 │   ├── ci.yml                 # main 推送/PR 自动运行纯 .NET 9 测试、种子域测试与清单校验
-│   └── release.yml            # v* tag 触发自动校验版本一致性、跑测试并发布双语 GitHub Release
+│   ├── release.yml            # v* tag 触发自动校验版本一致性、跑测试并发布双语 GitHub Release
+│   └── upstream-check.yml     # 每周检查 SpireNet 上游新版本（发现后开 issue）
 ├── CHANGELOG.md               # 面向玩家（中英双语工坊评论/ChangeNote）与开发者的统一更新日志
 └── docs/
     ├── GUIDE.md               # 面向玩家与开发者的上手指南
@@ -97,7 +98,7 @@ python scripts/package_player_mod.py --spirenet-dir .tools/spirenet-weights/v2.2
 
 仓库采用双轨 tag 策略：
 - **Mod 功能/代码发版（SemVer）**：使用 `vX.Y.Z` tag（与 [Sts2AiAutoPlay.json](./src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json) 的 `version` 严格一致）。推送 `v*` tag 后会自动触发 [release.yml](./.github/workflows/release.yml) 校验版本、运行纯 .NET 9 与种子域测试，并从 [CHANGELOG.md](./CHANGELOG.md)（含可直接复制到 Steam 创意工坊评论区的通俗中英双语摘要）自动生成 GitHub Release。
-- **每周多人模型包**：继续使用 [check_spirenet_and_release.py](./scripts/check_spirenet_and_release.py) 的 `coop-models-YYYYMMDD-HHmm` tag。
+- **多人模型包**（手动发布）：使用 [check_spirenet_and_release.py](./scripts/check_spirenet_and_release.py) 的 `coop-models-YYYYMMDD-HHmm` tag。
 
 ```bash
 # 预览版本变更（不改文件、不推送）

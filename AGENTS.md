@@ -20,6 +20,7 @@
 4. **运行环境与安全边界**
    - 支持 Windows 11 原生与 WSL2；`scripts/` 下的打包发布脚本是跨平台 Python，不要新增 PowerShell 脚本；.NET SDK 锁定为 `global.json` 中的 `9.0.321`。
    - 仓库内不得硬编码机器路径（盘符、用户主目录、WSL 挂载点等）：代码相对仓库根目录或运行时探测，文档用相对路径；由 `python/tests/test_release_scripts.py` 检查。
+   - 定时任务只用 GitHub Actions（`.github/workflows/`）；不要在本机创建计划任务、cron 或常驻服务。多人模型发布依赖本地权重，手动运行脚本。
    - 玩家端 Mod 必须保持纯托管 .NET 9（零原生 DLL / P/Invoke / `System.IO` / `System.Net` / 进程调用，全部读写经 `ModStorage`），并保证 `package_player_mod.py` 的 Steam Workshop 规则 1–5 PE 自检（`src/Sts2Rl.PeAudit`）通过。
    - 严禁向游戏原始安装目录或用户个人 Steam 存档写入任何测试/训练文件。
 5. **文档与代码同步**
