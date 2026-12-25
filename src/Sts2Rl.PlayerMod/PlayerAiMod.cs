@@ -30,6 +30,7 @@ public static partial class PlayerAiMod
     private static string _activeCharacterKey = string.Empty;
     private static AiModOverlay? _overlay;
     private static string _loadError = string.Empty;
+    private static string _lastLoopError = string.Empty;
     private static string _pauseBanner = string.Empty;
 
     private static AiModMode _mode = AiModMode.Advisor;
@@ -123,7 +124,9 @@ public static partial class PlayerAiMod
         CombatState? combat = CombatManager.Instance?.IsInProgress == true
             ? CombatManager.Instance.DebugOnlyGetState()
             : null;
-        bool isRealMp = rm != null && !rm.IsSingleplayerOrFakeMultiplayer;
+        // NetService appears partway through loading a save; IsSingleplayerOrFakeMultiplayer throws until then.
+        bool netReady = rm?.NetService != null;
+        bool isRealMp = netReady && !rm!.IsSingleplayerOrFakeMultiplayer;
         bool netConnected = rm?.NetService?.IsConnected ?? true;
         bool netLoading = rm?.NetService?.IsGameLoading ?? false;
         ulong localNetId = rm?.NetService?.NetId ?? 0UL;
@@ -139,7 +142,7 @@ public static partial class PlayerAiMod
             IsRealMultiplayer: isRealMp,
             IsNetConnected: netConnected,
             IsNetGameLoading: netLoading,
-            IsCleaningUp: rm == null || rm.IsCleaningUp || !rm.IsInProgress);
+            IsCleaningUp: !netReady || rm!.IsCleaningUp || !rm.IsInProgress);
     }
 
     private static bool IsSaveLoadOrTransitionNow(
@@ -356,7 +359,10 @@ public static partial class PlayerAiMod
             catch (Exception loopEx)
             {
                 _isExecuting = false;
-                GD.PrintErr($"[Sts2AiAutoPlay] MainLoop tick recovered from exception: {loopEx.GetType().Name}: {loopEx.Message}");
+                // Stack trace once per distinct failure so a repeating one does not flood the log.
+                string trace = loopEx.ToString();
+                GD.PrintErr($"[Sts2AiAutoPlay] MainLoop tick recovered from exception: {(trace == _lastLoopError ? loopEx.Message : trace)}");
+                _lastLoopError = trace;
             }
         }
     }

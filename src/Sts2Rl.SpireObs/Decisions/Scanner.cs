@@ -249,8 +249,8 @@ public sealed class Scanner
         }
         EnsureRunContext();
         // In real multiplayer co-op, pause cleanly while a teammate/host is triggering SL or syncing the save.
-        if (!rm.IsSingleplayerOrFakeMultiplayer
-            && rm.NetService != null
+        if (rm.NetService != null
+            && !rm.IsSingleplayerOrFakeMultiplayer
             && (!rm.NetService.IsConnected || rm.NetService.IsGameLoading))
         {
             r.State = ScanState.Busy;
