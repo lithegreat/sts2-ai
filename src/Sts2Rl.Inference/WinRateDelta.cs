@@ -37,4 +37,23 @@ public sealed class WinRateDelta
         _lastState = null;
         Points = float.NaN;
     }
+
+    /// <summary>
+    /// Reference for a choice that must be made (upgrade, removal): the win rates of the options weighted by the
+    /// policy. NaN wins are not evaluated yet; NaN is returned while they carry over 2% of the policy.
+    /// </summary>
+    public static float WeightedAverage(ReadOnlySpan<float> weights, ReadOnlySpan<float> wins)
+    {
+        float total = 0f, known = 0f, sum = 0f;
+        for (int i = 0; i < wins.Length; i++)
+        {
+            total += weights[i];
+            if (float.IsFinite(wins[i]))
+            {
+                known += weights[i];
+                sum += weights[i] * wins[i];
+            }
+        }
+        return known > 0f && total - known <= 0.02f * total ? sum / known : float.NaN;
+    }
 }

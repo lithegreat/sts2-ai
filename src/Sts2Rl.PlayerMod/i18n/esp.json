@@ -29,7 +29,7 @@
   "BadgesTooltip": "Mostrar u ocultar porcentajes sobre cartas, mapa y botones",
 
   "DeltaThresholdTooltip": "Mostrar cambios de victoria de al menos estos puntos: clic izq. siguiente · clic der. anterior",
-  "ForecastTooltip": "~ indica la diferencia estimada de victoria frente a no elegir",
+  "ForecastTooltip": "~ (estimación): si elegir es opcional, victoria frente a no elegir; si hay que elegir una carta, frente a la media ponderada por la recomendación",
   "KpiWin": "VICTORIA",
   "KpiValue": "VALOR",
   "KpiEstHp": "PV EST.",

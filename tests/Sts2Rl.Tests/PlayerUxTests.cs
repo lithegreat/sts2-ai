@@ -329,6 +329,11 @@ internal static partial class Program
         delta.Reset();
         delta.Observe(0.10f, state: 5);
         Assert(float.IsNaN(delta.Points), "Reset must forget the baseline.");
+        // Forced choice: probabilities need not sum to 1 (cancel is not one of the options).
+        Assert(MathF.Abs(WinRateDelta.WeightedAverage([0.6f, 0.2f], [0.62f, 0.58f]) - 0.61f) < 1e-4f,
+            "The reference of a forced choice is the policy-weighted average of its options.");
+        Assert(float.IsNaN(WinRateDelta.WeightedAverage([0.9f, 0.1f], [0.61f, float.NaN])),
+            "No reference while a likely option is still unevaluated.");
     }
 
     private static void PredictionCacheTest()
