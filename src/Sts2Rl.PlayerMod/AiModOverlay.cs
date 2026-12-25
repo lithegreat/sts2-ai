@@ -731,7 +731,7 @@ public sealed class AiModOverlay
             _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, pred.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
             _lastWinPct = winPct;
             _winDelta.Observe(winPct);
-            _kpiWin.SetDelta(_winDelta.Points);
+            _kpiWin.SetDelta(_winDelta.Points, _activeLang);
         }
         RefreshCompactBadgeText();
         _kpiWin.SetCaption(s.KpiWin);
@@ -897,7 +897,7 @@ public sealed class AiModOverlay
     {
         if (!IsValid) return;
         _winDelta.Reset();
-        _kpiWin.SetDelta(float.NaN);
+        _kpiWin.SetDelta(float.NaN, _activeLang);
     }
 
     public void ClearBadges()
@@ -1341,7 +1341,7 @@ public sealed class AiModOverlay
             Root.AddChild(box);
         }
 
-        public void SetDelta(float points)
+        public void SetDelta(float points, string language)
         {
             _deltaLabel.Visible = float.IsFinite(points);
             if (!_deltaLabel.Visible)
@@ -1350,7 +1350,7 @@ public sealed class AiModOverlay
             }
 
             _deltaLabel.Text = FormatDelta(points);
-            Color color = points > 0f ? HudTheme.AccentFull : HudTheme.AccentDanger;
+            Color color = HudTheme.GetChangeColor(points, language);
             if (_deltaColor != color)
             {
                 _deltaColor = color;

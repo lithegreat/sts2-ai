@@ -38,6 +38,21 @@ internal static class HudTheme
         _ => AccentOff
     };
 
+    /// <summary>Color of a rise or fall, following the stock market convention of the HUD language.</summary>
+    public static Color GetChangeColor(float change, string language)
+    {
+        bool redRises = language is "zhs" or "zht" or "jpn" or "kor";
+        if (change > 0f)
+        {
+            return redRises ? AccentDanger : AccentFull;
+        }
+        if (!redRises)
+        {
+            return AccentDanger;
+        }
+        return language == "kor" ? AccentAdvisor : AccentFull;
+    }
+
     public static Color GetWinRateColor(float winProb)
     {
         if (winProb >= 0.62f) return AccentFull;
