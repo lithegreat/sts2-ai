@@ -49,6 +49,7 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 [h2]Atualizações recentes[/h2]
 [b]v0.2.3[/b]
 [list]
+[*] A taxa de vitória mostra quanto a última ação a alterou.
 [*] Avisa e lista as cartas que o modelo não conhece.
 [*] Mostra "Personagem atual não suportado" para personagens de mods sem suporte.
 [*] Menos travadas: o painel e os selos só são redesenhados quando há mudanças, e os modelos carregam em segundo plano.

@@ -49,6 +49,7 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 [h2]Actualizaciones recientes[/h2]
 [b]v0.2.3[/b]
 [list]
+[*] La tasa de victoria muestra cuánto la cambió la última acción.
 [*] Avisa y nombra las cartas que el modelo no conoce.
 [*] Muestra «Personaje actual no compatible» con personajes de mods no admitidos.
 [*] Menos tirones: el panel y las etiquetas solo se redibujan cuando hay cambios, y los modelos se cargan en segundo plano.

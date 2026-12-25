@@ -49,6 +49,7 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 [h2]Neueste Updates[/h2]
 [b]v0.2.3[/b]
 [list]
+[*] Die Siegquote zeigt, wie stark der letzte Zug sie verändert hat.
 [*] Warnt und nennt Karten, die das Modell nicht kennt.
 [*] Zeigt bei nicht unterstützten Mod-Charakteren „Aktueller Charakter wird nicht unterstützt“.
 [*] Weniger Ruckeln: Panel und Badges werden nur bei Änderungen neu gezeichnet, Modelle laden im Hintergrund.

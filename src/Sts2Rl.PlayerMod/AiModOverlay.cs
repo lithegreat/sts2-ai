@@ -95,6 +95,7 @@ public sealed class AiModOverlay
     private bool _headerInitialized;
     private string _lastIdleStatus = string.Empty;
     private float _lastWinPct = float.NaN;
+    private readonly WinRateDelta _winDelta = new();
 
     public event Action? ModeCycleRequested;
     public event Action<AiModMode>? ModeSelected;
@@ -729,6 +730,8 @@ public sealed class AiModOverlay
             _kpiValue.SetValue($"{pred.Value:+0.00;-0.00}", HudTheme.GetValueColor(pred.Value));
             _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, pred.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
             _lastWinPct = winPct;
+            _winDelta.Observe(winPct);
+            _kpiWin.SetDelta(_winDelta.Points);
         }
         RefreshCompactBadgeText();
         _kpiWin.SetCaption(s.KpiWin);
@@ -885,7 +888,16 @@ public sealed class AiModOverlay
         _kpiHp.SetValue("-", HudTheme.TextPrimary);
         _kpiFloors.SetValue("-", HudTheme.TextPrimary);
         _lastWinPct = float.NaN;
+        ResetWinDelta();
         RefreshCompactBadgeText();
+    }
+
+    /// <summary>Drops the comparison baseline, e.g. after the AI was paused and many steps went unevaluated.</summary>
+    public void ResetWinDelta()
+    {
+        if (!IsValid) return;
+        _winDelta.Reset();
+        _kpiWin.SetDelta(float.NaN);
     }
 
     public void ClearBadges()
@@ -925,6 +937,10 @@ public sealed class AiModOverlay
         if ((_prefs.Collapsed || _prefs.Compact) && _activeSection.Visible && float.IsFinite(_lastWinPct))
         {
             _modeBadgeLabel.Text = $"{s.ModeShort(_currentMode)} · {s.CompactWin(_lastWinPct)}";
+            if (float.IsFinite(_winDelta.Points))
+            {
+                _modeBadgeLabel.Text += $" {FormatDelta(_winDelta.Points)}";
+            }
         }
         else
         {
@@ -1268,12 +1284,16 @@ public sealed class AiModOverlay
         }
     }
 
+    private static string FormatDelta(float points) => $"{points:+0.0;-0.0}%";
+
     private sealed class KpiCardView
     {
         public PanelContainer Root { get; }
         private readonly Label _captionLabel;
+        private readonly Label _deltaLabel;
         private readonly Label _valueLabel;
         private Color? _valueColor;
+        private Color? _deltaColor;
 
         public KpiCardView(string caption)
         {
@@ -1302,9 +1322,40 @@ public sealed class AiModOverlay
             _valueLabel.AddThemeFontSizeOverride("font_size", 12);
             _valueLabel.AddThemeColorOverride("font_color", HudTheme.TextPrimary);
 
-            box.AddChild(_captionLabel);
+            _deltaLabel = new Label
+            {
+                Visible = false
+            };
+            _deltaLabel.AddThemeFontSizeOverride("font_size", 9);
+
+            var captionRow = new HBoxContainer
+            {
+                Alignment = BoxContainer.AlignmentMode.Center
+            };
+            captionRow.AddThemeConstantOverride("separation", 3);
+            captionRow.AddChild(_captionLabel);
+            captionRow.AddChild(_deltaLabel);
+
+            box.AddChild(captionRow);
             box.AddChild(_valueLabel);
             Root.AddChild(box);
+        }
+
+        public void SetDelta(float points)
+        {
+            _deltaLabel.Visible = float.IsFinite(points);
+            if (!_deltaLabel.Visible)
+            {
+                return;
+            }
+
+            _deltaLabel.Text = FormatDelta(points);
+            Color color = points > 0f ? HudTheme.AccentFull : HudTheme.AccentDanger;
+            if (_deltaColor != color)
+            {
+                _deltaColor = color;
+                _deltaLabel.AddThemeColorOverride("font_color", color);
+            }
         }
 
         public void SetCaption(string caption)

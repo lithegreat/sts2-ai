@@ -49,6 +49,7 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 [h2]Mises à jour récentes[/h2]
 [b]v0.2.3[/b]
 [list]
+[*] Le taux de victoire indique l'écart causé par la dernière action.
 [*] Signale et nomme les cartes que le modèle ne connaît pas.
 [*] Affiche « Personnage actuel non pris en charge » pour les personnages de mods non gérés.
 [*] Moins de saccades : le panneau et les badges ne sont redessinés qu'en cas de changement, et les modèles se chargent en arrière-plan.

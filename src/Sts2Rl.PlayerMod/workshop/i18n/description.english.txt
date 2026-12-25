@@ -47,6 +47,7 @@ If you like it, please give it a thumbs up.
 [h2]Recent Updates[/h2]
 [b]v0.2.3[/b]
 [list]
+[*] The win rate shows how much the latest step changed it.
 [*] Warns you and lists the names when it sees cards the model does not know.
 [*] Shows "Current character is not supported" for unsupported custom characters.
 [*] Less stutter: the panel and badges redraw only on changes, and models load in the background.

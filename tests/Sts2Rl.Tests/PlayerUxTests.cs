@@ -310,6 +310,22 @@ internal static partial class Program
             "Changed CombatState during async inference must fail generation check.");
     }
 
+    private static void WinRateDeltaTest()
+    {
+        var delta = new WinRateDelta();
+        delta.Observe(0.50f);
+        Assert(float.IsNaN(delta.Points), "The first evaluation has nothing to compare with.");
+        delta.Observe(0.623f);
+        delta.Observe(0.62304f);
+        delta.Observe(float.NaN);
+        Assert(MathF.Abs(delta.Points - 12.3f) < 0.01f, "Steps that do not move the shown win rate keep the last change.");
+        delta.Observe(0.60f);
+        Assert(MathF.Abs(delta.Points + 2.3f) < 0.01f, "A drop must be negative.");
+        delta.Reset();
+        delta.Observe(0.10f);
+        Assert(float.IsNaN(delta.Points), "Reset must forget the baseline.");
+    }
+
     private static void PredictionCacheTest()
     {
         var cache = new SpireNetPredictionCache();

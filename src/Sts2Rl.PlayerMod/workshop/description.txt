@@ -70,10 +70,12 @@ Feedback and bug reports are welcome in the comments! Source code & updates: [ur
 [h2]最近更新 / Recent Updates[/h2]
 [b]v0.2.3[/b]
 [list]
+[*] 胜率旁显示最近一步操作带来的胜率变化。
 [*] 遇到模型没见过的牌时，面板会显示警告并列出牌名。
 [*] 使用不支持的自定义角色时，面板显示“不支持当前角色”。
 [*] 减少卡顿：面板和角标只在内容变化时重绘，切换角色时模型在后台加载。
 [*] 修复点“继续游戏”载入存档时的报错。
+[*] The win rate shows how much the latest step changed it.
 [*] Warns you and lists the names when it sees cards the model does not know.
 [*] Shows "Current character is not supported" for unsupported custom characters.
 [*] Less stutter: the panel and badges redraw only on changes, and models load in the background.

@@ -319,6 +319,7 @@ public static partial class PlayerAiMod
             {
                 _stepOnceRequested = false;
                 _pendingManualActionId = -1;
+                _overlay?.ResetWinDelta();
                 _overlay?.UpdateHeader(_mode, delaySec, strings.StatusPaused);
                 _overlay?.ClearRecommendations(strings.StatusPaused);
                 continue;

@@ -23,7 +23,8 @@ internal static partial class Program
             ("hud_localization", HudLocalizationTest),
             ("save_load_and_multiplayer_resync", SaveLoadAndMultiplayerResyncTest),
             ("coop_yield_guard", CoopYieldGuardTest),
-            ("prediction_cache", PredictionCacheTest)
+            ("prediction_cache", PredictionCacheTest),
+            ("win_rate_delta", WinRateDeltaTest)
         };
 
         var failed = 0;
