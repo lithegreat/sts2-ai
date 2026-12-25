@@ -728,7 +728,7 @@ public sealed class AiModOverlay
         {
             float winPct = Math.Clamp(pred.WinProbability, 0f, 1f);
             _kpiWin.SetValue($"{winPct * 100f:0.0}%", HudTheme.GetWinRateColor(winPct, _activeLang));
-            _kpiValue.SetValue($"{pred.Value:+0.00;-0.00}", HudTheme.GetValueColor(pred.Value));
+            _kpiValue.SetValue($"{pred.Value:+0.00;-0.00}", HudTheme.GetValueColor(pred.Value, _activeLang));
             _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, pred.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
             _lastWinPct = winPct;
             _winDelta.Observe(winPct, stateKey);
@@ -744,7 +744,7 @@ public sealed class AiModOverlay
             float hpRatio = Math.Clamp(pred.PredictedPostHpRatio, 0f, 1f);
             int estHp = (int)MathF.Round(hpRatio * playerMaxHp);
             _kpiHp.SetCaption(s.KpiEstHp);
-            _kpiHp.SetValue($"{estHp}/{playerMaxHp}", HudTheme.GetWinRateColor(hpRatio));
+            _kpiHp.SetValue($"{estHp}/{playerMaxHp}", HudTheme.GetWinRateColor(hpRatio, _activeLang));
         }
         else if (evaluated || decision.Kind != DecisionKind.Combat)
         {

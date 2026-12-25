@@ -55,6 +55,7 @@ internal static class HudTheme
         return language == "kor" ? AccentAdvisor : AccentFull;
     }
 
+    /// <summary>Good/bad color of a 0..1 ratio (win rate, remaining HP), in the language's rise/fall colors.</summary>
     public static Color GetWinRateColor(float winProb, string language)
     {
         if (winProb >= 0.62f) return GetChangeColor(1f, language);
@@ -62,18 +63,12 @@ internal static class HudTheme
         return GetChangeColor(-1f, language);
     }
 
-    public static Color GetWinRateColor(float winProb)
+    public static Color GetValueColor(float value, string language)
     {
-        if (winProb >= 0.62f) return AccentFull;
-        if (winProb >= 0.38f) return GoldAccent;
-        return AccentDanger;
-    }
-
-    public static Color GetValueColor(float value)
-    {
-        if (value >= 0.25f) return AccentFull;
-        if (value <= -0.25f) return AccentDanger;
-        return AccentAdvisor;
+        if (value >= 0.25f) return GetChangeColor(1f, language);
+        if (value <= -0.25f) return GetChangeColor(-1f, language);
+        // Korea's falling color is the usual neutral blue, so its middle band needs another one.
+        return language == "kor" ? GoldAccent : AccentAdvisor;
     }
 
     public static StyleBoxFlat CreateMainPanelStyle(Color modeAccent, bool isDragging)

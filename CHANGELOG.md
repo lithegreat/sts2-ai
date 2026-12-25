@@ -13,14 +13,14 @@
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
 
 **中文**
-- 胜率旁显示最近一步操作带来的胜率变化（胜率及其变化的颜色按各地股市习惯，中文界面红涨绿跌）。
+- 胜率旁显示最近一步操作带来的胜率变化（胜率、局势分、预计血量的颜色按各地股市习惯，中文界面红涨绿跌）。
 - 遇到模型没见过的牌（游戏新增或其他 Mod 添加）时，面板会显示警告并列出牌名。
 - 使用不支持的自定义角色时（单人或联机），面板显示“不支持当前角色”，不再一直显示“等待下一步操作”。
 - 减少卡顿：面板和角标只在内容变化时重绘样式，切换角色时模型在后台加载。
 - 修复点“继续游戏”载入存档时日志中的报错。
 
 **English**
-- The win rate now shows how much the latest step changed it (win rate colors follow the local stock market convention; green up, red down in English).
+- The win rate now shows how much the latest step changed it (win rate, value and HP colors follow the local stock market convention; green up, red down in English).
 - The panel now warns you and lists the names when it sees cards the model does not know (new game cards or cards from other mods).
 - Playing an unsupported custom character (solo or co-op) now shows "Current character is not supported" instead of waiting forever.
 - Fixed errors logged while loading a saved run ("Continue").
