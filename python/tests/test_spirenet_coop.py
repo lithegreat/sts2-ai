@@ -342,6 +342,7 @@ def test_2p_weak_lineup_a8_bridge_and_fork_polish_policy(tmp_path: Path) -> None
     assert cfg_wsl["actor"]["report_interval"] == pytest.approx(5.0)
     assert cfg_wsl["hosts"]["transport"] == ("pipe" if sys.platform == "linux" else "stdio")
     assert cfg_wsl["hosts"]["envs_per_actor"] == 76
+    assert cfg_wsl["hosts"]["start_timeout"] == pytest.approx(360.0)
     assert cfg_wsl["actor"]["max_batch"] == 64
     assert cfg_wsl["actor"]["min_group"] == 28
     assert cfg_wsl["learner"]["confident_unbiased_mode"] == "state_only"
