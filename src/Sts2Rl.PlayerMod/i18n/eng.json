@@ -28,6 +28,7 @@
   "BadgesButtonOff": "Tags",
   "BadgesTooltip": "Show or hide floating percentage tags over cards, map nodes & buttons",
 
+  "DeltaThresholdTooltip": "Show win rate changes of at least this many points: left-click next · right-click previous",
   "KpiWin": "WIN %",
   "KpiValue": "VALUE",
   "KpiEstHp": "EST.HP",

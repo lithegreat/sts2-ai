@@ -26,6 +26,11 @@ public sealed class WinRateDelta
         _lastState = state;
     }
 
+    /// <summary><see cref="Points"/> when it reaches the threshold, otherwise NaN.</summary>
+    public float PointsAtLeast(float threshold)
+        // The tolerance absorbs float error, e.g. 72.3 - 72.0 falling just short of 0.3.
+        => MathF.Abs(Points) >= threshold - 0.001f ? Points : float.NaN;
+
     public void Reset()
     {
         _lastPercent = float.NaN;

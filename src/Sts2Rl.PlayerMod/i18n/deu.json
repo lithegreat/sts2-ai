@@ -28,6 +28,7 @@
   "BadgesButtonOff": "Marken",
   "BadgesTooltip": "Prozentmarken auf Karten, Kartenknoten und Knöpfen ein-/ausblenden",
 
+  "DeltaThresholdTooltip": "Siegquoten-Änderungen ab so vielen Punkten anzeigen: Linksklick weiter · Rechtsklick zurück",
   "KpiWin": "SIEG %",
   "KpiValue": "WERT",
   "KpiEstHp": "LP ERW.",

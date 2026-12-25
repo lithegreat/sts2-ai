@@ -8,6 +8,10 @@ public sealed class HudPreferences
     public static readonly float[] DelayPresets = { 0.10f, 0.25f, 0.45f, 0.80f, 1.50f, 2.50f };
     public const int DefaultDelayPresetIndex = 2; // 0.45s
 
+    /// <summary>Smallest win rate change worth showing, in percentage points.</summary>
+    public static readonly float[] DeltaThresholdPresets = { 0.1f, 0.3f, 0.5f, 1f, 2f, 5f };
+    public const int DefaultDeltaThresholdIndex = 1; // 0.3
+
     public bool HasCustomPosition { get; set; }
     public float PosX { get; set; }
     public float PosY { get; set; }
@@ -16,6 +20,7 @@ public sealed class HudPreferences
     public int OpacityLevel { get; set; }
     public bool ShowFloatingBadges { get; set; } = true;
     public int DelayPresetIndex { get; set; } = DefaultDelayPresetIndex;
+    public int DeltaThresholdIndex { get; set; } = DefaultDeltaThresholdIndex;
 
     public static float GetOpacityAlpha(int level) => NormalizeOpacityLevel(level) switch
     {
@@ -48,6 +53,15 @@ public sealed class HudPreferences
 
     public static float GetDelaySeconds(int index) => DelayPresets[NormalizeDelayPresetIndex(index)];
 
+    public static int NormalizeDeltaThresholdIndex(int index)
+    {
+        int count = DeltaThresholdPresets.Length;
+        int normalized = index % count;
+        return normalized < 0 ? normalized + count : normalized;
+    }
+
+    public static float GetDeltaThreshold(int index) => DeltaThresholdPresets[NormalizeDeltaThresholdIndex(index)];
+
     public HudPreferences Sanitize()
     {
         bool validPos = HasCustomPosition
@@ -62,7 +76,8 @@ public sealed class HudPreferences
             Compact = Compact,
             OpacityLevel = NormalizeOpacityLevel(OpacityLevel),
             ShowFloatingBadges = ShowFloatingBadges,
-            DelayPresetIndex = NormalizeDelayPresetIndex(DelayPresetIndex)
+            DelayPresetIndex = NormalizeDelayPresetIndex(DelayPresetIndex),
+            DeltaThresholdIndex = NormalizeDeltaThresholdIndex(DeltaThresholdIndex)
         };
     }
 }

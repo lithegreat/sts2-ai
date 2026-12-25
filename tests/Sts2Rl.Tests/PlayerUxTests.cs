@@ -323,6 +323,9 @@ internal static partial class Program
         Assert(float.IsNaN(delta.Points), "A step that leaves the shown win rate unchanged shows no change.");
         delta.Observe(0.60f, state: 5);
         Assert(MathF.Abs(delta.Points + 2.3f) < 0.01f, "A drop must be negative.");
+        delta.Observe(0.603f, state: 6);
+        Assert(float.IsFinite(delta.PointsAtLeast(0.3f)) && float.IsNaN(delta.PointsAtLeast(0.5f)),
+            "Only changes reaching the threshold are shown, including an exact match.");
         delta.Reset();
         delta.Observe(0.10f, state: 5);
         Assert(float.IsNaN(delta.Points), "Reset must forget the baseline.");

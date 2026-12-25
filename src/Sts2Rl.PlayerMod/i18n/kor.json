@@ -28,6 +28,7 @@
   "BadgesButtonOff": "표시",
   "BadgesTooltip": "카드, 지도, 버튼의 추천 확률 표시 켜기/끄기",
 
+  "DeltaThresholdTooltip": "이 값(포인트) 이상의 승률 변화만 표시: 좌클릭 다음 · 우클릭 이전",
   "KpiWin": "승률",
   "KpiValue": "평가값",
   "KpiEstHp": "예상 체력",

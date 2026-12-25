@@ -28,6 +28,7 @@
   "BadgesButtonOff": "角标",
   "BadgesTooltip": "开启或隐藏手牌、地图节点和按钮上的推荐百分比角标",
 
+  "DeltaThresholdTooltip": "胜率变化达到该值（百分点）才显示：左键下一档 · 右键上一档",
   "KpiWin": "胜率",
   "KpiValue": "局势分",
   "KpiEstHp": "预计血量",

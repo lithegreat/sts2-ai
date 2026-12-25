@@ -69,6 +69,7 @@ public sealed class HudStrings
     public string SpeedTooltip => Text();
     public string BadgesButton(bool enabled) => Text(enabled ? "BadgesButtonOn" : "BadgesButtonOff");
     public string BadgesTooltip => Text();
+    public string DeltaThresholdTooltip => Text();
 
     // KPI & section titles.
     public string KpiWin => Text();

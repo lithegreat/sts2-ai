@@ -50,6 +50,7 @@ public sealed class AiModOverlay
     private readonly Button _stepBtn;
     private readonly Button _speedBtn;
     private readonly Button _badgesBtn;
+    private readonly Button _deltaBtn;
 
     private readonly PanelContainer _alertBannerPanel;
     private readonly Label _alertBannerLabel;
@@ -380,6 +381,25 @@ public sealed class AiModOverlay
         };
         _badgesBtn.Pressed += ToggleFloatingBadges;
         _toolRow.AddChild(_badgesBtn);
+
+        _deltaBtn = new Button
+        {
+            CustomMinimumSize = new Vector2(48, 0),
+            TooltipText = s.DeltaThresholdTooltip
+        };
+        HudTheme.ApplyButtonTheme(
+            _deltaBtn,
+            bg: new Color(0.11f, 0.14f, 0.21f, 0.88f),
+            border: new Color(0.26f, 0.33f, 0.46f, 0.60f),
+            fontColor: HudTheme.TextPrimary,
+            fontSize: 11,
+            radius: 7,
+            padX: 6,
+            padY: 5);
+        _deltaBtn.Pressed += () => StepDeltaThreshold(1);
+        _deltaBtn.GuiInput += OnDeltaButtonGuiInput;
+        RefreshDeltaButtonText();
+        _toolRow.AddChild(_deltaBtn);
 
         bodyBox.AddChild(_toolRow);
 
@@ -732,7 +752,7 @@ public sealed class AiModOverlay
             _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, pred.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
             _lastWinPct = winPct;
             _winDelta.Observe(winPct, stateKey);
-            _kpiWin.SetDelta(_winDelta.Points, _activeLang);
+            _kpiWin.SetDelta(ShownWinDelta, _activeLang);
         }
         RefreshCompactBadgeText();
         _kpiWin.SetCaption(s.KpiWin);
@@ -938,9 +958,9 @@ public sealed class AiModOverlay
         if ((_prefs.Collapsed || _prefs.Compact) && _activeSection.Visible && float.IsFinite(_lastWinPct))
         {
             _modeBadgeLabel.Text = $"{s.ModeShort(_currentMode)} · {s.CompactWin(_lastWinPct)}";
-            if (float.IsFinite(_winDelta.Points))
+            if (float.IsFinite(ShownWinDelta))
             {
-                _modeBadgeLabel.Text += $" {FormatDelta(_winDelta.Points)}";
+                _modeBadgeLabel.Text += $" {FormatDelta(ShownWinDelta)}";
             }
         }
         else
@@ -987,6 +1007,7 @@ public sealed class AiModOverlay
         _stepBtn.TooltipText = s.StepTooltip;
         _speedBtn.TooltipText = s.SpeedTooltip;
         _badgesBtn.TooltipText = s.BadgesTooltip;
+        _deltaBtn.TooltipText = s.DeltaThresholdTooltip;
         _compactBtn.Text = s.CompactButton(_prefs.Compact);
         _compactBtn.TooltipText = s.CompactTooltip;
         ApplyBadgesButtonStyle();
@@ -1202,6 +1223,29 @@ public sealed class AiModOverlay
                 radius: 7,
                 padX: 6,
                 padY: 5);
+        }
+    }
+
+    private float ShownWinDelta => _winDelta.PointsAtLeast(HudPreferences.GetDeltaThreshold(_prefs.DeltaThresholdIndex));
+
+    private void StepDeltaThreshold(int step)
+    {
+        _prefs.DeltaThresholdIndex = HudPreferences.NormalizeDeltaThresholdIndex(_prefs.DeltaThresholdIndex + step);
+        RefreshDeltaButtonText();
+        _kpiWin.SetDelta(ShownWinDelta, _activeLang);
+        RefreshCompactBadgeText();
+        SavePreferences();
+    }
+
+    private void RefreshDeltaButtonText()
+        => _deltaBtn.Text = $"Δ{HudPreferences.GetDeltaThreshold(_prefs.DeltaThresholdIndex):0.#}";
+
+    private void OnDeltaButtonGuiInput(InputEvent @event)
+    {
+        if (@event is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Right })
+        {
+            StepDeltaThreshold(-1);
+            _deltaBtn.AcceptEvent();
         }
     }
 

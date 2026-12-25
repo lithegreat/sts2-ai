@@ -28,6 +28,7 @@
   "BadgesButtonOff": "Marcas",
   "BadgesTooltip": "Mostrar u ocultar porcentajes sobre cartas, mapa y botones",
 
+  "DeltaThresholdTooltip": "Mostrar cambios de victoria de al menos estos puntos: clic izq. siguiente · clic der. anterior",
   "KpiWin": "VICTORIA",
   "KpiValue": "VALOR",
   "KpiEstHp": "PV EST.",
