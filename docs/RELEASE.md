@@ -61,7 +61,7 @@ gh release upload v0.2.0 dist/Sts2AiAutoPlay-v0.2.0.zip --clobber
 
 上传需要正在运行并已登录的 **Windows** Steam 客户端：
 - Windows：脚本直接调用 `ModUploader.exe`。
-- WSL2：脚本把工作区和工具复制到 Windows `%TEMP%` 后调用，再把 `mod_id.txt` / `uploaded_content.txt` 拷回。
+- WSL2：脚本把工作区和工具复制到 Windows `%TEMP%` 后调用，再把 `mod_id.txt` / `uploaded_content.txt` 拷回。定位 `%TEMP%` 需要 `PATH` 中有 `cmd.exe`（Windows 的 `System32` 目录），缺失时脚本在打 tag 前就报错退出。
 - 纯 Linux：只能打包和发 GitHub Release，需加 `--no-workshop --no-i18n`。
 
 单独同步文案：`python scripts/sync_workshop_i18n.py`，支持 `--dry-run`（任何平台可用）与 `--languages schinese,english`。

@@ -50,6 +50,23 @@ def test_upstream_check_opens_one_issue_per_new_release(monkeypatch: pytest.Monk
     assert issues == ["Upstream SpireNet v9 is available"]
 
 
+@pytest.mark.parametrize("skipped", ["--no-workshop", "--no-i18n"])
+def test_release_stops_before_tagging_without_cmd_exe(monkeypatch: pytest.MonkeyPatch, skipped: str) -> None:
+    import release
+    import release_common
+
+    def must_not_run(*_args, **_kwargs):
+        raise AssertionError("release went past the preflight")
+
+    monkeypatch.setattr(release, "IS_WSL", True)
+    monkeypatch.setattr(release_common.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(release, "find_uploader", lambda _explicit: Path("ModUploader.exe"))
+    for name in ("capture", "run", "write_json"):
+        monkeypatch.setattr(release, name, must_not_run)
+    with pytest.raises(release_common.ScriptError, match="cmd.exe"):
+        release.main(["--version", "9.9.9", "--push", skipped])
+
+
 def test_installer_is_safe_for_cmd_exe(tmp_path: Path) -> None:
     write_installer(tmp_path)
     bat = (tmp_path / "Install_Sts2AiAutoPlay.bat").read_bytes()

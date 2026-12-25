@@ -12,7 +12,7 @@ import package_player_mod
 import sync_workshop_i18n
 from release_common import (
     IS_WINDOWS, IS_WSL, REPO_ROOT, ScriptError, capture, copy_files, make_zip, read_json, run, run_script,
-    windows_path, windows_stage, write_json,
+    windows_path, windows_stage, windows_temp_dir, write_json,
 )
 
 MANIFEST = REPO_ROOT / "src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json"
@@ -104,6 +104,8 @@ def main(argv: list[str] | None = None) -> None:
     if not dry:
         if (args.upload_workshop or args.sync_i18n) and not (IS_WINDOWS or IS_WSL):
             raise ScriptError("Workshop steps need Windows or WSL; pass --no-workshop --no-i18n.")
+        if (args.upload_workshop or args.sync_i18n) and IS_WSL:
+            windows_temp_dir()  # needs cmd.exe on PATH
         if args.upload_workshop:
             uploader = find_uploader(args.mod_uploader)
 
