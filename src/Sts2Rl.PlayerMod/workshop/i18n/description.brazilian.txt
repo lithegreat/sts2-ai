@@ -54,6 +54,7 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 [*] Mostra "Personagem atual não suportado" para personagens de mods sem suporte.
 [*] Menos travadas: o painel e os selos só são redesenhados quando há mudanças, e os modelos carregam em segundo plano.
 [*] Corrigidos erros ao carregar um jogo salvo com "Continuar".
+[*] O painel não fica mais vazio enquanto espera a próxima jogada.
 [/list]
 [b]v0.2.2[/b]
 [list]

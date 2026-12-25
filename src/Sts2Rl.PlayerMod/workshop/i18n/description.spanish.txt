@@ -54,6 +54,7 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 [*] Muestra «Personaje actual no compatible» con personajes de mods no admitidos.
 [*] Menos tirones: el panel y las etiquetas solo se redibujan cuando hay cambios, y los modelos se cargan en segundo plano.
 [*] Corregidos errores al cargar una partida con «Continuar».
+[*] El panel ya no se vacía mientras espera la siguiente jugada.
 [/list]
 [b]v0.2.2[/b]
 [list]

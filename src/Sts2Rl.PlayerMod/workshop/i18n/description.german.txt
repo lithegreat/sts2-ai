@@ -54,6 +54,7 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 [*] Zeigt bei nicht unterstützten Mod-Charakteren „Aktueller Charakter wird nicht unterstützt“.
 [*] Weniger Ruckeln: Panel und Badges werden nur bei Änderungen neu gezeichnet, Modelle laden im Hintergrund.
 [*] Fehler beim Laden eines Spielstands über „Fortsetzen“ behoben.
+[*] Das Panel wird beim Warten auf den nächsten Zug nicht mehr geleert.
 [/list]
 [b]v0.2.2[/b]
 [list]

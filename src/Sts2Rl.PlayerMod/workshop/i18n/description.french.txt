@@ -54,6 +54,7 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 [*] Affiche « Personnage actuel non pris en charge » pour les personnages de mods non gérés.
 [*] Moins de saccades : le panneau et les badges ne sont redessinés qu'en cas de changement, et les modèles se chargent en arrière-plan.
 [*] Correction d'erreurs au chargement d'une partie avec « Continuer ».
+[*] Le panneau ne se vide plus pendant l'attente du coup suivant.
 [/list]
 [b]v0.2.2[/b]
 [list]

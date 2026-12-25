@@ -75,11 +75,13 @@ Feedback and bug reports are welcome in the comments! Source code & updates: [ur
 [*] 使用不支持的自定义角色时，面板显示“不支持当前角色”。
 [*] 减少卡顿：面板和角标只在内容变化时重绘，切换角色时模型在后台加载。
 [*] 修复点“继续游戏”载入存档时的报错。
+[*] 等待下一步时面板不再清空。
 [*] The win rate shows how much the latest step changed it.
 [*] Warns you and lists the names when it sees cards the model does not know.
 [*] Shows "Current character is not supported" for unsupported custom characters.
 [*] Less stutter: the panel and badges redraw only on changes, and models load in the background.
 [*] Fixed errors when loading a saved run with "Continue".
+[*] The panel no longer empties while waiting for the next step.
 [/list]
 [b]v0.2.2[/b]
 [list]

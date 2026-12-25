@@ -39,6 +39,7 @@ public static partial class PlayerAiMod
     private static string _activeSnmTag = string.Empty;
     private static bool _noModelForCharacter;
     private static string _unsupportedRouteKey = string.Empty;
+    private static string _lastWaitNote = string.Empty;
     private static readonly Dictionary<string, CardModel?> UnknownCardModels = new(StringComparer.Ordinal);
     private static bool _spireHooksInstalled;
     private static int _spireStepId;
@@ -484,17 +485,18 @@ public static partial class PlayerAiMod
             long now = clock.ElapsedMilliseconds;
             if (getNotReadySince() < 0) setNotReadySince(now);
             _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
-            if (now - getNotReadySince() >= 2000)
+            bool longWait = now - getNotReadySince() >= 2000;
+            // Keeps the last evaluation readable; only the recommendations are greyed out.
+            _overlay?.SetDecisionTransition(longWait ? strings.StatusWaiting : strings.StatusTransition);
+            if (longWait && scan.Note != _lastWaitNote)
             {
-                _overlay?.ClearRecommendations(strings.StatusWaiting);
-            }
-            else
-            {
-                _overlay?.SetDecisionTransition(strings.StatusTransition);
+                _lastWaitNote = scan.Note;
+                GD.Print($"[Sts2AiAutoPlay] Waiting for a decision: {scan.Note}");
             }
             return true;
         }
 
+        _lastWaitNote = string.Empty;
         setNotReadySince(-1);
         Assist.CurrentSelection = scan.Selection;
 

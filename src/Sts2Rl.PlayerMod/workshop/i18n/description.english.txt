@@ -52,6 +52,7 @@ If you like it, please give it a thumbs up.
 [*] Shows "Current character is not supported" for unsupported custom characters.
 [*] Less stutter: the panel and badges redraw only on changes, and models load in the background.
 [*] Fixed errors when loading a saved run with "Continue".
+[*] The panel no longer empties while waiting for the next step.
 [/list]
 [b]v0.2.2[/b]
 [list]
