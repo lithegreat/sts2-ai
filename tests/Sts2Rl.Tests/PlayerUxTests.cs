@@ -329,6 +329,14 @@ internal static partial class Program
         delta.Reset();
         delta.Observe(0.10f, state: 5);
         Assert(float.IsNaN(delta.Points), "Reset must forget the baseline.");
+        // Forced upgrade: the model puts 90% on A. The 60.0% on screen already counts on that upgrade, while both
+        // what-if frames add one on top of the upgrade still to come.
+        float expected = WinRateDelta.ExpectedWin([0.9f, 0.1f], [0.610f, 0.600f], 0.600f);
+        Assert(MathF.Abs(expected - 0.609f) < 1e-4f, "Changes are measured from the policy-weighted average.");
+        Assert(MathF.Abs(WinRateDelta.ExpectedWin([0.5f], [0.70f], 0.60f) - 0.65f) < 1e-4f,
+            "Probability on skipping counts as the current win rate.");
+        Assert(float.IsNaN(WinRateDelta.ExpectedWin([0.9f, 0.1f], [0.61f, float.NaN], 0.60f)),
+            "Nothing is shown while a likely choice is still unevaluated.");
     }
 
     private static void PredictionCacheTest()

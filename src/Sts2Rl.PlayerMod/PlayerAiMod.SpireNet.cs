@@ -753,7 +753,7 @@ public static partial class PlayerAiMod
             bannerIsError,
             localSeat: scan.LocalSeat,
             stateKey: frameHash,
-            forecast: WhatIf.Deltas(pred.WinProbability));
+            forecast: WhatIf.Deltas(displayPred.Probabilities, pred.WinProbability));
         TickTimings.Record(TickStage.Hud, hudStart);
 
         bool stepNow = _stepOnceRequested;
