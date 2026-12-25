@@ -35,6 +35,8 @@ public static class SpireUiAnchors
     public static List<SpireUiAnchor> Collect(Decision d, float[] probabilities, int bestAction, int localSeat = -1)
     {
         var byControl = new Dictionary<Control, (float Prob, bool IsTop, bool PreferLeft)>();
+        // Scene-tree searches shared by all actions of this decision.
+        var searches = new Dictionary<(Node, Type), object>();
         int n = Math.Min(d.Actions.Count, probabilities.Length);
         for (int i = 0; i < n; i++)
         {
@@ -49,7 +51,7 @@ public static class SpireUiAnchors
             Control? ctrl;
             try
             {
-                ctrl = FindControlForAction(d, act);
+                ctrl = FindControlForAction(d, act, searches);
             }
             catch
             {
@@ -90,7 +92,16 @@ public static class SpireUiAnchors
         };
     }
 
-    private static Control? FindControlForAction(Decision d, LegalAction a)
+    private static List<T> Find<T>(Node root, Dictionary<(Node, Type), object> searches) where T : Node
+    {
+        if (!searches.TryGetValue((root, typeof(T)), out object? found))
+        {
+            searches[(root, typeof(T))] = found = Assist.FindAll<T>(root);
+        }
+        return (List<T>)found;
+    }
+
+    private static Control? FindControlForAction(Decision d, LegalAction a, Dictionary<(Node, Type), object> searches)
     {
         switch (d.Kind)
         {
@@ -120,7 +131,7 @@ public static class SpireUiAnchors
             {
                 if (a.Source.Object is MapPoint mp && NMapScreen.Instance is NMapScreen ms && GodotObject.IsInstanceValid(ms))
                 {
-                    return Assist.FindAll<NMapPoint>(ms)
+                    return Find<NMapPoint>(ms, searches)
                         .FirstOrDefault(p => GodotObject.IsInstanceValid(p) && p.Point?.coord == mp.coord);
                 }
                 break;
@@ -133,7 +144,7 @@ public static class SpireUiAnchors
                     if (a.Verb == Verb.Proceed) return rs._proceedButton;
                     if (a.Source.Object != null)
                     {
-                        return Assist.FindAll<NRewardButton>(rs)
+                        return Find<NRewardButton>(rs, searches)
                             .FirstOrDefault(b => GodotObject.IsInstanceValid(b) && ReferenceEquals(b.Reward, a.Source.Object));
                     }
                 }
@@ -146,7 +157,7 @@ public static class SpireUiAnchors
                 {
                     if (a.Source.Object is CardModel card)
                     {
-                        return Assist.FindAll<NCardHolder>(crs)
+                        return Find<NCardHolder>(crs, searches)
                             .FirstOrDefault(h => GodotObject.IsInstanceValid(h) && h.CardModel == card)
                             ?.Hitbox;
                     }
@@ -163,7 +174,7 @@ public static class SpireUiAnchors
                         }
                         if (k >= 0 && crs._rewardAlternativesContainer != null && GodotObject.IsInstanceValid(crs._rewardAlternativesContainer))
                         {
-                            var btns = Assist.FindAll<NCardRewardAlternativeButton>(crs._rewardAlternativesContainer)
+                            var btns = Find<NCardRewardAlternativeButton>(crs._rewardAlternativesContainer, searches)
                                 .Where(b => GodotObject.IsInstanceValid(b) && !b.IsQueuedForDeletion())
                                 .ToList();
                             if (k < btns.Count)
@@ -220,7 +231,7 @@ public static class SpireUiAnchors
                     IOverlayScreen? top = NOverlayStack.Instance?.Peek();
                     if (top is Node screen && GodotObject.IsInstanceValid(screen))
                     {
-                        return Assist.FindAll<NCardHolder>(screen)
+                        return Find<NCardHolder>(screen, searches)
                             .FirstOrDefault(h => GodotObject.IsInstanceValid(h)
                                 && h.CardModel != null
                                 && instances.Contains(h.CardModel)
@@ -246,7 +257,7 @@ public static class SpireUiAnchors
                     }
                     if (top is Node screen && GodotObject.IsInstanceValid(screen))
                     {
-                        return Assist.FindAll<NConfirmButton>(screen)
+                        return Find<NConfirmButton>(screen, searches)
                             .FirstOrDefault(btn => GodotObject.IsInstanceValid(btn) && btn.IsVisibleInTree());
                     }
                 }
@@ -271,7 +282,7 @@ public static class SpireUiAnchors
                 if (rr != null && GodotObject.IsInstanceValid(rr))
                 {
                     if (a.Verb == Verb.Proceed) return rr.ProceedButton;
-                    return Assist.FindAll<NRestSiteButton>(rr)
+                    return Find<NRestSiteButton>(rr, searches)
                         .FirstOrDefault(b => GodotObject.IsInstanceValid(b) && ReferenceEquals(b.Option, a.Source.Object));
                 }
                 break;
@@ -286,7 +297,7 @@ public static class SpireUiAnchors
                     if (a.Verb == Verb.Proceed) return mr.Inventory?.IsOpen == true ? mr.Inventory._backButton : mr.ProceedButton;
                     if (mr.Inventory?.IsOpen == true)
                     {
-                        return Assist.FindAll<NMerchantSlot>(mr.Inventory)
+                        return Find<NMerchantSlot>(mr.Inventory, searches)
                             .FirstOrDefault(s => GodotObject.IsInstanceValid(s) && ReferenceEquals(s.Entry, a.Source.Object))
                             ?.Hitbox;
                     }

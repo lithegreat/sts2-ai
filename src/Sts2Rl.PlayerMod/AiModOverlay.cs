@@ -53,6 +53,7 @@ public sealed class AiModOverlay
 
     private readonly PanelContainer _alertBannerPanel;
     private readonly Label _alertBannerLabel;
+    private bool? _bannerStyleIsError;
 
     private readonly PanelContainer _idleCard;
     private readonly Label _idleStatusLabel;
@@ -70,6 +71,8 @@ public sealed class AiModOverlay
     private readonly ActionRowView[] _actionRows = new ActionRowView[MaxRecommendations];
 
     private readonly List<PanelContainer> _badgePool = new();
+    // Look last applied to each pooled badge (-1 = none): theme overrides re-shape text even when unchanged.
+    private readonly List<int> _badgeTiers = new();
     private readonly StyleBoxFlat _badgeStyleTop;
     private readonly StyleBoxFlat _badgeStyleSecondary;
     private readonly StyleBoxFlat _badgeStyleLow;
@@ -803,18 +806,22 @@ public sealed class AiModOverlay
             StyleBoxFlat badgeStyle = rec.IsTop
                 ? _badgeStyleTop
                 : (rec.Probability >= 0.10f ? _badgeStyleSecondary : _badgeStyleLow);
-            badge.AddThemeStyleboxOverride("panel", badgeStyle);
-
             var lbl = (Label)badge.GetChild(0);
             lbl.Text = rec.IsTop
                 ? $"★ {rec.Probability * 100f:0}%"
                 : $"{rec.Probability * 100f:0}%";
-            lbl.AddThemeFontSizeOverride("font_size", rec.IsTop ? 13 : 12);
-            lbl.AddThemeColorOverride(
-                "font_color",
-                rec.IsTop
-                    ? new Color(1.00f, 0.93f, 0.42f)
-                    : (rec.Probability >= 0.10f ? new Color(0.70f, 0.92f, 1.00f) : HudTheme.TextSecondary));
+            int tier = rec.IsTop ? 2 : (rec.Probability >= 0.10f ? 1 : 0);
+            if (_badgeTiers[i] != tier)
+            {
+                _badgeTiers[i] = tier;
+                badge.AddThemeStyleboxOverride("panel", badgeStyle);
+                lbl.AddThemeFontSizeOverride("font_size", rec.IsTop ? 13 : 12);
+                lbl.AddThemeColorOverride(
+                    "font_color",
+                    rec.IsTop
+                        ? new Color(1.00f, 0.93f, 0.42f)
+                        : (rec.Probability >= 0.10f ? new Color(0.70f, 0.92f, 1.00f) : HudTheme.TextSecondary));
+            }
 
             Vector2 badgeSize = badge.GetCombinedMinimumSize();
             float bw = MathF.Max(46f, badgeSize.X);
@@ -892,18 +899,22 @@ public sealed class AiModOverlay
 
     private void ShowBanner(string text, bool isError)
     {
-        Color bg = isError
-            ? new Color(0.32f, 0.08f, 0.11f, 0.90f)
-            : new Color(0.28f, 0.21f, 0.06f, 0.88f);
-        Color border = isError
-            ? new Color(0.96f, 0.36f, 0.42f, 0.88f)
-            : new Color(0.96f, 0.74f, 0.22f, 0.80f);
-        Color fg = isError
-            ? new Color(1.00f, 0.84f, 0.86f)
-            : new Color(1.00f, 0.93f, 0.68f);
+        if (_bannerStyleIsError != isError)
+        {
+            _bannerStyleIsError = isError;
+            Color bg = isError
+                ? new Color(0.32f, 0.08f, 0.11f, 0.90f)
+                : new Color(0.28f, 0.21f, 0.06f, 0.88f);
+            Color border = isError
+                ? new Color(0.96f, 0.36f, 0.42f, 0.88f)
+                : new Color(0.96f, 0.74f, 0.22f, 0.80f);
+            Color fg = isError
+                ? new Color(1.00f, 0.84f, 0.86f)
+                : new Color(1.00f, 0.93f, 0.68f);
 
-        _alertBannerPanel.AddThemeStyleboxOverride("panel", HudTheme.CreateCardStyle(bg, border, radius: 6, padX: 8, padY: 4));
-        _alertBannerLabel.AddThemeColorOverride("font_color", fg);
+            _alertBannerPanel.AddThemeStyleboxOverride("panel", HudTheme.CreateCardStyle(bg, border, radius: 6, padX: 8, padY: 4));
+            _alertBannerLabel.AddThemeColorOverride("font_color", fg);
+        }
         _alertBannerLabel.Text = text;
         _alertBannerPanel.Visible = true;
     }
@@ -1253,6 +1264,7 @@ public sealed class AiModOverlay
 
             _badgeRoot.AddChild(badge);
             _badgePool.Add(badge);
+            _badgeTiers.Add(-1);
         }
     }
 
@@ -1261,6 +1273,7 @@ public sealed class AiModOverlay
         public PanelContainer Root { get; }
         private readonly Label _captionLabel;
         private readonly Label _valueLabel;
+        private Color? _valueColor;
 
         public KpiCardView(string caption)
         {
@@ -1302,7 +1315,11 @@ public sealed class AiModOverlay
         public void SetValue(string text, Color color)
         {
             _valueLabel.Text = text;
-            _valueLabel.AddThemeColorOverride("font_color", color);
+            if (_valueColor != color)
+            {
+                _valueColor = color;
+                _valueLabel.AddThemeColorOverride("font_color", color);
+            }
         }
     }
 

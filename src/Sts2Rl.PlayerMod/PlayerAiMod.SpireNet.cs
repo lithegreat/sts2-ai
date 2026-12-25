@@ -26,6 +26,7 @@ namespace Sts2AiAutoPlay;
 public static partial class PlayerAiMod
 {
     private static readonly Dictionary<string, SpireNetModel> SnmCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, Task<SpireNetModel>> SnmLoads = new(StringComparer.OrdinalIgnoreCase);
     private static readonly SpireNetCycleGuard SpireCycleGuard = new();
     private static readonly SpireNetPredictionCache SpirePredictionCache = new();
     private static readonly CoopYieldGuard CoopYield = new();
@@ -62,7 +63,7 @@ public static partial class PlayerAiMod
 
             // Resolve catalog hash from any bundled .snm model if present, else fall back to v0.114.0 catalog hash.
             int catalogHash = -1799481386;
-            if (TrySwitchSpireNetModel("IRONCLAD") || TrySwitchSpireNetModel(null))
+            if (TrySwitchSpireNetModel("IRONCLAD", wait: true) || TrySwitchSpireNetModel(null, wait: true))
             {
                 catalogHash = _activeSnm!.CatalogHash;
             }
@@ -117,7 +118,11 @@ public static partial class PlayerAiMod
         return false;
     }
 
-    private static bool TrySwitchSpireNetModel(string? characterKey, bool isMultiplayer = false, int playerCount = 1)
+    /// <summary>
+    /// Activates the model for a character. Unless <paramref name="wait"/> is set, weights are parsed on a
+    /// worker thread and this returns false until they are ready, so switching never stalls a frame.
+    /// </summary>
+    private static bool TrySwitchSpireNetModel(string? characterKey, bool isMultiplayer = false, int playerCount = 1, bool wait = false)
     {
         if (_storage == null)
         {
@@ -159,14 +164,24 @@ public static partial class PlayerAiMod
         {
             if (!SnmCache.TryGetValue(cacheKey, out SpireNetModel? cached))
             {
-                byte[]? bytes = fromUserData
-                    ? storage.ReadBytes(relPath)
-                    : storage.ReadModFolderBytes(relPath);
-                if (bytes == null || bytes.Length == 0)
+                if (!SnmLoads.TryGetValue(cacheKey, out Task<SpireNetModel>? load))
+                {
+                    byte[]? bytes = fromUserData
+                        ? storage.ReadBytes(relPath)
+                        : storage.ReadModFolderBytes(relPath);
+                    if (bytes == null || bytes.Length == 0)
+                    {
+                        return false;
+                    }
+                    load = Task.Run(() => SpireNetModel.LoadFromBytes(bytes));
+                    SnmLoads[cacheKey] = load;
+                }
+                if (!wait && !load.IsCompleted)
                 {
                     return false;
                 }
-                cached = SpireNetModel.LoadFromBytes(bytes);
+                SnmLoads.Remove(cacheKey);
+                cached = load.GetAwaiter().GetResult();
                 SnmCache[cacheKey] = cached;
             }
 
@@ -440,7 +455,9 @@ public static partial class PlayerAiMod
         bool enableCoopYieldScan = isMultiplayer && GuardOptions.Enabled;
         try
         {
+            long scanStart = Stopwatch.GetTimestamp();
             scan = _spireScanner.Scan(includeTeammateActions: enableCoopYieldScan);
+            TickTimings.Record(TickStage.Scan, scanStart);
         }
         catch (Exception ex)
         {
@@ -542,6 +559,7 @@ public static partial class PlayerAiMod
         TrackCardRewardSkipState(scan.Decision, localPlayer);
 
         byte[] frameBytes;
+        long encodeStart = Stopwatch.GetTimestamp();
         try
         {
             frameBytes = _spireFrameSource.Encode(scan.Decision, _spireScanner.Episode, ++_spireStepId, 0);
@@ -564,6 +582,7 @@ public static partial class PlayerAiMod
             parsedFrame.Kind,
             parsedFrame.NActions,
             extraBans);
+        TickTimings.Record(TickStage.Encode, encodeStart);
 
         SpireNetModel activeSnm = _activeSnm;
         SaveLoadSnapshot genBefore = CaptureSaveLoadSnapshot();
@@ -676,6 +695,7 @@ public static partial class PlayerAiMod
         int totalFloor = run.TotalFloor;
         int maxHp = localPlayer.Creature.MaxHp;
 
+        long hudStart = Stopwatch.GetTimestamp();
         _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
         _overlay?.UpdateSpireNetRecommendations(
             scan.Decision,
@@ -689,6 +709,7 @@ public static partial class PlayerAiMod
             showBadges,
             bannerIsError,
             localSeat: scan.LocalSeat);
+        TickTimings.Record(TickStage.Hud, hudStart);
 
         bool stepNow = _stepOnceRequested;
         int manualIdx = _pendingManualActionId;
