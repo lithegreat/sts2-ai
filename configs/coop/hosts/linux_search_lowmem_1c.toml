@@ -1,0 +1,16 @@
+# Low-memory, low-tail-latency 1-core fork server for Linux/WSL2 POSIX midrun_fork training.
+# Sets DOTNET_PROCESSOR_COUNT=1 (each SpireHost is strictly sequential) and DOTNET_GCConserveMemory=6
+# to reduce thread-pool oversubscription and GC stop-the-world p99 spikes across 64-80 workers.
+command = ["dotnet", "{repo}/host/out/bin/SpireHost/release/SpireHost.dll", "--serve", "--search"]
+vocab = "{repo}/host/out/bin/SpireHost/release/vocab/vocab.json"
+catalog = "{repo}/host/out/bin/SpireHost/release/vocab/catalog.json"
+
+[env]
+SPIREHOST_GAME_DIR = "{repo}/host/game"
+LC_ALL = "C.UTF-8"
+DOTNET_EnableWriteXorExecute = "0"
+DOTNET_TieredCompilation = "0"
+DOTNET_GCgen0size = "0x400000"
+DOTNET_GCConserveMemory = "6"
+DOTNET_EnableDiagnostics = "0"
+DOTNET_PROCESSOR_COUNT = "1"

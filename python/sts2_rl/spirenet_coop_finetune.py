@@ -19,7 +19,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping, Sequence
 
 from .coop_config import (
     PROFILE_PRESET_MAP,
@@ -95,13 +95,23 @@ V22_SHARED_MODULES: tuple[str, ...] = (
     "calc6_inputs",
     "macro_obs_v1",
 )
+ROLE_CONTROL_SPECIALIST_MAP: dict[str, str] = {
+    "necro_control_v1": "NECROBINDER",
+    "necro_control_v2": "NECROBINDER",
+    "silent_control_v1": "SILENT",
+    "silent_control_v2": "SILENT",
+    "regent_control_v1": "REGENT",
+    "orb_control_v1": "DEFECT",
+    "defect_detail_v1": "DEFECT",
+    "ironclad_control_v1": "IRONCLAD",
+    "ironclad_control_v2": "IRONCLAD",
+    "fool_control_v1": "FOOL",
+}
+ALL_ROLE_CONTROL_MODULES: tuple[str, ...] = tuple(ROLE_CONTROL_SPECIALIST_MAP.keys())
 GRAFTABLE_CONTROL_MODULES: tuple[str, ...] = (
     "coop_control_v1",
     "coop_control_v2",
-    "necro_control_v1",
-    "necro_control_v2",
-    "silent_control_v1",
-    "silent_control_v2",
+    *ALL_ROLE_CONTROL_MODULES,
 )
 V22_RESET_FLAGS: int = 134216475  # Calc3/4/5/6 + StructuredRefs + PublicInputsV2 + Forecast + Calc + MapInCombat
 
@@ -201,10 +211,7 @@ def build_coop_config(
             raise ValueError(f"Unknown control module {mod_name!r}; allowed: {GRAFTABLE_CONTROL_MODULES}")
         model_cfg[mod_name] = True
     has_any_coop_ctrl = bool(model_cfg.get("coop_control_v1")) or bool(model_cfg.get("coop_control_v2"))
-    has_any_role_ctrl = any(
-        bool(model_cfg.get(m))
-        for m in ("necro_control_v1", "necro_control_v2", "silent_control_v1", "silent_control_v2")
-    )
+    has_any_role_ctrl = any(bool(model_cfg.get(m)) for m in ALL_ROLE_CONTROL_MODULES)
     cfg: dict[str, Any] = {
         "run_name": run_name,
         "run_root": str(run_root),
@@ -217,7 +224,7 @@ def build_coop_config(
         "tokenizer": tok_cfg,
         "model": model_cfg,
         "ppo": {
-            "epochs": 1,
+            "epochs": int(pol.get("epochs", 1)),
             "minibatch": hw["minibatch"],
             "micro_batch": hw["micro_batch"],
             "micro_tokens": hw["micro_tokens"],
@@ -225,7 +232,7 @@ def build_coop_config(
             "adv_norm": True,
             "ent_coef": pol.get("ent_coef", 0.00025),
             "ent_coef_by_kind": pol.get("ent_coef_by_kind", [[6, 0.006], [5, 0.006], [7, 0.003], [1, 0.004], [8, 0.003]]),
-            "ent_coef_seat_scaled": False,
+            "ent_coef_seat_scaled": bool(pol.get("ent_coef_seat_scaled", False)),
             "exploration_by_kind": pol.get("exploration_by_kind", [[6, 0.025], [5, 0.025], [7, 0.014], [1, 0.025], [8, 0.010]]),
             "exploration_choice_uniform": True,
             "exclude_discard_potion_uniform": True,
@@ -239,10 +246,10 @@ def build_coop_config(
             "aux_hp": 0.1,
             "floors_scale": 50.0,
             "lr": lr,
-            "lr_schedule": "constant",
-            "warmup_updates": 0,
-            "total_updates": 0,
-            "min_lr_frac": 0.25,
+            "lr_schedule": str(pol.get("lr_schedule", "constant")),
+            "warmup_updates": int(pol.get("warmup_updates", 0)),
+            "total_updates": int(pol.get("total_updates", 0)),
+            "min_lr_frac": float(pol.get("min_lr_frac", 0.25)),
             "weight_decay": 0.0001,
             "betas": [0.9, 0.999],
             "adam_eps": 1e-05,
@@ -251,7 +258,7 @@ def build_coop_config(
             "kl_lr_target": pol.get("kl_lr_target", 0.0065),
             "ema_decay": pol.get("ema_decay", 0.985),
             "bf16": True,
-            "recompute_values": False,
+            "recompute_values": bool(pol.get("recompute_values", False)),
             "decoupled_clip_anchor": False,
             "advice": [],
             "rules": {"coef_removal": 0.0, "fade_updates": 1000, "floor_removal": 0.0},
@@ -338,6 +345,23 @@ def build_coop_config(
                     "fork_bank_size": int(pol.get("fork_bank_size", 4)),
                     "max_pending_forks": int(pol.get("max_pending_forks", 4)),
                     "max_snapshots_per_ep": int(pol.get("max_snapshots_per_ep", 2)),
+                    **(
+                        {
+                            "rare_fork_prob": float(pol["rare_fork_prob"]),
+                            "rare_fork_top_frac": float(pol.get("rare_fork_top_frac", 0.20)),
+                            "rare_fork_bank_size": int(pol.get("rare_fork_bank_size", 4)),
+                        }
+                        if float(pol.get("rare_fork_prob", 0.0)) > 0.0
+                        else {}
+                    ),
+                    **(
+                        {
+                            "rloo_alpha": float(pol["rloo_alpha"]),
+                            "rloo_sibling_barrier": bool(pol.get("rloo_sibling_barrier", False)),
+                        }
+                        if float(pol.get("rloo_alpha", 0.0)) > 0.0
+                        else {}
+                    ),
                 }
                 if str(pol.get("hard_case_mode", "seed_replay")) in ("midrun_fork", "mixed")
                 else {}
@@ -368,7 +392,9 @@ def build_coop_config(
             "command": [],
             "real": True,
             "real_config": str(
-                default_real_host_config(
+                (REPO_ROOT / hw["host_config"])
+                if hw.get("host_config")
+                else default_real_host_config(
                     search=str(pol.get("hard_case_mode", "seed_replay")) in ("midrun_fork", "mixed")
                 )
             ),
@@ -380,9 +406,13 @@ def build_coop_config(
             "max_restarts": 5,
             "restart_window": 600.0,
             "transport": (
-                "stdio"
-                if (sys.platform != "win32" or str(pol.get("hard_case_mode", "seed_replay")) in ("midrun_fork", "mixed"))
-                else hw.get("transport", "stdio")
+                hw.get("transport", "pipe")
+                if sys.platform == "linux"
+                else (
+                    "stdio"
+                    if (sys.platform != "win32" or str(pol.get("hard_case_mode", "seed_replay")) in ("midrun_fork", "mixed"))
+                    else hw.get("transport", "stdio")
+                )
             ),
             "priority": "",
             "cpus": "",
@@ -410,10 +440,15 @@ def build_coop_config(
             "heartbeat_s": 1800.0,
             "pipeline_prepare": hw["pipeline_prepare"],
             "replica_device": "",
-            "acting_weights": "ema",
+            "acting_weights": str(pol.get("acting_weights", "ema")),
             "confident_keep": pol.get("confident_keep", 0.20),
             "confident_tau": pol.get("confident_tau", 0.95),
             "confident_exempt_kinds": [1, 5, 6, 7, 8],
+            **(
+                {"confident_policy_only": True}
+                if bool(pol.get("confident_policy_only", False))
+                else {}
+            ),
             **(
                 {"confident_unbiased_mode": str(pol["confident_unbiased_mode"])}
                 if str(pol.get("confident_unbiased_mode", "off")) != "off"
@@ -675,22 +710,78 @@ def prepare_seed_checkpoint_and_config(
     return cfg_path, seed_ckpt_path
 
 
+def _load_warm_role_module_weights(
+    warm_from_dir: Path,
+    modules: Sequence[str],
+    expected_sd: Mapping[str, Any],
+    *,
+    warm_out_scale: float = 0.0,
+) -> tuple[dict[str, Any], list[str]]:
+    """Load pretrained role-control module tensors from specialist checkpoints in ``warm_from_dir``.
+
+    Output projections (``*out.weight``) are multiplied by ``warm_out_scale`` (``0.0`` gives exact
+    Step-0 forward parity while initializing all hidden feature extractors from the specialist).
+    """
+    import torch
+
+    if not (0.0 <= float(warm_out_scale) <= 1.0):
+        raise ValueError(f"warm_out_scale must be in [0.0, 1.0], got {warm_out_scale}")
+    loaded: dict[str, Any] = {}
+    warmed_modules: list[str] = []
+    cache: dict[str, Mapping[str, Any]] = {}
+    for mod in modules:
+        role = ROLE_CONTROL_SPECIALIST_MAP.get(mod)
+        if not role:
+            continue
+        if role not in cache:
+            matches = sorted(warm_from_dir.glob(f"{role}*.pt"))
+            if not matches:
+                raise FileNotFoundError(f"No {role}*.pt specialist checkpoint found in {warm_from_dir} for {mod}")
+            ck = torch.load(matches[0], map_location="cpu", weights_only=False)
+            cache[role] = ck.get("ema") or ck.get("model") or {}
+        src_sd = cache[role]
+        pfx = f"{mod}."
+        mod_keys = [k for k in expected_sd if k.startswith(pfx)]
+        if not mod_keys:
+            continue
+        for k in mod_keys:
+            if k not in src_sd:
+                raise KeyError(f"Specialist checkpoint for {role} missing tensor {k}")
+            src_t = src_sd[k]
+            exp_t = expected_sd[k]
+            if src_t.shape != exp_t.shape:
+                raise ValueError(f"Shape mismatch warm-grafting {k}: src={src_t.shape} vs target={exp_t.shape}")
+            t = src_t.detach().to(dtype=exp_t.dtype, device="cpu").clone()
+            if k.endswith("out.weight"):
+                t.mul_(float(warm_out_scale))
+            loaded[k] = t
+        warmed_modules.append(mod)
+    return loaded, warmed_modules
+
+
 def graft_control_modules_checkpoint(
     ckpt_path: Path,
     *,
     modules: list[str] | tuple[str, ...] = ("coop_control_v1", "coop_control_v2"),
     run_dir: Path | None = None,
     backup: bool = True,
+    warm_from_dir: Path | None = None,
+    warm_out_scale: float = 0.0,
 ) -> dict[str, Any]:
-    """Surgically graft one or more zero-init control modules onto an existing trainable checkpoint.
+    """Surgically graft one or more control modules onto an existing trainable checkpoint.
 
-    Supported modules: ``coop_control_v1``, ``coop_control_v2``, ``necro_control_v1``,
-    ``necro_control_v2``, ``silent_control_v1``, ``silent_control_v2``.
+    Supported modules: ``coop_control_v1/v2`` and all 6 roles' v2.2 control modules
+    (``necro_control_v1/v2``, ``silent_control_v1/v2``, ``regent_control_v1``,
+    ``orb_control_v1``, ``defect_detail_v1``, ``ironclad_control_v1/v2``, ``fool_control_v1``).
+
+    When ``warm_from_dir`` is provided, newly added role-control modules are warm-initialized from
+    the matching ``<ROLE>*.pt`` v2.2 specialist checkpoints with ``*out.weight`` scaled by
+    ``warm_out_scale`` (``0.0`` preserves exact Step-0 forward parity while keeping pretrained
+    feature extractors).
 
     Preserves 100% of existing ``model`` weights, ``ema`` weights, per-parameter AdamW moments
-    (``step`` / ``exp_avg`` / ``exp_avg_sq``), ``counters``, ``ret_moments``, and ``rng`` with
-    exact ``0.0`` Step-0 forward parity, and updates ``config.json`` / ``coop_train_config.json``
-    when ``run_dir`` is provided.
+    (``step`` / ``exp_avg`` / ``exp_avg_sq``), ``counters``, ``ret_moments``, and ``rng``,
+    and updates ``config.json`` / ``coop_train_config.json`` when ``run_dir`` is provided.
     """
     req_mods = tuple(dict.fromkeys(m.strip() for m in modules if m.strip()))
     if not req_mods:
@@ -716,7 +807,7 @@ def graft_control_modules_checkpoint(
     old_mc_dict = dict(extra["model_config"])
     to_add = tuple(m for m in req_mods if not bool(old_mc_dict.get(m, False)))
     if not to_add:
-        return {"already_grafted": True, "added_modules": [], "added_tensors": 0, "added_params": 0}
+        return {"already_grafted": True, "added_modules": [], "warmed_modules": [], "added_tensors": 0, "added_params": 0}
 
     vocab = Vocab.load(HOST_VOCAB_DIR / "vocab.json")
     catalog = Catalog.load(HOST_VOCAB_DIR / "catalog.json", vocab)
@@ -743,6 +834,18 @@ def graft_control_modules_checkpoint(
         raise RuntimeError(f"Unexpected model graft diff: missing={missing_m}, unexpected={unexpected_m}")
     new_model_sd = copy.deepcopy(new_net.state_dict())
 
+    warmed_modules: list[str] = []
+    warm_tensors: dict[str, Any] = {}
+    if warm_from_dir is not None:
+        warm_tensors, warmed_modules = _load_warm_role_module_weights(
+            warm_from_dir,
+            to_add,
+            new_model_sd,
+            warm_out_scale=warm_out_scale,
+        )
+        for k, t in warm_tensors.items():
+            new_model_sd[k] = t.clone()
+
     new_ema_sd: dict[str, Any] | None = None
     if ck.get("ema") is not None:
         ema_net = SpireNet(tok.layout, new_mc, catalog)
@@ -750,6 +853,8 @@ def graft_control_modules_checkpoint(
         if unexpected_e or set(missing_e) != set(missing_m):
             raise RuntimeError(f"Unexpected EMA graft diff: missing={missing_e}, unexpected={unexpected_e}")
         new_ema_sd = copy.deepcopy(ema_net.state_dict())
+        for k, t in warm_tensors.items():
+            new_ema_sd[k] = t.clone()
 
     # Preserve per-parameter AdamW moments 1-to-1 by parameter name.
     # Always normalize the saved optimizer against old_net via repartition_public_inputs_v2_optimizer
@@ -860,9 +965,71 @@ def graft_control_modules_checkpoint(
     return {
         "already_grafted": False,
         "added_modules": list(to_add),
+        "warmed_modules": warmed_modules,
+        "warm_out_scale": float(warm_out_scale) if warmed_modules else 0.0,
         "added_tensors": len(missing_m),
         "added_params": sum(int(new_model_sd[k].numel()) for k in missing_m),
     }
+
+
+def average_checkpoints_swa(
+    checkpoint_paths: Sequence[Path],
+    output_path: Path,
+    *,
+    weights_key: str = "ema",
+) -> dict[str, Any]:
+    """Narrow-window Stochastic Weight Averaging (SWA) over compatible checkpoints.
+
+    Averages floating-point tensors in ``ema`` (and ``model`` when present) across a short window
+    of recent checkpoints sharing the same ``model_config`` and ``vocab_hash``, preserving the
+    newest checkpoint's metadata envelope (``extra``, ``counters``, ``config``, ``optimizer``).
+    """
+    import torch
+
+    paths = [Path(p) for p in checkpoint_paths]
+    if len(paths) < 2:
+        raise ValueError("SWA requires at least 2 checkpoints")
+    base_ck = torch.load(paths[-1], map_location="cpu", weights_only=False)
+    base_extra = base_ck.get("extra") or {}
+    base_mc = base_extra.get("model_config")
+    base_vh = base_extra.get("vocab_hash")
+
+    loaded = [torch.load(p, map_location="cpu", weights_only=False) for p in paths[:-1]] + [base_ck]
+    for p, ck in zip(paths, loaded):
+        ex = ck.get("extra") or {}
+        if ex.get("model_config") != base_mc or ex.get("vocab_hash") != base_vh:
+            raise ValueError(f"Incompatible checkpoint {p} for SWA (model_config or vocab_hash differs)")
+
+    def _avg_sd(key: str) -> dict[str, Any] | None:
+        sds = [ck.get(key) for ck in loaded]
+        if any(sd is None for sd in sds):
+            return None
+        out_sd: dict[str, Any] = {}
+        n = float(len(sds))
+        for k, ref in sds[-1].items():
+            if ref.is_floating_point():
+                acc = sum(sd[k].detach().to(torch.float64) for sd in sds) / n
+                out_sd[k] = acc.to(dtype=ref.dtype)
+            else:
+                out_sd[k] = ref.detach().clone()
+        return out_sd
+
+    out_ck = copy.deepcopy(base_ck)
+    avg_ema = _avg_sd(weights_key)
+    if avg_ema is None:
+        raise ValueError(f"One or more checkpoints lack {weights_key!r} weights")
+    out_ck[weights_key] = avg_ema
+    if weights_key == "ema":
+        avg_model = _avg_sd("model")
+        if avg_model is not None:
+            out_ck["model"] = avg_model
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = output_path.with_suffix(".pt.tmp")
+    torch.save(out_ck, tmp)
+    os.replace(tmp, output_path)
+    updates = [int((ck.get("counters") or {}).get("updates", ck.get("version", 0))) for ck in loaded]
+    return {"output": str(output_path), "count": len(paths), "updates": updates, "weights_key": weights_key}
 
 
 def graft_coop_control_v1_checkpoint(
@@ -897,24 +1064,45 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=20269001)
     ap.add_argument("--v22-graft", action="store_true", help="Surgically graft all 8 shared v2.2 modules + coop_control_v1/v2 (zero-init, rf=134216475) onto a v2.1 co-op backbone.")
     ap.add_argument("--graft-coop-control", action="store_true", help="Surgically graft zero-init coop_control_v1 + coop_control_v2 onto <run_dir>/ckpt/latest.pt and exit.")
+    ap.add_argument("--graft-all-roles", action="store_true", help="Surgically graft all 6 roles' v2.2 control modules onto <run_dir>/ckpt/latest.pt and exit.")
     ap.add_argument(
         "--graft-modules",
         default="",
-        help="Comma-separated zero-init control modules to graft onto <run_dir>/ckpt/latest.pt and exit "
-             "(e.g. coop_control_v2,necro_control_v1,necro_control_v2,silent_control_v1,silent_control_v2).",
+        help="Comma-separated control modules to graft onto <run_dir>/ckpt/latest.pt and exit "
+             "(e.g. regent_control_v1,orb_control_v1,defect_detail_v1,ironclad_control_v1,ironclad_control_v2,fool_control_v1).",
     )
+    ap.add_argument("--warm-graft", action="store_true", help="Warm-initialize grafted role control modules from v2.2 specialist weights (default dir: .tools/spirenet-weights/v2.2).")
+    ap.add_argument("--warm-from-dir", type=Path, default=None, help="Explicit directory containing <ROLE>*.pt v2.2 specialist checkpoints for --warm-graft.")
+    ap.add_argument("--warm-out-scale", type=float, default=0.0, help="Scale factor in [0, 1] applied to specialist *out.weight residual projections during --warm-graft (0.0 = exact Step-0 parity).")
+    ap.add_argument("--swa-checkpoints", nargs="+", type=Path, default=None, help="Average 2+ compatible checkpoints with narrow-window SWA and exit.")
+    ap.add_argument("--swa-out", type=Path, default=None, help="Output path for --swa-checkpoints.")
     ap.add_argument("--prepare-only", action="store_true")
     ap.add_argument("--no-tb-bridge", action="store_true")
     args = ap.parse_args()
 
-    if args.graft_modules or args.graft_coop_control:
+    if args.swa_checkpoints:
+        if not args.swa_out:
+            raise SystemExit("--swa-checkpoints requires --swa-out")
+        res = average_checkpoints_swa(args.swa_checkpoints, args.swa_out)
+        print(f"SWA checkpoint written: {res}")
+        return 0
+
+    if args.graft_modules or args.graft_coop_control or args.graft_all_roles:
         run_dir = args.run_root / args.run_name
-        mods = (
-            [m.strip() for m in args.graft_modules.split(",") if m.strip()]
-            if args.graft_modules
-            else ["coop_control_v1", "coop_control_v2"]
+        if args.graft_modules:
+            mods = [m.strip() for m in args.graft_modules.split(",") if m.strip()]
+        elif args.graft_all_roles:
+            mods = list(ALL_ROLE_CONTROL_MODULES)
+        else:
+            mods = ["coop_control_v1", "coop_control_v2"]
+        warm_dir = args.warm_from_dir or (V22_DIR if args.warm_graft else None)
+        res = graft_control_modules_checkpoint(
+            run_dir / "ckpt" / "latest.pt",
+            modules=mods,
+            run_dir=run_dir,
+            warm_from_dir=warm_dir,
+            warm_out_scale=float(args.warm_out_scale),
         )
-        res = graft_control_modules_checkpoint(run_dir / "ckpt" / "latest.pt", modules=mods, run_dir=run_dir)
         print(f"Control module graft result for {run_dir} ({mods}): {res}")
         return 0
 
@@ -954,6 +1142,8 @@ def main() -> int:
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["SPIREHOST_LOCALIZATION"] = str(DEFAULT_LOC_JSON)
+    # Compiled kernels must outlive the process (and /tmp, a RAM disk on WSL): a cold compile takes ~30 minutes.
+    env.setdefault("TORCHINDUCTOR_CACHE_DIR", str(REPO_ROOT / "artifacts" / "torch_compile_cache"))
     env["PYTHONPATH"] = str(SPIRENET_PY) + os.pathsep + str(REPO_ROOT / "python") + os.pathsep + env.get("PYTHONPATH", "")
 
     tb_proc: subprocess.Popen[bytes] | None = None

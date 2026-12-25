@@ -324,24 +324,31 @@ def test_2p_weak_lineup_a8_bridge_and_fork_polish_policy(tmp_path: Path) -> None
     assert cfg_wsl["actor"]["use_graphs"] is True
     assert cfg_wsl["learner"]["cuda_graphs"] is True
     assert cfg_wsl["actor"]["report_interval"] == pytest.approx(5.0)
-    assert cfg_wsl["hosts"]["transport"] == "stdio"
+    assert cfg_wsl["hosts"]["transport"] == ("pipe" if sys.platform == "linux" else "stdio")
     assert cfg_wsl["hosts"]["envs_per_actor"] == 64
     assert cfg_wsl["actor"]["max_batch"] == 64
     assert cfg_wsl["actor"]["min_group"] == 28
-    assert cfg_wsl["learner"]["confident_unbiased_mode"] == "ipw_value"
+    assert cfg_wsl["learner"]["confident_unbiased_mode"] == "state_only"
     assert cfg_wsl["learner"]["confident_tau"] == pytest.approx(0.93)
-    assert cfg_wsl["learner"]["confident_keep"] == pytest.approx(0.30)
+    assert cfg_wsl["learner"]["confident_keep"] == pytest.approx(0.45)
+    assert cfg_wsl["learner"]["acting_weights"] == "online"
+    assert cfg_wsl["ppo"]["ent_coef_seat_scaled"] is True
     assert cfg_wsl["ppo"]["combat_temperature"] == pytest.approx(0.78)
     assert cfg_wsl["ppo"]["ema_decay"] == pytest.approx(0.992)
     assert cfg_wsl["ppo"]["kl_lr_target"] == pytest.approx(0.0052)
     assert cfg_wsl["hard_case"]["mode"] == "mixed"
+    assert cfg_wsl["hard_case"]["p_hard"] == pytest.approx(0.25)
     assert cfg_wsl["hard_case"]["p_fork"] == pytest.approx(0.85)
-    assert cfg_wsl["hard_case"]["fork_floor_min"] == 31
-    assert cfg_wsl["hard_case"]["fork_floor_max"] == 45
+    assert cfg_wsl["hard_case"]["fork_floor_min"] == 24
+    assert cfg_wsl["hard_case"]["fork_floor_max"] == 40
     assert cfg_wsl["hard_case"]["fork_bank_size"] == 6
     assert cfg_wsl["hard_case"]["max_pending_forks"] == 6
-    assert cfg_wsl["hard_case"]["seed_min_floor"] == 31
+    assert cfg_wsl["hard_case"]["rare_fork_prob"] == pytest.approx(0.05)
+    assert cfg_wsl["hard_case"]["rare_fork_top_frac"] == pytest.approx(0.20)
+    assert cfg_wsl["hard_case"]["rloo_alpha"] == pytest.approx(0.5)
+    assert cfg_wsl["hard_case"]["seed_min_floor"] == 28
     assert cfg_wsl["hard_case"]["seed_floor_priority"] is True
+    assert cfg_wsl["hosts"]["real_config"].endswith("linux_search_lowmem_1c.toml")
 
 
 def test_graft_control_modules_preserves_adamw_and_step0_parity(tmp_path: Path) -> None:
@@ -610,3 +617,92 @@ def test_target_win_rate_needs_confirmation_on_fresh_seeds(
     reached = confirm_wr >= 0.5
     assert (run_dir / "GOAL_ACHIEVED.json").exists() == reached
     assert len(stops) == int(reached)
+
+
+def test_curriculum_ignores_shutdown_and_lost_episodes() -> None:
+    eps = (
+        [{"ep_source": "normal", "ascension": 10, "lineup": "IRONCLAD+SILENT", "result": "win", "floor": 46}] * 10
+        + [{"ep_source": "normal", "ascension": 10, "lineup": "IRONCLAD+SILENT", "result": "loss", "floor": 40}] * 10
+        + [{"ep_source": "normal", "ascension": 10, "lineup": "IRONCLAD+SILENT", "result": "shutdown", "floor": 1}] * 64
+        + [{"ep_source": "normal", "ascension": 10, "lineup": "DEFECT+SILENT", "result": "lost", "floor": 0}] * 30
+    )
+    _, samp, diag = compute_curriculum_stage_and_sampling(
+        eps, current_stage="hard_lineup_mining_100pct", best_eval_wr=0.37, party_mode="2p"
+    )
+    assert diag["n_recent"] == 20
+    assert diag["wr_recent"] == pytest.approx(0.5)
+    assert diag["floor_recent"] == pytest.approx(43.0)
+    assert samp["lineup_ascensions"] == []  # shutdown/lost must not falsely trigger A8 bridge
+
+
+def test_two_stage_eval_decision_and_merge() -> None:
+    from sts2_rl.spirenet_coop_autopilot import merge_eval_summaries, should_continue_stage2
+
+    # Clearly trailing best_wr=0.3733 on 200 games (<33%) -> stop early
+    assert should_continue_stage2(60, 200, 600, 0.3733, z=1.28) is False
+    # Competitive (68/200 = 34%, within 1.28 SE of 37.3%) -> continue to full 600
+    assert should_continue_stage2(68, 200, 600, 0.3733, z=1.28) is True
+    # No baseline yet -> always continue
+    assert should_continue_stage2(20, 200, 600, -1.0, z=1.28) is True
+
+    s1 = {
+        "t": 10.0, "games": 200, "wins": 72, "win_rate": 0.36, "mean_floor": 40.0, "mean_steps": 1200.0,
+        "by_party": {"2p": {"games": 200, "wins": 72, "win_rate": 0.36, "mean_floor": 40.0}},
+        "elapsed_s": 500.0, "details": [{"seed": "A", "result": "win"}],
+    }
+    s2 = {
+        "t": 20.0, "games": 400, "wins": 168, "win_rate": 0.42, "mean_floor": 41.5, "mean_steps": 1260.0,
+        "by_party": {"2p": {"games": 400, "wins": 168, "win_rate": 0.42, "mean_floor": 41.5}},
+        "elapsed_s": 980.0, "details": [{"seed": "B", "result": "loss"}],
+    }
+    merged = merge_eval_summaries(s1, s2)
+    assert merged["games"] == 600 and merged["wins"] == 240
+    assert merged["win_rate"] == pytest.approx(0.4)
+    assert merged["mean_floor"] == pytest.approx(41.0)
+    assert merged["mean_steps"] == pytest.approx(1240.0)
+    assert merged["elapsed_s"] == pytest.approx(1480.0)
+    assert merged["by_party"]["2p"]["wins"] == 240 and merged["by_party"]["2p"]["games"] == 600
+    assert len(merged["details"]) == 2
+
+
+def test_p0_p1_variant_overrides_and_swa(tmp_path: Path) -> None:
+    torch = pytest.importorskip("torch")
+    from sts2_rl.spirenet_coop_finetune import average_checkpoints_swa
+
+    base = build_coop_config(
+        run_name="base", run_root=tmp_path, ascension=10, profile_name="full_2p_wsl", lr=1.5e-5, max_updates=None,
+        duration_s=None, use_fool_mech=True, plan_slots=1, structured_obs=True, public_inputs_v2=True,
+        reset_flags=V22_RESET_FLAGS, seed=1, v22_shared=True,
+    )
+    cfg = variant_config(
+        base, run_root=tmp_path, name="p0p1", duration_s=120,
+        overrides=[
+            "ppo.ent_coef_seat_scaled=true",
+            "ppo.lr_schedule=cosine",
+            "ppo.total_updates=2000",
+            "learner.acting_weights=online",
+            "learner.confident_policy_only=true",
+            "hard_case.rare_fork_prob=0.05",
+            "hard_case.rare_fork_top_frac=0.2",
+            "hard_case.rloo_alpha=0.5",
+        ],
+    )
+    assert cfg["ppo"]["ent_coef_seat_scaled"] is True
+    assert cfg["ppo"]["lr_schedule"] == "cosine" and cfg["ppo"]["total_updates"] == 2000
+    assert cfg["learner"]["acting_weights"] == "online"
+    assert cfg["learner"]["confident_policy_only"] is True
+    assert cfg["hard_case"]["rare_fork_prob"] == pytest.approx(0.05)
+    assert cfg["hard_case"]["rloo_alpha"] == pytest.approx(0.5)
+
+    # SWA averages float tensors accurately and rejects incompatible model_config
+    p1, p2, out_p = tmp_path / "c1.pt", tmp_path / "c2.pt", tmp_path / "swa.pt"
+    meta = {"model_config": {"d_model": 64}, "vocab_hash": 123}
+    torch.save({"ema": {"w": torch.tensor([1.0, 3.0]), "i": torch.tensor([7])}, "model": {"w": torch.tensor([2.0, 4.0])}, "counters": {"updates": 100}, "extra": meta}, p1)
+    torch.save({"ema": {"w": torch.tensor([3.0, 5.0]), "i": torch.tensor([9])}, "model": {"w": torch.tensor([4.0, 6.0])}, "counters": {"updates": 125}, "extra": meta}, p2)
+    info = average_checkpoints_swa([p1, p2], out_p)
+    assert info["updates"] == [100, 125]
+    ck_swa = torch.load(out_p, map_location="cpu", weights_only=False)
+    assert ck_swa["ema"]["w"].tolist() == pytest.approx([2.0, 4.0])
+    assert ck_swa["ema"]["i"].tolist() == [9]
+    assert ck_swa["model"]["w"].tolist() == pytest.approx([3.0, 5.0])
+

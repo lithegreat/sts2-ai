@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .coop_config import apply_dot_overrides
-from .spirenet_common import DEFAULT_LOC_JSON, SPIRENET_PY
+from .spirenet_common import DEFAULT_LOC_JSON, REPO_ROOT, SPIRENET_PY
 from .spirenet_coop_autopilot import EVAL_PANEL_SEED_OFFSET, _normal_episodes, _read_jsonl
 
 TOP_LEVEL_KEYS = ("topology",)
@@ -44,10 +44,39 @@ def variant_config(base: dict[str, Any], *, run_root: Path, name: str, duration_
         else:
             nested.append(item)
     # config.json omits options at their defaults; allow overriding those too
-    ppo = {"seat_distil_dir": "", "seat_distil_coef": 0.0, "seat_distil_rows": 256, "seat_distil_every": 4, "shaping_end_scale": 1.0,
-           "shaping_fade_updates": 0}
+    ppo = {
+        "seat_distil_dir": "",
+        "seat_distil_coef": 0.0,
+        "seat_distil_rows": 256,
+        "seat_distil_every": 4,
+        "shaping_end_scale": 1.0,
+        "shaping_fade_updates": 0,
+        "ent_coef_seat_scaled": False,
+        "recompute_values": False,
+        "epochs": 1,
+        "lr_schedule": "constant",
+        "warmup_updates": 0,
+        "total_updates": 0,
+        "min_lr_frac": 0.25,
+        "role_control_lr_mult": 1.0,
+    }
     cfg["ppo"] = {**ppo, **cfg["ppo"]}
-    cfg["learner"] = {"confident_unbiased_mode": "off", "pipeline_prepare": False, **cfg["learner"]}
+    cfg["learner"] = {
+        "confident_unbiased_mode": "off",
+        "confident_policy_only": False,
+        "acting_weights": "ema",
+        "pipeline_prepare": False,
+        **cfg["learner"],
+    }
+    if "hard_case" in cfg and isinstance(cfg["hard_case"], dict):
+        cfg["hard_case"] = {
+            "rare_fork_prob": 0.0,
+            "rare_fork_top_frac": 0.0,
+            "rare_fork_bank_size": 4,
+            "rloo_alpha": 0.0,
+            "rloo_sibling_barrier": False,
+            **cfg["hard_case"],
+        }
     return apply_dot_overrides(cfg, nested)
 
 
@@ -75,8 +104,25 @@ def summarize_run(run_dir: Path, *, warmup_s: float) -> dict[str, Any]:
         span = learner[-1]["t"] - learner[0]["t"]
         out["trained_samples_per_s"] = round(sum(r["samples"] for r in learner[1:]) / span, 1)
         out["update_s"] = round(span / (len(learner) - 1), 2)
-        for k in ("time_train", "wait_s", "staleness_mean", "approx_kl", "explained_variance"):
-            out[k] = round(statistics.median(r[k] for r in learner), 4)
+        for k in ("time_train", "wait_s", "staleness_mean", "approx_kl", "first_minibatch_kl", "explained_variance"):
+            vals = [r[k] for r in learner if isinstance(r.get(k), (int, float))]
+            if vals:
+                out[k] = round(statistics.median(vals), 4)
+        kept_vals = [r["kept"] / r["samples"] for r in learner if r.get("samples") and r.get("kept") is not None]
+        if kept_vals:
+            out["kept_ratio"] = round(statistics.median(kept_vals), 4)
+        macro_evs = []
+        for r in learner:
+            evk = r.get("explained_variance_by_kind")
+            if isinstance(evk, dict):
+                ms = [float(evk[k]) for k in ("MAP", "CARD_REWARD", "EVENT", "SHOP", "REST") if isinstance(evk.get(k), (int, float))]
+                if ms:
+                    macro_evs.append(statistics.mean(ms))
+        if macro_evs:
+            out["ev_macro"] = round(statistics.median(macro_evs), 4)
+        rloo_g = [r["rloo_groups"] for r in learner if isinstance(r.get("rloo_groups"), (int, float))]
+        if rloo_g:
+            out["rloo_groups_mean"] = round(statistics.mean(rloo_g), 2)
         distil = [r["seat_distil"] for r in learner if r.get("seat_distil", {}).get("rows")]
         if distil:
             n = max(1, len(distil) // 5)
@@ -111,6 +157,7 @@ def run_variant(base_cfg: dict[str, Any], base_run: Path, checkpoint: Path, *, r
         shutil.copy2(base_run / "sampling.json", run_dir / "sampling.json")
     env = {**os.environ, "PYTHONUTF8": "1", "SPIREHOST_LOCALIZATION": str(DEFAULT_LOC_JSON),
            "PYTHONPATH": os.pathsep.join([str(SPIRENET_PY), str(Path(__file__).resolve().parents[1])])}
+    env.setdefault("TORCHINDUCTOR_CACHE_DIR", str(REPO_ROOT / "artifacts" / "torch_compile_cache"))
     with (run_dir / "stdout.log").open("wb") as fh:
         code = subprocess.call([sys.executable, "-B", "-m", "spire.train", "--config", str(cfg_path), "--resume"],
                                cwd=str(SPIRENET_PY), env=env, stdout=fh, stderr=subprocess.STDOUT)

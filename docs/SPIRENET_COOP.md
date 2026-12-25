@@ -12,7 +12,7 @@
 |---|---|---|
 | **三层声明式配置与留档** | `configs/coop/{hardware,rewards,policy}/`、`python/sts2_rl/coop_config.py` | 将硬件天花板、按阶段冻结的奖励契约与 PPO 探索策略解耦为 JSON 预设，支持 `--override` 严格覆写与 `manifest.json` / `config_history.jsonl` 自动留档。 |
 | **零重启热更新与闭环控制** | `python/sts2_rl/runtime_overrides.py` | 提供带硬边界校验的 `runtime_overrides.json` 热加载通道（支持 CLI 手调与 `autopilot` 4 个有界闭环控制器：战斗温度 / 宏观屏幕熵护栏 / 有效样本率 / 胜率阶段调度），无需重启 `SpireHost` 或重抓 CUDA Graph。 |
-| **微调启动器** | `python/sts2_rl/spirenet_coop_finetune.py` | 复用 `third_party/spirenet` 异步 PPO 栈（`spire.train`），支持 `--v22-graft` 零冷启动手术嫁接（无损保留 224 主干张量 + 挂载全部 8 个 `v2.2` 共享模块与 `coop_control_v1/v2` 多人协同控制模块，`rf=134216475`）、`--graft-coop-control` / `--graft-modules` 对既有 checkpoint 无损追加零初始化控制模块（`coop_control_v1/v2`、`necro_control_v1/v2`、`silent_control_v1/v2`，完整保留权重/EMA/AdamW 状态）、独立 `coop_control_lr_mult` 参数组与三层预设组合（含 `2p_a10_fork_polish` 中后期 Boss 分叉精修预设）。 |
+| **微调启动器** | `python/sts2_rl/spirenet_coop_finetune.py` | 复用 `third_party/spirenet` 异步 PPO 栈（`spire.train`），支持 `--v22-graft` 零冷启动手术嫁接（无损保留 224 主干张量 + 挂载全部 8 个 `v2.2` 共享模块与 `coop_control_v1/v2` 多人协同控制模块，`rf=134216475`）、`--graft-coop-control` / `--graft-modules` / `--graft-all-roles`（支持 `--warm-graft` 从 v2.2 6 角色专精权重热初始化全部角色控制模块，完整保留权重/EMA/AdamW 状态）、`--swa-checkpoints` 窄窗 SWA 权平均、独立 `coop_control_lr_mult` / `role_control_lr_mult` 参数组与三层预设组合（含 `2p_a10_fork_polish` 中后期 Boss 分叉精修预设）。 |
 | **多人专精控制模块（`coop_control_v1` / `coop_control_v2`）** | `third_party/spirenet/py/spire/coop_control_v1.py`、`coop_control_v2.py`、`src/Sts2Rl.Inference/SpireNet/SpireNetModel.V22Coop.cs` | 零初始化残差模块：`v1`（4 分支：43 张 `MultiplayerOnly` 牌与出牌时序 + 席位承伤/致死/能量 + 敌人多人易伤/复读 Power + 火堆 `MEND` 救队友）+ `v2`（2 分支：基于公开 `Table.VARS` 的精确救活判定、`INTERCEPT` 双活判定、全队集火斩杀及 `FLANKING`/`KNOCKDOWN`/`TAG_TEAM`/`BELIEVE_IN_YOU` 翻转斩杀标志），单人局精确 `0.0` 短路，PyTorch 与纯 .NET 9 `.snm` 数值对齐 `< 5e-5`。 |
 | **自动驾驶监督器** | `python/sts2_rl/spirenet_coop_autopilot.py` | 围绕 `spire.train` 的无人值守闭环：通过原子写入 `sampling.json` 热更新 4 阶段课程与 2P 极弱阵容定向 A8 桥梁（`lineup_ascensions`）、按周期在独立子进程中执行严格盲测评估（支持 `--eval-pause-trainer` 独占 GPU/CPU 极速零争抢评估与 `--eval-device`）、自动导出并门控部署 `COOP.snm` / `COOP_2P.snm`、进程崩溃/卡死看门狗及显存隔离。 |
 | **6 专精配对盲测基准** | `python/sts2_rl/eval_coop_vs_specialists.py` | 在 autopilot 固定面板上，将按席位路由的 6 个 SpireNet v2.2 专精模型与合作 checkpoint 逐局配对比较（见第四节）。 |
@@ -41,26 +41,28 @@ python -m sts2_rl.spirenet_coop_finetune --profile full --run-name spirenet_coop
 # 4. 纯 2P A10 专用高速档位（64 Named Pipe workers / micro_tokens=6144）
 python -m sts2_rl.spirenet_coop_finetune --profile full_2p --run-name spirenet_coop_2p_a10_all6
 
-# 5. WSL2 / Linux 2P A10 极速档位（28 GB WSL 内存上限下 64 个低内存宿主 + POSIX midrun_fork 31–45 层三幕双 Boss 攻坚 + IPW 无偏高置信过滤 + 双 CUDA Graphs）
+# 5. WSL2 / Linux 2P A10 极速档位（28 GB WSL 内存上限下 64 个 1 核低抖动宿主 + online 采样 + 席位缩放熵 + POSIX midrun_fork 24–40 层分叉 / rare_fork / 兄弟局 RLOO + state_only 高置信过滤 + 双 CUDA Graphs）
 python -m sts2_rl.spirenet_coop_finetune --profile full_2p_wsl --run-name spirenet_coop_2p_v22_a10_all6
 ```
 
-`full_2p_wsl` 使用 `64` 个低内存 stdio 环境、`max_batch=64`、`min_group=28`。WSL 用户需在 Windows 用户目录的 `.wslconfig` 设置 `[wsl2] memory=28GB`，并在计划中的 WSL 重启后启动或恢复训练；重启前仍受原内存上限约束，不要在运行中强行关闭 WSL。
+`full_2p_wsl` 使用 `64` 个 1 核低内存低 GC 抖动宿主（`configs/coop/hosts/linux_search_lowmem_1c.toml`），在 Linux 下通过单线程 `epoll`（`PosixPipeMux`，`transport="pipe"`）取代 64 个 stdio 读线程并兼容 POSIX `midrun_fork`，配合 `threads` 模式的零磁盘 `InMemoryWeightBridge` 内存权重同步与 `RolloutStore.add_batch` 批量记录，`max_batch=64`、`min_group=28`。WSL 用户需在 Windows 用户目录的 `.wslconfig` 设置 `[wsl2] memory=28GB`，并在计划中的 WSL 重启后启动或恢复训练；重启前仍受原内存上限约束，不要在运行中强行关闭 WSL。
+
+该档位用 `torch.compile` 分模块编译 Actor 与 Learner 的前向（`actor_compile` / `compile`），再由 CUDA Graph 重放。编译产物缓存在 `artifacts/torch_compile_cache/`（可用 `TORCHINDUCTOR_CACHE_DIR` 覆盖）；缓存为空时首次启动约 30 分钟没有训练进度，这是正常现象，不要删除该目录。
 
 ### 预设档位对比
 
 | 参数 | `lite`（共存） | `full`（独占 12 GB VRAM） | `full_2p`（纯 2P 独占 12 GB VRAM） | `full_2p_wsl`（WSL2 2P，28 GB 内存上限） |
 |---|---|---|---|---|
 | `topology` / `actors` | `threads` / `1` | `threads` / `1`（避免 WDDM 跨进程抢占） | `threads` / `1` | `threads` / `1` |
-| `envs_per_actor` | `16` | `58`（Windows Named Pipe `transport="pipe"`） | `64`（Named Pipe，避开 >10.5 GB WDDM 降速） | `64`（低内存 `stdio` 宿主） |
+| `envs_per_actor` | `16` | `58`（Windows Named Pipe `transport="pipe"`） | `64`（Named Pipe，避开 >10.5 GB WDDM 降速） | `64`（1 核低抖动 Linux `epoll` `transport="pipe"`） |
 | `max_batch` / `min_group` / `max_wait_ms` | `32` / `10` / `2.0` | `64` / `24` / `8.0` | `64` / `28` / `10.0`（合并更大 Actor batch 摊薄多控制模块推理开销） | `64` / `28` / `10.0` |
 | `iteration_samples` / `minibatch` / `micro_batch` | `12288` / `1536` / `384` | `16384` / `4096` / `512` | `16384` / `4096` / `512`（降低 `staleness_mean` 与梯度方差） | `16384` / `4096` / `512` |
-| `micro_tokens` | `8192` | `10240` | `6144`（6 控制模块下将峰值显存压稳在 `~9.1 GB`，避免 WDDM 抖动） | `6144` |
+| `micro_tokens` | `8192` | `10240` | `6144`（6 控制模块下将峰值显存压稳在 `~9.1 GB`，避免 WDDM 抖动） | `10240` |
 | `use_graphs` / `cuda_graphs` | `True` / `False` | `True` / `True`（Actor + Learner 双图） | `True` / `True`（约 14–16 张图） | `True` / `True` |
-| `combat_temperature` / `ent_coef` | `0.96` / `2e-4` | `0.96` / `2e-4` | `0.85` / `2.5e-4`（`default_lr=1.5e-5`、全网统一 `1.0x` 精修、`potion_exploration=0.0`） | `0.78` / `1.8e-4`（自动调节下限 `0.70`，`combat_nonargmax` 目标 `[0.065, 0.125]`） |
+| `combat_temperature` / `ent_coef` | `0.96` / `2e-4` | `0.96` / `2e-4` | `0.85` / `2.5e-4`（`default_lr=1.5e-5`、全网统一 `1.0x` 精修、`potion_exploration=0.0`） | `0.78` / `1.8e-4`（`acting_weights=online` + `ent_coef_seat_scaled=true` + `confident_keep=0.45`，EMA=0.992 专用于盲测与导出） |
 | `rollout.max_pending_steps` | `4096` | `4096` | `4096`（覆盖全部 2P/4P 完整胜局，零 `win`/`floors` 强制截断） | `4096` |
 | `shaping_fade_updates` | `300` | `300` | `120`（保留前 120 步 Boss/楼层引导后再退火至 `0.10x`） | `120` |
-| `hard_case`（`p_hard` / `max_replays`） | `0.30` / `3` | `0.30` / `3` | `0.16` / `2`（Windows 原生 `seed_min_floor=28` + `seed_floor_priority=True`，专攻 Act 2 末 / Act 3 Boss 惜败局） | `0.30` / `3`（`mixed`：`p_fork=0.85`，31–45 层分叉） |
+| `hard_case`（`p_hard` / `max_replays`） | `0.30` / `3` | `0.30` / `3` | `0.16` / `2`（Windows 原生 `seed_min_floor=28` + `seed_floor_priority=True`，专攻 Act 2 末 / Act 3 Boss 惜败局） | `0.25` / `3`（`mixed`：`p_fork=0.85`，24–40 层分叉 + `rare_fork_prob=0.05` + `rloo_alpha=0.5`） |
 | `token_buckets` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` | `[64, 128, 192, 256, 384, 512]` |
 
 公共默认调优：
@@ -71,7 +73,8 @@ python -m sts2_rl.spirenet_coop_finetune --profile full_2p_wsl --run-name spiren
 常用 CLI 参数：
 - `--init-checkpoint <path>`：初始权重（`full_2p` 默认优先 `best_coop_4p_a10.pt`）。
 - `--v22-graft`：零冷启动手术嫁接全部 8 个 `v2.2` 共享模块 + `coop_control_v1/v2`（`rf=134216475`）。
-- `--graft-coop-control` / `--graft-modules <csv>`：对 `<run_dir>/ckpt/latest.pt` 无损追加指定零初始化控制模块（如 `coop_control_v2,necro_control_v1,necro_control_v2,silent_control_v1,silent_control_v2`），完整保留已有权重、EMA 与 AdamW 动量。
+- `--graft-coop-control` / `--graft-modules <csv>` / `--graft-all-roles`：对 `<run_dir>/ckpt/latest.pt` 无损追加控制模块（覆盖 `coop_control_v1/v2` 与全 6 角色 v2.2 控制模块 `necro_control_v1/v2`、`silent_control_v1/v2`、`regent_control_v1`、`orb_control_v1`、`defect_detail_v1`、`ironclad_control_v1/v2`、`fool_control_v1`），完整保留已有权重、EMA 与 AdamW 动量；配合 `--warm-graft`（可选 `--warm-from-dir` 与 `--warm-out-scale`）可从 v2.2 单人专精权重热初始化特征提取层。
+- `--swa-checkpoints <p1> <p2> ... --swa-out <dst>`：对窄窗内多个兼容里程碑 checkpoint 做 SWA 权平均（保留最新元数据信封）。
 - `--hw-preset` / `--reward-preset` / `--policy-preset` / `--override key.path=val`：三层预设组合与严格点路径覆写（高胜率冲刺可选 `--policy-preset 2p_a10_fork_polish`）。
 
 ### 运行中零重启安全热调参（`runtime_overrides.json`）
@@ -121,10 +124,10 @@ python -m sts2_rl.spirenet_coop_autopilot --eval-only --party-mode mixed --check
    - 盲测内容：
      - `mixed` 模式按 ~40% 2P / 25% 3P / 35% 4P 联合盲测，并在 `autopilot_eval.jsonl` 中额外记录 `by_party` 分人数段胜率与均层。
      - `2p` / `4p` 模式分别执行纯 2P / 纯 4P 随机阵容盲测。
-   - 周期盲测固定复用同一套种子与阵容（评估面板），不同 checkpoint 在完全相同的对局上比较。面板标识（模式/局数）变化时，会先用新面板给现有 `best_coop_*.pt` 重测基线，再评估 `latest.pt`。每个 best 权重旁写入 `best_coop_*.eval.json` 记录其成绩。
+   - 周期盲测固定复用同一套种子与阵容（评估面板），不同 checkpoint 在完全相同的对局上比较；传入 `--eval-stage1-games 200`（配合 `--eval-early-stop-z`，默认 `1.28`）可启用两阶段早停盲测，先测前 200 局切片，仅当单侧上置信界有希望超越当前最佳时才补测剩余 400 局并无损合并结果，减少无谓停机。面板标识（模式/局数）变化时，会先用新面板给现有 `best_coop_*.pt` 重测基线，再评估 `latest.pt`。每个 best 权重旁写入 `best_coop_*.eval.json` 记录其成绩。
    - 游戏种子是由评估域种子初始化的随机数发生器生成的 12 位字符串。它与训练种子来自不同的随机流，撞种概率可忽略，但训练端没有逐个排除面板种子。
    - 盲测胜率达到 `>= 83%` 时（仅当周期局数不足 30）升级至 30 局评估，达到 `>= 93%` 时自动升级为 50 局认证测试（使用面板外的新种子）；达成 50/50（100%）后写入 `GOAL_ACHIEVED.json` 并优雅停止训练。
-   - 课程加权、健康快照与回归回滚只统计 `ep_source == "normal"` 的对局（排除种子重放与中途分叉），覆盖全部 A10 合作对局（2P/3P/4P）。健康快照超过 240 次更新未刷新时放宽胜率要求，避免回滚点停留过旧。首次启用该口径时，旧快照另存为 `ckpt/healthy_best.pre_v2.pt`。
+   - 课程加权、健康快照与回归回滚只统计已完成（`result in ("win", "loss")`）的 `ep_source == "normal"` 对局（排除种子重放、中途分叉及重启导致的 `shutdown`/`lost` 中断局），覆盖全部 A10 合作对局（2P/3P/4P）。健康快照超过 240 次更新未刷新时放宽胜率要求，避免回滚点停留过旧。首次启用该口径时，旧快照另存为 `ckpt/healthy_best.pre_v2.pt`。
    - `--target-win-rate 0.5`：固定面板胜率达到目标后，再用面板外的新种子跑一次同样局数的确认评估；两次都达标才写入 `GOAL_ACHIEVED.json`、保存 `ckpt/achieved_target_<mode>_a10.pt` 并停止训练，否则继续训练。
 3. **合作模型门控部署（`COOP.snm` / `COOP_2P.snm`）**：
    - `mixed` / `4p` 模式：每次刷新最佳模型保存 `best_coop_4p_a10.pt` 并导出 `best_COOP.snm` 至运行目录；仅当盲测胜率达到门槛（默认 `MIN_MOD_DEPLOY_WR = 0.50`，若存在 `specialist_4p_a10_baseline.json` 则为 `max(0.30, baseline_wr + 0.05)`）时，才同步部署到 `dist/Sts2AiAutoPlay/models/COOP.snm`。

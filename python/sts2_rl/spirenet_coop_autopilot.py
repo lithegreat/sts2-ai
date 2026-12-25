@@ -87,8 +87,11 @@ HEALTHY_MAX_AGE_UPDATES = 240
 
 
 def _normal_episodes(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Drop hard-case replays/forks: they start from known losses or mid-run snapshots and bias WR/floor stats."""
-    return [e for e in episodes if e.get("ep_source") in (None, "normal")]
+    """Keep completed normal episodes only: drop replays/forks and interrupted shutdown/lost/aborted runs."""
+    return [
+        e for e in episodes
+        if e.get("ep_source") in (None, "normal") and e.get("result") in ("win", "loss")
+    ]
 
 
 def assess_training_health(
@@ -576,6 +579,73 @@ def compute_curriculum_stage_and_sampling(
     return stage, payload, diag
 
 
+def should_continue_stage2(
+    stage1_wins: int,
+    stage1_games: int,
+    total_games: int,
+    best_wr: float,
+    *,
+    z: float = 1.28,
+    target_wr: float | None = None,
+) -> bool:
+    """Decide whether to extend a Stage-1 fixed-panel eval to the full ``total_games`` panel.
+
+    Continues whenever no positive baseline exists, Stage 1 already reached ``total_games``, or
+    Stage 1's one-sided normal upper bound ``p1 + z * se`` still reaches ``best_wr`` (or
+    ``target_wr`` when lower). Uses ``best_wr`` variance so the threshold is deterministic.
+    """
+    if stage1_games <= 0 or stage1_games >= total_games:
+        return False
+    if best_wr <= 0.0:
+        return True
+    p1 = stage1_wins / stage1_games
+    bar = min(best_wr, target_wr) if (target_wr is not None and target_wr > 0.0) else best_wr
+    se = math.sqrt(max(bar * (1.0 - bar), 0.01) / stage1_games)
+    return (p1 + float(z) * se) >= bar
+
+
+def merge_eval_summaries(part_a: dict[str, Any], part_b: dict[str, Any]) -> dict[str, Any]:
+    """Combine two disjoint slices of the same fixed-panel blind eval into one exact summary."""
+    n_a, n_b = int(part_a.get("games", 0)), int(part_b.get("games", 0))
+    n = n_a + n_b
+    w_a, w_b = int(part_a.get("wins", 0)), int(part_b.get("wins", 0))
+    wins = w_a + w_b
+    mean_floor = (float(part_a.get("mean_floor", 0.0)) * n_a + float(part_b.get("mean_floor", 0.0)) * n_b) / max(1, n)
+    mean_steps = (float(part_a.get("mean_steps", 0.0)) * n_a + float(part_b.get("mean_steps", 0.0)) * n_b) / max(1, n)
+
+    by_party: dict[str, dict[str, Any]] = {}
+    keys = sorted(set((part_a.get("by_party") or {}).keys()) | set((part_b.get("by_party") or {}).keys()))
+    for k in keys:
+        pa = (part_a.get("by_party") or {}).get(k) or {"games": 0, "wins": 0, "mean_floor": 0.0}
+        pb = (part_b.get("by_party") or {}).get(k) or {"games": 0, "wins": 0, "mean_floor": 0.0}
+        ga, gb = int(pa["games"]), int(pb["games"])
+        g = ga + gb
+        if g <= 0:
+            continue
+        pw = int(pa["wins"]) + int(pb["wins"])
+        pf = (float(pa["mean_floor"]) * ga + float(pb["mean_floor"]) * gb) / g
+        by_party[k] = {"games": g, "wins": pw, "win_rate": round(pw / g, 4), "mean_floor": round(pf, 2)}
+
+    merged = dict(part_b)
+    merged.update(
+        {
+            "t": part_b.get("t", part_a.get("t")),
+            "games": n,
+            "wins": wins,
+            "win_rate": round(wins / max(1, n), 4),
+            "mean_floor": round(mean_floor, 2),
+            "mean_steps": round(mean_steps, 1),
+            "by_party": by_party,
+            "elapsed_s": round(float(part_a.get("elapsed_s", 0.0)) + float(part_b.get("elapsed_s", 0.0)), 1),
+            "details": list(part_a.get("details") or []) + list(part_b.get("details") or []),
+            "two_stage": True,
+            "stage1_games": n_a,
+            "stage1_wins": w_a,
+        }
+    )
+    return merged
+
+
 def run_blind_eval_4p_a10(
     *,
     checkpoint_path: Path,
@@ -586,6 +656,8 @@ def run_blind_eval_4p_a10(
     party_mode: str = "mixed",
     eval_device: str = "auto",
     specialists_dir: Path | None = None,
+    job_start: int = 0,
+    job_end: int | None = None,
 ) -> dict[str, Any]:
     """Strict blind greedy EMA evaluation on random co-op all-6-role lineups (eval seed domain).
 
@@ -664,11 +736,15 @@ def run_blind_eval_4p_a10(
     for i, lineup_str in enumerate(chosen_lineups[:games]):
         seed_str = random_seed(seed_rng)
         jobs.append(EpisodeJob(parse_lineup(lineup_str, vocab), lineup_str, ascension, seed_str, str(i)))
+    lo = max(0, int(job_start))
+    hi = games if job_end is None else min(games, max(lo, int(job_end)))
+    jobs = jobs[lo:hi]
+    n_run = len(jobs)
 
     hsec = HostSection(
         real=True,
         real_config=str(default_real_host_config(search=False)),
-        envs_per_actor=max(1, min(workers, games)),
+        envs_per_actor=max(1, min(workers, n_run)),
         start_timeout=180.0,
         reset_timeout=90.0,
         step_timeout=90.0,
@@ -678,7 +754,7 @@ def run_blind_eval_4p_a10(
     eval_log_dir.mkdir(parents=True, exist_ok=True)
     hosts = make_hosts(
         hsec,
-        max(1, min(workers, games)),
+        max(1, min(workers, n_run)),
         seed=EVAL_SEED_BASE + seed_offset,
         log_dir=eval_log_dir,
         name=f"eval{seed_offset}",
@@ -788,6 +864,8 @@ def _run_blind_eval_subprocess(
     out_json: Path,
     party_mode: str = "mixed",
     eval_device: str = "auto",
+    job_start: int = 0,
+    job_end: int | None = None,
 ) -> dict[str, Any]:
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
@@ -810,10 +888,15 @@ def _run_blind_eval_subprocess(
         str(workers),
         "--eval-seed-offset",
         str(seed_offset),
+        "--eval-job-start",
+        str(int(job_start)),
         "--eval-out",
         str(out_json),
     ]
-    timeout_s = max(3600, games * 150) if eval_device == "cpu" else max(1200, games * 40)
+    if job_end is not None:
+        cmd.extend(["--eval-job-end", str(int(job_end))])
+    n_slice = (games if job_end is None else min(games, int(job_end))) - max(0, int(job_start))
+    timeout_s = max(3600, n_slice * 150) if eval_device == "cpu" else max(1200, n_slice * 40)
     subprocess.run(cmd, env=env, check=True, timeout=timeout_s, **_subproc_quiet_kwargs())
     return json.loads(out_json.read_text(encoding="utf-8"))
 
@@ -1181,17 +1264,60 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                         state["best_eval_wr"], state["best_eval_floor"] = -1.0, 0.0
                     state["eval_panel"] = panel
 
-                summary = _run_blind_eval_subprocess(
-                    checkpoint_path=latest_ckpt, games=args.eval_games, seed_offset=EVAL_PANEL_SEED_OFFSET, **eval_kwargs
-                )
+                stage1_games = int(getattr(args, "eval_stage1_games", 0) or 0)
+                early_stop_z = float(getattr(args, "eval_early_stop_z", 1.28))
+                early_stopped = False
+                if 0 < stage1_games < args.eval_games and float(state.get("best_eval_wr", -1.0)) > 0.0:
+                    s1 = _run_blind_eval_subprocess(
+                        checkpoint_path=latest_ckpt,
+                        games=args.eval_games,
+                        seed_offset=EVAL_PANEL_SEED_OFFSET,
+                        job_start=0,
+                        job_end=stage1_games,
+                        **eval_kwargs,
+                    )
+                    if should_continue_stage2(
+                        int(s1["wins"]),
+                        int(s1["games"]),
+                        args.eval_games,
+                        float(state["best_eval_wr"]),
+                        z=early_stop_z,
+                        target_wr=args.target_win_rate,
+                    ):
+                        log(
+                            f"Stage-1 eval competitive ({s1['wins']}/{s1['games']} = {s1['win_rate']*100:.1f}% vs "
+                            f"best {float(state['best_eval_wr'])*100:.1f}%); completing remaining "
+                            f"{args.eval_games - stage1_games} games..."
+                        )
+                        s2 = _run_blind_eval_subprocess(
+                            checkpoint_path=latest_ckpt,
+                            games=args.eval_games,
+                            seed_offset=EVAL_PANEL_SEED_OFFSET,
+                            job_start=stage1_games,
+                            job_end=args.eval_games,
+                            **eval_kwargs,
+                        )
+                        summary = merge_eval_summaries(s1, s2)
+                    else:
+                        early_stopped = True
+                        summary = {**s1, "early_stopped": True, "panel_games": args.eval_games}
+                        log(
+                            f"Stage-1 early stop ({s1['wins']}/{s1['games']} = {s1['win_rate']*100:.1f}% << "
+                            f"best {float(state['best_eval_wr'])*100:.1f}%, z={early_stop_z}); "
+                            f"skipping remaining {args.eval_games - stage1_games} games."
+                        )
+                else:
+                    summary = _run_blind_eval_subprocess(
+                        checkpoint_path=latest_ckpt, games=args.eval_games, seed_offset=EVAL_PANEL_SEED_OFFSET, **eval_kwargs
+                    )
                 panel_summary = summary
                 # Escalate to 30-game then 50-game certification eval (fresh seeds) as win rate approaches 100%!
-                if summary["win_rate"] >= 0.83 and summary["games"] < 30:
+                if not early_stopped and summary["win_rate"] >= 0.83 and summary["games"] < 30:
                     log(f"Blind eval hit {summary['win_rate']*100:.1f}%! Escalating to 30-game blind eval...")
                     summary = _run_blind_eval_subprocess(
                         checkpoint_path=latest_ckpt, games=30, seed_offset=state["eval_round"] + 500, **eval_kwargs
                     )
-                if summary["win_rate"] >= 0.93 and summary["games"] < 50:
+                if not early_stopped and summary["win_rate"] >= 0.93 and summary["games"] < 50:
                     log(f"Blind eval hit {summary['win_rate']*100:.1f}%! Running 50-game 100% certification eval...")
                     summary = _run_blind_eval_subprocess(
                         checkpoint_path=latest_ckpt, games=50, seed_offset=state["eval_round"] + 1000, **eval_kwargs
@@ -1215,8 +1341,9 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
 
                 wr = float(panel_summary["win_rate"])
                 fl = float(panel_summary["mean_floor"])
-                is_new_best = (wr > float(state["best_eval_wr"])) or (
-                    math.isclose(wr, float(state["best_eval_wr"])) and fl > float(state["best_eval_floor"])
+                is_new_best = (not early_stopped) and (
+                    (wr > float(state["best_eval_wr"]))
+                    or (math.isclose(wr, float(state["best_eval_wr"])) and fl > float(state["best_eval_floor"]))
                 )
                 if is_new_best:
                     state["best_eval_wr"] = wr
@@ -1244,7 +1371,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 state["last_eval_time"] = time.time()
 
                 target_wr = args.target_win_rate
-                if target_wr is not None and wr >= target_wr:
+                if (not early_stopped) and target_wr is not None and wr >= target_wr:
                     log(f"Panel win rate {wr*100:.1f}% >= target {target_wr*100:.1f}%; confirming on {args.eval_games} fresh seeds...")
                     confirm = _run_blind_eval_subprocess(
                         checkpoint_path=latest_ckpt,
@@ -1311,6 +1438,8 @@ def main() -> int:
     ap.add_argument("--eval-interval-s", type=float, default=14400.0)
     ap.add_argument("--eval-min-updates", type=int, default=120, help="Updates required before --eval-interval-s may trigger an eval.")
     ap.add_argument("--eval-games", type=int, default=None, help=f"Default: {PAUSED_EVAL_GAMES} with --eval-pause-trainer, else 48.")
+    ap.add_argument("--eval-stage1-games", type=int, default=0, help="Optional Stage-1 slice size (e.g. 200 of 600) for two-stage early-stopping blind eval (0 = run full panel).")
+    ap.add_argument("--eval-early-stop-z", type=float, default=1.28, help="One-sided z threshold for Stage-1 early stopping (higher = more conservative, default 1.28).")
     ap.add_argument("--eval-workers", type=int, default=None, help=f"Default: {PAUSED_EVAL_WORKERS} with --eval-pause-trainer, else 4 (capped by free RAM).")
     ap.add_argument("--eval-device", choices=("auto", "cpu", "cuda"), default="auto", help="Device for blind eval subprocess (use 'cuda' with --eval-pause-trainer for fast zero-contention eval).")
     ap.add_argument("--eval-pause-trainer", action="store_true", help="Temporarily pause trainer during periodic blind eval so GPU/CPU are 100% exclusive (prevents WDDM VRAM contention & CPU timeouts), then auto-resume.")
@@ -1322,6 +1451,8 @@ def main() -> int:
     ap.add_argument("--eval-only", action="store_true")
     ap.add_argument("--checkpoint", type=Path, default=None)
     ap.add_argument("--eval-seed-offset", type=int, default=1)
+    ap.add_argument("--eval-job-start", type=int, default=0)
+    ap.add_argument("--eval-job-end", type=int, default=None)
     ap.add_argument("--eval-out", type=Path, default=None)
     args = ap.parse_args()
     if args.eval_games is None:
@@ -1339,6 +1470,8 @@ def main() -> int:
             ascension=10,
             party_mode=args.party_mode,
             eval_device=args.eval_device,
+            job_start=args.eval_job_start,
+            job_end=args.eval_job_end,
         )
         if args.eval_out is not None:
             _atomic_write_json(args.eval_out, summary)
