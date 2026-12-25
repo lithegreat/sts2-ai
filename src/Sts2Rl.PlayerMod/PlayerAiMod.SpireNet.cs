@@ -9,6 +9,7 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Modding;
+using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Rewards;
@@ -35,6 +36,9 @@ public static partial class PlayerAiMod
     private static SpireNetModel? _activeSnm;
     private static string _activeSnmKey = string.Empty;
     private static string _activeSnmTag = string.Empty;
+    private static bool _noModelForCharacter;
+    private static string _unsupportedRouteKey = string.Empty;
+    private static readonly Dictionary<string, CardModel?> UnknownCardModels = new(StringComparer.Ordinal);
     private static bool _spireHooksInstalled;
     private static int _spireStepId;
     private static ulong _lastSpireDispatchedHash;
@@ -121,6 +125,13 @@ public static partial class PlayerAiMod
         }
 
         ModStorage storage = _storage;
+        if (isMultiplayer && characterKey != null && !CharacterModelResolver.HasCharacterModel(
+                name => storage.Exists(name) || storage.ModFolderFileExists(name), characterKey))
+        {
+            _noModelForCharacter = true;
+            return false;
+        }
+
         (string? relPath, string displayName) = isMultiplayer
             ? CharacterModelResolver.ResolveCoopSnm(name => storage.Exists(name), characterKey, playerCount)
             : CharacterModelResolver.ResolveSnm(name => storage.Exists(name), characterKey);
@@ -132,6 +143,7 @@ public static partial class PlayerAiMod
                 : CharacterModelResolver.ResolveSnm(name => storage.ModFolderFileExists(name), characterKey);
         }
 
+        _noModelForCharacter = string.IsNullOrEmpty(relPath);
         if (string.IsNullOrEmpty(relPath))
         {
             return false;
@@ -175,6 +187,7 @@ public static partial class PlayerAiMod
     private static void ResetSpireNetRunState()
     {
         _spireStepId = 0;
+        _unsupportedRouteKey = string.Empty;
         _lastSpireDispatchedHash = 0;
         _lastSpireDispatchedAction = -1;
         _lastSpireDispatchedAtMs = 0;
@@ -347,6 +360,25 @@ public static partial class PlayerAiMod
     /// Handles the current tick using the native pure-.NET SpireNet (.snm) engine
     /// (supports both singleplayer specialists and multiplayer co-op by controlling only the local seat).
     /// </summary>
+    private static string DescribeUnknownCards(IReadOnlyCollection<string> entries)
+    {
+        const int maxNames = 3;
+        if (entries.Count == 0)
+        {
+            return string.Empty;
+        }
+        string names = string.Join(", ", entries.Take(maxNames).Select(entry =>
+        {
+            if (!UnknownCardModels.TryGetValue(entry, out CardModel? card))
+            {
+                card = ModelDb.AllCards.FirstOrDefault(c => c.Id.Entry == entry);
+                UnknownCardModels[entry] = card;
+            }
+            return card?.Title ?? entry;
+        }));
+        return entries.Count > maxNames ? $"{names} (+{entries.Count - maxNames})" : names;
+    }
+
     private static async Task<bool> TryStepSpireNetAsync(
         Stopwatch actionTimer,
         Stopwatch clock,
@@ -378,9 +410,18 @@ public static partial class PlayerAiMod
         string routeKey = isMultiplayer ? $"COOP{playerCount}:{charKey}" : charKey;
         if (!string.Equals(_activeCharacterKey, routeKey, StringComparison.OrdinalIgnoreCase) || _activeSnm == null)
         {
-            if (!TrySwitchSpireNetModel(charKey, isMultiplayer, playerCount))
+            if (routeKey == _unsupportedRouteKey || !TrySwitchSpireNetModel(charKey, isMultiplayer, playerCount))
             {
-                return false;
+                if (routeKey != _unsupportedRouteKey && !_noModelForCharacter)
+                {
+                    return false;
+                }
+                _unsupportedRouteKey = routeKey;
+                _stepOnceRequested = false;
+                _pendingManualActionId = -1;
+                _overlay?.UpdateHeader(_mode, delaySec, strings.StatusUnsupportedCharacter);
+                _overlay?.ClearRecommendations(strings.StatusUnsupportedCharacter);
+                return true;
             }
             _activeCharacterKey = routeKey;
         }
@@ -620,6 +661,14 @@ public static partial class PlayerAiMod
         else if (scan.Decision.Kind != DecisionKind.Combat)
         {
             CoopYield.Reset();
+        }
+
+        string unknownCards = DescribeUnknownCards(_spireFrameSource.Vocab.UnknownCards);
+        if (unknownCards.Length > 0 && !(bannerIsError && bannerText.Length > 0))
+        {
+            string warning = strings.WarnUnknownCards(unknownCards);
+            bannerText = bannerText.Length > 0 ? $"{bannerText}\n{warning}" : warning;
+            bannerIsError = false;
         }
 
         // Let the HUD's Tags+ toggle control floating probability badges in all active modes (Advisor, AutoCombat, FullAuto).

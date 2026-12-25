@@ -48,6 +48,8 @@
   "StatusTransition": "等待动画完成...",
   "StatusAutoPaused": "已自动暂停（连续 {0} 次操作失败）：{1}",
   "StatusWaitingTeammate": "等队友先出：{0} · {1} ({2:0.0}s) [F7 跳过]",
+  "WarnUnknownCards": "模型未见过的牌：{0}。建议可能不可靠。",
+  "StatusUnsupportedCharacter": "不支持当前角色",
 
   "Label.KindMap": "地图",
   "Label.KindCombat": "战斗",

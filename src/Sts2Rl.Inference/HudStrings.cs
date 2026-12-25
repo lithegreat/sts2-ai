@@ -90,10 +90,12 @@ public sealed class HudStrings
     // Status & banners.
     public string StatusPaused => Text();
     public string StatusWaiting => Text();
+    public string StatusUnsupportedCharacter => Text();
     public string StatusTransition => Text();
     public string StatusAutoPaused(int count, string err) => Format(nameof(StatusAutoPaused), count, err);
     public string StatusWaitingTeammate(string allyName, string actionLabel, float remainSec) =>
         Format(nameof(StatusWaitingTeammate), allyName, actionLabel, remainSec);
+    public string WarnUnknownCards(string cardNames) => Format(nameof(WarnUnknownCards), cardNames);
 
     /// <summary>Fixed words of the action list and decision kinds (<c>Label.*</c> entries).</summary>
     public string ActionLabel(string key) => Text("Label." + key);

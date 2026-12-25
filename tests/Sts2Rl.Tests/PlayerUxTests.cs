@@ -81,6 +81,9 @@ internal static partial class Program
         var (coopFallbackPath, _) = CharacterModelResolver.ResolveCoopSnm(soloOnlyFiles.Contains, "IRONCLAD");
         Assert(string.Equals(coopFallbackPath, "models/IRONCLAD.snm", StringComparison.OrdinalIgnoreCase),
             "Multiplayer must fall back to solo character .snm when COOP.snm is absent.");
+        Assert(CharacterModelResolver.HasCharacterModel(coopFiles.Contains, "IRONCLAD")
+            && !CharacterModelResolver.HasCharacterModel(coopFiles.Contains, "CTHULHUMIKO"),
+            "Universal COOP.snm must not make a modded character count as supported.");
 
         // Party-size-specific COOP_2P.snm routing (2P -> COOP_2P.snm, 3P/4P -> COOP.snm).
         var sizedCoopFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

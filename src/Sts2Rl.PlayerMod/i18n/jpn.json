@@ -48,6 +48,8 @@
   "StatusTransition": "アニメーション待ち...",
   "StatusAutoPaused": "自動停止しました（{0} 回失敗）：{1}",
   "StatusWaitingTeammate": "味方を待っています：{0} · {1}（{2:0.0}s）[F7 スキップ]",
+  "WarnUnknownCards": "モデルが知らないカード：{0}。推奨は不正確な可能性があります。",
+  "StatusUnsupportedCharacter": "現在のキャラクターには対応していません",
 
   "Label.KindMap": "マップ",
   "Label.KindCombat": "戦闘",

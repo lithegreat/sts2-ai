@@ -94,6 +94,26 @@ public static class CharacterModelResolver
         return ResolveSnm(fileExists, characterKey);
     }
 
+    /// <summary>
+    /// Whether a model was built for this character. Gate co-op routing on this: the universal COOP
+    /// weights would otherwise silently accept characters added by other mods.
+    /// </summary>
+    public static bool HasCharacterModel(Func<string, bool> fileExists, string characterKey)
+    {
+        if (ResolveSnm(fileExists, characterKey).RelativePath != null)
+        {
+            return true;
+        }
+        foreach (string variant in EnumerateKeyVariants(characterKey))
+        {
+            if (fileExists($"models/COOP_{variant}.snm") || fileExists($"models/{variant}_COOP.snm"))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static (string? RelativePath, string DisplayName) ResolveByExtension(
         Func<string, bool> fileExists,
         string? characterKey,

@@ -99,6 +99,7 @@ public sealed class FrameSource
         // so TEAM view (ViewMode = 0, ViewSeat = -1) is strictly fair-play in both solo and multiplayer.
         Encoder.Options.ViewMode = 0;
         Encoder.Options.ViewSeat = -1;
+        Vocab.UnknownCards.Clear();
         using (PreviewCloneGuard.Enter(d))
         {
             Encoder.EncodeDecision(d, episodeId, stepId, autoSteps);

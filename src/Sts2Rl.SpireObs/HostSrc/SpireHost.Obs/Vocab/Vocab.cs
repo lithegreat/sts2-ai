@@ -58,6 +58,9 @@ public sealed class VocabSet
 
     public long UnknownLookups { get; private set; }
 
+    /// <summary>Cards mapped to UNK since the set was last cleared, recorded on every lookup (cached ones too).</summary>
+    public readonly SortedSet<string> UnknownCards = new SortedSet<string>(StringComparer.Ordinal);
+
     /// <summary>The unknown lookups ("category/name") since the list was last cleared (bounded; read by the frame audit of the self-tests).</summary>
     public readonly List<string> UnknownLog = new List<string>();
 
@@ -91,6 +94,7 @@ public sealed class VocabSet
             return id;
         }
         ReportUnknown(cat, name);
+        NoteUnknownCard(cat, name);
         return UnkId;
     }
 
@@ -111,17 +115,28 @@ public sealed class VocabSet
             return PadId;
         }
         Category c = _cats[cat];
-        if (c.ByModelId.TryGetValue(id, out int v))
+        if (!c.ByModelId.TryGetValue(id, out int v))
         {
-            return v;
+            if (!c.Index.TryGetValue(id.Entry, out v))
+            {
+                ReportUnknown(cat, id.Entry);
+                v = UnkId;
+            }
+            c.ByModelId[id] = v;
         }
-        if (!c.Index.TryGetValue(id.Entry, out v))
+        if (v == UnkId)
         {
-            ReportUnknown(cat, id.Entry);
-            v = UnkId;
+            NoteUnknownCard(cat, id.Entry);
         }
-        c.ByModelId[id] = v;
         return v;
+    }
+
+    private void NoteUnknownCard(string cat, string name)
+    {
+        if (cat == "card")
+        {
+            UnknownCards.Add(name);
+        }
     }
 
     private void ReportUnknown(string cat, string name)

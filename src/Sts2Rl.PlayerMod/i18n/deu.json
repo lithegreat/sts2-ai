@@ -48,6 +48,8 @@
   "StatusTransition": "Warte auf Animation...",
   "StatusAutoPaused": "Automatisch pausiert ({0} Fehler): {1}",
   "StatusWaitingTeammate": "Warte auf Mitspieler: {0} · {1} ({2:0.0}s) [F7 überspringen]",
+  "WarnUnknownCards": "Dem Modell unbekannte Karten: {0}. Empfehlungen evtl. unzuverlässig.",
+  "StatusUnsupportedCharacter": "Aktueller Charakter wird nicht unterstützt",
 
   "Label.KindMap": "Karte",
   "Label.KindCombat": "Kampf",

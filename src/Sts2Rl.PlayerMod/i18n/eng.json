@@ -48,6 +48,8 @@
   "StatusTransition": "Waiting for animation...",
   "StatusAutoPaused": "Auto-paused ({0} errors): {1}",
   "StatusWaitingTeammate": "Waiting for ally: {0} · {1} ({2:0.0}s) [F7 skip]",
+  "WarnUnknownCards": "Cards unknown to the model: {0}. Advice may be unreliable.",
+  "StatusUnsupportedCharacter": "Current character is not supported",
 
   "Label.KindMap": "Map",
   "Label.KindCombat": "Combat",

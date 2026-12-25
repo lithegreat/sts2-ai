@@ -48,6 +48,8 @@
   "StatusTransition": "Esperando la animación...",
   "StatusAutoPaused": "Pausa automática ({0} errores): {1}",
   "StatusWaitingTeammate": "Esperando al aliado: {0} · {1} ({2:0.0}s) [F7 saltar]",
+  "WarnUnknownCards": "Cartas desconocidas para el modelo: {0}. Los consejos pueden no ser fiables.",
+  "StatusUnsupportedCharacter": "Personaje actual no compatible",
 
   "Label.KindMap": "Mapa",
   "Label.KindCombat": "Combate",

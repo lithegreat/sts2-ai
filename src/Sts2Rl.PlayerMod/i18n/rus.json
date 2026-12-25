@@ -48,6 +48,8 @@
   "StatusTransition": "Ожидание анимации...",
   "StatusAutoPaused": "Автопауза (ошибок: {0}): {1}",
   "StatusWaitingTeammate": "Ждём союзника: {0} · {1} ({2:0.0}s) [F7 пропустить]",
+  "WarnUnknownCards": "Карты, незнакомые модели: {0}. Советы могут быть неточными.",
+  "StatusUnsupportedCharacter": "Текущий персонаж не поддерживается",
 
   "Label.KindMap": "Карта",
   "Label.KindCombat": "Бой",
