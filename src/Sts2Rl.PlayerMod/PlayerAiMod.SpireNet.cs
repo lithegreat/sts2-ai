@@ -504,6 +504,10 @@ public static partial class PlayerAiMod
         setNotReadySince(-1);
         Assist.CurrentSelection = scan.Selection;
 
+        // Runs for single-action screens too: after a choice often only "Proceed" is left.
+        NeutralCheck.Tick(_spireFrameSource, _activeSnm, scan.Decision, run, localPlayer, scan.LocalSeat,
+            _spireScanner.Episode, _spireStepId);
+
         bool isInCombatDecision = scan.Decision.Kind == DecisionKind.Combat
             || (scan.Decision.Kind == DecisionKind.CardSelect && CombatManager.Instance?.IsInProgress == true);
         bool shouldAutoAct =
@@ -610,18 +614,6 @@ public static partial class PlayerAiMod
             }
         }
 
-        NeutralForecastCheck.Job? check = null;
-        try
-        {
-            check = NeutralCheck.Next(
-                _spireFrameSource, scan.Decision, run, localPlayer, scan.LocalSeat, _spireScanner.Episode, _spireStepId);
-        }
-        catch (Exception ex)
-        {
-            GD.PrintErr($"[Sts2AiAutoPlay] Neutral check encode failed: {ex.Message}");
-            NeutralCheck.Reset();
-        }
-
         SpireNetModel activeSnm = _activeSnm;
         SaveLoadSnapshot genBefore = CaptureSaveLoadSnapshot();
         SpireNetPrediction? pred;
@@ -656,21 +648,6 @@ public static partial class PlayerAiMod
                 GD.PrintErr($"[Sts2AiAutoPlay] What-if inference failed for {change!.Key}: {ex.Message}");
             }
             WhatIf.Store(change!, predictedWin);
-        }
-
-        if (check != null)
-        {
-            try
-            {
-                float neutralWin = await Task.Run(
-                    () => activeSnm.Predict(SpireNetFrame.Parse(check.Frame)).WinProbability);
-                NeutralCheck.Store(check, neutralWin, localPlayer);
-            }
-            catch (Exception ex)
-            {
-                GD.PrintErr($"[Sts2AiAutoPlay] Neutral check inference failed: {ex.Message}");
-                NeutralCheck.Reset();
-            }
         }
 
         // Strict SL/reload generation check after async inference: never dispatch a pre-SL prediction
