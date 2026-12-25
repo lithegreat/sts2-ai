@@ -30,7 +30,7 @@ internal sealed class NeutralEvaluation
     private (string Key, Task<float> Task)? _optionJob;
     private string _lastError = string.Empty;
 
-    /// <summary>Null when the screen has no neutral counterpart: in combat, or when the map cannot be travelled.</summary>
+    /// <summary>Null in combat, where the screen's own evaluation applies, or if the evaluation failed.</summary>
     public View? Tick(FrameSource source, SpireNetModel model, Decision screen, RunState run, Player player,
         int localSeat, int episodeId, int stepId)
     {
@@ -45,11 +45,7 @@ internal sealed class NeutralEvaluation
                 Reset();
                 _model = model;
             }
-            Decision? neutral = DeckWhatIf.NeutralDecision(run, player, localSeat, screen.Episode);
-            if (neutral == null)
-            {
-                return null;
-            }
+            Decision neutral = DeckWhatIf.NeutralDecision(run, player, localSeat, screen.Episode);
             byte[] frame = source.Encode(neutral, episodeId, stepId, 0);
             ulong state = FrameSource.ContentHash(frame);
 

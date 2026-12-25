@@ -3,6 +3,7 @@ using System.Linq;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
@@ -56,19 +57,25 @@ public static class DeckWhatIf
 
     /// <summary>
     /// The map decision for the run as it stands, built from any non-combat screen. It has no pending choice, so
-    /// evaluations of it are comparable before and after a choice. Null when the map cannot be travelled.
+    /// evaluations of it are comparable before and after a choice.
     /// </summary>
-    public static Decision? NeutralDecision(RunState run, Player player, int localSeat, RunContext episode)
+    public static Decision NeutralDecision(RunState run, Player player, int localSeat, RunContext episode)
     {
         var decision = new Decision();
-        if (!RoomDecisions.Map(run, new MapContext(), decision, localSeat))
+        var context = new MapContext();
+        if (!RoomDecisions.Map(run, context, decision, localSeat))
         {
-            return null;
+            // After an act boss nothing is travelable until the next act. Offer the boss node, so that the boss
+            // reward screens still get a frame.
+            MapPoint boss = run.Map.BossMapPoint;
+            context.Travelable.Add(boss);
+            decision.Reset(DecisionKind.Map, null, actingSeat: localSeat, context: context);
+            decision.Add(Verb.Travel, localSeat, GameRef.OfMapPoint(boss));
         }
         RoomDecisions.ExtendPotions(run, player, decision, localSeat);
         decision.Episode = episode;
         decision.Seal(allowAbandon: false);
-        return decision.Actions.Count > 0 ? decision : null;
+        return decision;
     }
 
     /// <summary>Card identity as far as the model sees it.</summary>
