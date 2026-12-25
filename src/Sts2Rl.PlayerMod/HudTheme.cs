@@ -57,8 +57,9 @@ internal static class HudTheme
 
     public static Color GetWinRateColor(float winProb, string language)
     {
-        // Green-for-high next to a red-for-rise delta reads as a contradiction.
-        return RedRises(language) ? TextPrimary : GetWinRateColor(winProb);
+        if (winProb >= 0.62f) return GetChangeColor(1f, language);
+        if (winProb >= 0.38f) return GoldAccent;
+        return GetChangeColor(-1f, language);
     }
 
     public static Color GetWinRateColor(float winProb)
