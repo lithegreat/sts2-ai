@@ -76,6 +76,12 @@ internal sealed class NeutralEvaluation
                 _wins[option.Key] = option.Task.IsCompletedSuccessfully ? option.Task.Result : float.NaN;
             }
 
+            // No win probability (see SpireNetModel.MultiSeatOutcomeHeads): nothing to compare choices by.
+            if (current != null && !float.IsFinite(current.WinProbability))
+            {
+                return new View(current, state, null);
+            }
+
             List<DeckChange> changes = DeckWhatIf.Collect(screen, localSeat);
             if (_optionJob == null && changes.FirstOrDefault(c => !_wins.ContainsKey(c.Key)) is DeckChange next)
             {

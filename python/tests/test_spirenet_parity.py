@@ -3,6 +3,7 @@ and our pure-.NET 9 SIMD SpireNetModel (.snm) inference engine."""
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -297,6 +298,7 @@ def test_spirenet_v21_all_six_roles_parity(
     ("IRONCLAD", "IRONCLAD-S49-v41954-ema.pt"),
     ("SILENT", "SILENT-S35v3-v133333-ema.pt"),
     ("DEFECT", "DEFECT-S48-v31332-ema.pt"),
+    ("REGENT", "../universal/UNIVERSAL-distill-u3734-291M-ema.pt"),  # the pinned co-op weights
 ])
 def test_spirenet_multiplayer_coop_parity(tmp_path: Path, character: str, ckpt_name: str) -> None:
     """Verify 2-seat and 3-seat co-op TEAM-view frames (including multiseat_intent_missing & acting_seat=1)
@@ -441,7 +443,10 @@ def test_spirenet_multiplayer_coop_parity(tmp_path: Path, character: str, ckpt_n
     assert int(np.argmax(pt_logits)) == int(cs["best_action"]), f"{character} 3P co-op: top-1 mismatch"
     assert float(np.max(np.abs(pt_logits - cs_logits))) < 5e-5, f"{character} 3P co-op: logit diff too high"
     assert abs(pt_val - cs["value"]) < 5e-5, f"{character} 3P co-op: value diff too high"
-    assert abs(pt_pwin - cs["win_prob"]) < 5e-5, f"{character} 3P co-op: pwin diff too high"
+    if extra.get("universal"):  # no multi-seat outcome heads
+        assert math.isnan(float(cs["win_prob"])) and math.isnan(float(cs["rem_floors"]))
+    else:
+        assert abs(pt_pwin - cs["win_prob"]) < 5e-5, f"{character} 3P co-op: pwin diff too high"
 
 
 V22_DIR = REPO_ROOT / ".tools" / "spirenet-weights" / "v2.2"

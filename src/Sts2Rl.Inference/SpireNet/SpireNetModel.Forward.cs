@@ -671,6 +671,11 @@ public sealed partial class SpireNetModel
         float pwin = Sigmoid(auxOut[0]);
         float remFloors = auxOut[1] * FloorsScale;
         float postHp = auxOut[2];
+        if (isMultiSeat && !MultiSeatOutcomeHeads)
+        {
+            pwin = float.NaN;
+            remFloors = float.NaN;
+        }
 
         return new SpireNetPrediction
         {

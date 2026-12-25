@@ -58,4 +58,5 @@ PYTHONPATH=python .venv/bin/python -m sts2_rl.coop_monitor --port 8765
 ## 致谢与许可协议
 
 - **SpireNet & spire-advisor（`YuuLuo`，MIT 协议）**：单人预训练模型、公平观测编码层与无头训练宿主衍生自 [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet) 与 [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor)，完整声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
+- **SpireNet-Universal（`plebrother`，MIT 协议）**：内置多人合作权重来自 [plebrother/spirenet-universal](https://github.com/plebrother/spirenet-universal)，版本固定在 [schemas/spirenet/universal_release.json](./schemas/spirenet/universal_release.json)。
 - **许可协议**：Copyright (C) 2026 Hengsheng Li，按 [GPL-3.0-or-later](./LICENSE) 开源（第三方 SpireNet 组件保留 MIT 协议，游戏数据归《杀戮尖塔 2》权利人所有）。

@@ -22,7 +22,7 @@ Ein KI-Assistent, der Züge vorschlägt oder automatisch für dich spielt. Einfa
 
 [h2]Funktionen — Koop / Mehrspieler[/h2]
 [list]
-[*] [b]Automatische Koop-Modellwahl[/b]: Wechselt im Mehrspielermodus automatisch zum Koop-Modell (bevorzugt 2P-Spezialmodell falls vorhanden, sonst universelles COOP-Modell).
+[*] [b]Automatische Koop-Modellwahl[/b]: Wechselt im Mehrspielermodus (2–4 Spieler) automatisch zum Koop-Modell SpireNet-Universal. Im Koop werden Siegrate, verbleibende Etagen und ~-Werte nicht angezeigt.
 [*] [b]Nur eigener Platz & Team-Übersicht[/b]: Liest sichtbare Handkarten, Status und Abstimmungen (Karte / Ereignis / Schatz) der Mitspieler, steuert aber nur deinen Platz und zeigt Badges nur auf deinen Karten und Buttons.
 [*] [b]Koop-Warten & Lagerfeuer[/b]: Unterstützt gegenseitiges Heilen am Lagerfeuer und wartet kurz auf Support-Karten von Teammitgliedern (6,5 s Timeout oder F7 zum Überspringen).
 [*] [b]Save-&-Load-Schutz[/b]: Erholt sich sauber nach Speichern & Laden im Solo- und Koop-Modus.
@@ -31,7 +31,7 @@ Ein KI-Assistent, der Züge vorschlägt oder automatisch für dich spielt. Einfa
 [h2]A10-Blindtest-Siegquoten[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% avg)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Mehrspieler (A10, Blindtest)[/b]: [b]2P[/b] 37.3% (224/600 Spiele, eigenes 2P-Modell COOP_2P.snm) | [b]4P[/b] 66.7% (16/24 Spiele, COOP.snm) | [b]3P[/b] nutzt COOP.snm, nicht separat getestet
+[*] [b]Mehrspieler (A10, Blindtest, COOP.snm)[/b]: [b]2P[/b] 59.2% (161/272 Spiele) | [b]3P[/b] 91.1% (41/45 Spiele) | [b]4P[/b] 95.2% (60/63 Spiele)
 [/list]
 
 [h2]Hotkeys[/h2]
@@ -52,6 +52,8 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 [h2]Neueste Updates[/h2]
 [b]v0.2.3[/b]
 [list]
+[*] Deutlich stärkeres Koop-Modell.
+[*] Im Koop werden Siegrate, verbleibende Etagen und ~-Werte nicht mehr angezeigt (das neue Modell kann sie nicht verlässlich schätzen).
 [*] Zahlen mit ~ helfen, Optionen vor der Wahl zu vergleichen.
 [*] Außerhalb des Kampfes zählt die Siegquote noch offene Entscheidungen nicht mehr mit.
 [*] Die Siegquote zeigt, wie stark der letzte Zug sie verändert hat.
@@ -71,4 +73,5 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 [h2]Danksagung[/h2]
 [list]
 [*] Die integrierten Modellgewichte und der Beobachtungscode basieren auf [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] und [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] von YuuLuo (MIT License, Copyright (c) 2026 YuuLuo). Den vollständigen Lizenztext findest du in [code]THIRD_PARTY_NOTICES.md[/code] im Mod-Ordner.
+[*] Das Koop-Modell ist [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] von plebrother (MIT License).
 [/list]

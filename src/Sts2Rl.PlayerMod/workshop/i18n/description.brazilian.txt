@@ -22,7 +22,7 @@ Um assistente de IA que pode sugerir jogadas ou jogar automaticamente por você.
 
 [h2]Recursos — Cooperativo / Multijogador[/h2]
 [list]
-[*] [b]Troca automática para modelo coop[/b]: no multijogador carrega automaticamente o modelo cooperativo (prefere o modelo 2P dedicado se disponível; caso contrário, usa o COOP geral).
+[*] [b]Troca automática para modelo coop[/b]: no multijogador (2 a 4 jogadores) carrega automaticamente o modelo cooperativo SpireNet-Universal. No coop não são exibidos a taxa de vitória, os andares restantes nem os valores ~.
 [*] [b]Apenas seu lugar e visão de equipe[/b]: lê mãos visíveis, status e votações (mapa / evento / tesouro) dos aliados, controlando somente o seu lugar e exibindo emblemas apenas nas suas cartas e botões.
 [*] [b]Espera de suporte e fogueiras[/b]: coopera com curas na fogueira e aguarda cartas de suporte aliadas (limite de 6,5 s ou F7 para pular).
 [*] [b]Tolerância a Save & Load[/b]: se recupera normalmente após salvar/carregar no solo e no multijogador.
@@ -31,7 +31,7 @@ Um assistente de IA que pode sugerir jogadas ou jogar automaticamente por você.
 [h2]Taxas de vitória em avaliação cega A10[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, média 91.8%)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Multijogador (A10, avaliação cega)[/b]: [b]2P[/b] 37.3% (224/600 partidas, modelo 2P dedicado COOP_2P.snm) | [b]4P[/b] 66.7% (16/24 partidas, COOP.snm) | [b]3P[/b] usa COOP.snm, sem avaliação separada
+[*] [b]Multijogador (A10, avaliação cega, COOP.snm)[/b]: [b]2P[/b] 59.2% (161/272 partidas) | [b]3P[/b] 91.1% (41/45 partidas) | [b]4P[/b] 95.2% (60/63 partidas)
 [/list]
 
 [h2]Atalhos[/h2]
@@ -52,6 +52,8 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 [h2]Atualizações recentes[/h2]
 [b]v0.2.3[/b]
 [list]
+[*] Modelo cooperativo muito mais forte.
+[*] No coop, a taxa de vitória, os andares restantes e os valores ~ deixam de ser exibidos (o novo modelo não os estima bem).
 [*] Números com ~ para comparar as opções antes de escolher.
 [*] Fora de combate a vitória não conta mais escolhas ainda não feitas.
 [*] A taxa de vitória mostra quanto a última ação a alterou.
@@ -71,4 +73,5 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 [h2]Créditos[/h2]
 [list]
 [*] Os pesos de modelo e o código de observação incluídos são derivados de [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] e [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] por YuuLuo (Licença MIT, Copyright (c) 2026 YuuLuo). Veja [code]THIRD_PARTY_NOTICES.md[/code] na pasta do mod para o texto completo da licença.
+[*] O modelo cooperativo é o [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] de plebrother (Licença MIT).
 [/list]

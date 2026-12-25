@@ -745,6 +745,9 @@ def export_spirenet_checkpoint(
         "catalog_hash": int(catalog.hash),
         "reset_flags": reset_flags,
         "floors_scale": floors_scale,
+        # SpireNet-Universal trained its win / floors heads with long multi-seat episodes masked
+        # (rollout.max_pending_steps), so they are unusable there; see its model card.
+        "multiseat_outcome_heads": not extra.get("universal", False),
         "model_config": {
             "d_model": int(mc.d_model),
             "n_layers": int(mc.n_layers),

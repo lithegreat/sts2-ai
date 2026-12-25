@@ -1,0 +1,20 @@
+{
+  "repository": "plebrother/spirenet-universal",
+  "commit": "e323226",
+  "license": "MIT",
+  "file": "universal/UNIVERSAL-distill-u3734-291M-ema.pt",
+  "url": "https://github.com/plebrother/spirenet-universal/raw/e323226/weights/UNIVERSAL-distill-u3734-291M-ema.pt",
+  "sha256": "a52d6a35094dde8c87d4a9bdf81f4a321b142ffc743a3ce36924c71386a10b1e",
+  "eval": {
+    "updates": 3734,
+    "games": 100,
+    "wins": 79,
+    "win_rate": 0.79,
+    "mean_floor": 45.45,
+    "by_party": {
+      "2p": {"games": 40, "wins": 22, "win_rate": 0.55},
+      "3p": {"games": 25, "wins": 25, "win_rate": 1.0},
+      "4p": {"games": 35, "wins": 32, "win_rate": 0.9143}
+    }
+  }
+}

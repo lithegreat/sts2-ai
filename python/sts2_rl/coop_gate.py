@@ -5,10 +5,14 @@ Used by ``scripts/package_player_mod.py`` and ``scripts/check_spirenet_and_relea
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 from pathlib import Path
 from typing import Any, Callable
+
+# Third-party universal co-op checkpoint that competes for the "coop" slot, pinned with its blind eval.
+UNIVERSAL_MANIFEST = Path(__file__).resolve().parents[2] / "schemas" / "spirenet" / "universal_release.json"
 
 # Slot -> (run directories, best checkpoint file name)
 SLOTS: dict[str, tuple[tuple[str, ...], str]] = {
@@ -51,10 +55,28 @@ def _wilson_lower(wins: int, games: int, z: float = 1.96) -> float:
     return (p + z * z / (2 * games) - spread) / (1 + z * z / games)
 
 
+def pinned_universal(weights_dir: Path, manifest: Path = UNIVERSAL_MANIFEST) -> tuple[Path, dict[str, Any]]:
+    """The pinned universal checkpoint and its eval record. A missing or altered file is an error,
+    so that packaging cannot silently fall back to weaker models."""
+    pinned = json.loads(manifest.read_text(encoding="utf-8"))
+    checkpoint = weights_dir / pinned["file"]
+    if not checkpoint.is_file():
+        raise FileNotFoundError(f"Missing pinned universal co-op weights: download {pinned['url']} to {checkpoint}")
+    digest = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+    if digest != pinned["sha256"]:
+        raise ValueError(f"{checkpoint}: sha256 {digest} does not match {manifest.name} ({pinned['sha256']})")
+    return checkpoint, pinned["eval"]
+
+
 def select_coop_models(
-    run_root: Path, read_updates: Callable[[Path], int] = _checkpoint_updates
+    run_root: Path,
+    read_updates: Callable[[Path], int] = _checkpoint_updates,
+    weights_dir: Path | None = None,
+    manifest: Path = UNIVERSAL_MANIFEST,
 ) -> dict[str, Any]:
     """Best evaluated checkpoint per slot; unevaluated checkpoints are never shipped.
+
+    With ``weights_dir``, the pinned universal checkpoint is also a candidate for "coop".
 
     Candidates are ranked by the 95% Wilson lower bound of their win rate, so a lucky short
     panel cannot outrank a long one. The 2P model is dropped only when the universal model it
@@ -64,7 +86,7 @@ def select_coop_models(
     notes: list[str] = []
     records: dict[str, dict[str, Any]] = {}
     for slot, (runs, file_name) in SLOTS.items():
-        candidates: list[tuple[float, float, Path, dict[str, Any]]] = []
+        found: list[tuple[Path, dict[str, Any]]] = []
         for run in runs:
             checkpoint = run_root / run / "ckpt" / file_name
             if not checkpoint.is_file():
@@ -73,6 +95,11 @@ def select_coop_models(
             if record is None or not record.get("games"):
                 notes.append(f"{slot}: {checkpoint} has no blind-eval record, skipped")
                 continue
+            found.append((checkpoint, record))
+        if slot == "coop" and weights_dir is not None:
+            found.append(pinned_universal(weights_dir, manifest))
+        candidates: list[tuple[float, float, Path, dict[str, Any]]] = []
+        for checkpoint, record in found:
             score = _wilson_lower(int(record.get("wins", 0)), int(record["games"]))
             candidates.append((score, float(record.get("mean_floor", 0.0)), checkpoint, record))
         if not candidates:
@@ -103,8 +130,13 @@ def select_coop_models(
 def main() -> int:
     ap = argparse.ArgumentParser(description="Select co-op checkpoints to package, as JSON.")
     ap.add_argument("--run-root", type=Path, required=True)
+    ap.add_argument("--weights-dir", type=Path, help="Folder holding the pinned universal checkpoint.")
     args = ap.parse_args()
-    print(json.dumps(select_coop_models(args.run_root)))
+    try:
+        result = select_coop_models(args.run_root, weights_dir=args.weights_dir)
+    except (FileNotFoundError, ValueError) as exc:
+        result = {"error": str(exc)}
+    print(json.dumps(result))
     return 0
 
 

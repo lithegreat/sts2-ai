@@ -10,7 +10,7 @@
 
 1. **玩家下载即用的游戏内 AI 助手 / 自动游玩 Mod（`Sts2AiAutoPlay`）**：
    - **单人模式**：直接内置 MIT 许可 **SpireNet v2.2 全 6 角色专精模型**（导出为纯 .NET 9 `.snm` 权重，A10 综合胜率 91.83%），安装即用。
-   - **多人联机模式**：自动切换至专门针对 **2P / 3P / 4P 多人合作**微调的 `.snm` 模型（`COOP_2P.snm` / `COOP.snm`），只操作本地玩家席位，同时理解队友的可见手牌、状态、地图/事件/宝箱投票与营火互助，内置联机让先与读档重载韧性。
+   - **多人联机模式**：自动切换至 **2P / 3P / 4P 多人合作** `.snm` 模型（`COOP.snm`，内置 SpireNet-Universal），只操作本地玩家席位，同时理解队友的可见手牌、状态、地图/事件/宝箱投票与营火互助，内置联机让先与读档重载韧性。
    - **零外部依赖**：纯托管 .NET 9 SIMD 本地推理，**不需要安装 Python、PyTorch、CUDA 或任何原生 DLL**。
 2. **基于 SpireNet 的多人合作（Co-op）强化学习微调管线**：
    - 放弃在本地从零重训单人模型的重复工作，直接以 SpireNet 强模型为起点，依托 `third_party/spirenet` 高速无头宿主与异步 PPO 栈微调 **2P / 3P / 4P 全 6 角色 A10 多人策略**，通过严格盲测评估后再导出部署给玩家 Mod。
@@ -61,7 +61,7 @@
 python scripts/package_player_mod.py
 ```
 
-脚本会自动完成：编译 `Sts2AiAutoPlay`、导出 6 个单人专精 `.snm` 与达标的多人 `COOP.snm` / `COOP_2P.snm`、在 `dist\Sts2AiAutoPlay\` 生成一键安装脚本，并同步在 `dist\Sts2AiAutoPlay_Workshop\` 构建通过规则 1–5 PE 自检的 Steam Workshop 上传工作区。
+脚本会自动完成：编译 `Sts2AiAutoPlay`、导出 6 个单人专精 `.snm` 与多人 `COOP.snm`（需先按 [SPIRENET_COOP.md](./SPIRENET_COOP.md) 放好固定的通用合作权重）、在 `dist\Sts2AiAutoPlay\` 生成一键安装脚本，并同步在 `dist\Sts2AiAutoPlay_Workshop\` 构建通过规则 1–5 PE 自检的 Steam Workshop 上传工作区。
 
 #### 第 2 步：安装到游戏
 > 要求游戏使用 `public-beta` 分支（`v0.115.0` 及以上），不支持正式版。Mod 依赖该版本新增的 `extra_dlls` 与 `ModStorage`，旧版游戏加载时会报 `System.Reflection.ReflectionTypeLoadException`；清单中的 `min_game_version` 让旧版游戏改为提示版本不支持。

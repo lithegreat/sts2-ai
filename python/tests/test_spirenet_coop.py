@@ -1,6 +1,7 @@
 """Focused unit tests for SpireNet co-op configuration, curriculum, and shared constants."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -157,6 +158,21 @@ def test_coop_gate_ranks_checkpoints_by_their_own_eval(tmp_path: Path) -> None:
     picked = select_coop_models(tmp_path, updates)
     assert picked["coop"]["win_rate"] == pytest.approx(0.6)
     assert picked["coop_2p"] is None  # the universal model is already better at 2P
+
+    weights = tmp_path / "weights"
+    weights.mkdir()
+    (weights / "u.pt").write_bytes(b"pinned")
+    manifest = tmp_path / "universal.json"
+    manifest.write_text(json.dumps({
+        "file": "u.pt", "url": "https://example.invalid/u.pt", "sha256": hashlib.sha256(b"pinned").hexdigest(),
+        "eval": record(1, 0.8, games=80),
+    }))
+    picked = select_coop_models(tmp_path, updates, weights, manifest)
+    assert picked["coop"]["checkpoint"] == str(weights / "u.pt")
+
+    (weights / "u.pt").write_bytes(b"altered")
+    with pytest.raises(ValueError, match="sha256"):
+        select_coop_models(tmp_path, updates, weights, manifest)
 
 
 def test_2p_curriculum_ramps_a5_a10_before_graduating() -> None:

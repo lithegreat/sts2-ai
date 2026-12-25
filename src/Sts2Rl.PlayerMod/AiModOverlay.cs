@@ -743,17 +743,28 @@ public sealed class AiModOverlay
             _alertBannerPanel.Visible = false;
         }
 
-        // Forced single-action steps skip inference (NaN win probability): keep the last real evaluation.
-        bool evaluated = float.IsFinite(pred.WinProbability);
+        // Forced single-action steps skip inference (NaN value): keep the last real evaluation.
+        bool evaluated = float.IsFinite(pred.Value);
         if (evaluated)
         {
-            float winPct = Math.Clamp(pred.WinProbability, 0f, 1f);
-            _kpiWin.SetValue($"{winPct * 100f:0.0}%", HudTheme.GetWinRateColor(winPct, _activeLang));
             _kpiValue.SetValue($"{pred.Value:+0.00;-0.00}", HudTheme.GetValueColor(pred.Value, _activeLang));
-            _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, pred.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
-            _lastWinPct = winPct;
-            _winDelta.Observe(winPct, stateKey);
-            _kpiWin.SetDelta(ShownWinDelta, _activeLang);
+            // Some co-op models have no usable win probability / floors forecast (NaN).
+            if (float.IsFinite(pred.WinProbability))
+            {
+                float winPct = Math.Clamp(pred.WinProbability, 0f, 1f);
+                _kpiWin.SetValue($"{winPct * 100f:0.0}%", HudTheme.GetWinRateColor(winPct, _activeLang));
+                _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, pred.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
+                _lastWinPct = winPct;
+                _winDelta.Observe(winPct, stateKey);
+                _kpiWin.SetDelta(ShownWinDelta, _activeLang);
+            }
+            else
+            {
+                _kpiWin.SetValue("-", HudTheme.TextPrimary);
+                _kpiFloors.SetValue("-", HudTheme.TextPrimary);
+                _lastWinPct = float.NaN;
+                ResetWinDelta();
+            }
         }
         RefreshCompactBadgeText();
         _kpiWin.SetCaption(s.KpiWin);

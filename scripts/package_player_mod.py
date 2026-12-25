@@ -82,6 +82,8 @@ if exist "%MOD_SRC%data\spirenet\fair-localization-eng.json" copy /Y "%MOD_SRC%d
 if exist "%MOD_SRC%data\i18n\*.json" copy /Y "%MOD_SRC%data\i18n\*.json" "%DEST%\data\i18n\" >nul
 if exist "%MOD_SRC%models\*.snm" (
     if not exist "%DEST%\models" mkdir "%DEST%\models"
+    rem A COOP_2P.snm left by an older version would still win the 2P routing.
+    if not exist "%MOD_SRC%models\COOP_2P.snm" if exist "%DEST%\models\COOP_2P.snm" del /Q "%DEST%\models\COOP_2P.snm"
     copy /Y "%MOD_SRC%models\*.snm" "%DEST%\models\" >nul
 )
 
@@ -92,7 +94,7 @@ echo   F7  = Step Once (execute 1 best AI action immediately)
 echo   F8  = Cycle Mode (OFF / ADVISOR / AUTO COMBAT / AUTO FULL RUN)
 echo   F9  = Cycle Auto-Play Speed (0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s)
 echo   F10 = Collapse / Expand AI HUD Panel
-echo Built-in models: 6 solo SpireNet specialists (models\^<CHARACTER^>.snm) + co-op (models\COOP.snm / COOP_2P.snm).
+echo Built-in models: 6 solo SpireNet specialists (models\^<CHARACTER^>.snm) + co-op (models\COOP.snm).
 echo.
 pause
 exit /b 0
@@ -115,8 +117,8 @@ Features:
 - Supports Singleplayer & Multiplayer Co-op (uses official ActionQueueSynchronizer,
   VoteForMapCoordAction, and MerchantSynchronizer; only controls local player).
 - Automatic mode-aware model loading: singleplayer uses dedicated per-character v2.2 specialist
-  models (models\<CHARACTER>.snm); multiplayer co-op automatically switches to the RL fine-tuned
-  co-op models when bundled (models\COOP_2P.snm for 2P, models\COOP.snm otherwise).
+  models (models\<CHARACTER>.snm); multiplayer co-op automatically switches to the co-op model
+  (models\COOP.snm).
 - Built-in player-side UXGuard (prevents pointless potion discards, prioritizes free
   gold/relic rewards, bans detected non-combat loops), duplicate-action suppression,
   and auto-pause after 5 consecutive execution failures.
@@ -143,6 +145,8 @@ Credits & Open-Source Attribution:
   Built-in 6-character specialist AI weights (v2.2 19M) and fair-play observation encoding are
   derived from SpireNet (https://github.com/YuuLuo/spirenet) and spire-advisor
   (https://github.com/YuuLuo/spire-advisor) by YuuLuo, used under the MIT License.
+  Built-in co-op weights are SpireNet-Universal
+  (https://github.com/plebrother/spirenet-universal) by plebrother, used under the MIT License.
   See THIRD_PARTY_NOTICES.md for the full license text.
 """
 
@@ -193,12 +197,15 @@ def export_coop_models(args: argparse.Namespace, models_dir: Path) -> None:
     chosen = {"coop": args.coop_checkpoint, "coop_2p": args.coop_2p_checkpoint}
     if None in chosen.values():
         output = capture(
-            [venv_python(), "-m", "sts2_rl.coop_gate", "--run-root", data_path("artifacts/runs")],
+            [venv_python(), "-m", "sts2_rl.coop_gate", "--run-root", data_path("artifacts/runs"),
+             "--weights-dir", data_path(".tools/spirenet-weights")],
             env=python_env(),
         )
         if output is None:
             raise ScriptError("sts2_rl.coop_gate failed (run it by hand to see why)")
         gate = json.loads(output)
+        if "error" in gate:
+            raise ScriptError(gate["error"])
         for note in gate["notes"]:
             print(f"  [WARN] {note}")
         for slot, path in chosen.items():

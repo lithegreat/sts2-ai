@@ -88,6 +88,8 @@ public sealed partial class SpireNetModel
     public int CatalogHash { get; }
     public int ResetFlags { get; }
     public float FloorsScale { get; }
+    // False: win probability and remaining floors are NaN on frames with more than one seat.
+    public bool MultiSeatOutcomeHeads { get; }
 
     public int DModel { get; }
     public int NLayers { get; }
@@ -206,6 +208,7 @@ public sealed partial class SpireNetModel
         CatalogHash = meta.GetProperty("catalog_hash").GetInt32();
         ResetFlags = meta.GetProperty("reset_flags").GetInt32();
         FloorsScale = meta.TryGetProperty("floors_scale", out var fs) ? fs.GetSingle() : 50f;
+        MultiSeatOutcomeHeads = !meta.TryGetProperty("multiseat_outcome_heads", out var mh) || mh.GetBoolean();
 
         JsonElement mc = meta.GetProperty("model_config");
         DModel = mc.GetProperty("d_model").GetInt32();

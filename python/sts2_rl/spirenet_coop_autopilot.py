@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from .coop_config import PROFILE_PRESET_MAP
+from .coop_gate import select_coop_models
 from .runtime_overrides import (
     RUNTIME_OVERRIDES_FILENAME,
     compute_closed_loop_overrides,
@@ -901,6 +902,15 @@ def _run_blind_eval_subprocess(
     return json.loads(out_json.read_text(encoding="utf-8"))
 
 
+def _packaging_would_ship(run_root: Path, checkpoint: Path) -> bool:
+    """Whether ``coop_gate`` would package ``checkpoint``, e.g. over the pinned universal weights."""
+    try:
+        picked = select_coop_models(run_root, weights_dir=REPO_ROOT / ".tools" / "spirenet-weights")
+    except (OSError, ValueError):
+        return False
+    return any(m and Path(m["checkpoint"]) == checkpoint for m in (picked["coop"], picked["coop_2p"]))
+
+
 def _export_best_snm(checkpoint_path: Path, dst_paths: list[Path]) -> None:
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
@@ -1360,10 +1370,11 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                             pass
                     mod_dst = MOD_COOP_2P_SNM if is_2p_mode else MOD_COOP_SNM
                     export_targets = [run_dir / ("best_COOP_2P.snm" if is_2p_mode else "best_COOP.snm")]
-                    if wr >= deploy_threshold:
+                    deploy = wr >= deploy_threshold and _packaging_would_ship(args.run_root, best_pt)
+                    if deploy:
                         export_targets.append(mod_dst)
                     _export_best_snm(best_pt, export_targets)
-                    deployed = f" and BEAT threshold (>={deploy_threshold*100:.1f}%) -> updated {mod_dst}" if wr >= deploy_threshold else f" (kept in run dir until WR >= {deploy_threshold*100:.1f}%)"
+                    deployed = f" -> updated {mod_dst}" if deploy else f" (kept in run dir: below {deploy_threshold*100:.1f}% or weaker than the packaged model)"
                     log(f"NEW BEST {mode_label} A10 MODEL! Saved {best_pt.name}{deployed} (WR={wr*100:.1f}%, floor={fl:.1f})")
 
                 _log_eval_tb(run_dir / "tb", summary, float(state["best_eval_wr"]))

@@ -22,7 +22,7 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
 
 [h2]Key Features — Co-op / Multiplayer[/h2]
 [list]
-[*] [b]Automatic Co-op Model Routing[/b]: Switches to the co-op-trained model automatically in multiplayer (prefers the dedicated 2P model when bundled, otherwise uses the universal COOP model).
+[*] [b]Automatic Co-op Model Routing[/b]: Switches to the co-op model SpireNet-Universal automatically in multiplayer (2–4 players). Co-op shows no win rate, remaining floors, or ~ numbers.
 [*] [b]Local Seat Only & Team Awareness[/b]: Reads teammate visible hands, statuses, and map/event/treasure votes while controlling only your own seat and rendering floating badges solely on your cards and buttons.
 [*] [b]Co-op Yield & Campfire Support[/b]: Cooperates on campfire heals and waits briefly when teammates have high-priority support cards to play (6.5s timeout, or press F7 to skip).
 [*] [b]Save & Load Resilience[/b]: Recovers cleanly after solo or multiplayer Save & Load without getting stuck.
@@ -31,7 +31,7 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
 [h2]A10 Blind Eval Win Rates[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% avg)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Multiplayer (A10 blind eval)[/b]: [b]2P[/b] 37.3% (224/600 games, dedicated 2P model COOP_2P.snm) | [b]4P[/b] 66.7% (16/24 games, COOP.snm) | [b]3P[/b] uses COOP.snm, not benchmarked separately
+[*] [b]Multiplayer (A10 blind eval, COOP.snm)[/b]: [b]2P[/b] 59.2% (161/272 games) | [b]3P[/b] 91.1% (41/45 games) | [b]4P[/b] 95.2% (60/63 games)
 [/list]
 
 [h2]Hotkeys[/h2]
@@ -50,6 +50,8 @@ If you like it, please give it a thumbs up.
 [h2]Recent Updates[/h2]
 [b]v0.2.3[/b]
 [list]
+[*] Much stronger co-op model.
+[*] Co-op no longer shows the win rate, remaining floors, or ~ numbers (the new model cannot estimate them there).
 [*] Options show ~ numbers so you can compare them before choosing.
 [*] Outside combat the win rate no longer counts choices you have not made yet.
 [*] The win rate shows how much the latest step changed it.
@@ -69,4 +71,5 @@ If you like it, please give it a thumbs up.
 [h2]Credits[/h2]
 [list]
 [*] Bundled character weights and observation code are derived from [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] and [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] by YuuLuo (MIT License, Copyright (c) 2026 YuuLuo). See [code]THIRD_PARTY_NOTICES.md[/code] in the mod folder for the full license text.
+[*] The co-op model is [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] by plebrother (MIT License).
 [/list]

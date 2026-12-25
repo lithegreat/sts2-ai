@@ -146,7 +146,7 @@ python -m sts2_rl.spirenet_coop_autopilot --eval-only --party-mode mixed --check
 3. **合作模型门控部署（`COOP.snm` / `COOP_2P.snm`）**：
    - `mixed` / `4p` 模式：每次刷新最佳模型保存 `best_coop_4p_a10.pt` 并导出 `best_COOP.snm` 至运行目录；仅当盲测胜率达到门槛（默认 `MIN_MOD_DEPLOY_WR = 0.50`，若存在 `specialist_4p_a10_baseline.json` 则为 `max(0.30, baseline_wr + 0.05)`）时，才同步部署到 `dist/Sts2AiAutoPlay/models/COOP.snm`。
    - `2p` 模式：每次刷新最佳模型保存 `best_coop_2p_a10.pt` 并导出 `best_COOP_2P.snm`；达到 `0.45` 门槛后同步部署到 `dist/Sts2AiAutoPlay/models/COOP_2P.snm`。
-   - 以上门槛只管训练期间的自动部署；正式打包按下文“打包选模”规则重新导出。
+   - 两种模式都还要求“打包选模”会选中这份新权重（例如胜过内置的通用权重），否则只留在运行目录；正式打包按下文“打包选模”规则重新导出。
 
 ---
 
@@ -210,6 +210,8 @@ python -m sts2_rl.spirenet_tb_bridge --run-dir ../artifacts/runs/spirenet_coop_a
 
 - **按人数合作模型路由（`CharacterModelResolver.ResolveCoopSnm`）**：联机时按 `playerCount` 依次查找 `models/COOP_{2P,3P}_<CHAR>.snm` / `models/<CHAR>_COOP_{2P,3P}.snm` → `models/COOP_{2P,3P}.snm` → `models/COOP_<CHAR>.snm` → `models/COOP.snm` → 单人专精 `models/<CHAR>.snm`（例如 2P 优先使用 `COOP_2P.snm`，3P/4P 使用 `COOP.snm`）。
 - **打包选模（`python/sts2_rl/coop_gate.py`）**：`scripts/package_player_mod.py` 与 `scripts/check_spirenet_and_release.py` 按各权重自身的盲测记录选取每个槽位最好的 `best_coop_*.pt`（按胜率的 95% Wilson 置信下界排序，避免小样本偶然高分胜出；2P 同时比较 v2.2 与旧版 run）；没有盲测记录的权重不打包。仅当 `COOP.snm` 实测 2P 胜率不低于 2P 专用模型时跳过 `COOP_2P.snm`。显式传入 `--coop-checkpoint` / `--coop-2p-checkpoint` 可覆盖自动选择。
+- **内置通用合作权重（[SpireNet-Universal](https://github.com/plebrother/spirenet-universal)，MIT）**：`schemas/spirenet/universal_release.json` 固定来源、SHA-256 与盲测记录，权重放在 `.tools/spirenet-weights/universal/`，作为 `COOP` 槽候选参与上述排序；缺失或哈希不符时打包报错。它按 v0.114.0 词表训练（与 Mod 随包词表一致），胜率头与层数头在多人帧上失准，导出时写入 `multiseat_outcome_heads=false`，Mod 在联机时不显示胜率、剩余层数和选项收益。
+  - 2026-12-25 在本项目评估种子上、v0.115.0 宿主、PyTorch fp32：2P 161/272（59.2%）、3P 41/45、4P 60/63；同批 2P 配对 200 局胜 120 局，原 2P 合作模型胜 58 局。141 个真实多人帧上，纯 .NET 的 fp32 与 int8 首选动作均与 PyTorch 一致。
 - **联机公平观测与悬浮角标修复（`Sts2Rl.SpireObs`）**：
   - `RunContext.SeatScreen` / `SeatStatusBits` 通过公开 UI 可见同步器（`PeerInputSynchronizer`、`CombatManager`、`MapSelectionSynchronizer`、`EventSynchronizer`、`TreasureRoomRelicSynchronizer`、`RestSiteChoices`）补全多人各席位状态，消除原单人桩抛出的异常。
   - `RoomDecisions` 填充多人地图、共享事件与宝箱遗物的 `SeatVotes`（并在联机宝箱房跳过 `Skip` 动作）。

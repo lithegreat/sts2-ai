@@ -73,7 +73,11 @@ internal static partial class Program
             logits = res.Logits,
             probs = res.Probabilities,
         };
-        Console.WriteLine(JsonSerializer.Serialize(output));
+        // Win probability is NaN for models without multi-seat outcome heads.
+        Console.WriteLine(JsonSerializer.Serialize(output, new JsonSerializerOptions
+        {
+            NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
+        }));
         return 0;
     }
 

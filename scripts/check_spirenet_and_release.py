@@ -97,11 +97,15 @@ def main(argv: list[str] | None = None) -> None:
 
     # The co-op checkpoints packaging will ship, with their own blind-eval records.
     output = capture(
-        [venv_python(), "-m", "sts2_rl.coop_gate", "--run-root", data_path("artifacts/runs")], env=python_env()
+        [venv_python(), "-m", "sts2_rl.coop_gate", "--run-root", data_path("artifacts/runs"),
+         "--weights-dir", data_path(".tools/spirenet-weights")],
+        env=python_env(),
     )
     if output is None:
         raise ScriptError("sts2_rl.coop_gate failed (run it by hand to see why)")
     gate = json.loads(output)
+    if "error" in gate:
+        raise ScriptError(gate["error"])
     for note in gate["notes"]:
         log(f"[WARN] {note}")
     hashes: dict[str, str] = {}
