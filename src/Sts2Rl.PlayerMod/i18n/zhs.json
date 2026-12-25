@@ -29,6 +29,7 @@
   "BadgesTooltip": "开启或隐藏手牌、地图节点和按钮上的推荐百分比角标",
 
   "DeltaThresholdTooltip": "胜率变化达到该值（百分点）才显示：左键下一档 · 右键上一档",
+  "ForecastTooltip": "带 ~ 的数值：假设选了这一项后的预计胜率变化（估算）",
   "KpiWin": "胜率",
   "KpiValue": "局势分",
   "KpiEstHp": "预计血量",

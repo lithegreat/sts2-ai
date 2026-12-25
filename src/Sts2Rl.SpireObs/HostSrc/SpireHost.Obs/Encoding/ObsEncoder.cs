@@ -17,6 +17,9 @@ using SpireHost.Obs.Vocab;
 
 namespace SpireHost.Obs.Encoding;
 
+/// <summary>A player's deck and gold as they would be after a choice the UI offers (HUD what-if).</summary>
+public sealed record HypotheticalDeck(Player Player, IReadOnlyList<CardModel> Cards, int Gold);
+
 /// <summary>
 /// obs-schema-v1 encoder: <see cref="Decision"/> (+ <c>decision.Episode</c>) -> frame bytes.
 ///
@@ -51,6 +54,8 @@ public sealed partial class ObsEncoder
     private readonly FrameWriter _w = new FrameWriter();
 
     public EncoderOptions Options = new EncoderOptions();
+    /// <summary>Set only while encoding a what-if frame; null for real frames.</summary>
+    public HypotheticalDeck? WhatIf;
     public readonly EncoderStats Stats = new EncoderStats();
 
     /// <summary>Frames encoded by all encoders of this process (module counter obs.frames_encoded).</summary>
@@ -493,9 +498,10 @@ public sealed partial class ObsEncoder
             row[SeatC.Alive] = c.IsAlive ? 1 : 0;
             row[SeatC.Hp] = c.CurrentHp;
             row[SeatC.MaxHp] = c.MaxHp;
-            row[SeatC.Gold] = p.Gold;
+            HypotheticalDeck? whatIf = WhatIf?.Player == p ? WhatIf : null;
+            row[SeatC.Gold] = whatIf?.Gold ?? p.Gold;
             row[SeatC.PotionSlots] = p.MaxPotionCount;
-            row[SeatC.DeckCount] = p.Deck.Cards.Count;
+            row[SeatC.DeckCount] = DeckOf(p).Count;
             PlayerCombatState? pcs = _inCombat ? p.PlayerCombatState : null;
             if (pcs == null)
             {

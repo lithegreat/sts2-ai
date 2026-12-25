@@ -13,6 +13,7 @@
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
 
 **中文**
+- 选牌奖励、商店买牌、删牌和升级时，每个选项旁显示预计的胜率变化（估算值，带 ~）。
 - 胜率旁显示最近一步操作带来的胜率变化（胜率、局势分、预计血量的颜色按各地股市习惯，中文界面红涨绿跌）。
 - 胜率变化的显示阈值可在面板上调整（默认 0.3 个百分点）。
 - 遇到模型没见过的牌（游戏新增或其他 Mod 添加）时，面板会显示警告并列出牌名。
@@ -22,6 +23,7 @@
 - 等待下一步时面板不再清空，仍可查看胜率等信息。
 
 **English**
+- Card rewards, shop cards, card removal and upgrades now show the estimated win rate change next to each option (marked ~).
 - The win rate now shows how much the latest step changed it (win rate, value and HP colors follow the local stock market convention; green up, red down in English).
 - The smallest win rate change to show is adjustable on the panel (default 0.3 points).
 - The panel now warns you and lists the names when it sees cards the model does not know (new game cards or cards from other mods).

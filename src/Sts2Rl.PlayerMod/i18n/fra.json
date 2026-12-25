@@ -29,6 +29,7 @@
   "BadgesTooltip": "Afficher ou masquer les pourcentages sur les cartes, nœuds et boutons",
 
   "DeltaThresholdTooltip": "Afficher les écarts de victoire d'au moins ce nombre de points : clic gauche suivant · clic droit précédent",
+  "ForecastTooltip": "~ : variation estimée du taux de victoire si vous choisissez cette option",
   "KpiWin": "VICT. %",
   "KpiValue": "VALEUR",
   "KpiEstHp": "PV EST.",

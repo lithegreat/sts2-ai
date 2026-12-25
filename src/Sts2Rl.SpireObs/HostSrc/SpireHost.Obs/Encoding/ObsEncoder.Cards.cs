@@ -113,7 +113,7 @@ public sealed partial class ObsEncoder
             // DECK is public for every seat (NMultiplayerPlayerExpandedState.cs:211-217)
             for (int s = 0; s < _nSeats; s++)
             {
-                EncodeMultiset(players[s].Deck.Cards, Zone.Deck, s);
+                EncodeMultiset(DeckOf(players[s]), Zone.Deck, s);
             }
             if (HostProfile.On)
             {
@@ -129,6 +129,8 @@ public sealed partial class ObsEncoder
             }
         }
     }
+
+    private IReadOnlyList<CardModel> DeckOf(Player p) => WhatIf?.Player == p ? WhatIf.Cards : p.Deck.Cards;
 
     /// <summary>
     /// The CanPlay results of a seat's hand that the COMBAT handler evaluated for this very decision (CombatContext, contract

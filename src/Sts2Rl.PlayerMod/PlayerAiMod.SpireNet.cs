@@ -41,6 +41,7 @@ public static partial class PlayerAiMod
     private static string _unsupportedRouteKey = string.Empty;
     private static string _lastWaitNote = string.Empty;
     private static readonly Dictionary<string, CardModel?> UnknownCardModels = new(StringComparer.Ordinal);
+    private static readonly WhatIfForecast WhatIf = new();
     private static bool _spireHooksInstalled;
     private static int _spireStepId;
     private static ulong _lastSpireDispatchedHash;
@@ -212,6 +213,7 @@ public static partial class PlayerAiMod
         _trackedRelicCount = 0;
         SkippedCardRewards.Clear();
         SpireCycleGuard.Reset();
+        WhatIf.Reset();
         CoopYield.Reset();
         Assist.CurrentSelection = null;
         _overlay?.ResetEvaluation();
@@ -585,6 +587,30 @@ public static partial class PlayerAiMod
             parsedFrame.NActions,
             extraBans);
         TickTimings.Record(TickStage.Encode, encodeStart);
+        // Read before what-if encoding below overwrites the set.
+        string unknownCards = DescribeUnknownCards(_spireFrameSource.Vocab.UnknownCards);
+
+        // Verify the last screen's prediction, then encode at most one what-if frame per tick. It has to happen
+        // before the first await, while the decision still matches the screen.
+        WhatIf.Begin(frameHash, scan.Decision, scan.LocalSeat);
+        DeckChange? change = WhatIf.Next();
+        byte[]? whatIfBytes = null;
+        if (change != null)
+        {
+            try
+            {
+                whatIfBytes = DeckWhatIf.Encode(
+                    _spireFrameSource, scan.Decision, change, localPlayer, _spireScanner.Episode, _spireStepId);
+            }
+            catch (Exception ex)
+            {
+                GD.PrintErr($"[Sts2AiAutoPlay] What-if encode failed for {change.Key}: {ex.Message}");
+            }
+            if (whatIfBytes == null)
+            {
+                WhatIf.Store(change, float.NaN);
+            }
+        }
 
         SpireNetModel activeSnm = _activeSnm;
         SaveLoadSnapshot genBefore = CaptureSaveLoadSnapshot();
@@ -607,6 +633,21 @@ public static partial class PlayerAiMod
             SpirePredictionCache.Store(activeSnm, frameHash, bannedActions, pred, inferMs);
         }
 
+        if (whatIfBytes != null)
+        {
+            float predictedWin = float.NaN;
+            try
+            {
+                predictedWin = await Task.Run(
+                    () => activeSnm.Predict(SpireNetFrame.Parse(whatIfBytes), bannedActions).WinProbability);
+            }
+            catch (Exception ex)
+            {
+                GD.PrintErr($"[Sts2AiAutoPlay] What-if inference failed for {change!.Key}: {ex.Message}");
+            }
+            WhatIf.Store(change!, predictedWin);
+        }
+
         // Strict SL/reload generation check after async inference: never dispatch a pre-SL prediction
         // onto a newly loaded run, combat, or room (including co-op teammate-triggered SL).
         if (_mode == AiModMode.Off
@@ -621,6 +662,7 @@ public static partial class PlayerAiMod
         }
 
         long nowMs = clock.ElapsedMilliseconds;
+        WhatIf.Verify(localPlayer, run.TotalFloor, pred.WinProbability);
         SpireNetPrediction displayPred = pred;
         bool shouldYieldToTeammate = false;
         string bannerText = _pauseBanner;
@@ -684,7 +726,6 @@ public static partial class PlayerAiMod
             CoopYield.Reset();
         }
 
-        string unknownCards = DescribeUnknownCards(_spireFrameSource.Vocab.UnknownCards);
         if (unknownCards.Length > 0 && !(bannerIsError && bannerText.Length > 0))
         {
             string warning = strings.WarnUnknownCards(unknownCards);
@@ -711,7 +752,8 @@ public static partial class PlayerAiMod
             showBadges,
             bannerIsError,
             localSeat: scan.LocalSeat,
-            stateKey: frameHash);
+            stateKey: frameHash,
+            forecast: WhatIf.Deltas(pred.WinProbability));
         TickTimings.Record(TickStage.Hud, hudStart);
 
         bool stepNow = _stepOnceRequested;

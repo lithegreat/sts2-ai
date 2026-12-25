@@ -29,6 +29,7 @@
   "BadgesTooltip": "Prozentmarken auf Karten, Kartenknoten und Knöpfen ein-/ausblenden",
 
   "DeltaThresholdTooltip": "Siegquoten-Änderungen ab so vielen Punkten anzeigen: Linksklick weiter · Rechtsklick zurück",
+  "ForecastTooltip": "~ = geschätzte Änderung der Siegquote, wenn du diese Option nimmst",
   "KpiWin": "SIEG %",
   "KpiValue": "WERT",
   "KpiEstHp": "LP ERW.",

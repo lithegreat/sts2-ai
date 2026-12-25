@@ -721,7 +721,8 @@ public sealed class AiModOverlay
         bool showFloatingBadges,
         bool alertIsError = true,
         int localSeat = -1,
-        ulong stateKey = 0)
+        ulong stateKey = 0,
+        IReadOnlyDictionary<int, float>? forecast = null)
     {
         if (!IsValid) return;
 
@@ -786,7 +787,8 @@ public sealed class AiModOverlay
                 (int actionId, float prob) = top[i];
                 string label = Labels.Of(decision, actionId);
                 bool isBest = actionId == pred.BestAction || (i == 0 && pred.BestAction < 0);
-                _actionRows[i].Bind(actionId, label, prob, isBest, s);
+                float predicted = forecast != null && forecast.TryGetValue(actionId, out float d) ? d : float.NaN;
+                _actionRows[i].Bind(actionId, label, prob, isBest, s, predicted, _activeLang);
             }
             else
             {
@@ -806,7 +808,8 @@ public sealed class AiModOverlay
         }
 
         int effectiveSeat = localSeat >= 0 ? localSeat : (decision.ActingSeat >= 0 ? decision.ActingSeat : -1);
-        List<SpireUiAnchor> spireAnchors = SpireUiAnchors.Collect(decision, pred.Probabilities, pred.BestAction, effectiveSeat);
+        List<SpireUiAnchor> spireAnchors =
+            SpireUiAnchors.Collect(decision, pred.Probabilities, pred.BestAction, effectiveSeat, forecast);
         RenderFloatingBadges(spireAnchors);
     }
 
@@ -830,10 +833,11 @@ public sealed class AiModOverlay
             StyleBoxFlat badgeStyle = rec.IsTop
                 ? _badgeStyleTop
                 : (rec.Probability >= 0.10f ? _badgeStyleSecondary : _badgeStyleLow);
-            var lbl = (Label)badge.GetChild(0);
+            var lbl = (Label)badge.GetChild(0).GetChild(0);
             lbl.Text = rec.IsTop
                 ? $"★ {rec.Probability * 100f:0}%"
                 : $"{rec.Probability * 100f:0}%";
+            SetForecast((Label)badge.GetChild(0).GetChild(1), rec.Forecast, _activeLang);
             int tier = rec.IsTop ? 2 : (rec.Probability >= 0.10f ? 1 : 0);
             if (_badgeTiers[i] != tier)
             {
@@ -1316,12 +1320,24 @@ public sealed class AiModOverlay
             };
             badge.AddThemeStyleboxOverride("panel", _badgeStyleSecondary);
 
+            var line = new HBoxContainer
+            {
+                MouseFilter = Control.MouseFilterEnum.Ignore
+            };
             var lbl = new Label
             {
                 MouseFilter = Control.MouseFilterEnum.Ignore
             };
             lbl.AddThemeFontSizeOverride("font_size", 12);
-            badge.AddChild(lbl);
+            var forecast = new Label
+            {
+                Visible = false,
+                MouseFilter = Control.MouseFilterEnum.Ignore
+            };
+            forecast.AddThemeFontSizeOverride("font_size", 12);
+            line.AddChild(lbl);
+            line.AddChild(forecast);
+            badge.AddChild(line);
 
             _badgeRoot.AddChild(badge);
             _badgePool.Add(badge);
@@ -1330,6 +1346,24 @@ public sealed class AiModOverlay
     }
 
     private static string FormatDelta(float points) => $"{points:+0.0;-0.0}%";
+
+    /// <summary>Shows a predicted win rate change, marked "~" as an estimate; hidden when there is none.</summary>
+    private static void SetForecast(Label label, float points, string language)
+    {
+        label.Visible = float.IsFinite(points);
+        if (!label.Visible)
+        {
+            return;
+        }
+
+        label.Text = $"~{points:+0.0;-0.0;0.0}%";
+        // Re-applying an unchanged theme color would re-shape the text every tick.
+        Color color = MathF.Abs(points) < 0.05f ? HudTheme.TextMuted : HudTheme.GetChangeColor(points, language);
+        if (!label.HasThemeColorOverride("font_color") || label.GetThemeColor("font_color") != color)
+        {
+            label.AddThemeColorOverride("font_color", color);
+        }
+    }
 
     private sealed class KpiCardView
     {
@@ -1425,6 +1459,7 @@ public sealed class AiModOverlay
         private readonly Label _rankLabel;
         private readonly Label _nameLabel;
         private readonly Label _probLabel;
+        private readonly Label _forecastLabel;
         private readonly ProgressBar _bar;
         private readonly Action<int> _onClick;
 
@@ -1493,8 +1528,16 @@ public sealed class AiModOverlay
             };
             _probLabel.AddThemeFontSizeOverride("font_size", 12);
 
+            _forecastLabel = new Label
+            {
+                Visible = false,
+                MouseFilter = Control.MouseFilterEnum.Ignore
+            };
+            _forecastLabel.AddThemeFontSizeOverride("font_size", 11);
+
             topLine.AddChild(_rankLabel);
             topLine.AddChild(_nameLabel);
+            topLine.AddChild(_forecastLabel);
             topLine.AddChild(_probLabel);
 
             _bar = new ProgressBar
@@ -1512,7 +1555,8 @@ public sealed class AiModOverlay
             Root.AddChild(col);
         }
 
-        public void Bind(int actionId, string label, float probability, bool isTop, HudStrings strings)
+        public void Bind(int actionId, string label, float probability, bool isTop, HudStrings strings,
+            float forecast, string language)
         {
             _actionId = actionId;
             _interactive = true;
@@ -1526,6 +1570,11 @@ public sealed class AiModOverlay
             _probLabel.Text = $"{pct:0.0}%";
             _bar.Value = pct;
             Root.TooltipText = strings.RecRowTooltip(label, pct);
+            SetForecast(_forecastLabel, forecast, language);
+            if (_forecastLabel.Visible)
+            {
+                Root.TooltipText += "\n" + strings.ForecastTooltip;
+            }
 
             if (styleDirty)
             {

@@ -24,7 +24,8 @@ using SpireHost.Driver;
 
 namespace Sts2Rl.SpireObs;
 
-public readonly record struct SpireUiAnchor(Control Control, float Probability, bool IsTop, bool PreferLeft = false);
+public readonly record struct SpireUiAnchor(
+    Control Control, float Probability, bool IsTop, bool PreferLeft = false, float Forecast = float.NaN);
 
 /// <summary>
 /// Resolves on-screen Godot UI Controls for SpireNet Decision actions so the HUD can project
@@ -32,9 +33,10 @@ public readonly record struct SpireUiAnchor(Control Control, float Probability, 
 /// </summary>
 public static class SpireUiAnchors
 {
-    public static List<SpireUiAnchor> Collect(Decision d, float[] probabilities, int bestAction, int localSeat = -1)
+    public static List<SpireUiAnchor> Collect(Decision d, float[] probabilities, int bestAction, int localSeat = -1,
+        IReadOnlyDictionary<int, float>? forecast = null)
     {
-        var byControl = new Dictionary<Control, (float Prob, bool IsTop, bool PreferLeft)>();
+        var byControl = new Dictionary<Control, (float Prob, bool IsTop, bool PreferLeft, float Forecast)>();
         // Scene-tree searches shared by all actions of this decision.
         var searches = new Dictionary<(Node, Type), object>();
         int n = Math.Min(d.Actions.Count, probabilities.Length);
@@ -43,7 +45,9 @@ public static class SpireUiAnchors
             float p = probabilities[i];
             LegalAction act = d.Actions[i];
             if (localSeat >= 0 && act.Seat != localSeat) continue;
+            float predicted = forecast != null && forecast.TryGetValue(i, out float delta) ? delta : float.NaN;
             bool alwaysShow = i == bestAction
+                || float.IsFinite(predicted)
                 || act.Verb is Verb.EndTurn or Verb.Proceed or Verb.Skip or Verb.ConfirmSelection
                 || act.Source.Kind == RefKind.CardRewardAlt;
             if (p < 0.01f && !alwaysShow) continue;
@@ -66,18 +70,20 @@ public static class SpireUiAnchors
             bool preferLeft = ShouldPlaceBadgeLeft(d.Kind, act);
             if (byControl.TryGetValue(ctrl, out var existing))
             {
-                byControl[ctrl] = (existing.Prob + p, existing.IsTop || isTop, existing.PreferLeft || preferLeft);
+                // Actions sharing one control (e.g. a closed shop's merchant) only show a forecast they agree on.
+                byControl[ctrl] = (existing.Prob + p, existing.IsTop || isTop, existing.PreferLeft || preferLeft,
+                    existing.Forecast.Equals(predicted) ? predicted : float.NaN);
             }
             else
             {
-                byControl[ctrl] = (p, isTop, preferLeft);
+                byControl[ctrl] = (p, isTop, preferLeft, predicted);
             }
         }
 
         var result = new List<SpireUiAnchor>(byControl.Count);
         foreach (var kv in byControl)
         {
-            result.Add(new SpireUiAnchor(kv.Key, kv.Value.Prob, kv.Value.IsTop, kv.Value.PreferLeft));
+            result.Add(new SpireUiAnchor(kv.Key, kv.Value.Prob, kv.Value.IsTop, kv.Value.PreferLeft, kv.Value.Forecast));
         }
         return result;
     }

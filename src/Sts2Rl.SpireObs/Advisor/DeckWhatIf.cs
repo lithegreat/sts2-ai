@@ -1,0 +1,128 @@
+using System.Collections.Generic;
+using System.Linq;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Merchant;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Runs;
+using SpireAdvisor.Game;
+using SpireHost.Driver;
+using SpireHost.Obs.Encoding;
+
+namespace SpireAdvisor.Advisor;
+
+public enum DeckChangeKind
+{
+    Add,
+    Remove,
+    Upgrade,
+}
+
+/// <summary>What one offered action would do to the local deck.</summary>
+public sealed record DeckChange(int ActionId, DeckChangeKind Kind, CardModel Card, int Cost)
+{
+    public string CardKey { get; } = DeckWhatIf.KeyOf(Card);
+
+    /// <summary>Changes with equal keys produce the same frame, so one evaluation covers them.</summary>
+    public string Key => $"{Kind}:{Cost}:{CardKey}";
+}
+
+/// <summary>
+/// Frames for "what if I take this" on card rewards, shop cards, card removal and upgrades, where the resulting
+/// deck is already visible on screen. Only the deck and gold differ from the real frame; game state is untouched.
+/// </summary>
+public static class DeckWhatIf
+{
+    public static List<DeckChange> Collect(Decision d, int localSeat)
+    {
+        var changes = new List<DeckChange>();
+        // The deck is not part of combat observations.
+        if (CombatManager.Instance?.IsInProgress == true)
+        {
+            return changes;
+        }
+        for (int i = 0; i < d.Actions.Count; i++)
+        {
+            LegalAction action = d.Actions[i];
+            if (action.Seat == localSeat && Describe(d, action, i) is DeckChange change)
+            {
+                changes.Add(change);
+            }
+        }
+        return changes;
+    }
+
+    /// <summary>Card identity as far as the model sees it.</summary>
+    public static string KeyOf(CardModel c) =>
+        $"{c.Id.Entry}+{c.CurrentUpgradeLevel}:{c.Enchantment?.Id.Entry}{c.Enchantment?.Amount}:{c.Affliction?.Id.Entry}";
+
+    /// <summary>Encodes the current decision as if <paramref name="change"/> had happened; null if it no longer applies.</summary>
+    public static byte[]? Encode(FrameSource source, Decision d, DeckChange change, Player player, int episodeId, int stepId)
+    {
+        List<CardModel> deck = player.Deck.Cards.ToList();
+        CardModel? upgraded = null;
+        ICardScope? scope = change.Card.CardScope;
+        using (PreviewCloneGuard.Enter(d))
+        {
+            try
+            {
+                switch (change.Kind)
+                {
+                    case DeckChangeKind.Add:
+                        deck.Add(change.Card);
+                        break;
+                    case DeckChangeKind.Remove:
+                        if (!deck.Remove(change.Card))
+                        {
+                            return null;
+                        }
+                        break;
+                    case DeckChangeKind.Upgrade:
+                        int index = deck.IndexOf(change.Card);
+                        if (index < 0 || scope == null)
+                        {
+                            return null;
+                        }
+                        upgraded = scope.CloneCard(change.Card);
+                        upgraded.UpgradeInternal();
+                        deck[index] = upgraded;
+                        break;
+                }
+                source.Encoder.WhatIf = new HypotheticalDeck(player, deck, player.Gold - change.Cost);
+                return source.Encode(d, episodeId, stepId, 0);
+            }
+            finally
+            {
+                source.Encoder.WhatIf = null;
+                if (upgraded != null)
+                {
+                    scope!.RemoveCard(upgraded);
+                }
+            }
+        }
+    }
+
+    private static DeckChange? Describe(Decision d, LegalAction action, int actionId)
+    {
+        switch (d.Kind)
+        {
+            case DecisionKind.CardReward when action.Source.Object is CardModel card:
+                return new DeckChange(actionId, DeckChangeKind.Add, card, 0);
+            case DecisionKind.Shop when action.Source.Object is MerchantCardEntry { CreationResult: not null } entry:
+                return new DeckChange(actionId, DeckChangeKind.Add, entry.CreationResult.Card, entry.Cost);
+            case DecisionKind.CardSelect when action.Verb == Verb.SelectCard && d.Context is CardSelectContext sel:
+                DeckChangeKind? kind = sel.Kind switch
+                {
+                    CardSelectKind.DeckRemoval => DeckChangeKind.Remove,
+                    CardSelectKind.DeckUpgrade => DeckChangeKind.Upgrade,
+                    _ => null,
+                };
+                int option = action.Source.Index;
+                return kind != null && option >= 0 && option < sel.Options.Count
+                    ? new DeckChange(actionId, kind.Value, sel.Options[option], 0)
+                    : null;
+            default:
+                return null;
+        }
+    }
+}
