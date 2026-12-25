@@ -4,6 +4,7 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 using SpireAdvisor.Decisions;
 using SpireAdvisor.Game;
@@ -103,11 +104,23 @@ public static class DeckWhatIf
                         }
                         upgraded = scope.CloneCard(change.Card);
                         upgraded.UpgradeInternal();
+                        // Without this the clone still counts as "just upgraded", unlike the card after smithing.
+                        upgraded.FinalizeUpgradeInternal();
                         deck[index] = upgraded;
                         break;
                 }
+                // A shop removal also counts towards the next removal price.
+                int removals = change.Kind == DeckChangeKind.Remove && change.Cost > 0 ? 1 : 0;
                 source.Encoder.WhatIf = new HypotheticalDeck(player, deck, player.Gold - change.Cost);
-                return source.Encode(d, episodeId, stepId, 0);
+                player.ExtraFields.CardShopRemovalsUsed += removals;
+                try
+                {
+                    return source.Encode(d, episodeId, stepId, 0);
+                }
+                finally
+                {
+                    player.ExtraFields.CardShopRemovalsUsed -= removals;
+                }
             }
             finally
             {
@@ -136,8 +149,12 @@ public static class DeckWhatIf
                     _ => null,
                 };
                 int option = action.Source.Index;
+                // Only the shop's removal service costs gold.
+                int cost = kind == DeckChangeKind.Remove && sel.Player.RunState.CurrentRoom is MerchantRoom
+                    ? new MerchantCardRemovalEntry(sel.Player).Cost
+                    : 0;
                 return kind != null && option >= 0 && option < sel.Options.Count
-                    ? new DeckChange(actionId, kind.Value, sel.Options[option], 0)
+                    ? new DeckChange(actionId, kind.Value, sel.Options[option], cost)
                     : null;
             default:
                 return null;
