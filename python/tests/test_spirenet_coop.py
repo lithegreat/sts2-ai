@@ -325,7 +325,7 @@ def test_2p_weak_lineup_a8_bridge_and_fork_polish_policy(tmp_path: Path) -> None
     assert cfg_wsl["learner"]["cuda_graphs"] is True
     assert cfg_wsl["actor"]["report_interval"] == pytest.approx(5.0)
     assert cfg_wsl["hosts"]["transport"] == ("pipe" if sys.platform == "linux" else "stdio")
-    assert cfg_wsl["hosts"]["envs_per_actor"] == 64
+    assert cfg_wsl["hosts"]["envs_per_actor"] == 76
     assert cfg_wsl["actor"]["max_batch"] == 64
     assert cfg_wsl["actor"]["min_group"] == 28
     assert cfg_wsl["learner"]["confident_unbiased_mode"] == "state_only"
@@ -333,7 +333,7 @@ def test_2p_weak_lineup_a8_bridge_and_fork_polish_policy(tmp_path: Path) -> None
     assert cfg_wsl["learner"]["confident_keep"] == pytest.approx(0.45)
     assert cfg_wsl["learner"]["acting_weights"] == "online"
     assert cfg_wsl["ppo"]["ent_coef_seat_scaled"] is True
-    assert cfg_wsl["ppo"]["combat_temperature"] == pytest.approx(0.78)
+    assert cfg_wsl["ppo"]["combat_temperature"] == pytest.approx(0.75)
     assert cfg_wsl["ppo"]["ema_decay"] == pytest.approx(0.992)
     assert cfg_wsl["ppo"]["kl_lr_target"] == pytest.approx(0.0052)
     assert cfg_wsl["hard_case"]["mode"] == "mixed"
@@ -705,4 +705,71 @@ def test_p0_p1_variant_overrides_and_swa(tmp_path: Path) -> None:
     assert ck_swa["ema"]["w"].tolist() == pytest.approx([2.0, 4.0])
     assert ck_swa["ema"]["i"].tolist() == [9]
     assert ck_swa["model"]["w"].tolist() == pytest.approx([3.0, 5.0])
+
+
+def test_coop_monitor_supports_2p_4p_and_mixed_runs(tmp_path: Path) -> None:
+    from sts2_rl.coop_monitor import build_dashboard_snapshot, discover_runs
+
+    run_dir = tmp_path / "spirenet_coop_mixed_test"
+    run_dir.mkdir()
+    (run_dir / "autopilot_state.json").write_text(json.dumps({
+        "stage": "hard_lineup_mining_100pct",
+        "profile": "full_2p_wsl",
+        "best_eval_wr": 0.42,
+        "last_eval_updates": 1000,
+        "latest_updates": 1250,
+    }), encoding="utf-8")
+    (run_dir / "config.json").write_text(json.dumps({
+        "model": {"coop_control_v1": True, "regent_control_v1": True},
+        "hosts": {"envs_per_actor": 76, "transport": "pipe"},
+        "learner": {"acting_weights": "online"},
+        "hard_case": {"rloo_alpha": 0.5},
+    }), encoding="utf-8")
+    (run_dir / "sampling.active.json").write_text(json.dumps({
+        "lineups": [
+            ["DEFECT+IRONCLAD", 0.4],
+            ["DEFECT+IRONCLAD+REGENT+SILENT", 0.6],
+        ],
+        "lineup_ascensions": [["DEFECT+IRONCLAD", [[8, 0.35], [10, 0.65]]]],
+    }), encoding="utf-8")
+    (run_dir / "autopilot_eval.jsonl").write_text(
+        json.dumps({"t": 100.0, "updates": 1000, "games": 200, "wins": 84, "win_rate": 0.42, "mean_floor": 41.2,
+                    "by_party": {"2p": {"games": 100, "wins": 36, "win_rate": 0.36, "mean_floor": 39.5},
+                                 "4p": {"games": 100, "wins": 48, "win_rate": 0.48, "mean_floor": 43.0}}}) + "\n",
+        encoding="utf-8",
+    )
+    eps = [
+        {"t": 101.0, "ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD", "result": "win", "floor": 48, "decisions": 1200, "seconds": 80.0},
+        {"t": 102.0, "ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD", "result": "loss", "floor": 46, "enemies": ["AEONGLASS"], "decisions": 1100, "seconds": 75.0},
+        {"t": 103.0, "ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT+SILENT", "result": "win", "floor": 48, "decisions": 1600, "seconds": 110.0},
+        {"t": 104.0, "ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT+SILENT", "result": "loss", "floor": 31, "enemies": ["QUEEN"], "decisions": 900, "seconds": 60.0},
+        {"t": 105.0, "ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD", "result": "shutdown", "floor": 2, "decisions": 50, "seconds": 3.0},
+        {"t": 106.0, "ep_source": "rare_fork", "ascension": 10, "lineup": "DEFECT+IRONCLAD", "result": "win", "floor": 48, "decisions": 400, "seconds": 25.0},
+    ]
+    (run_dir / "episodes.jsonl").write_text("".join(json.dumps(e) + "\n" for e in eps), encoding="utf-8")
+    (run_dir / "metrics.jsonl").write_text(
+        json.dumps({"kind": "learner", "t": 100.0, "updates": 1249, "samples_seen": 10_000_000, "samples": 16384, "kept": 11000, "time_train": 6.5, "wait_s": 5.0, "approx_kl": 0.0035, "explained_variance": 0.72, "staleness_mean": 2.8, "rloo_groups": 1}) + "\n"
+        + json.dumps({"kind": "learner", "t": 115.0, "updates": 1250, "samples_seen": 10_016_384, "samples": 16384, "kept": 11200, "time_train": 6.8, "wait_s": 5.2, "approx_kl": 0.0037, "explained_variance": 0.74, "staleness_mean": 2.9, "rloo_groups": 0}) + "\n"
+        + json.dumps({"kind": "train", "t": 115.0, "decisions_per_s": 1250.0, "host_latency_ms_p99": 22.0, "actor_latency_ms_p50": 55.0, "combat_nonargmax": 0.11}) + "\n",
+        encoding="utf-8",
+    )
+
+    runs = discover_runs(tmp_path)
+    assert len(runs) == 1 and runs[0]["party_mode"] == "mixed"
+
+    snap_all = build_dashboard_snapshot(run_dir, run_root=tmp_path, party_filter="all")
+    assert snap_all["party_mode"] == "mixed"
+    assert snap_all["window_summary"]["games"] == 4  # shutdown & rare_fork excluded from normal A10
+    assert set(snap_all["window_summary"]["by_party"]) == {"2p", "4p"}
+    assert len(snap_all["heatmap_2p"]) == 6 and len(snap_all["heatmap_2p"][0]) == 6
+    assert snap_all["best_eval"]["wins"] == 84
+    assert snap_all["progress"]["control_modules_count"] == 2
+    assert len(snap_all["funnel"]) == 8
+    assert snap_all["top_killers"][0]["name"] in ("AEONGLASS", "QUEEN")
+
+    snap_4p = build_dashboard_snapshot(run_dir, run_root=tmp_path, party_filter="4p")
+    assert snap_4p["window_summary"]["games"] == 2
+    assert snap_4p["window_summary"]["win_rate"] == pytest.approx(0.5)
+    assert all(r["party"] == "4P" for r in snap_4p["lineup_weakest"])
+
 
