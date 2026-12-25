@@ -12,7 +12,7 @@ import package_player_mod
 import sync_workshop_i18n
 from release_common import (
     IS_WINDOWS, IS_WSL, REPO_ROOT, ScriptError, capture, copy_files, make_zip, read_json, run, run_script,
-    windows_path, windows_stage, windows_temp_dir, write_json,
+    versioned_change_note, windows_path, windows_stage, windows_temp_dir, write_json,
 )
 
 MANIFEST = REPO_ROOT / "src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json"
@@ -176,7 +176,8 @@ def main(argv: list[str] | None = None) -> None:
         else:
             # Packaging keeps an existing workspace workshop.json, so refresh it from the source.
             staged = read_json(WORKSHOP_DIR / "workshop.json")
-            staged.update(visibility=visibility, changeNote=workshop["changeNote"])
+            staged.update(visibility=visibility,
+                          changeNote=versioned_change_note(version, workshop["changeNote"]))
             write_json(WORKSHOP_DIR / "workshop.json", staged)
             upload_workshop(uploader, WORKSHOP_DIR)
             print("Workshop upload completed.")

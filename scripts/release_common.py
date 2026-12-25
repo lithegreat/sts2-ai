@@ -19,6 +19,14 @@ IS_WINDOWS = sys.platform == "win32"
 IS_WSL = sys.platform == "linux" and "microsoft" in platform.release().lower()
 
 
+def versioned_change_note(version: str, note: str) -> str:
+    """Workshop change notes start with the mod version."""
+    tag = f"v{version}"
+    if note.split("\n", 1)[0].strip() == tag:
+        return note
+    return f"{tag}\n{note}" if note else tag
+
+
 class ScriptError(RuntimeError):
     """A failure with a message meant for the person running the script."""
 

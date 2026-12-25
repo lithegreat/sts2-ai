@@ -11,7 +11,8 @@ import shutil
 from pathlib import Path
 
 from release_common import (
-    IS_WINDOWS, IS_WSL, REPO_ROOT, ScriptError, copy_files, run, run_script, windows_path, windows_stage,
+    IS_WINDOWS, IS_WSL, REPO_ROOT, ScriptError, copy_files, read_json, run, run_script, windows_path,
+    windows_stage,
 )
 
 PROJECT_DIR = REPO_ROOT / "src/Sts2Rl.WorkshopI18n"
@@ -49,9 +50,11 @@ def main(argv: list[str] | None = None) -> None:
     if not (IS_WINDOWS or IS_WSL or args.dry_run):
         raise ScriptError("Uploading Workshop text needs Windows or WSL; only --dry-run works here.")
     program = build(args.configuration, skip=args.skip_build)
+    version = read_json(REPO_ROOT / "src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json")["version"]
 
     def command(executable: list, i18n_dir: Path, mod_id_file: Path, convert=str) -> list:
-        options = ["--i18n-dir", convert(i18n_dir), "--mod-id-file", convert(mod_id_file), "--app-id", args.app_id]
+        options = ["--i18n-dir", convert(i18n_dir), "--mod-id-file", convert(mod_id_file), "--app-id", args.app_id,
+                   "--version", version]
         for flag, value in (("--item-id", args.item_id), ("--languages", args.languages),
                             ("--change-note", args.change_note)):
             if value:
