@@ -5,6 +5,7 @@ using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Runs;
+using SpireAdvisor.Decisions;
 using SpireAdvisor.Game;
 using SpireHost.Driver;
 using SpireHost.Obs.Encoding;
@@ -50,6 +51,23 @@ public static class DeckWhatIf
             }
         }
         return changes;
+    }
+
+    /// <summary>
+    /// The map decision for the run as it stands, built from any non-combat screen. It has no pending choice, so
+    /// evaluations of it are comparable before and after a choice. Null when the map cannot be travelled.
+    /// </summary>
+    public static Decision? NeutralDecision(RunState run, Player player, int localSeat, RunContext episode)
+    {
+        var decision = new Decision();
+        if (!RoomDecisions.Map(run, new MapContext(), decision, localSeat))
+        {
+            return null;
+        }
+        RoomDecisions.ExtendPotions(run, player, decision, localSeat);
+        decision.Episode = episode;
+        decision.Seal(allowAbandon: false);
+        return decision.Actions.Count > 0 ? decision : null;
     }
 
     /// <summary>Card identity as far as the model sees it.</summary>

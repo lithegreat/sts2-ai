@@ -42,6 +42,7 @@ public static partial class PlayerAiMod
     private static string _lastWaitNote = string.Empty;
     private static readonly Dictionary<string, CardModel?> UnknownCardModels = new(StringComparer.Ordinal);
     private static readonly WhatIfForecast WhatIf = new();
+    private static readonly NeutralForecastCheck NeutralCheck = new();
     private static bool _spireHooksInstalled;
     private static int _spireStepId;
     private static ulong _lastSpireDispatchedHash;
@@ -214,6 +215,7 @@ public static partial class PlayerAiMod
         SkippedCardRewards.Clear();
         SpireCycleGuard.Reset();
         WhatIf.Reset();
+        NeutralCheck.Reset();
         CoopYield.Reset();
         Assist.CurrentSelection = null;
         _overlay?.ResetEvaluation();
@@ -606,10 +608,18 @@ public static partial class PlayerAiMod
             {
                 GD.PrintErr($"[Sts2AiAutoPlay] What-if encode failed for {change.Key}: {ex.Message}");
             }
-            if (whatIfBytes == null)
-            {
-                WhatIf.Store(change, float.NaN);
-            }
+        }
+
+        NeutralForecastCheck.Job? check = null;
+        try
+        {
+            check = NeutralCheck.Next(
+                _spireFrameSource, scan.Decision, run, localPlayer, scan.LocalSeat, _spireScanner.Episode, _spireStepId);
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"[Sts2AiAutoPlay] Neutral check encode failed: {ex.Message}");
+            NeutralCheck.Reset();
         }
 
         SpireNetModel activeSnm = _activeSnm;
@@ -646,6 +656,21 @@ public static partial class PlayerAiMod
                 GD.PrintErr($"[Sts2AiAutoPlay] What-if inference failed for {change!.Key}: {ex.Message}");
             }
             WhatIf.Store(change!, predictedWin);
+        }
+
+        if (check != null)
+        {
+            try
+            {
+                float neutralWin = await Task.Run(
+                    () => activeSnm.Predict(SpireNetFrame.Parse(check.Frame)).WinProbability);
+                NeutralCheck.Store(check, neutralWin, localPlayer);
+            }
+            catch (Exception ex)
+            {
+                GD.PrintErr($"[Sts2AiAutoPlay] Neutral check inference failed: {ex.Message}");
+                NeutralCheck.Reset();
+            }
         }
 
         // Strict SL/reload generation check after async inference: never dispatch a pre-SL prediction
