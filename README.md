@@ -42,6 +42,9 @@ python scripts/package_player_mod.py
 
 # Launch co-op training & live browser monitor (http://127.0.0.1:8765/)
 PYTHONPATH=python .venv/bin/python -m sts2_rl.coop_monitor --port 8765
+
+# Monitor a refit of the co-op win-rate head (http://127.0.0.1:8766/, see docs/SPIRENET_COOP.md)
+PYTHONPATH=python .venv/bin/python -m sts2_rl.coop_outcome_monitor
 ```
 
 ## Documentation

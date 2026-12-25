@@ -17,6 +17,7 @@
 | **自动驾驶监督器** | `python/sts2_rl/spirenet_coop_autopilot.py` | 围绕 `spire.train` 的无人值守闭环：通过原子写入 `sampling.json` 热更新 4 阶段课程与 2P 极弱阵容定向 A8 桥梁（`lineup_ascensions`）、按周期在独立子进程中执行严格盲测评估（支持 `--eval-pause-trainer` 独占 GPU/CPU 极速零争抢评估与 `--eval-device`）、自动导出并门控部署 `COOP.snm` / `COOP_2P.snm`、进程崩溃/卡死看门狗及显存隔离。 |
 | **6 专精配对盲测基准** | `python/sts2_rl/eval_coop_vs_specialists.py` | 在 autopilot 固定面板上，将按席位路由的 6 个 SpireNet v2.2 专精模型与合作 checkpoint 逐局配对比较（见第四节）。 |
 | **训练 A/B 与吞吐对比** | `python/sts2_rl/train_ab.py` | 从同一 checkpoint 逐个运行只改指定键的变体，汇总吞吐、显存、采样胜率与可选盲测（见第四节）。 |
+| **联机胜率 / 层数输出头重训** | `python/sts2_rl/coop_outcome_heads.py`、`coop_outcome_monitor.py` | 冻结网络只训练 `aux_head`，并提供进度与达标监控（见第七节）。 |
 | **实时训练作战大屏** | `python/sts2_rl/coop_monitor.py` | 零外部依赖本地中文 Web 监控（默认 `http://127.0.0.1:8765`，每 5 秒自动刷新），同时兼容 2P / 3P / 4P / 混合训练：展示离目标胜率进度条、冷编译/训练/盲测状态与倒计时、红绿灯健康体检、6×6 双人热力图、全人数 6 角色胜率与最强/最弱阵容榜、爬塔生存漏斗、头号杀手 Boss 榜、盲测趋势及实时战报流。 |
 | **TensorBoard 桥接** | `python/sts2_rl/spirenet_tb_bridge.py` | 轻量零 PyTorch 写入器（`EventFileWriter`），实时尾部追踪 `metrics.jsonl`、`episodes.jsonl` 与 `autopilot_eval.jsonl`，输出与 `sts2_rl.train` 对齐的标签（含 4P A10 专用指标）。 |
 | **Steam 好友状态** | `python/sts2_rl/steam_presence.py` | 兼容 SpireNet 运行日志（回退读取 `episodes.jsonl` 并过滤 `ep_source == "normal"`），以紧凑单行与标准 46 层分母（`均XX/46层`）展示训练进度。 |
@@ -219,3 +220,23 @@ python -m sts2_rl.spirenet_tb_bridge --run-dir ../artifacts/runs/spirenet_coop_a
 - **Co-op Yield（`CoopYieldGuard.cs`）**：默认触发阈值为队友动作概率 `>= 0.20`（结束回合让先 `>= 0.25`）、领先比例 `>= 1.15`、超时上限 `6500ms`（避免 AFK 或分歧队友导致死锁）。
 - **Save & Load 韧性（`SaveLoadGuard.cs`）**：整局重载默认宽限期 `1200ms`，战斗重载默认宽限期 `800ms`，防止半同步帧期间误操作。
 - **发布策略**：Steam Workshop 可见性由 `scripts/release.py` 按版本号决定（正式版 `public`，预发布版 `friends_only`），打包产物随包分发 6 个 SpireNet 专精 `.snm` 权重与按上述规则选出的合作模型。上游 SpireNet 新版本由 GitHub Actions（`.github/workflows/upstream-check.yml`，对照 `schemas/spirenet/upstream_release.json`）每周检查；多人模型在本机运行 `scripts/check_spirenet_and_release.py` 发布，选中的合作权重有变化且达到 `--min-coop-4p-wr`（默认 `0.50`）或 `--min-coop-2p-wr`（默认 `0.45`）时才打包发布。
+
+---
+
+## 七、重训联机胜率 / 剩余层数输出头（`coop_outcome_heads.py`）
+
+SpireNet-Universal 在多人帧上的胜率头和层数头不可用。本工具冻结整个网络，只重训 `aux_head`，动作与价值输出不变；目前只产出检查点和准确度报告，尚未接入打包。
+
+```bash
+export PYTHONPATH=python
+H=".venv/bin/python -m sts2_rl.coop_outcome_heads"   # 默认输出到 artifacts/outcome_heads/
+$H collect --split train --games-per-party 2000      # 训练种子域；分片保存，中断后重跑即续采
+$H collect --split eval --games-per-party 200        # 评估种子域，只用于报告
+$H fit                                               # 写出 *-outcome.pt 与 report.json
+
+.venv/bin/python -m sts2_rl.coop_outcome_monitor     # 进度与结果监控 http://127.0.0.1:8766
+```
+
+- 对局为 2P / 3P / 4P 各三分之一，A10 / A5 / A0 为 70% / 15% / 15%，贪心出牌；旧版词表的检查点会先迁移到模拟器词表。
+- 监控按进度日志显示状态，需把各步输出追加到 `artifacts/outcome_heads/pipeline.log`，全部结束时写一行 `HEADS_PIPELINE_EXIT=<退出码>`。
+- 达标线（评估集，每种人数）：平均预测与实际相差 ≤5 个百分点；局数 ≥30 的分档相差 ≤10 个百分点；Brier 低于恒定猜测；AUC ≥0.70。

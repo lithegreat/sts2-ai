@@ -42,6 +42,9 @@ python scripts/package_player_mod.py
 
 # 启动实时中文训练作战大屏（浏览器打开 http://127.0.0.1:8765/）
 PYTHONPATH=python .venv/bin/python -m sts2_rl.coop_monitor --port 8765
+
+# 联机胜率输出头重训监控（http://127.0.0.1:8766/，见 docs/SPIRENET_COOP.md）
+PYTHONPATH=python .venv/bin/python -m sts2_rl.coop_outcome_monitor
 ```
 
 ## 文档导航
