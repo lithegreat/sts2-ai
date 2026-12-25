@@ -1,0 +1,38 @@
+# 文档索引（Documentation Index）
+
+按使用角色和主题整理的完整文档导航，快速找到你需要的内容：
+
+---
+
+## 1. 玩家上手（Player）
+
+| 文档 | 内容简介 |
+|---|---|
+| [上手指南（GUIDE.md）](./GUIDE.md) | 零门槛安装 Mod、游戏内热键（`F7`–`F10`）、精简/完整 HUD、多语言、联机让先与常见问答（FAQ）。 |
+
+---
+
+## 2. 架构与工程（Architecture）
+
+| 文档 | 内容简介 |
+|---|---|
+| [架构与目录总览（ARCHITECTURE.md）](./ARCHITECTURE.md) | 仓库目录结构、公平观测原则（严格 POMDP）、纯 .NET 9 本地推理引擎与玩家端护栏、训练/评估种子域隔离及测试验证命令。 |
+| [AI 编程代理指引（AGENTS.md）](../AGENTS.md) | 面向贡献者与 AI 代理的核心不变量、任务路由表与按需深读指引。 |
+
+---
+
+## 3. 多人合作训练与监控（Co-op Training & Monitoring）
+
+| 文档 | 内容简介 |
+|---|---|
+| [多人合作微调与评估（SPIRENET_COOP.md）](./SPIRENET_COOP.md) | SpireNet 19M 2P / 3P / 4P A10 微调、WSL2 76 环境 Linux `epoll` 与零磁盘内存权重同步、全 6 角色 12 控制模块热嫁接、窄窗 SWA、RLOO 聚簇分叉、两阶段早停盲测与训练 A/B 对比。 |
+| [实时训练监控指南（MONITORING.md）](./MONITORING.md) | 2P / 3P / 4P 实时中文 Web 作战大屏（`coop_monitor.py`）、TensorBoard 桥接（`spirenet_tb_bridge.py`）与 Steam 好友状态展示（`steam_presence.py`）。 |
+
+---
+
+## 4. 打包与发布（Packaging & Release）
+
+| 文档 | 内容简介 |
+|---|---|
+| [打包与发布指南（RELEASE.md）](./RELEASE.md) | 本地一键打包、Steam 创意工坊规则自检与上传、10 国语言文案同步、GitHub Release 发版及上游 SpireNet 模型检查。 |
+| [更新日志（CHANGELOG.md）](../CHANGELOG.md) | 按版本记录的玩家面向更新说明（中英双语）与开发变更。 |

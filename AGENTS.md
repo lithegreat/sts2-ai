@@ -24,7 +24,7 @@
    - 玩家端 Mod 必须保持纯托管 .NET 9（零原生 DLL / P/Invoke / `System.IO` / `System.Net` / 进程调用，全部读写经 `ModStorage`），并保证 `package_player_mod.py` 的 Steam Workshop 规则 1–5 PE 自检（`src/Sts2Rl.PeAudit`）通过。
    - 严禁向游戏原始安装目录或用户个人 Steam 存档写入任何测试/训练文件。
 5. **文档与代码同步**
-   - 凡新增模块、改动架构/协议/导出格式、增删 CLI 参数或变更用户可见行为，必须在同一任务中及时更新 `README.md`、`docs/GUIDE.md`、`docs/SPIRENET_COOP.md` 与 `AGENTS.md`（保持 `AGENTS.md` 渐进式披露的精简结构）。
+   - 凡新增模块、改动架构/协议/导出格式、增删 CLI 参数或变更用户可见行为，必须在同一任务中及时更新 `README.md`、`README.zh-CN.md`、`docs/` 下对应分类文档（索引见 `docs/README.md`）与 `AGENTS.md`（保持 `AGENTS.md` 渐进式披露的精简结构）。
    - 创意工坊描述（`src/Sts2Rl.PlayerMod/workshop/description.txt` 与 `src/Sts2Rl.PlayerMod/workshop/i18n/` 下全部语言文件）分两处维护，改动须同步到全部语言，并在需要时通过 `scripts/sync_workshop_i18n.py` 校验/同步：
      - “主要功能”与胜率：只在有重要功能改变或内置模型胜率改变时于同一任务中更新；小型提示、修复（含性能、稳定性修复）不写入。
      - “最近更新”小节（开源致谢之前，前后用 `[hr][/hr]` 分隔）：每次更新时写入更新说明（含修复），只保留最近两个版本，取自 `CHANGELOG.md` 的面向玩家部分。
@@ -53,7 +53,7 @@ python scripts/package_player_mod.py
 
 | 任务领域 | 关注目录 / 核心入口 | 修改前必读（第 2 层） | 最小验证范围 |
 |---|---|---|---|
-| **SpireNet 多人合作训练 / 评估 / 监控** | `configs/coop/`（WSL RTX 5070 `full_2p_wsl` 需要 28GB WSL 内存上限，64 环境；低内存宿主见 `configs/coop/hosts/`）、`python/sts2_rl/coop_config.py`、`coop_gate.py`（打包选模）、`runtime_overrides.py`、`spirenet_coop_finetune.py`、`spirenet_coop_autopilot.py`、`eval_coop_vs_specialists.py`、`train_ab.py`（训练 A/B 与吞吐对比）、`spirenet_tb_bridge.py`、`steam_presence.py`、`seeds.py`、`third_party/spirenet/` | `docs/SPIRENET_COOP.md`、`schemas/seed_domains_v1.json` | `pytest tests/test_seeds.py tests/test_coop_config.py tests/test_runtime_overrides.py tests/test_spirenet_coop.py` + `--prepare-only` 冒烟 |
+| **SpireNet 多人合作训练 / 评估 / 监控** | `configs/coop/`（WSL RTX 5070 `full_2p_wsl` 需要 28GB WSL 内存上限，76 环境 Linux `epoll`；低内存宿主见 `configs/coop/hosts/`）、`python/sts2_rl/coop_config.py`、`coop_gate.py`（打包选模）、`coop_monitor.py`（2P/3P/4P 实时中文 Web 作战大屏）、`runtime_overrides.py`、`spirenet_coop_finetune.py`、`spirenet_coop_autopilot.py`、`eval_coop_vs_specialists.py`、`train_ab.py`（训练 A/B 与吞吐对比）、`spirenet_tb_bridge.py`、`steam_presence.py`、`seeds.py`、`third_party/spirenet/` | `docs/SPIRENET_COOP.md`、`schemas/seed_domains_v1.json` | `pytest tests/test_seeds.py tests/test_coop_config.py tests/test_runtime_overrides.py tests/test_spirenet_coop.py` + `--prepare-only` 冒烟 |
 | **纯 .NET 9 SpireNet 推理引擎 / `.snm` 导出** | `src/Sts2Rl.Inference/`（`SpireNet/`、`TensorOps.cs`、`CharacterModelResolver.cs`、`CoopYieldGuard.cs`、`SaveLoadGuard.cs`、`ActionStabilityGuard.cs`、`PlayerUxGuard.cs`、`HudPreferences.cs`）、`python/sts2_rl/export_spirenet.py`、`python/sts2_rl/codegen_snm_loader.py`、`schemas/spirenet/upstream_release.json` | `python/tests/test_spirenet_parity.py`、`schemas/spirenet/upstream_release.json` | `dotnet run --project tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj -c Release` + `pytest tests/test_spirenet_parity.py` |
 | **玩家端 Mod（HUD / 观测 / 打包 / 工坊发布）** | `src/Sts2Rl.PlayerMod/`（`PlayerAiMod*.cs`、`AiModOverlay.cs`、`HudTheme.cs`、`HudLocalization.cs`、`i18n/<语言代码>.json`（文案类型定义在 `src/Sts2Rl.Inference/HudStrings.cs`）、`workshop/`）、`src/Sts2Rl.SpireObs/`（`SpireUiAnchors.cs`、`DrawKnowledgeTracker.cs`）、`src/Sts2Rl.WorkshopI18n/`、`src/Sts2Rl.PeAudit/`、`scripts/`（`package_player_mod.py`、`release.py`、`check_spirenet_and_release.py`、`sync_workshop_i18n.py`、`release_common.py`）、`.github/workflows/`、`CHANGELOG.md` | `scripts/package_player_mod.py`（产物清单、PE 规则 1–5 自检与安装布局） | `python scripts/package_player_mod.py` + `pytest tests/test_release_scripts.py` |
 

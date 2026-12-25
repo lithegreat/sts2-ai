@@ -17,6 +17,7 @@
 | **自动驾驶监督器** | `python/sts2_rl/spirenet_coop_autopilot.py` | 围绕 `spire.train` 的无人值守闭环：通过原子写入 `sampling.json` 热更新 4 阶段课程与 2P 极弱阵容定向 A8 桥梁（`lineup_ascensions`）、按周期在独立子进程中执行严格盲测评估（支持 `--eval-pause-trainer` 独占 GPU/CPU 极速零争抢评估与 `--eval-device`）、自动导出并门控部署 `COOP.snm` / `COOP_2P.snm`、进程崩溃/卡死看门狗及显存隔离。 |
 | **6 专精配对盲测基准** | `python/sts2_rl/eval_coop_vs_specialists.py` | 在 autopilot 固定面板上，将按席位路由的 6 个 SpireNet v2.2 专精模型与合作 checkpoint 逐局配对比较（见第四节）。 |
 | **训练 A/B 与吞吐对比** | `python/sts2_rl/train_ab.py` | 从同一 checkpoint 逐个运行只改指定键的变体，汇总吞吐、显存、采样胜率与可选盲测（见第四节）。 |
+| **实时训练作战大屏** | `python/sts2_rl/coop_monitor.py` | 零外部依赖本地中文 Web 监控（默认 `http://127.0.0.1:8765`，每 5 秒自动刷新），同时兼容 2P / 3P / 4P / 混合训练：展示离目标胜率进度条、冷编译/训练/盲测状态与倒计时、红绿灯健康体检、6×6 双人热力图、全人数 6 角色胜率与最强/最弱阵容榜、爬塔生存漏斗、头号杀手 Boss 榜、盲测趋势及实时战报流。 |
 | **TensorBoard 桥接** | `python/sts2_rl/spirenet_tb_bridge.py` | 轻量零 PyTorch 写入器（`EventFileWriter`），实时尾部追踪 `metrics.jsonl`、`episodes.jsonl` 与 `autopilot_eval.jsonl`，输出与 `sts2_rl.train` 对齐的标签（含 4P A10 专用指标）。 |
 | **Steam 好友状态** | `python/sts2_rl/steam_presence.py` | 兼容 SpireNet 运行日志（回退读取 `episodes.jsonl` 并过滤 `ep_source == "normal"`），以紧凑单行与标准 46 层分母（`均XX/46层`）展示训练进度。 |
 | **联机让先护栏** | `src/Sts2Rl.Inference/CoopYieldGuard.cs` | 评估合作模型联合多席位概率，当队友有高优先级增益/减益/支援牌或药水待打时短暂暂停本地自动操作，并内置超时防死锁机制。 |
@@ -41,11 +42,11 @@ python -m sts2_rl.spirenet_coop_finetune --profile full --run-name spirenet_coop
 # 4. 纯 2P A10 专用高速档位（64 Named Pipe workers / micro_tokens=6144）
 python -m sts2_rl.spirenet_coop_finetune --profile full_2p --run-name spirenet_coop_2p_a10_all6
 
-# 5. WSL2 / Linux 2P A10 极速档位（28 GB WSL 内存上限下 64 个 1 核低抖动宿主 + online 采样 + 席位缩放熵 + POSIX midrun_fork 24–40 层分叉 / rare_fork / 兄弟局 RLOO + state_only 高置信过滤 + 双 CUDA Graphs）
+# 5. WSL2 / Linux 2P A10 极速档位（28 GB WSL 内存上限下 76 个 1 核低抖动 Linux epoll 宿主 + online 采样 + 席位缩放熵 + POSIX midrun_fork 24–40 层分叉 / rare_fork / 兄弟局 RLOO 聚簇 + state_only 高置信过滤 + 双 CUDA Graphs）
 python -m sts2_rl.spirenet_coop_finetune --profile full_2p_wsl --run-name spirenet_coop_2p_v22_a10_all6
 ```
 
-`full_2p_wsl` 使用 `64` 个 1 核低内存低 GC 抖动宿主（`configs/coop/hosts/linux_search_lowmem_1c.toml`），在 Linux 下通过单线程 `epoll`（`PosixPipeMux`，`transport="pipe"`）取代 64 个 stdio 读线程并兼容 POSIX `midrun_fork`，配合 `threads` 模式的零磁盘 `InMemoryWeightBridge` 内存权重同步与 `RolloutStore.add_batch` 批量记录，`max_batch=64`、`min_group=28`。WSL 用户需在 Windows 用户目录的 `.wslconfig` 设置 `[wsl2] memory=28GB`，并在计划中的 WSL 重启后启动或恢复训练；重启前仍受原内存上限约束，不要在运行中强行关闭 WSL。
+`full_2p_wsl` 使用 `76` 个 1 核低内存低 GC 抖动宿主（`configs/coop/hosts/linux_search_lowmem_1c.toml`），在 Linux 下通过单线程 `epoll`（`PosixPipeMux`，`transport="pipe"`）取代 stdio 读线程并兼容 POSIX `midrun_fork`，配合 `threads` 模式的零磁盘 `InMemoryWeightBridge` 内存权重同步、`RolloutStore.add_batch` 批量记录与 RLOO 兄弟分叉聚簇抽样，`max_batch=64`、`min_group=28`。WSL 用户需在 Windows 用户目录的 `.wslconfig` 设置 `[wsl2] memory=28GB`，并在计划中的 WSL 重启后启动或恢复训练；重启前仍受原内存上限约束，不要在运行中强行关闭 WSL。
 
 该档位用 `torch.compile` 分模块编译 Actor 与 Learner 的前向（`actor_compile` / `compile`），再由 CUDA Graph 重放。编译产物缓存在 `artifacts/torch_compile_cache/`（可用 `TORCHINDUCTOR_CACHE_DIR` 覆盖）；缓存为空时首次启动约 30 分钟没有训练进度，这是正常现象，不要删除该目录。
 
@@ -54,12 +55,12 @@ python -m sts2_rl.spirenet_coop_finetune --profile full_2p_wsl --run-name spiren
 | 参数 | `lite`（共存） | `full`（独占 12 GB VRAM） | `full_2p`（纯 2P 独占 12 GB VRAM） | `full_2p_wsl`（WSL2 2P，28 GB 内存上限） |
 |---|---|---|---|---|
 | `topology` / `actors` | `threads` / `1` | `threads` / `1`（避免 WDDM 跨进程抢占） | `threads` / `1` | `threads` / `1` |
-| `envs_per_actor` | `16` | `58`（Windows Named Pipe `transport="pipe"`） | `64`（Named Pipe，避开 >10.5 GB WDDM 降速） | `64`（1 核低抖动 Linux `epoll` `transport="pipe"`） |
+| `envs_per_actor` | `16` | `58`（Windows Named Pipe `transport="pipe"`） | `64`（Named Pipe，避开 >10.5 GB WDDM 降速） | `76`（1 核低抖动 Linux `epoll` `transport="pipe"`） |
 | `max_batch` / `min_group` / `max_wait_ms` | `32` / `10` / `2.0` | `64` / `24` / `8.0` | `64` / `28` / `10.0`（合并更大 Actor batch 摊薄多控制模块推理开销） | `64` / `28` / `10.0` |
 | `iteration_samples` / `minibatch` / `micro_batch` | `12288` / `1536` / `384` | `16384` / `4096` / `512` | `16384` / `4096` / `512`（降低 `staleness_mean` 与梯度方差） | `16384` / `4096` / `512` |
 | `micro_tokens` | `8192` | `10240` | `6144`（6 控制模块下将峰值显存压稳在 `~9.1 GB`，避免 WDDM 抖动） | `10240` |
 | `use_graphs` / `cuda_graphs` | `True` / `False` | `True` / `True`（Actor + Learner 双图） | `True` / `True`（约 14–16 张图） | `True` / `True` |
-| `combat_temperature` / `ent_coef` | `0.96` / `2e-4` | `0.96` / `2e-4` | `0.85` / `2.5e-4`（`default_lr=1.5e-5`、全网统一 `1.0x` 精修、`potion_exploration=0.0`） | `0.78` / `1.8e-4`（`acting_weights=online` + `ent_coef_seat_scaled=true` + `confident_keep=0.45`，EMA=0.992 专用于盲测与导出） |
+| `combat_temperature` / `ent_coef` | `0.96` / `2e-4` | `0.96` / `2e-4` | `0.85` / `2.5e-4`（`default_lr=1.5e-5`、全网统一 `1.0x` 精修、`potion_exploration=0.0`） | `0.75` / `1.8e-4`（`acting_weights=online` + `ent_coef_seat_scaled=true` + `confident_keep=0.45` + `role_control_lr_mult=2.0`，EMA=0.992 专用于盲测与导出） |
 | `rollout.max_pending_steps` | `4096` | `4096` | `4096`（覆盖全部 2P/4P 完整胜局，零 `win`/`floors` 强制截断） | `4096` |
 | `shaping_fade_updates` | `300` | `300` | `120`（保留前 120 步 Boss/楼层引导后再退火至 `0.10x`） | `120` |
 | `hard_case`（`p_hard` / `max_replays`） | `0.30` / `3` | `0.30` / `3` | `0.16` / `2`（Windows 原生 `seed_min_floor=28` + `seed_floor_priority=True`，专攻 Act 2 末 / Act 3 Boss 惜败局） | `0.25` / `3`（`mixed`：`p_fork=0.85`，24–40 层分叉 + `rare_fork_prob=0.05` + `rloo_alpha=0.5`） |
@@ -77,13 +78,26 @@ python -m sts2_rl.spirenet_coop_finetune --profile full_2p_wsl --run-name spiren
 - `--swa-checkpoints <p1> <p2> ... --swa-out <dst>`：对窄窗内多个兼容里程碑 checkpoint 做 SWA 权平均（保留最新元数据信封）。
 - `--hw-preset` / `--reward-preset` / `--policy-preset` / `--override key.path=val`：三层预设组合与严格点路径覆写（高胜率冲刺可选 `--policy-preset 2p_a10_fork_polish`）。
 
+### 全 6 角色控制模块热嫁接与窄窗 SWA 示例
+
+```bash
+# 将剩余角色控制模块从 v2.2 单人专精权重热嫁接到既有合作 checkpoint（自动备份原权重、保留 EMA 与 AdamW 动量，warm-out-scale=0.0 保证 Step-0 零误差）
+python -m sts2_rl.spirenet_coop_finetune --run-name spirenet_coop_2p_v22_a10_all6 \
+    --graft-all-roles --warm-graft --warm-out-scale 0.0
+
+# 对末端低 LR 同盆地内 4–8 个兼容里程碑 checkpoint 做窄窗 SWA 权平均
+python -m sts2_rl.spirenet_coop_finetune \
+    --swa-checkpoints ../artifacts/runs/<run>/ckpt/u007220.pt ../artifacts/runs/<run>/ckpt/u007342.pt \
+    --swa-out ../artifacts/runs/<run>/ckpt/swa_latest.pt
+```
+
 ### 运行中零重启安全热调参（`runtime_overrides.json`）
 
 ```bash
-# 无需重启 64 个 SpireHost / CUDA Graph，带硬边界校验 + config_history.jsonl 审计留痕
+# 无需重启 SpireHost / CUDA Graph，带硬边界校验 + config_history.jsonl 审计留痕
 python -m sts2_rl.runtime_overrides --run-dir ../artifacts/runs/spirenet_coop_2p_v22_a10_all6 \
-    --set combat_temperature=0.94 --set lr=1.5e-5 \
-    --reason "tighten combat sampling at u=400"
+    --set combat_temperature=0.75 --set role_control_lr_mult=1.0 \
+    --reason "anneal role_control_lr_mult after warm-graft opening"
 ```
 
 > 注：`rewards.*` 与网络/词表结构字段被白名单严格禁止热改，以保护 Value Head 标定；如需修改奖励，请通过 `--reward-preset` 开启新的 Phase 接力微调。
@@ -171,9 +185,18 @@ PYTHONPATH=python .venv/bin/python -m sts2_rl.train_ab --base-run artifacts/runs
 
 ---
 
-## 五、TensorBoard 桥接（`spirenet_tb_bridge.py`）
+## 五、实时训练作战大屏（`coop_monitor.py`）与 TensorBoard 桥接
+
+`coop_monitor.py` 是一个零外部依赖的本地中文 Web 监控（Python 标准库 `http.server`，只读尾部读取运行日志，每 5 秒自动静默刷新），同时兼容 **2P / 3P / 4P 与混合人数**训练：
+
+- **顶部控制台**：自动发现 `artifacts/runs/` 下全部合作运行并按运行状态与更新时间排序，一键切换不同 2P / 4P / 混合运行；支持按人数（`全部` / `2P` / `3P` / `4P`）与近窗局数（400 / 1200 / 3000 局）实时筛选。
+- **核心视图**：目标胜率进度条（叠加 6 专精基线）、冷编译/全速训练/盲测状态灯与下次盲测倒计时、红绿灯健康体检（吞吐、有效反传、Host P99、策略 KL、陈旧度、RLOO 命中率、可用内存）、盲测 95% 置信区间折线图、近窗采样胜率与均层走势、2P 6×6 双人热力图、全人数通用 6 角色综合胜率柱状图与最强/最弱阵容 Top 10 榜、8 阶爬塔生存漏斗、头号杀手 Boss 榜与最近 25 局实时战报滚动流。
 
 ```bash
+# 启动实时中文 Web 作战大屏（默认监听 127.0.0.1:8765，可选 --run-name / --run-root / --host / --port）
+PYTHONPATH=python .venv/bin/python -m sts2_rl.coop_monitor --port 8765
+# 浏览器打开 http://127.0.0.1:8765/
+
 # 持续监听并增量写入 <run_dir>/tb
 python -m sts2_rl.spirenet_tb_bridge --run-dir ../artifacts/runs/spirenet_coop_a10_all6
 
