@@ -1,9 +1,9 @@
 {
   "name": "rtx5070_2p_wsl",
-  "description": "RTX 5070 12 GB on WSL2/Linux with a 28 GB WSL memory cap for 2P v2.2 + control modules (64 1-core low-GC-jitter hosts over Linux epoll PosixPipeMux, in-memory weight bridge, Actor+Learner dual CUDA graphs over modular torch.compile, 10240 micro_tokens).",
+  "description": "RTX 5070 12 GB on WSL2/Linux with a 28 GB WSL memory cap for 2P v2.2 + control modules (76 1-core low-GC-jitter hosts over Linux epoll PosixPipeMux, in-memory weight bridge, Actor+Learner dual CUDA graphs over modular torch.compile, 10240 micro_tokens).",
   "topology": "threads",
   "actors": 1,
-  "envs_per_actor": 64,
+  "envs_per_actor": 76,
   "host_config": "configs/coop/hosts/linux_search_lowmem_1c.toml",
   "max_batch": 64,
   "min_group": 28,
