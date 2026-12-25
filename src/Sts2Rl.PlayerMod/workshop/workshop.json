@@ -1,7 +1,7 @@
 {
   "title": "AI 辅助与自动打牌 | AI Helper & Auto-Play",
   "visibility": "public",
-  "changeNote": "中文：大幅降低 CPU 占用：画面不变时（如停在地图界面）不再反复推理，单次推理最多使用 4 个线程，AI 决策结果不变。修复联机时把药水或牌用给队友的推荐显示为“自己”的问题，现在显示队友名字。 / English: Much lower CPU usage: an unchanged screen (e.g. sitting on the map) is no longer re-inferred, and each inference uses at most 4 threads; AI decisions are unchanged. Fixed co-op recommendations showing \"self\" when a potion or card targets a teammate: they now show the teammate's name.",
+  "changeNote": "中文：\n- 选牌、商店、升级、删牌时显示各选项的胜率变化（~）；非战斗胜率不再计入未做的选择（单人）\n- 胜率旁显示最近一步的变化，阈值可调，颜色按各地股市习惯\n- 联机合作模型大幅加强（2～4 人），联机不再显示胜率和 ~ 数值\n- 新增未知牌、不支持角色提示\n- 减少卡顿，修复“继续游戏”时的报错\n\nEnglish:\n- Card rewards, shop, upgrades and removal show each option's win rate change (~); outside combat the win rate no longer counts choices not yet made (solo)\n- The win rate shows the latest change, with an adjustable threshold and local stock market colors\n- Much stronger co-op model (2–4 players); co-op no longer shows the win rate or ~ numbers\n- Warnings for unknown cards and unsupported characters\n- Less stutter; fixed errors on \"Continue\"",
   "tags": [
     "QoL"
   ],

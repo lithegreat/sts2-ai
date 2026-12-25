@@ -2,51 +2,51 @@
   "english": {
     "title": "AI Helper & Auto-Play",
     "descriptionFile": "description.english.txt",
-    "changeNote": "Updated 2P co-op model: A10 win rate 32.2% → 37.3% on the same 600-game evaluation set."
+    "changeNote": "- Card rewards, shop, upgrades and removal show each option's win rate change (~); outside combat the win rate no longer counts choices not yet made (solo)\n- The win rate shows the latest change, with an adjustable threshold and local stock market colors\n- Much stronger co-op model (2–4 players); co-op no longer shows the win rate or ~ numbers\n- Warnings for unknown cards and unsupported characters\n- Less stutter; fixed errors on \"Continue\""
   },
   "schinese": {
     "title": "AI 辅助与自动打牌",
     "descriptionFile": "description.schinese.txt",
-    "changeNote": "更新 2P 联机模型：同一组 600 局 A10 评估中胜率由 32.2% 提升到 37.3%。"
+    "changeNote": "- 选牌、商店、升级、删牌时显示各选项的胜率变化（~）；非战斗胜率不再计入未做的选择（单人）\n- 胜率旁显示最近一步的变化，阈值可调，颜色按各地股市习惯\n- 联机合作模型大幅加强（2～4 人），联机不再显示胜率和 ~ 数值\n- 新增未知牌、不支持角色提示\n- 减少卡顿，修复“继续游戏”时的报错"
   },
   "tchinese": {
     "title": "AI 輔助與自動打牌",
     "descriptionFile": "description.tchinese.txt",
-    "changeNote": "更新 2P 連線模型：同一組 600 局 A10 評估中勝率由 32.2% 提升到 37.3%。"
+    "changeNote": "- 選牌、商店、升級、刪牌時顯示各選項的勝率變化（~）；非戰鬥勝率不再計入未做的選擇（單人）\n- 勝率旁顯示最近一步的變化，閾值可調，顏色按各地股市習慣\n- 連線合作模型大幅加強（2～4 人），連線不再顯示勝率和 ~ 數值\n- 新增未知牌、不支援角色提示\n- 減少卡頓，修復「繼續遊戲」時的錯誤"
   },
   "japanese": {
     "title": "AI アシスト＆自動プレイ",
     "descriptionFile": "description.japanese.txt",
-    "changeNote": "2P 協力モデルを更新：同じ 600 戦の A10 評価で勝率が 32.2% から 37.3% に向上しました。"
+    "changeNote": "- カード報酬・ショップ・強化・削除で各選択肢の勝率変化（~）を表示。戦闘外の勝率は未決定の選択を含まなくなりました（ソロ）\n- 勝率の横に直近の変化を表示。しきい値は調整可能、色は各国の株式市場の慣習に合わせています\n- 協力モデルを大幅に強化（2～4人）。協力プレイでは勝率と ~ は表示されません\n- 未知のカードと未対応キャラクターの警告を追加\n- カクつきを軽減し、「続ける」時のエラーを修正"
   },
   "koreana": {
     "title": "AI 도우미 & 자동 플레이",
     "descriptionFile": "description.koreana.txt",
-    "changeNote": "2P 협동 모델 업데이트: 동일한 600판 A10 평가에서 승률이 32.2%에서 37.3%로 올랐습니다."
+    "changeNote": "- 카드 보상·상점·강화·제거에서 각 선택지의 승률 변화(~)를 표시합니다. 전투 외 승률에는 아직 하지 않은 선택이 포함되지 않습니다(솔로)\n- 승률 옆에 최근 변화를 표시합니다. 임계값 조절 가능, 색상은 각국 증시 관례를 따릅니다\n- 협동 모델 대폭 강화(2~4인). 협동에서는 승률과 ~ 수치를 표시하지 않습니다\n- 알 수 없는 카드·미지원 캐릭터 경고 추가\n- 끊김 감소, \"계속하기\" 오류 수정"
   },
   "russian": {
     "title": "ИИ-помощник и автоигра",
     "descriptionFile": "description.russian.txt",
-    "changeNote": "Обновлена 2P-модель: винрейт на A10 в том же наборе из 600 игр вырос с 32.2% до 37.3%."
+    "changeNote": "- Награды, магазин, улучшение и удаление показывают изменение винрейта для каждого варианта (~); вне боя винрейт больше не учитывает несделанный выбор (соло)\n- Рядом с винрейтом показано последнее изменение; порог настраивается, цвета — по биржевой традиции языка\n- Кооперативная модель значительно усилена (2–4 игрока); в кооперативе винрейт и ~ не показываются\n- Предупреждения о незнакомых картах и неподдерживаемых персонажах\n- Меньше подтормаживаний; исправлены ошибки при «Продолжить»"
   },
   "german": {
     "title": "KI-Helfer & Auto-Play",
     "descriptionFile": "description.german.txt",
-    "changeNote": "2P-Koop-Modell aktualisiert: A10-Siegrate im selben 600-Spiele-Testsatz von 32.2% auf 37.3% gestiegen."
+    "changeNote": "- Kartenbelohnungen, Shop, Verbessern und Entfernen zeigen die Änderung der Siegquote je Option (~); außerhalb des Kampfes zählen offene Entscheidungen nicht mehr mit (Solo)\n- Neben der Siegquote steht die letzte Änderung; Schwelle einstellbar, Farben nach Börsenbrauch\n- Deutlich stärkeres Koop-Modell (2–4 Spieler); im Koop keine Siegquote und keine ~-Werte mehr\n- Warnungen für unbekannte Karten und nicht unterstützte Charaktere\n- Weniger Ruckeln; Fehler bei „Fortsetzen“ behoben"
   },
   "french": {
     "title": "Assistant IA & Auto-Play",
     "descriptionFile": "description.french.txt",
-    "changeNote": "Modèle coop 2P mis à jour : le taux de victoire A10 sur le même jeu de 600 parties passe de 32.2% à 37.3%."
+    "changeNote": "- Récompenses, boutique, amélioration et retrait affichent la variation du taux de victoire par option (~) ; hors combat, les choix pas encore faits ne comptent plus (solo)\n- La dernière variation s'affiche près du taux ; seuil réglable, couleurs selon les usages boursiers\n- Modèle coop bien plus fort (2 à 4 joueurs) ; en coop, ni taux de victoire ni valeurs ~\n- Alertes pour les cartes inconnues et les personnages non pris en charge\n- Moins de saccades ; erreurs de « Continuer » corrigées"
   },
   "spanish": {
     "title": "Asistente IA y Juego Automático",
     "descriptionFile": "description.spanish.txt",
-    "changeNote": "Modelo cooperativo 2P actualizado: la victoria en A10 sobre el mismo conjunto de 600 partidas sube del 32.2% al 37.3%."
+    "changeNote": "- Recompensas, tienda, mejora y eliminación muestran el cambio de victoria de cada opción (~); fuera del combate ya no cuentan elecciones pendientes (en solitario)\n- Junto a la victoria se muestra el último cambio; umbral ajustable y colores según la bolsa local\n- Modelo cooperativo mucho más fuerte (2–4 jugadores); en cooperativo no se muestran victoria ni ~\n- Avisos de cartas desconocidas y personajes no compatibles\n- Menos tirones; corregidos errores al «Continuar»"
   },
   "brazilian": {
     "title": "Assistente IA e Jogo Automático",
     "descriptionFile": "description.brazilian.txt",
-    "changeNote": "Modelo cooperativo 2P atualizado: a taxa de vitória em A10 no mesmo conjunto de 600 partidas subiu de 32.2% para 37.3%."
+    "changeNote": "- Recompensas, loja, melhoria e remoção mostram a mudança de vitória de cada opção (~); fora de combate, escolhas ainda não feitas não contam mais (solo)\n- Ao lado da vitória aparece a última mudança; limite ajustável e cores conforme a bolsa local\n- Modelo cooperativo muito mais forte (2–4 jogadores); no cooperativo não há vitória nem ~\n- Avisos de cartas desconhecidas e personagens sem suporte\n- Menos travadas; corrigidos erros no \"Continuar\""
   }
 }
