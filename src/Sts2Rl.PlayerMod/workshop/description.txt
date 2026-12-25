@@ -18,6 +18,7 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
 [*] [b]Compare Before You Choose[/b]: Numbers marked ~ next to options are estimates:
   — [b]Optional picks[/b] (card rewards, shop cards): win rate compared with not picking
   — [b]Must pick one[/b] (upgrade, removal): compared with the average option, weighted by how much the AI favors each, so its top pick is often near 0
+  — Current win rate plus the number may not equal the win rate shown after you choose
 [/list]
 
 [h2]Key Features — Co-op / Multiplayer[/h2]

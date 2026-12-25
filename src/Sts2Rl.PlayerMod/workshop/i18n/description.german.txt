@@ -18,6 +18,7 @@ Ein KI-Assistent, der Züge vorschlägt oder automatisch für dich spielt. Einfa
 [*] [b]Vergleich vor der Wahl[/b]: Zahlen mit ~ neben den Optionen sind Schätzungen:
   — [b]Freiwillige Wahl[/b] (Kartenbelohnungen, Shop): Siegquote gegenüber keiner Wahl
   — [b]Eine Karte muss gewählt werden[/b] (Verbessern, Entfernen): gegenüber dem Durchschnitt aller Optionen, gewichtet nach der KI-Empfehlung; ihr Favorit liegt daher oft nahe 0
+  — Aktuelle Siegquote plus dieser Wert muss nicht der Quote nach der Wahl entsprechen
 [/list]
 
 [h2]Funktionen — Koop / Mehrspieler[/h2]

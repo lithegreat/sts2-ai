@@ -18,6 +18,7 @@ Um assistente de IA que pode sugerir jogadas ou jogar automaticamente por você.
 [*] [b]Compare antes de escolher[/b]: os números com ~ ao lado das opções são estimativas:
   — [b]Escolha opcional[/b] (recompensas de cartas, loja): vitória em relação a não escolher
   — [b]É preciso escolher uma[/b] (melhoria, remoção): em relação à média das opções ponderada pela recomendação da IA; por isso a favorita costuma ficar perto de 0
+  — A vitória atual mais este valor pode não ser igual à exibida após a escolha
 [/list]
 
 [h2]Recursos — Cooperativo / Multijogador[/h2]

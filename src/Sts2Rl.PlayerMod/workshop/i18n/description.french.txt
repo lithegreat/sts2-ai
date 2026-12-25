@@ -18,6 +18,7 @@ Un assistant IA capable de suggérer des coups ou de jouer automatiquement à vo
 [*] [b]Comparer avant de choisir[/b] : les valeurs précédées de ~ sont des estimations :
   — [b]Choix facultatif[/b] (récompenses de cartes, boutique) : écart de victoire par rapport à ne rien prendre
   — [b]Choix obligatoire[/b] (amélioration, retrait) : écart avec la moyenne des options pondérée par la recommandation de l'IA ; son premier choix est donc souvent proche de 0
+  — Le taux actuel plus cette valeur n'égale pas forcément le taux affiché après le choix
 [/list]
 
 [h2]Fonctionnalités — Coop / Multijoueur[/h2]

@@ -29,7 +29,7 @@
   "BadgesTooltip": "Prozentmarken auf Karten, Kartenknoten und Knöpfen ein-/ausblenden",
 
   "DeltaThresholdTooltip": "Siegquoten-Änderungen ab so vielen Punkten anzeigen: Linksklick weiter · Rechtsklick zurück",
-  "ForecastTooltip": "~ (Schätzung): bei freiwilliger Wahl Siegquote gegenüber keiner Wahl; muss eine Karte gewählt werden, gegenüber dem nach Empfehlung gewichteten Durchschnitt",
+  "ForecastTooltip": "~ (Schätzung): bei freiwilliger Wahl Siegquote gegenüber keiner Wahl; muss eine Karte gewählt werden, gegenüber dem nach Empfehlung gewichteten Durchschnitt. Aktuelle Siegquote plus dieser Wert muss nicht der Quote nach der Wahl entsprechen",
   "KpiWin": "SIEG %",
   "KpiValue": "WERT",
   "KpiEstHp": "LP ERW.",
