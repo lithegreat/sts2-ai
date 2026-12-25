@@ -1,6 +1,6 @@
 [h1]AI Helper & Auto-Play[/h1]
 
-An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no extra software needed.
+An AI helper that can suggest moves or auto-play for you. Subscribe and play — no extra software needed.
 
 [b]Requires the public-beta branch (game v0.115.0 or later); the default branch is not supported[/b]: right-click the game in Steam → Properties → Betas and select public-beta.
 
@@ -8,14 +8,13 @@ An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no e
 [h2]Key Features — Solo[/h2]
 [list]
 [*] [b]Fair Play Only[/b]: The AI only sees what you see on screen (hand, HP, enemy intents, and map). No peeking at draw order or hidden events.
-[*] [b]6 Character Specialists[/b]: Dedicated model for each character — Ironclad, Silent, Defect, Regent, Necrobinder, and Fool.
+[*] [b]6 Character Specialists[/b]: Dedicated model for each character — Ironclad, Silent, Defect, Regent, Necrobinder, and Fool. Other modded characters are not supported yet.
 [*] [b]4 Modes Anytime[/b]:
   — [b]OFF[/b]: Play completely by yourself
   — [b]ADV[/b]: Suggestions and probability tags only
   — [b]CMBT[/b]: Auto-play fights only; handle rewards, shops, and map yourself
   — [b]FULL[/b]: Auto-play the whole run (combat, card rewards, map, shops, rest sites, and events)
 [*] [b]Clear & Clickable[/b]: Shows estimated win rate, post-fight HP, and percentage tags over cards and buttons. [b]Click any suggestion[/b] in the list to play it right away.
-[*] [b]Flexible Panel & Safety Nets[/b]: Drag the top bar anywhere (double-click to reset), adjust opacity, or fold it into a compact bar. Compact mode shows only the top recommended move. Avoids tossing useful potions, picks up free gold and relics first, and auto-pauses if anything gets stuck. The panel and move names follow the game language (all languages except Chinese and English are AI translations).
 [/list]
 
 [h2]Key Features — Co-op / Multiplayer[/h2]
@@ -30,7 +29,6 @@ An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no e
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% avg)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
 [*] [b]Multiplayer (A10 blind eval)[/b]: [b]2P[/b] 37.3% (224/600 games, dedicated 2P model COOP_2P.snm) | [b]4P[/b] 66.7% (16/24 games, COOP.snm) | [b]3P[/b] uses COOP.snm, not benchmarked separately
-[*] Bundled models are int8-compressed to save space; win rates above were measured before compression, and the compressed models pick the same move in over 99.8% of decisions.
 [/list]
 
 [h2]Hotkeys[/h2]
@@ -42,6 +40,23 @@ An AI helper and auto-play mod for Slay the Spire 2. Subscribe and play — no e
 [/list]
 
 Feedback and bug reports are welcome in the comments! Source code & updates: [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
+
+If you like it, please give it a thumbs up.
+
+[hr][/hr]
+[h2]Recent Updates[/h2]
+[b]v0.2.3[/b]
+[list]
+[*] Warns you and lists the names when it sees cards the model does not know.
+[*] Shows "Current character is not supported" for unsupported custom characters.
+[*] Less stutter: the panel and badges redraw only on changes, and models load in the background.
+[*] Fixed errors when loading a saved run with "Continue".
+[/list]
+[b]v0.2.2[/b]
+[list]
+[*] Much lower CPU usage; AI decisions are unchanged.
+[*] Fixed co-op recommendations showing "self" for potions or cards used on a teammate.
+[/list]
 
 [hr][/hr]
 [h2]Credits[/h2]

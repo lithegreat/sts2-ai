@@ -1,6 +1,6 @@
 [h1]Assistant IA & Auto-Play[/h1]
 
-Ajoute un assistant IA offrant des suggestions et un mode de jeu automatique à Slay the Spire 2. Abonnez-vous et jouez — aucun logiciel externe requis.
+Un assistant IA capable de suggérer des coups ou de jouer automatiquement à votre place. Abonnez-vous et jouez — aucun logiciel externe requis.
 
 [b]Nécessite la branche public-beta (jeu v0.115.0 ou ultérieur) ; la branche par défaut n'est pas prise en charge[/b] : dans Steam, clic droit sur le jeu → Propriétés → Bêtas, puis choisissez public-beta.
 
@@ -8,13 +8,13 @@ Ajoute un assistant IA offrant des suggestions et un mode de jeu automatique à 
 [h2]Fonctionnalités — Solo[/h2]
 [list]
 [*] [b]Jeu équitable uniquement[/b] : l'IA ne voit que ce qui est affiché à l'écran (main, PV, intentions ennemies et carte). Aucune lecture de l'ordre de pioche ni des événements cachés.
-[*] [b]6 modèles spécialisés[/b] : modèle dédié pour Ironclad, Silent, Defect, Regent, Necrobinder et Fool.
+[*] [b]6 modèles spécialisés[/b] : modèle dédié pour Ironclad, Silent, Defect, Regent, Necrobinder et Fool. Les autres personnages ajoutés par des mods ne sont pas encore pris en charge.
 [*] [b]4 modes à tout moment[/b] :
   — [b]OFF[/b] : jouer entièrement manuellement
   — [b]ADV[/b] : suggestions et probabilités uniquement
   — [b]CMBT[/b] : combats automatiques uniquement
   — [b]FULL[/b] : partie complète automatique (combats, récompenses, carte, boutiques, feux de camp et événements)
-[*] [b]Clair et sécurisé[/b] : taux de victoire estimé, PV après combat, pourcentages sur cartes/boutons et [b]clic pour jouer immédiatement[/b] ; panneau déplaçable/repliable, avec un mode compact limité au meilleur coup ; protections anti-erreur et pause auto en cas de blocage. Le panneau et le nom des coups suivent la langue du jeu. [i]Remarque : toutes les langues hormis le chinois et l'anglais (y compris cette description) sont traduites par IA.[/i]
+[*] [b]Clair et intuitif[/b] : taux de victoire estimé, PV après combat, pourcentages sur cartes/boutons et [b]clic pour jouer immédiatement[/b].
 [/list]
 
 [h2]Fonctionnalités — Coop / Multijoueur[/h2]
@@ -29,7 +29,6 @@ Ajoute un assistant IA offrant des suggestions et un mode de jeu automatique à 
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% moy.)[/b] : Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
 [*] [b]Multijoueur (A10, évaluation à l'aveugle)[/b] : [b]2P[/b] 37.3% (224/600 parties, modèle 2P dédié COOP_2P.snm) | [b]4P[/b] 66.7% (16/24 parties, COOP.snm) | [b]3P[/b] utilise COOP.snm, pas évalué séparément
-[*] Les modèles inclus sont compressés en int8 pour gagner de la place ; les taux ci-dessus ont été mesurés avant compression, et les modèles compressés choisissent le même coup dans plus de 99.8% des décisions.
 [/list]
 
 [h2]Raccourcis[/h2]
@@ -41,6 +40,25 @@ Ajoute un assistant IA offrant des suggestions et un mode de jeu automatique à 
 [/list]
 
 Vos retours et signalements de bugs sont les bienvenus en commentaire ! Code source & mises à jour : [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
+
+Si le mod vous plaît, soutenez-le avec un pouce bleu.
+
+Les langues autres que le chinois et l'anglais sont traduites par IA.
+
+[hr][/hr]
+[h2]Mises à jour récentes[/h2]
+[b]v0.2.3[/b]
+[list]
+[*] Signale et nomme les cartes que le modèle ne connaît pas.
+[*] Affiche « Personnage actuel non pris en charge » pour les personnages de mods non gérés.
+[*] Moins de saccades : le panneau et les badges ne sont redessinés qu'en cas de changement, et les modèles se chargent en arrière-plan.
+[*] Correction d'erreurs au chargement d'une partie avec « Continuer ».
+[/list]
+[b]v0.2.2[/b]
+[list]
+[*] Utilisation du processeur fortement réduite ; les décisions de l'IA sont inchangées.
+[*] Correction en coop : une potion ou une carte utilisée sur un allié s'affichait comme « soi-même ».
+[/list]
 
 [hr][/hr]
 [h2]Crédits[/h2]

@@ -1,6 +1,6 @@
 [h1]KI-Helfer & Auto-Play[/h1]
 
-Ein KI-Assistent mit Zugvorschlägen und Auto-Play für Slay the Spire 2. Einfach abonnieren und spielen — keine zusätzliche Software nötig.
+Ein KI-Assistent, der Züge vorschlägt oder automatisch für dich spielt. Einfach abonnieren und spielen — keine zusätzliche Software nötig.
 
 [b]Benötigt den Branch public-beta (Spielversion v0.115.0 oder neuer); der Standard-Branch wird nicht unterstützt[/b]: In Steam Rechtsklick auf das Spiel → Eigenschaften → Betas und public-beta auswählen.
 
@@ -8,13 +8,13 @@ Ein KI-Assistent mit Zugvorschlägen und Auto-Play für Slay the Spire 2. Einfac
 [h2]Funktionen — Solo[/h2]
 [list]
 [*] [b]Nur faires Spiel[/b]: Die KI sieht nur, was auf dem Bildschirm sichtbar ist (Hand, LP, gegnerische Absichten und Karte). Kein Auslesen der Zugreihenfolge oder versteckter Ereignisse.
-[*] [b]6 Charakter-Spezialisten[/b]: Eigenes Modell für Ironclad, Silent, Defect, Regent, Necrobinder und Fool.
+[*] [b]6 Charakter-Spezialisten[/b]: Eigenes Modell für Ironclad, Silent, Defect, Regent, Necrobinder und Fool. Andere Charaktere aus Mods werden noch nicht unterstützt.
 [*] [b]4 Modi jederzeit[/b]:
   — [b]OFF[/b]: Vollständig manuell spielen
   — [b]ADV[/b]: Nur Empfehlungen und Wahrscheinlichkeiten
   — [b]CMBT[/b]: Nur Kämpfe automatisch spielen
   — [b]FULL[/b]: Kompletter Lauf automatisch (Kämpfe, Belohnungen, Karte, Läden, Lagerfeuer und Ereignisse)
-[*] [b]Klar & sicher[/b]: Geschätzte Siegquote, LP nach dem Kampf, Prozent-Badges und [b]Klick zum sofortigen Ausführen[/b]; verschieb-/einklappbares Panel mit Kompaktmodus, der nur den besten Zug zeigt; Schutz vor Trank-Fehlern und Auto-Pause bei Problemen. Panel und Zugnamen folgen der Spielsprache. [i]Hinweis: Alle Sprachen außer Chinesisch und Englisch (auch diese Beschreibung) sind KI-Übersetzungen.[/i]
+[*] [b]Klar & einfach[/b]: Geschätzte Siegquote, LP nach dem Kampf, Prozent-Badges und [b]Klick zum sofortigen Ausführen[/b].
 [/list]
 
 [h2]Funktionen — Koop / Mehrspieler[/h2]
@@ -29,7 +29,6 @@ Ein KI-Assistent mit Zugvorschlägen und Auto-Play für Slay the Spire 2. Einfac
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% avg)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
 [*] [b]Mehrspieler (A10, Blindtest)[/b]: [b]2P[/b] 37.3% (224/600 Spiele, eigenes 2P-Modell COOP_2P.snm) | [b]4P[/b] 66.7% (16/24 Spiele, COOP.snm) | [b]3P[/b] nutzt COOP.snm, nicht separat getestet
-[*] Die mitgelieferten Modelle sind zur Platzersparnis int8-komprimiert; die Siegquoten wurden vor der Kompression gemessen, die komprimierten Modelle wählen in über 99.8% der Entscheidungen denselben Zug.
 [/list]
 
 [h2]Hotkeys[/h2]
@@ -41,6 +40,25 @@ Ein KI-Assistent mit Zugvorschlägen und Auto-Play für Slay the Spire 2. Einfac
 [/list]
 
 Feedback und Fehlermeldungen sind in den Kommentaren willkommen. Quellcode & Updates: [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
+
+Wenn es dir gefällt, gib gern einen Daumen hoch.
+
+Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
+
+[hr][/hr]
+[h2]Neueste Updates[/h2]
+[b]v0.2.3[/b]
+[list]
+[*] Warnt und nennt Karten, die das Modell nicht kennt.
+[*] Zeigt bei nicht unterstützten Mod-Charakteren „Aktueller Charakter wird nicht unterstützt“.
+[*] Weniger Ruckeln: Panel und Badges werden nur bei Änderungen neu gezeichnet, Modelle laden im Hintergrund.
+[*] Fehler beim Laden eines Spielstands über „Fortsetzen“ behoben.
+[/list]
+[b]v0.2.2[/b]
+[list]
+[*] Deutlich geringere CPU-Last; die KI-Entscheidungen bleiben gleich.
+[*] Koop: Tränke oder Karten auf Mitspieler wurden fälschlich als „selbst“ angezeigt – behoben.
+[/list]
 
 [hr][/hr]
 [h2]Danksagung[/h2]

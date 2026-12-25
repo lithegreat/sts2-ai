@@ -1,6 +1,6 @@
 [h1]Assistente IA e Jogo Automático[/h1]
 
-Adiciona um assistente de IA com sugestões e jogo automático ao Slay the Spire 2. Basta se inscrever e jogar — nenhum software extra é necessário.
+Um assistente de IA que pode sugerir jogadas ou jogar automaticamente por você. Basta se inscrever e jogar — nenhum software extra é necessário.
 
 [b]Requer a ramificação public-beta (jogo v0.115.0 ou mais recente); a ramificação padrão não é compatível[/b]: no Steam, clique com o botão direito no jogo → Propriedades → Betas e selecione public-beta.
 
@@ -8,13 +8,13 @@ Adiciona um assistente de IA com sugestões e jogo automático ao Slay the Spire
 [h2]Recursos — Solo[/h2]
 [list]
 [*] [b]Apenas jogo limpo[/b]: a IA só vê o que está visível na tela (mão, PV, intenções inimigas e mapa). Sem espionar a ordem de compra ou eventos ocultos.
-[*] [b]6 especialistas por personagem[/b]: modelo dedicado para Ironclad, Silent, Defect, Regent, Necrobinder e Fool.
+[*] [b]6 especialistas por personagem[/b]: modelo dedicado para Ironclad, Silent, Defect, Regent, Necrobinder e Fool. Outros personagens adicionados por mods ainda não são suportados.
 [*] [b]4 modos a qualquer momento[/b]:
   — [b]OFF[/b]: jogue totalmente por conta própria
   — [b]ADV[/b]: apenas sugestões e probabilidades
   — [b]CMBT[/b]: jogo automático apenas no combate
   — [b]FULL[/b]: partida inteira automática (combates, recompensas, mapa, lojas, fogueiras e eventos)
-[*] [b]Claro e seguro[/b]: taxa de vitória estimada, PV após combate, porcentagens e [b]clique para jogar na hora[/b]; painel móvel/recolhível, com modo compacto que mostra só a melhor jogada; proteções e pausa automática em caso de erro. O painel e os nomes das jogadas seguem o idioma do jogo. [i]Obs.: todos os idiomas exceto chinês e inglês (incluindo esta descrição) são traduções feitas por IA.[/i]
+[*] [b]Claro e intuitivo[/b]: taxa de vitória estimada, PV após combate, porcentagens e [b]clique para jogar na hora[/b].
 [/list]
 
 [h2]Recursos — Cooperativo / Multijogador[/h2]
@@ -29,7 +29,6 @@ Adiciona um assistente de IA com sugestões e jogo automático ao Slay the Spire
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, média 91.8%)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
 [*] [b]Multijogador (A10, avaliação cega)[/b]: [b]2P[/b] 37.3% (224/600 partidas, modelo 2P dedicado COOP_2P.snm) | [b]4P[/b] 66.7% (16/24 partidas, COOP.snm) | [b]3P[/b] usa COOP.snm, sem avaliação separada
-[*] Os modelos incluídos são comprimidos em int8 para economizar espaço; as taxas acima foram medidas antes da compressão, e os modelos comprimidos escolhem a mesma jogada em mais de 99.8% das decisões.
 [/list]
 
 [h2]Atalhos[/h2]
@@ -41,6 +40,25 @@ Adiciona um assistente de IA com sugestões e jogo automático ao Slay the Spire
 [/list]
 
 Feedbacks e relatos de bugs são bem-vindos nos comentários. Código-fonte e atualizações: [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
+
+Se gostou, apoie com uma avaliação positiva.
+
+Idiomas além de chinês e inglês são traduções feitas por IA.
+
+[hr][/hr]
+[h2]Atualizações recentes[/h2]
+[b]v0.2.3[/b]
+[list]
+[*] Avisa e lista as cartas que o modelo não conhece.
+[*] Mostra "Personagem atual não suportado" para personagens de mods sem suporte.
+[*] Menos travadas: o painel e os selos só são redesenhados quando há mudanças, e os modelos carregam em segundo plano.
+[*] Corrigidos erros ao carregar um jogo salvo com "Continuar".
+[/list]
+[b]v0.2.2[/b]
+[list]
+[*] Uso de CPU bem menor; as decisões da IA não mudaram.
+[*] Corrigido no cooperativo: usar poção ou carta em um aliado aparecia como "em si mesmo".
+[/list]
 
 [hr][/hr]
 [h2]Créditos[/h2]
