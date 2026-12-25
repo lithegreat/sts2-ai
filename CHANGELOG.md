@@ -13,7 +13,8 @@
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
 
 **中文**
-- 选项旁显示带 ~ 的估算值：选牌奖励、商店买牌是比不选高/低多少胜率；升级、删牌是比各选项按推荐概率的平均高/低多少。
+- 选牌奖励、商店买牌、升级、删牌时，选项旁带 ~ 的数值表示选它之后胜率比现在高或低多少（估算值）。
+- 非战斗界面的胜率不再计入尚未做出的选择，当前胜率加上 ~ 数值通常就是选完后的胜率。
 - 胜率旁显示最近一步操作带来的胜率变化（胜率、局势分、预计血量的颜色按各地股市习惯，中文界面红涨绿跌）。
 - 胜率变化的显示阈值可在面板上调整（默认 0.3 个百分点）。
 - 遇到模型没见过的牌（游戏新增或其他 Mod 添加）时，面板会显示警告并列出牌名。
@@ -23,7 +24,8 @@
 - 等待下一步时面板不再清空，仍可查看胜率等信息。
 
 **English**
-- Options show estimates marked ~: card rewards and shop cards versus not picking; upgrades and removal versus the recommendation-weighted average option.
+- Card rewards, shop cards, upgrades and removal show the estimated win rate change (~) for each option.
+- Outside combat the win rate no longer counts choices not yet made, so current win rate plus the ~ number is usually what you see afterwards.
 - The win rate now shows how much the latest step changed it (win rate, value and HP colors follow the local stock market convention; green up, red down in English).
 - The smallest win rate change to show is adjustable on the panel (default 0.3 points).
 - The panel now warns you and lists the names when it sees cards the model does not know (new game cards or cards from other mods).

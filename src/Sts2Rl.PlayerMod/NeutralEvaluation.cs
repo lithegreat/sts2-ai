@@ -1,0 +1,133 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Godot;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Runs;
+using SpireAdvisor.Advisor;
+using SpireHost.Driver;
+using Sts2Rl.Inference.SpireNet;
+
+namespace Sts2AiAutoPlay;
+
+/// <summary>
+/// Figures for non-combat screens, evaluated on the map decision, which has no pending choice. The win rate
+/// therefore leaves out choices still to be made, and adding an option's "~" number to it gives the win rate shown
+/// after taking it, unless something else changes too. Runs in the background, one evaluation of each kind at a time.
+/// </summary>
+internal sealed class NeutralEvaluation
+{
+    /// <summary><paramref name="Current"/> is null until the run as it is now has been evaluated.</summary>
+    public readonly record struct View(SpireNetPrediction? Current, ulong State, Dictionary<int, float>? Forecast);
+
+    private SpireNetModel? _model;
+    private (ulong State, SpireNetPrediction Pred)? _current;
+    private (ulong State, Task<SpireNetPrediction> Task)? _currentJob;
+    private ulong _optionState;
+    private readonly Dictionary<string, float> _wins = new(StringComparer.Ordinal);
+    private (string Key, Task<float> Task)? _optionJob;
+    private string _lastError = string.Empty;
+
+    /// <summary>Null when the screen has no neutral counterpart: in combat, or when the map cannot be travelled.</summary>
+    public View? Tick(FrameSource source, SpireNetModel model, Decision screen, RunState run, Player player,
+        int localSeat, int episodeId, int stepId)
+    {
+        if (CombatManager.Instance?.IsInProgress == true || screen.Episode == null)
+        {
+            return null;
+        }
+        try
+        {
+            if (!ReferenceEquals(model, _model))
+            {
+                Reset();
+                _model = model;
+            }
+            Decision? neutral = DeckWhatIf.NeutralDecision(run, player, localSeat, screen.Episode);
+            if (neutral == null)
+            {
+                return null;
+            }
+            byte[] frame = source.Encode(neutral, episodeId, stepId, 0);
+            ulong state = FrameSource.ContentHash(frame);
+
+            if (_currentJob is { Task.IsCompleted: true } done)
+            {
+                _currentJob = null;
+                _current = (done.State, done.Task.GetAwaiter().GetResult());
+            }
+            if (_current?.State != state && _currentJob == null)
+            {
+                _currentJob = (state, Task.Run(() => model.Predict(SpireNetFrame.Parse(frame))));
+            }
+            SpireNetPrediction? current = _current?.State == state ? _current.Value.Pred : null;
+
+            if (state != _optionState)
+            {
+                _optionState = state;
+                _wins.Clear();
+                _optionJob = null;
+            }
+            if (_optionJob is { Task.IsCompleted: true } option)
+            {
+                _optionJob = null;
+                _wins[option.Key] = option.Task.IsCompletedSuccessfully ? option.Task.Result : float.NaN;
+            }
+
+            List<DeckChange> changes = DeckWhatIf.Collect(screen, localSeat);
+            if (_optionJob == null && changes.FirstOrDefault(c => !_wins.ContainsKey(c.Key)) is DeckChange next)
+            {
+                byte[]? with = DeckWhatIf.Encode(source, neutral, next, player, episodeId, stepId);
+                if (with == null)
+                {
+                    _wins[next.Key] = float.NaN;
+                }
+                else
+                {
+                    _optionJob = (next.Key, Task.Run(() => model.Predict(SpireNetFrame.Parse(with)).WinProbability));
+                }
+            }
+            return new View(current, state, Deltas(changes, current));
+        }
+        catch (Exception ex)
+        {
+            if (ex.Message != _lastError)
+            {
+                _lastError = ex.Message;
+                GD.PrintErr($"[Sts2AiAutoPlay] Neutral evaluation failed: {ex}");
+            }
+            return null;
+        }
+    }
+
+    public void Reset()
+    {
+        _model = null;
+        _current = null;
+        _currentJob = null;
+        _optionState = 0;
+        _wins.Clear();
+        _optionJob = null;
+    }
+
+    // Rounded win rates on both sides, so the number on screen plus the delta is the one shown afterwards.
+    private Dictionary<int, float>? Deltas(List<DeckChange> changes, SpireNetPrediction? current)
+    {
+        if (current == null)
+        {
+            return null;
+        }
+        Dictionary<int, float>? deltas = null;
+        foreach (DeckChange change in changes)
+        {
+            if (_wins.TryGetValue(change.Key, out float win) && float.IsFinite(win))
+            {
+                (deltas ??= new())[change.ActionId] =
+                    MathF.Round(win * 100f, 1) - MathF.Round(current.WinProbability * 100f, 1);
+            }
+        }
+        return deltas;
+    }
+}

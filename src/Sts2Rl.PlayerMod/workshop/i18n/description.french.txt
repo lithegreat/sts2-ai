@@ -15,10 +15,9 @@ Un assistant IA capable de suggérer des coups ou de jouer automatiquement à vo
   — [b]CMBT[/b] : combats automatiques uniquement
   — [b]FULL[/b] : partie complète automatique (combats, récompenses, carte, boutiques, feux de camp et événements)
 [*] [b]Clair et intuitif[/b] : taux de victoire estimé, PV après combat, pourcentages sur cartes/boutons et [b]clic pour jouer immédiatement[/b].
-[*] [b]Comparer avant de choisir[/b] : les valeurs précédées de ~ sont des estimations :
-  — [b]Choix facultatif[/b] (récompenses de cartes, boutique) : écart de victoire par rapport à ne rien prendre
-  — [b]Choix obligatoire[/b] (amélioration, retrait) : écart avec la moyenne des options pondérée par la recommandation de l'IA ; son premier choix est donc souvent proche de 0
-  — Le taux actuel plus cette valeur n'égale pas forcément le taux affiché après le choix
+[*] [b]Comparer avant de choisir[/b] : récompenses de cartes, boutique, amélioration et retrait affichent près de chaque option (~) la variation estimée du taux de victoire si vous la prenez.
+  — Hors combat, le taux n'inclut pas les choix pas encore faits : taux actuel plus cette valeur donne en général le taux affiché ensuite
+  — Les deux peuvent différer si autre chose change en même temps (reliques, soins, autres récompenses)
 [/list]
 
 [h2]Fonctionnalités — Coop / Multijoueur[/h2]
@@ -54,6 +53,7 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 [b]v0.2.3[/b]
 [list]
 [*] Des valeurs ~ aident à comparer les options avant de choisir.
+[*] Hors combat, le taux de victoire n'inclut plus les choix pas encore faits.
 [*] Le taux de victoire indique l'écart causé par la dernière action.
 [*] Signale et nomme les cartes que le modèle ne connaît pas.
 [*] Affiche « Personnage actuel non pris en charge » pour les personnages de mods non gérés.

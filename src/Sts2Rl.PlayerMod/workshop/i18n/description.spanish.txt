@@ -15,10 +15,9 @@ Un asistente de IA que puede sugerir jugadas o jugar automáticamente por ti. Su
   — [b]CMBT[/b]: juego automático solo en combate
   — [b]FULL[/b]: partida completa automática (combates, recompensas, mapa, tiendas, fogatas y eventos)
 [*] [b]Claro e intuitivo[/b]: tasa de victoria estimada, PV tras el combate, porcentajes y [b]clic para ejecutar al instante[/b].
-[*] [b]Compara antes de elegir[/b]: los números con ~ junto a las opciones son estimaciones:
-  — [b]Elección opcional[/b] (recompensas de cartas, tienda): victoria frente a no elegir
-  — [b]Hay que elegir una[/b] (mejora, eliminación): frente a la media de las opciones ponderada por la recomendación de la IA; por eso su favorita suele estar cerca de 0
-  — La victoria actual más este valor puede no coincidir con la mostrada tras elegir
+[*] [b]Compara antes de elegir[/b]: en recompensas de cartas, tienda, mejora y eliminación, el número con ~ junto a cada opción es el cambio estimado de victoria si la eliges.
+  — Fuera del combate la victoria no incluye elecciones aún no hechas, así que la actual más el número suele ser la que verás después
+  — Pueden diferir si algo más cambia a la vez (reliquias, curación, otras recompensas)
 [/list]
 
 [h2]Características — Cooperativo / Multijugador[/h2]
@@ -54,6 +53,7 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 [b]v0.2.3[/b]
 [list]
 [*] Números con ~ para comparar las opciones antes de elegir.
+[*] Fuera del combate la victoria ya no cuenta elecciones aún no hechas.
 [*] La tasa de victoria muestra cuánto la cambió la última acción.
 [*] Avisa y nombra las cartas que el modelo no conoce.
 [*] Muestra «Personaje actual no compatible» con personajes de mods no admitidos.

@@ -15,10 +15,9 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
   — [b]CMBT[/b]: Auto-play fights only; handle rewards, shops, and map yourself
   — [b]FULL[/b]: Auto-play the whole run (combat, card rewards, map, shops, rest sites, and events)
 [*] [b]Clear & Clickable[/b]: Shows estimated win rate, post-fight HP, and percentage tags over cards and buttons. [b]Click any suggestion[/b] in the list to play it right away.
-[*] [b]Compare Before You Choose[/b]: Numbers marked ~ next to options are estimates:
-  — [b]Optional picks[/b] (card rewards, shop cards): win rate compared with not picking
-  — [b]Must pick one[/b] (upgrade, removal): compared with the average option, weighted by how much the AI favors each, so its top pick is often near 0
-  — Current win rate plus the number may not equal the win rate shown after you choose
+[*] [b]Compare Before You Choose[/b]: On card rewards, shop cards, upgrades and removal, the ~ number next to an option is the estimated win rate change if you take it.
+  — Outside combat the win rate leaves out choices you have not made yet, so current win rate plus the number is usually what you see afterwards
+  — The two can differ when something else changes too (relic effects, healing, other rewards)
 [/list]
 
 [h2]Key Features — Co-op / Multiplayer[/h2]
@@ -52,6 +51,7 @@ If you like it, please give it a thumbs up.
 [b]v0.2.3[/b]
 [list]
 [*] Options show ~ numbers so you can compare them before choosing.
+[*] Outside combat the win rate no longer counts choices you have not made yet.
 [*] The win rate shows how much the latest step changed it.
 [*] Warns you and lists the names when it sees cards the model does not know.
 [*] Shows "Current character is not supported" for unsupported custom characters.

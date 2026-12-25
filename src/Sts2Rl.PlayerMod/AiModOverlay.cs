@@ -775,7 +775,7 @@ public sealed class AiModOverlay
 
         string mpPart = playerCount > 1 ? $" · {s.FormatCoop(playerCount)}" : string.Empty;
         string modelPart = string.IsNullOrEmpty(modelTag) ? string.Empty : $" · {modelTag}";
-        string latencyPart = evaluated ? $" · {inferMs:0.0}ms" : string.Empty;
+        string latencyPart = evaluated && inferMs > 0 ? $" · {inferMs:0.0}ms" : string.Empty;
         _metaLabel.Text = $"{Labels.Kind(decision.Kind)} · {s.FormatFloorShort(totalFloor)}{mpPart}{modelPart}{latencyPart}";
         _metaLabel.TooltipText = _metaLabel.Text;
 

@@ -41,8 +41,7 @@ public static partial class PlayerAiMod
     private static string _unsupportedRouteKey = string.Empty;
     private static string _lastWaitNote = string.Empty;
     private static readonly Dictionary<string, CardModel?> UnknownCardModels = new(StringComparer.Ordinal);
-    private static readonly WhatIfForecast WhatIf = new();
-    private static readonly NeutralForecastCheck NeutralCheck = new();
+    private static readonly NeutralEvaluation Neutral = new();
     private static bool _spireHooksInstalled;
     private static int _spireStepId;
     private static ulong _lastSpireDispatchedHash;
@@ -214,8 +213,7 @@ public static partial class PlayerAiMod
         _trackedRelicCount = 0;
         SkippedCardRewards.Clear();
         SpireCycleGuard.Reset();
-        WhatIf.Reset();
-        NeutralCheck.Reset();
+        Neutral.Reset();
         CoopYield.Reset();
         Assist.CurrentSelection = null;
         _overlay?.ResetEvaluation();
@@ -399,6 +397,25 @@ public static partial class PlayerAiMod
         return entries.Count > maxNames ? $"{names} (+{entries.Count - maxNames})" : names;
     }
 
+    // Outside combat the figures come from the neutral evaluation; the recommendations stay the screen's own.
+    private static SpireNetPrediction WithNeutralFigures(SpireNetPrediction screen, NeutralEvaluation.View? neutral)
+    {
+        if (neutral is not { } view)
+        {
+            return screen;
+        }
+        return new SpireNetPrediction
+        {
+            Logits = screen.Logits,
+            Probabilities = screen.Probabilities,
+            BestAction = screen.BestAction,
+            Value = view.Current?.Value ?? float.NaN,
+            WinProbability = view.Current?.WinProbability ?? float.NaN,
+            PredictedRemainingFloors = view.Current?.PredictedRemainingFloors ?? float.NaN,
+            PredictedPostHpRatio = float.NaN,
+        };
+    }
+
     private static async Task<bool> TryStepSpireNetAsync(
         Stopwatch actionTimer,
         Stopwatch clock,
@@ -505,8 +522,8 @@ public static partial class PlayerAiMod
         Assist.CurrentSelection = scan.Selection;
 
         // Runs for single-action screens too: after a choice often only "Proceed" is left.
-        NeutralCheck.Tick(_spireFrameSource, _activeSnm, scan.Decision, run, localPlayer, scan.LocalSeat,
-            _spireScanner.Episode, _spireStepId);
+        NeutralEvaluation.View? neutral = Neutral.Tick(_spireFrameSource, _activeSnm, scan.Decision, run, localPlayer,
+            scan.LocalSeat, _spireScanner.Episode, _spireStepId);
 
         bool isInCombatDecision = scan.Decision.Kind == DecisionKind.Combat
             || (scan.Decision.Kind == DecisionKind.CardSelect && CombatManager.Instance?.IsInProgress == true);
@@ -535,7 +552,7 @@ public static partial class PlayerAiMod
             _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
             _overlay?.UpdateSpireNetRecommendations(
                 scan.Decision,
-                autoPred,
+                WithNeutralFigures(autoPred, neutral),
                 run.TotalFloor,
                 localPlayer.Creature.MaxHp,
                 scan.PlayerCount,
@@ -544,7 +561,9 @@ public static partial class PlayerAiMod
                 _pauseBanner,
                 showFloatingBadges: true,
                 alertIsError: true,
-                localSeat: scan.LocalSeat);
+                localSeat: scan.LocalSeat,
+                stateKey: neutral?.State ?? 0,
+                forecast: neutral?.Forecast);
 
             long autoNowMs = clock.ElapsedMilliseconds;
             bool allowAutoStep = shouldAutoAct
@@ -593,26 +612,7 @@ public static partial class PlayerAiMod
             parsedFrame.NActions,
             extraBans);
         TickTimings.Record(TickStage.Encode, encodeStart);
-        // Read before what-if encoding below overwrites the set.
         string unknownCards = DescribeUnknownCards(_spireFrameSource.Vocab.UnknownCards);
-
-        // Encode at most one what-if frame per tick. It has to happen
-        // before the first await, while the decision still matches the screen.
-        WhatIf.Begin(frameHash, scan.Decision, scan.LocalSeat);
-        DeckChange? change = WhatIf.Next();
-        byte[]? whatIfBytes = null;
-        if (change != null)
-        {
-            try
-            {
-                whatIfBytes = DeckWhatIf.Encode(
-                    _spireFrameSource, scan.Decision, change, localPlayer, _spireScanner.Episode, _spireStepId);
-            }
-            catch (Exception ex)
-            {
-                GD.PrintErr($"[Sts2AiAutoPlay] What-if encode failed for {change.Key}: {ex.Message}");
-            }
-        }
 
         SpireNetModel activeSnm = _activeSnm;
         SaveLoadSnapshot genBefore = CaptureSaveLoadSnapshot();
@@ -633,21 +633,6 @@ public static partial class PlayerAiMod
                 return true;
             }
             SpirePredictionCache.Store(activeSnm, frameHash, bannedActions, pred, inferMs);
-        }
-
-        if (whatIfBytes != null)
-        {
-            float predictedWin = float.NaN;
-            try
-            {
-                predictedWin = await Task.Run(
-                    () => activeSnm.Predict(SpireNetFrame.Parse(whatIfBytes), bannedActions).WinProbability);
-            }
-            catch (Exception ex)
-            {
-                GD.PrintErr($"[Sts2AiAutoPlay] What-if inference failed for {change!.Key}: {ex.Message}");
-            }
-            WhatIf.Store(change!, predictedWin);
         }
 
         // Strict SL/reload generation check after async inference: never dispatch a pre-SL prediction
@@ -743,7 +728,7 @@ public static partial class PlayerAiMod
         _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
         _overlay?.UpdateSpireNetRecommendations(
             scan.Decision,
-            displayPred,
+            WithNeutralFigures(displayPred, neutral),
             totalFloor,
             maxHp,
             scan.PlayerCount,
@@ -753,8 +738,8 @@ public static partial class PlayerAiMod
             showBadges,
             bannerIsError,
             localSeat: scan.LocalSeat,
-            stateKey: frameHash,
-            forecast: WhatIf.Deltas(displayPred.Probabilities, pred.WinProbability));
+            stateKey: neutral?.State ?? frameHash,
+            forecast: neutral?.Forecast);
         TickTimings.Record(TickStage.Hud, hudStart);
 
         bool stepNow = _stepOnceRequested;
