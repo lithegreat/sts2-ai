@@ -38,10 +38,12 @@ internal static class HudTheme
         _ => AccentOff
     };
 
+    private static bool RedRises(string language) => language is "zhs" or "zht" or "jpn" or "kor";
+
     /// <summary>Color of a rise or fall, following the stock market convention of the HUD language.</summary>
     public static Color GetChangeColor(float change, string language)
     {
-        bool redRises = language is "zhs" or "zht" or "jpn" or "kor";
+        bool redRises = RedRises(language);
         if (change > 0f)
         {
             return redRises ? AccentDanger : AccentFull;
@@ -51,6 +53,12 @@ internal static class HudTheme
             return AccentDanger;
         }
         return language == "kor" ? AccentAdvisor : AccentFull;
+    }
+
+    public static Color GetWinRateColor(float winProb, string language)
+    {
+        // Green-for-high next to a red-for-rise delta reads as a contradiction.
+        return RedRises(language) ? TextPrimary : GetWinRateColor(winProb);
     }
 
     public static Color GetWinRateColor(float winProb)

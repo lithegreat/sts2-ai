@@ -727,7 +727,7 @@ public sealed class AiModOverlay
         if (evaluated)
         {
             float winPct = Math.Clamp(pred.WinProbability, 0f, 1f);
-            _kpiWin.SetValue($"{winPct * 100f:0.0}%", HudTheme.GetWinRateColor(winPct));
+            _kpiWin.SetValue($"{winPct * 100f:0.0}%", HudTheme.GetWinRateColor(winPct, _activeLang));
             _kpiValue.SetValue($"{pred.Value:+0.00;-0.00}", HudTheme.GetValueColor(pred.Value));
             _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, pred.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
             _lastWinPct = winPct;
