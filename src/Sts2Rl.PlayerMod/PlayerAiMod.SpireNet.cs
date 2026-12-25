@@ -590,7 +590,7 @@ public static partial class PlayerAiMod
         // Read before what-if encoding below overwrites the set.
         string unknownCards = DescribeUnknownCards(_spireFrameSource.Vocab.UnknownCards);
 
-        // Verify the last screen's prediction, then encode at most one what-if frame per tick. It has to happen
+        // Encode at most one what-if frame per tick. It has to happen
         // before the first await, while the decision still matches the screen.
         WhatIf.Begin(frameHash, scan.Decision, scan.LocalSeat);
         DeckChange? change = WhatIf.Next();
@@ -662,7 +662,6 @@ public static partial class PlayerAiMod
         }
 
         long nowMs = clock.ElapsedMilliseconds;
-        WhatIf.Verify(localPlayer, run.TotalFloor, pred.WinProbability);
         SpireNetPrediction displayPred = pred;
         bool shouldYieldToTeammate = false;
         string bannerText = _pauseBanner;
@@ -753,7 +752,7 @@ public static partial class PlayerAiMod
             bannerIsError,
             localSeat: scan.LocalSeat,
             stateKey: frameHash,
-            forecast: WhatIf.Deltas(displayPred.Probabilities, pred.WinProbability));
+            forecast: WhatIf.Deltas(pred.WinProbability));
         TickTimings.Record(TickStage.Hud, hudStart);
 
         bool stepNow = _stepOnceRequested;

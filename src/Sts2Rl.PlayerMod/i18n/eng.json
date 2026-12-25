@@ -29,7 +29,7 @@
   "BadgesTooltip": "Show or hide floating percentage tags over cards, map nodes & buttons",
 
   "DeltaThresholdTooltip": "Show win rate changes of at least this many points: left-click next · right-click previous",
-  "ForecastTooltip": "~ marks the estimated win rate change if you take this option",
+  "ForecastTooltip": "~ estimates the win rate with this option compared with not choosing",
   "KpiWin": "WIN %",
   "KpiValue": "VALUE",
   "KpiEstHp": "EST.HP",

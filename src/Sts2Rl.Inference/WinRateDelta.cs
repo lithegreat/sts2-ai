@@ -37,28 +37,4 @@ public sealed class WinRateDelta
         _lastState = null;
         Points = float.NaN;
     }
-
-    /// <summary>
-    /// The win rate a screen's current evaluation stands for, in terms of its what-if evaluations. The current
-    /// number already assumes the model's choice, and a what-if frame still shows the choice as open, so a change is
-    /// only meaningful relative to the policy-weighted average. NaN wins are not evaluated yet; NaN is returned
-    /// while they carry more than 2% of the policy. Probability not listed (skip, leave) counts as unchanged.
-    /// </summary>
-    public static float ExpectedWin(ReadOnlySpan<float> probabilities, ReadOnlySpan<float> wins, float currentWin)
-    {
-        float weighted = 0f, known = 0f, pending = 0f;
-        for (int i = 0; i < wins.Length; i++)
-        {
-            if (float.IsFinite(wins[i]))
-            {
-                weighted += probabilities[i] * wins[i];
-                known += probabilities[i];
-            }
-            else
-            {
-                pending += probabilities[i];
-            }
-        }
-        return pending > 0.02f ? float.NaN : weighted + MathF.Max(0f, 1f - known) * currentWin;
-    }
 }
