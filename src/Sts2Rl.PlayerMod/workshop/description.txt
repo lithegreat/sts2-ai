@@ -17,7 +17,7 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
   — [b]CMBT（自动战斗）[/b]：战斗交给 AI，选牌、买东西和走地图自己来
   — [b]FULL（全程代打）[/b]：战斗、选牌、走地图、商店、营火和事件全部自动打
 [*] [b]直观好用[/b]：面板会显示预估胜率和战后血量，牌面和选项上直接标出推荐比例；看中哪一步建议，[b]直接点一下就能打出去[/b]。
-[*] [b]选择前预估胜率[/b]：选牌奖励、商店买牌、删牌和升级时，每个选项旁显示预计胜率变化（估算值）。
+[*] [b]选择前看收益[/b]：选牌奖励、商店买牌、删牌和升级时，每个选项旁显示相对不做这个选择胜率高/低多少（估算值）。
 [/list]
 
 [h2]主要功能（联机）[/h2]
@@ -49,7 +49,7 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
 [*] [b]Fair Play Only[/b]: Only sees what is visible on screen (hand, HP, enemy intents, and map). No peeking at draw order or hidden events.
 [*] [b]6 Character Specialists[/b]: Dedicated model for Ironclad, Silent, Defect, Regent, Necrobinder, and Fool. Other modded characters are not supported yet.
 [*] [b]4 Modes[/b]: [b]OFF[/b], [b]ADV[/b], [b]CMBT[/b] (combat only), and [b]FULL[/b] (entire run). Shows win rate, post-fight HP, and clickable Top-5 suggestions.
-[*] [b]Win Rate Before You Choose[/b]: Card rewards, shop cards, removal and upgrades show the estimated win rate change for each option.
+[*] [b]Compare Before You Choose[/b]: Card rewards, shop cards, removal and upgrades show each option's estimated win rate versus not choosing.
 [/list]
 [b]Co-op / Multiplayer Features[/b]
 [list]
@@ -72,14 +72,14 @@ Feedback and bug reports are welcome in the comments! Source code & updates: [ur
 [h2]最近更新 / Recent Updates[/h2]
 [b]v0.2.3[/b]
 [list]
-[*] 选牌、商店、删牌和升级时显示预计胜率变化。
+[*] 选牌、商店、删牌和升级时显示各选项相对不选的胜率差。
 [*] 胜率旁显示最近一步操作带来的胜率变化。
 [*] 遇到模型没见过的牌时，面板会显示警告并列出牌名。
 [*] 使用不支持的自定义角色时，面板显示“不支持当前角色”。
 [*] 减少卡顿：面板和角标只在内容变化时重绘，切换角色时模型在后台加载。
 [*] 修复点“继续游戏”载入存档时的报错。
 [*] 等待下一步时面板不再清空。
-[*] Estimated win rate change shown for card rewards, shop, removal and upgrades.
+[*] Card rewards, shop, removal and upgrades show each option versus not choosing.
 [*] The win rate shows how much the latest step changed it.
 [*] Warns you and lists the names when it sees cards the model does not know.
 [*] Shows "Current character is not supported" for unsupported custom characters.

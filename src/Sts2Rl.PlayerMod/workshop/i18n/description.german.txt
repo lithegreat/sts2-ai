@@ -15,7 +15,7 @@ Ein KI-Assistent, der Züge vorschlägt oder automatisch für dich spielt. Einfa
   — [b]CMBT[/b]: Nur Kämpfe automatisch spielen
   — [b]FULL[/b]: Kompletter Lauf automatisch (Kämpfe, Belohnungen, Karte, Läden, Lagerfeuer und Ereignisse)
 [*] [b]Klar & einfach[/b]: Geschätzte Siegquote, LP nach dem Kampf, Prozent-Badges und [b]Klick zum sofortigen Ausführen[/b].
-[*] [b]Siegquote vor der Wahl[/b]: Bei Kartenbelohnungen, Shop, Entfernen und Verbessern steht an jeder Option die geschätzte Änderung.
+[*] [b]Vergleich vor der Wahl[/b]: Bei Kartenbelohnungen, Shop, Entfernen und Verbessern zeigt jede Option den geschätzten Unterschied zu keiner Wahl.
 [/list]
 
 [h2]Funktionen — Koop / Mehrspieler[/h2]
@@ -50,7 +50,7 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 [h2]Neueste Updates[/h2]
 [b]v0.2.3[/b]
 [list]
-[*] Geschätzte Siegquoten-Änderung bei Belohnungen, Shop, Entfernen und Verbessern.
+[*] Belohnungen, Shop, Entfernen und Verbessern zeigen jede Option im Vergleich zu keiner Wahl.
 [*] Die Siegquote zeigt, wie stark der letzte Zug sie verändert hat.
 [*] Warnt und nennt Karten, die das Modell nicht kennt.
 [*] Zeigt bei nicht unterstützten Mod-Charakteren „Aktueller Charakter wird nicht unterstützt“.

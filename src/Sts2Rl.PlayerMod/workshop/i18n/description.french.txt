@@ -15,7 +15,7 @@ Un assistant IA capable de suggérer des coups ou de jouer automatiquement à vo
   — [b]CMBT[/b] : combats automatiques uniquement
   — [b]FULL[/b] : partie complète automatique (combats, récompenses, carte, boutiques, feux de camp et événements)
 [*] [b]Clair et intuitif[/b] : taux de victoire estimé, PV après combat, pourcentages sur cartes/boutons et [b]clic pour jouer immédiatement[/b].
-[*] [b]Victoire estimée avant de choisir[/b] : récompenses de cartes, boutique, retrait et amélioration affichent la variation estimée par option.
+[*] [b]Comparer avant de choisir[/b] : récompenses de cartes, boutique, retrait et amélioration affichent l'écart estimé de chaque option par rapport à ne rien choisir.
 [/list]
 
 [h2]Fonctionnalités — Coop / Multijoueur[/h2]
@@ -50,7 +50,7 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 [h2]Mises à jour récentes[/h2]
 [b]v0.2.3[/b]
 [list]
-[*] Variation estimée affichée pour récompenses, boutique, retrait et amélioration.
+[*] Récompenses, boutique, retrait et amélioration comparent chaque option à ne rien choisir.
 [*] Le taux de victoire indique l'écart causé par la dernière action.
 [*] Signale et nomme les cartes que le modèle ne connaît pas.
 [*] Affiche « Personnage actuel non pris en charge » pour les personnages de mods non gérés.
