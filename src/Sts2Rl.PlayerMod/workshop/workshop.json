@@ -1,7 +1,7 @@
 {
   "title": "AI 辅助与自动打牌 | AI Helper & Auto-Play",
   "visibility": "public",
-  "changeNote": "中文：本模组要求 public-beta 测试分支（游戏 v0.115.0 及以上），不支持正式版；旧版游戏会提示版本不支持，不再报 ReflectionTypeLoadException 异常。模组体积缩小约三分之一（约 359 MB → 233 MB）。 / English: The mod requires the public-beta branch (game v0.115.0 or later); the default branch is not supported, and older versions report it as unsupported instead of throwing ReflectionTypeLoadException. The mod is about a third smaller (roughly 359 MB → 233 MB).",
+  "changeNote": "中文：大幅降低 CPU 占用：画面不变时（如停在地图界面）不再反复推理，单次推理最多使用 4 个线程，AI 决策结果不变。修复联机时把药水或牌用给队友的推荐显示为“自己”的问题，现在显示队友名字。 / English: Much lower CPU usage: an unchanged screen (e.g. sitting on the map) is no longer re-inferred, and each inference uses at most 4 threads; AI decisions are unchanged. Fixed co-op recommendations showing \"self\" when a potion or card targets a teammate: they now show the teammate's name.",
   "tags": [
     "QoL"
   ],
