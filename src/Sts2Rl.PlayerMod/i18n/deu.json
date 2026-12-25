@@ -33,7 +33,7 @@
   "KpiEstHp": "LP ERW.",
   "KpiRemFloors": "+EBENEN",
   "KpiFloor": "EBENE",
-  "CompactWin": "Sieg {0:0}%",
+  "CompactWin": "Sieg {0:0.0}%",
   "FormatFloorShort": "Eb. {0}",
   "FormatRemFloors": "+{0:0.0}",
   "FormatCoop": "Koop {0}P",

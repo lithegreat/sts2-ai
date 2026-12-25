@@ -33,7 +33,7 @@
   "KpiEstHp": "EST.HP",
   "KpiRemFloors": "+FLOORS",
   "KpiFloor": "FLOOR",
-  "CompactWin": "Win {0:0}%",
+  "CompactWin": "Win {0:0.0}%",
   "FormatFloorShort": "Fl {0}",
   "FormatRemFloors": "+{0:0.0}",
   "FormatCoop": "Co-op {0}P",

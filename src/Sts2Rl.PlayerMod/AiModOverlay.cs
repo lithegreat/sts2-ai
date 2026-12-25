@@ -700,7 +700,8 @@ public sealed class AiModOverlay
         string alertBanner,
         bool showFloatingBadges,
         bool alertIsError = true,
-        int localSeat = -1)
+        int localSeat = -1,
+        ulong stateKey = 0)
     {
         if (!IsValid) return;
 
@@ -730,7 +731,7 @@ public sealed class AiModOverlay
             _kpiValue.SetValue($"{pred.Value:+0.00;-0.00}", HudTheme.GetValueColor(pred.Value));
             _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, pred.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
             _lastWinPct = winPct;
-            _winDelta.Observe(winPct);
+            _winDelta.Observe(winPct, stateKey);
             _kpiWin.SetDelta(_winDelta.Points, _activeLang);
         }
         RefreshCompactBadgeText();

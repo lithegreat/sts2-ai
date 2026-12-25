@@ -708,7 +708,8 @@ public static partial class PlayerAiMod
             bannerText,
             showBadges,
             bannerIsError,
-            localSeat: scan.LocalSeat);
+            localSeat: scan.LocalSeat,
+            stateKey: frameHash);
         TickTimings.Record(TickStage.Hud, hudStart);
 
         bool stepNow = _stepOnceRequested;

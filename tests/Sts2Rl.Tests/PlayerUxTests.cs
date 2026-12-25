@@ -313,16 +313,18 @@ internal static partial class Program
     private static void WinRateDeltaTest()
     {
         var delta = new WinRateDelta();
-        delta.Observe(0.50f);
+        delta.Observe(0.50f, state: 1);
         Assert(float.IsNaN(delta.Points), "The first evaluation has nothing to compare with.");
-        delta.Observe(0.623f);
-        delta.Observe(0.62304f);
-        delta.Observe(float.NaN);
-        Assert(MathF.Abs(delta.Points - 12.3f) < 0.01f, "Steps that do not move the shown win rate keep the last change.");
-        delta.Observe(0.60f);
+        delta.Observe(0.623f, state: 2);
+        delta.Observe(0.623f, state: 2);
+        delta.Observe(float.NaN, state: 3);
+        Assert(MathF.Abs(delta.Points - 12.3f) < 0.01f, "Re-evaluating the same state must keep the change.");
+        delta.Observe(0.62304f, state: 4);
+        Assert(float.IsNaN(delta.Points), "A step that leaves the shown win rate unchanged shows no change.");
+        delta.Observe(0.60f, state: 5);
         Assert(MathF.Abs(delta.Points + 2.3f) < 0.01f, "A drop must be negative.");
         delta.Reset();
-        delta.Observe(0.10f);
+        delta.Observe(0.10f, state: 5);
         Assert(float.IsNaN(delta.Points), "Reset must forget the baseline.");
     }
 

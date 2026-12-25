@@ -33,7 +33,7 @@
   "KpiEstHp": "ОЗ ПРОГН.",
   "KpiRemFloors": "+ЭТАЖИ",
   "KpiFloor": "ЭТАЖ",
-  "CompactWin": "Шанс {0:0}%",
+  "CompactWin": "Шанс {0:0.0}%",
   "FormatFloorShort": "Эт. {0}",
   "FormatRemFloors": "+{0:0.0}",
   "FormatCoop": "Кооп {0}",

@@ -33,7 +33,7 @@
   "KpiEstHp": "예상 체력",
   "KpiRemFloors": "예상 층수",
   "KpiFloor": "층",
-  "CompactWin": "승 {0:0}%",
+  "CompactWin": "승 {0:0.0}%",
   "FormatFloorShort": "{0}층",
   "FormatRemFloors": "+{0:0.0}층",
   "FormatCoop": "협동 {0}인",

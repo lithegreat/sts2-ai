@@ -33,7 +33,7 @@
   "KpiEstHp": "PV EST.",
   "KpiRemFloors": "+ÉTAGES",
   "KpiFloor": "ÉTAGE",
-  "CompactWin": "Vic. {0:0}%",
+  "CompactWin": "Vic. {0:0.0}%",
   "FormatFloorShort": "Ét. {0}",
   "FormatRemFloors": "+{0:0.0}",
   "FormatCoop": "Coop {0}J",

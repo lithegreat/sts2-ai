@@ -33,7 +33,7 @@
   "KpiEstHp": "PV EST.",
   "KpiRemFloors": "+ANDARES",
   "KpiFloor": "ANDAR",
-  "CompactWin": "Vit. {0:0}%",
+  "CompactWin": "Vit. {0:0.0}%",
   "FormatFloorShort": "And. {0}",
   "FormatRemFloors": "+{0:0.0}",
   "FormatCoop": "Coop {0}J",

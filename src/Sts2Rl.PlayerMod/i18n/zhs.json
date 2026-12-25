@@ -33,7 +33,7 @@
   "KpiEstHp": "预计血量",
   "KpiRemFloors": "预计剩余",
   "KpiFloor": "楼层",
-  "CompactWin": "胜 {0:0}%",
+  "CompactWin": "胜 {0:0.0}%",
   "FormatFloorShort": "第 {0} 层",
   "FormatRemFloors": "+{0:0.0}层",
   "FormatCoop": "联机 {0}人",

@@ -33,7 +33,7 @@
   "KpiEstHp": "予測HP",
   "KpiRemFloors": "予測残り",
   "KpiFloor": "階層",
-  "CompactWin": "勝 {0:0}%",
+  "CompactWin": "勝 {0:0.0}%",
   "FormatFloorShort": "{0}階",
   "FormatRemFloors": "+{0:0.0}階",
   "FormatCoop": "協力 {0}人",
