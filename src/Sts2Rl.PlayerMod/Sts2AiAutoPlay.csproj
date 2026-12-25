@@ -15,6 +15,8 @@
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
+    <!-- Set by package_player_mod.py debug builds: compiles in diagnostic logging. -->
+    <DefineConstants Condition="'$(DebugLog)' == 'true'">$(DefineConstants);DEBUG_LOG</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Sts2Rl.Inference\Sts2Rl.Inference.csproj" />

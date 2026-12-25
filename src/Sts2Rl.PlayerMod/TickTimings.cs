@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
-using Godot;
 
 namespace Sts2AiAutoPlay;
 
@@ -12,7 +11,7 @@ internal enum TickStage
     Hud,
 }
 
-/// <summary>Main-thread cost of the decision tick, summarized to the game log once a minute.</summary>
+/// <summary>Main-thread cost of the decision tick, summarized to the game log once a minute in debug builds.</summary>
 internal static class TickTimings
 {
     private static readonly TimeSpan ReportInterval = TimeSpan.FromSeconds(60);
@@ -22,6 +21,7 @@ internal static class TickTimings
     private static readonly double[] MaxMs = new double[Stages.Length];
     private static long _windowStart = Stopwatch.GetTimestamp();
 
+    [Conditional("DEBUG_LOG")]
     public static void Record(TickStage stage, long startTimestamp)
     {
         double ms = Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
@@ -38,7 +38,7 @@ internal static class TickTimings
         string summary = string.Join(", ", Stages.Select(s => Counts[(int)s] == 0
             ? $"{s} -"
             : $"{s} avg {TotalMs[(int)s] / Counts[(int)s]:0.00} max {MaxMs[(int)s]:0.0} ms x{Counts[(int)s]}"));
-        GD.Print($"[Sts2AiAutoPlay] Main-thread tick cost: {summary}");
+        DebugLog.Print($"Main-thread tick cost: {summary}");
         Array.Clear(Counts);
         Array.Clear(TotalMs);
         Array.Clear(MaxMs);

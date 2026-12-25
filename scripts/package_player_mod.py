@@ -157,8 +157,8 @@ def write_installer(out_dir: Path) -> None:
     (out_dir / "README.txt").write_text(README_TXT, encoding="utf-8", newline="\r\n")
 
 
-def build_mod(out_dir: Path) -> None:
-    run(["dotnet", "build", MOD_PROJECT, "-c", "Release"])
+def build_mod(out_dir: Path, debug: bool = False) -> None:
+    run(["dotnet", "build", MOD_PROJECT, "-c", "Release", *(["-p:DebugLog=true"] if debug else [])])
     # Drop compiler byproducts and legacy leftovers from the local distribution folder.
     for stale in (*out_dir.glob("*.pdb"), *out_dir.glob("*.deps.json")):
         stale.unlink()
@@ -271,6 +271,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--dtype", choices=("int8", "fp16", "fp32"), default="int8")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument("--workshop-dir", type=Path, default=DEFAULT_WORKSHOP_DIR)
+    parser.add_argument("--debug", action="store_true", help="Compile in diagnostic logging to godot.log.")
     args = parser.parse_args(argv)
     # Child processes run from the repository root, so resolve caller-relative paths first.
     for name, value in vars(args).items():
@@ -279,8 +280,8 @@ def main(argv: list[str] | None = None) -> None:
     out_dir: Path = args.out_dir
     workshop_dir: Path = args.workshop_dir
 
-    print("[1/5] Building Sts2AiAutoPlay (Release)...")
-    build_mod(out_dir)
+    print(f"[1/5] Building Sts2AiAutoPlay (Release{', debug logging on' if args.debug else ''})...")
+    build_mod(out_dir, args.debug)
 
     print(f"[2/5] Exporting SpireNet .snm models ({args.dtype})...")
     models_dir = out_dir / "models"

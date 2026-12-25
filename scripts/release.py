@@ -88,6 +88,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--no-i18n", dest="sync_i18n", action="store_false")
     parser.add_argument("--mod-uploader", type=Path)
     parser.add_argument("--dtype", choices=("int8", "fp16", "fp32"), default="int8")
+    parser.add_argument("--debug", action="store_true", help="Publish a build with diagnostic logging.")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true")
     args = parser.parse_args(argv)
@@ -151,10 +152,11 @@ def main(argv: list[str] | None = None) -> None:
         run(["git", "push", "origin", tag])
 
     if args.package_upload or args.upload_workshop:
+        package_args = ["--dtype", args.dtype, *(["--debug"] if args.debug else [])]
         if dry:
-            print(f"[DRY-RUN] Would run package_player_mod.py --dtype {args.dtype}")
+            print(f"[DRY-RUN] Would run package_player_mod.py {' '.join(package_args)}")
         else:
-            package_player_mod.main(["--dtype", args.dtype])
+            package_player_mod.main(package_args)
 
     if args.package_upload:
         archive = REPO_ROOT / f"dist/Sts2AiAutoPlay-{tag}.zip"

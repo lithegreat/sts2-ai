@@ -22,6 +22,9 @@ python scripts/package_player_mod.py
 
 # 可选：指定权重目录或合作检查点
 python scripts/package_player_mod.py --spirenet-dir .tools/spirenet-weights/v2.2 --coop-checkpoint <path/to/best_coop_4p_a10.pt>
+
+# 可选：带诊断日志的调试构建（写入 godot.log）；release.py 也接受 --debug，正式发布不要加
+python scripts/package_player_mod.py --debug
 ```
 
 输出产物：

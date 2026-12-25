@@ -89,6 +89,7 @@ public static partial class PlayerAiMod
                 _spireFrameSource.SetResetFlags(_activeSnm.ResetFlags);
             }
             GD.Print($"[Sts2AiAutoPlay] SpireNet pure-.NET engine ready (vocab=0x{unchecked((uint)_spireFrameSource.Vocab.Hash):X8}, rf={_spireFrameSource.EffectiveResetFlags}, drawHooks={DrawKnowledgeTracker.IsFullyInstalled})");
+            DebugLog.Print("Debug logging is enabled");
         }
         catch (Exception ex)
         {
@@ -512,7 +513,7 @@ public static partial class PlayerAiMod
             if (longWait && scan.Note != _lastWaitNote)
             {
                 _lastWaitNote = scan.Note;
-                GD.Print($"[Sts2AiAutoPlay] Waiting for a decision: {scan.Note}");
+                DebugLog.Print($"Waiting for a decision: {scan.Note}");
             }
             return true;
         }

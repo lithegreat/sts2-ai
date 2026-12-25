@@ -37,6 +37,7 @@
 - Much stronger co-op model (SpireNet-Universal) for 2–4 players. Co-op no longer shows the win rate, remaining floors or ~ numbers (the new model cannot estimate them there).
 
 ### 开发者变更
+- 诊断日志（主线程耗时、等待原因）默认编译掉；`package_player_mod.py --debug` / `release.py --debug` 才包含。
 - 内置合作权重改为 [SpireNet-Universal](https://github.com/plebrother/spirenet-universal)（MIT），由 [universal_release.json](schemas/spirenet/universal_release.json) 固定来源与 SHA-256，`coop_gate` 把它作为 `COOP` 槽候选；缺失或哈希不符时打包直接报错。2P 旧模型因此不再打包，安装脚本会删除残留的 `COOP_2P.snm`。
 - 该权重的胜率头与层数头在多人帧上不可用：导出元数据 `multiseat_outcome_heads=false`，纯 .NET 推理在多席位帧返回 NaN，HUD 显示“-”。
 - 自动驾驶只在 `coop_gate` 会打包新最佳模型时才写入 `dist/` 的 Mod 目录。
