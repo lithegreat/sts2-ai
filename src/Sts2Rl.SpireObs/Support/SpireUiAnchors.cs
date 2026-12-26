@@ -11,6 +11,7 @@ using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Events;
+using MegaCrit.Sts2.Core.Nodes.Potions;
 using MegaCrit.Sts2.Core.Nodes.RestSite;
 using MegaCrit.Sts2.Core.Nodes.Rewards;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
@@ -59,7 +60,8 @@ public static class SpireUiAnchors
             IReadOnlyList<Control?> controls;
             try
             {
-                controls = d.Kind == DecisionKind.CardSelect && act.Verb == Verb.SelectCard
+                controls = act.Verb == Verb.DiscardPotion ? new[] { FindDiscardButton(act) }
+                    : d.Kind == DecisionKind.CardSelect && act.Verb == Verb.SelectCard
                     ? FindSelectionCards(d, act, searches)
                     : new[] { FindControlForAction(d, act, searches) };
             }
@@ -92,9 +94,10 @@ public static class SpireUiAnchors
         var result = new List<SpireUiAnchor>(byControl.Count);
         foreach (var kv in byControl)
         {
-            // Rest site buttons have the player's figures above them, so their badge goes underneath.
+            // Rest site buttons have the player's figures above them and the potion popup's discard button has its use
+            // button above it, so their badges go underneath.
             result.Add(new SpireUiAnchor(kv.Key, kv.Value.Prob, kv.Value.IsTop, kv.Value.PreferLeft, kv.Value.Forecast,
-                HolderOf(kv.Key)?.CardModel, Below: kv.Key is NRestSiteButton));
+                HolderOf(kv.Key)?.CardModel, Below: kv.Key is NRestSiteButton or NPotionPopupButton));
         }
         return result;
     }
@@ -192,6 +195,21 @@ public static class SpireUiAnchors
                 .Select(h => h.Hitbox));
         }
         return controls;
+    }
+
+    // Discarding is offered in the popup of the potion's slot, so the badge shows while that is open.
+    private static Control? FindDiscardButton(LegalAction a)
+    {
+        var holders = NRun.Instance?.GlobalUi?.TopBar?.PotionContainer?.Holders;
+        int slot = a.Source.Index;
+        if (holders == null || slot >= holders.Count)
+        {
+            return null;
+        }
+        NPotionPopup? popup = holders[slot]._popup;
+        return popup != null && GodotObject.IsInstanceValid(popup) && !popup.IsMarkedForRemoval
+            ? popup._discardButton
+            : null;
     }
 
     private static bool IsHandSelection(CardSelectKind kind) =>

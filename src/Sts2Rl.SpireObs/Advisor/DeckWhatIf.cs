@@ -9,6 +9,7 @@ using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Events;
+using MegaCrit.Sts2.Core.Factories;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Odds;
@@ -28,6 +29,12 @@ public sealed record WhatIfChange(string Key)
     public IReadOnlyList<CardModel> Add { get; init; } = Array.Empty<CardModel>();
     public CardModel? Remove { get; init; }
     public CardModel? Upgrade { get; init; }
+    public CardModel? Enchant { get; init; }
+    public EnchantmentModel? Enchantment { get; init; }
+    public int EnchantAmount { get; init; }
+    /// <summary>Upgrades of the cards in <see cref="Add"/> that still have to be created.</summary>
+    public int AddUpgrades { get; init; }
+    public int? DiscardSlot { get; init; }
     public RelicModel? Relic { get; init; }
     public PotionModel? Potion { get; init; }
     public int Heal { get; init; }
@@ -40,7 +47,7 @@ public enum ForecastKind
     Exact,
     /// <summary>With the best card picked (smithing, removal).</summary>
     Best,
-    /// <summary>Average over the cards a reroll may draw.</summary>
+    /// <summary>Average over the cards a reroll or a transform may give.</summary>
     Expected,
     /// <summary>Skip or leave: the run stays as it is, which the other changes are measured against.</summary>
     Baseline,
@@ -51,22 +58,27 @@ public readonly record struct WinForecast(float Points, ForecastKind Kind);
 
 /// <summary>
 /// What an offered action leads to. No outcomes: nothing changes (skip). Otherwise the player gets the best of the
-/// outcomes, or, when <see cref="Odds"/> is set (reroll), the best of <see cref="Draws"/> random ones.
+/// outcomes, or, when <see cref="Odds"/> is set (reroll, transform), the best of <see cref="Draws"/> random ones.
 /// </summary>
 public sealed record ActionForecast(int ActionId, IReadOnlyList<WhatIfChange> Outcomes)
 {
     public IReadOnlyList<float>? Odds { get; init; }
     public int Draws { get; init; }
     public bool CanSkip { get; init; }
+    /// <summary>
+    /// A change made whatever the outcome; its effect is added to the outcomes'. A transform is scored as losing the
+    /// card plus gaining a random one, which needs far fewer frames than every pair and differs by about 0.3 points.
+    /// </summary>
+    public WhatIfChange? Always { get; init; }
 
     public ForecastKind Kind =>
         Odds != null ? ForecastKind.Expected : Outcomes.Count > 1 ? ForecastKind.Best : ForecastKind.Exact;
 }
 
 /// <summary>
-/// Frames for "what if I take this" on rewards, the shop, treasure, ancient relics, rest sites, card removal and
-/// upgrades. Only what the screen shows (or, for rerolls, the public card pool) is added to the frame; game state is
-/// left as it was.
+/// Frames for "what if I take this" on rewards, the shop, treasure, ancient relics, rest sites, card removal,
+/// upgrades, enchantments and transforms, and for discarding a potion. Only what the screen shows (or, for rerolls
+/// and transforms, the public card pool) is added to the frame; game state is left as it was.
 /// </summary>
 public static class DeckWhatIf
 {
@@ -79,6 +91,7 @@ public static class DeckWhatIf
             return forecasts;
         }
         var declines = new List<int>();
+        bool comparable = false;
         for (int i = 0; i < d.Actions.Count; i++)
         {
             LegalAction action = d.Actions[i];
@@ -93,10 +106,11 @@ public static class DeckWhatIf
             else if (Describe(d, i, player, run) is ActionForecast forecast)
             {
                 forecasts.Add(forecast);
+                comparable |= action.Verb != Verb.DiscardPotion;
             }
         }
-        // "Leaving it" is only worth showing next to something to compare it with.
-        if (forecasts.Count > 0)
+        // "Leaving it" is only worth showing next to something to compare it with; holding a potion is not that.
+        if (comparable)
         {
             forecasts.AddRange(declines.Select(i => new ActionForecast(i, Array.Empty<WhatIfChange>())));
         }
@@ -152,6 +166,11 @@ public static class DeckWhatIf
                         // A card from the pool (reroll) needs an owned instance.
                         CardModel created = player.RunState.CreateCard(card, player);
                         temporary.Add((player.RunState, created));
+                        for (int i = 0; i < change.AddUpgrades && created.IsUpgradable; i++)
+                        {
+                            created.UpgradeInternal();
+                            created.FinalizeUpgradeInternal();
+                        }
                         deck.Add(created);
                     }
                 }
@@ -173,6 +192,42 @@ public static class DeckWhatIf
                     // Without this the clone still counts as "just upgraded", unlike the card after smithing.
                     upgraded.FinalizeUpgradeInternal();
                     deck[index] = upgraded;
+                }
+                if (change.Enchant != null)
+                {
+                    int index = deck.IndexOf(change.Enchant);
+                    ICardScope? scope = change.Enchant.CardScope;
+                    if (index < 0 || scope == null || change.Enchantment?.CanEnchant(change.Enchant) != true)
+                    {
+                        return null;
+                    }
+                    CardModel enchanted = scope.CloneCard(change.Enchant);
+                    temporary.Add((scope, enchanted));
+                    // As CardCmd.Enchant does, without its history entry.
+                    if (enchanted.Enchantment == null)
+                    {
+                        EnchantmentModel enchantment = change.Enchantment.CanonicalInstance.ToMutable();
+                        enchanted.EnchantInternal(enchantment, change.EnchantAmount);
+                        enchantment.ModifyCard();
+                    }
+                    else
+                    {
+                        enchanted.Enchantment.Amount += change.EnchantAmount;
+                        enchanted.Enchantment.RecalculateValues();
+                        enchanted.DynamicVars.RecalculateForUpgradeOrEnchant();
+                    }
+                    enchanted.FinalizeUpgradeInternal();
+                    deck[index] = enchanted;
+                }
+                Decision screen = d;
+                if (change.DiscardSlot is int discard)
+                {
+                    if (discard >= potions.Count || potions[discard] == null)
+                    {
+                        return null;
+                    }
+                    potions[discard] = null;
+                    screen = WithoutPotion(d, player, discard);
                 }
                 if (change.Relic != null)
                 {
@@ -198,7 +253,7 @@ public static class DeckWhatIf
                 player.ExtraFields.CardShopRemovalsUsed += removals;
                 try
                 {
-                    return source.Encode(d, episodeId, stepId, 0);
+                    return source.Encode(screen, episodeId, stepId, 0);
                 }
                 finally
                 {
@@ -216,6 +271,23 @@ public static class DeckWhatIf
         }
     }
 
+    // A discarded potion can no longer be used or discarded either.
+    private static Decision WithoutPotion(Decision d, Player player, int slot)
+    {
+        var decision = new Decision(d.Kind, null, d.ActingSeat, d.SubKind, d.Context);
+        foreach (LegalAction action in d.Actions)
+        {
+            if (action.Source.Kind != RefKind.PotionSlot || action.Source.Index != slot
+                || action.Source.PotionOwner != player)
+            {
+                decision.Add(action);
+            }
+        }
+        decision.Episode = d.Episode;
+        decision.Seal(allowAbandon: false);
+        return decision;
+    }
+
     private static bool Declines(Decision d, LegalAction action) =>
         action.Verb == Verb.Skip
         || (action.Verb == Verb.Proceed && d.Kind is DecisionKind.Shop or DecisionKind.Reward or DecisionKind.Treasure)
@@ -228,6 +300,18 @@ public static class DeckWhatIf
         if (source is CardRewardAlternative { OptionId: "REROLL" } && d.Context is CardRewardContext reward)
         {
             return Reroll(actionId, reward, player, run);
+        }
+        if (action.Verb == Verb.DiscardPotion)
+        {
+            int slot = action.Source.Index;
+            return action.Source.PotionOwner == player
+                ? new ActionForecast(actionId, [new WhatIfChange($"Discard:{slot}") { DiscardSlot = slot }])
+                : null;
+        }
+        if (action.Verb == Verb.SelectCard && source is CardModel selected
+            && d.Context is CardSelectContext { Kind: CardSelectKind.DeckTransform } transform)
+        {
+            return Transform(actionId, selected, transform.CardToTransformation);
         }
         IReadOnlyList<WhatIfChange>? outcomes = (d.Kind, source) switch
         {
@@ -272,7 +356,36 @@ public static class DeckWhatIf
             CardSelectKind.DeckRemoval => RemoveCard(sel.Options[option],
                 sel.Player.RunState.CurrentRoom is MerchantRoom ? new MerchantCardRemovalEntry(sel.Player).Cost : 0),
             CardSelectKind.DeckUpgrade => UpgradeCard(sel.Options[option]),
+            CardSelectKind.DeckEnchant when sel.Enchantment != null =>
+                EnchantCard(sel.Options[option], sel.Enchantment, sel.EnchantmentAmount),
             _ => null,
+        };
+    }
+
+    // A transform gives a uniformly random card of the pool, unless the screen names the replacement.
+    private static ActionForecast? Transform(int actionId, CardModel card, Func<CardModel, CardTransformation>? factory)
+    {
+        if (!card.IsTransformable)
+        {
+            return null;
+        }
+        CardTransformation transformation = factory?.Invoke(card) ?? new CardTransformation(card);
+        if (transformation.Replacement is { } replacement)
+        {
+            return new ActionForecast(actionId, [ReplaceCard(card, replacement)]);
+        }
+        // A restricted random pool: the game offers none on a selection screen.
+        if (transformation.ReplacementOptions != null)
+        {
+            return null;
+        }
+        List<WhatIfChange> outcomes = CardFactory.GetDefaultTransformationOptions(card, false)
+            .Select(c => AddCard(c, 0)).ToList();
+        return outcomes.Count == 0 ? null : new ActionForecast(actionId, outcomes)
+        {
+            Odds = Enumerable.Repeat(1f, outcomes.Count).ToArray(),
+            Draws = 1,
+            Always = RemoveCard(card, 0),
         };
     }
 
@@ -310,6 +423,23 @@ public static class DeckWhatIf
         new($"Remove:{cost}:{KeyOf(card)}") { Remove = card, Cost = cost };
 
     private static WhatIfChange UpgradeCard(CardModel card) => new($"Upgrade:{KeyOf(card)}") { Upgrade = card };
+
+    private static WhatIfChange EnchantCard(CardModel card, EnchantmentModel enchantment, int amount) =>
+        new($"Enchant:{enchantment.Id.Entry}{amount}:{KeyOf(card)}")
+        {
+            Enchant = card,
+            Enchantment = enchantment,
+            EnchantAmount = amount,
+        };
+
+    private static WhatIfChange ReplaceCard(CardModel card, CardModel replacement) =>
+        new($"Transform:{KeyOf(card)}>{KeyOf(replacement)}")
+        {
+            Remove = card,
+            // A preview instance has no owner; Encode creates an owned one.
+            Add = [replacement.IsMutable ? replacement.CanonicalInstance : replacement],
+            AddUpgrades = replacement.CurrentUpgradeLevel,
+        };
 
     // Offered relics stay the same instances while their screen is open, and may carry per-instance state. What a
     // relic does when picked up (add or upgrade cards, max HP, gold, ...) cannot be previewed, so those get none.

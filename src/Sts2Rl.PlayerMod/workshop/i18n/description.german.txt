@@ -54,7 +54,7 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 [list]
 [*] Deutlich stärkeres Koop-Modell.
 [*] Koop-Siegrate und verbleibende Etagen für das neue Modell neu trainiert; Änderungen je Option nur solo.
-[*] Siegquoten-Änderungen gibt es jetzt auch für Relikte, Tränke, Heilen, Entfernen, Neuwürfeln und Überspringen; „max.“ und „Ø“ kennzeichnen Werte, die von der nächsten Wahl abhängen.
+[*] Siegquoten-Änderungen gibt es jetzt auch für Relikte, Tränke (auch Wegwerfen), Heilen, Entfernen, Verzaubern, Verwandeln, Neuwürfeln und Überspringen; „max.“ und „Ø“ kennzeichnen Werte, die von einer späteren Wahl oder dem Zufall abhängen.
 [*] Getrennte Schalter für Sieg- und Wahrscheinlichkeitsmarken; anklickbare Knöpfe haben eine eigene Farbe.
 [*] Jede Kopie einer Karte wird markiert; Marken springen beim Überfahren nicht mehr und stapeln sich nicht beim Scrollen.
 [*] Außerhalb des Kampfes zählt die Siegquote noch offene Entscheidungen nicht mehr mit.

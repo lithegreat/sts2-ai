@@ -54,7 +54,7 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 [list]
 [*] Modelo cooperativo mucho más fuerte.
 [*] Victoria y pisos restantes en cooperativo reentrenados para el nuevo modelo; cambios por opción solo en solitario.
-[*] Los cambios de victoria ahora incluyen reliquias, pociones, curación, eliminación, volver a tirar y saltar; «máx.» y «med.» marcan los valores que dependen de la siguiente elección.
+[*] Los cambios de victoria ahora incluyen reliquias, pociones (y desecharlas), curación, eliminación, encantamiento, transformación, volver a tirar y saltar; «máx.» y «med.» marcan los valores que dependen de una elección posterior o del azar.
 [*] Botones separados para victoria y probabilidad; los botones pulsables tienen color propio.
 [*] Cada copia de una carta lleva etiqueta; ya no saltan al pasar el ratón ni se acumulan al desplazarse.
 [*] Fuera del combate la victoria ya no cuenta elecciones aún no hechas.

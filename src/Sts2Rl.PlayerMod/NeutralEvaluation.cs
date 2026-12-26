@@ -104,8 +104,8 @@ internal sealed class NeutralEvaluation
             {
                 var keys = new List<string>(BatchSize);
                 var frames = new List<byte[]>(BatchSize);
-                // Offered items first: a reroll's whole card pool takes a few seconds.
-                foreach (WhatIfChange change in forecasts.OrderBy(f => f.Odds != null).SelectMany(f => f.Outcomes))
+                // Offered items first: a reroll's or a transform's card pool takes a few seconds.
+                foreach (WhatIfChange change in forecasts.OrderBy(f => f.Odds != null).SelectMany(Changes))
                 {
                     if (_wins.ContainsKey(change.Key) || keys.Contains(change.Key))
                     {
@@ -156,6 +156,9 @@ internal sealed class NeutralEvaluation
         }
     }
 
+    private static IEnumerable<WhatIfChange> Changes(ActionForecast forecast) =>
+        forecast.Always is { } always ? forecast.Outcomes.Prepend(always) : forecast.Outcomes;
+
     public void Reset()
     {
         _model = null;
@@ -178,15 +181,20 @@ internal sealed class NeutralEvaluation
         foreach (ActionForecast forecast in forecasts)
         {
             // Waits for every outcome, so that a best or average is not shown half done.
-            if (forecast.Outcomes.Count == 0 || !forecast.Outcomes.All(c => _wins.ContainsKey(c.Key)))
+            if (forecast.Outcomes.Count == 0 || !Changes(forecast).All(c => _wins.ContainsKey(c.Key)))
             {
                 continue;
             }
-            float[] points = forecast.Outcomes.Select(c => MathF.Round(_wins[c.Key] * 100f, 1) - now).ToArray();
+            float Point(WhatIfChange c) => MathF.Round(_wins[c.Key] * 100f, 1) - now;
+            float[] points = forecast.Outcomes.Select(Point).ToArray();
             float delta = forecast.Odds != null
                 ? WinRateDelta.ExpectedBest(points, forecast.Odds, forecast.Draws,
                     forecast.CanSkip ? 0f : float.NegativeInfinity)
                 : points.Where(float.IsFinite).DefaultIfEmpty(float.NaN).Max();
+            if (forecast.Always is { } always)
+            {
+                delta += Point(always);
+            }
             if (float.IsFinite(delta))
             {
                 (deltas ??= new())[forecast.ActionId] = new WinForecast(delta, forecast.Kind);

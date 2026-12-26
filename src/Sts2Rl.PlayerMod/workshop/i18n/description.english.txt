@@ -52,7 +52,7 @@ If you like it, please give it a thumbs up.
 [list]
 [*] Much stronger co-op model.
 [*] Co-op win rate and remaining floors are retrained for the new model; per-option win rate changes are solo only.
-[*] Win rate changes now cover relics, potions, healing, removal, reroll and skip, not just cards; "best" and "avg" mark values that depend on the next pick.
+[*] Win rate changes now cover relics, potions (and discarding them), healing, removal, enchanting, transforming, reroll and skip, not just cards; "best" and "avg" mark values that depend on a later pick or chance.
 [*] Separate switches for win rate and probability tags; clickable buttons have their own color.
 [*] Every copy of a card gets a tag, and tags no longer jump on hover or pile up when scrolling.
 [*] Outside combat the win rate no longer counts choices you have not made yet.
