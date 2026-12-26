@@ -211,7 +211,7 @@ python -m sts2_rl.spirenet_tb_bridge --run-dir ../artifacts/runs/spirenet_coop_a
 
 - **按人数合作模型路由（`CharacterModelResolver.ResolveCoopSnm`）**：联机时按 `playerCount` 依次查找 `models/COOP_{2P,3P}_<CHAR>.snm` / `models/<CHAR>_COOP_{2P,3P}.snm` → `models/COOP_{2P,3P}.snm` → `models/COOP_<CHAR>.snm` → `models/COOP.snm` → 单人专精 `models/<CHAR>.snm`（例如 2P 优先使用 `COOP_2P.snm`，3P/4P 使用 `COOP.snm`）。
 - **打包选模（`python/sts2_rl/coop_gate.py`）**：`scripts/package_player_mod.py` 与 `scripts/check_spirenet_and_release.py` 按各权重自身的盲测记录选取每个槽位最好的 `best_coop_*.pt`（按胜率的 95% Wilson 置信下界排序，避免小样本偶然高分胜出；2P 同时比较 v2.2 与旧版 run）；没有盲测记录的权重不打包。仅当 `COOP.snm` 实测 2P 胜率不低于 2P 专用模型时跳过 `COOP_2P.snm`。显式传入 `--coop-checkpoint` / `--coop-2p-checkpoint` 可覆盖自动选择。
-- **内置通用合作权重（[SpireNet-Universal](https://github.com/plebrother/spirenet-universal)，MIT）**：`schemas/spirenet/universal_release.json` 固定来源、SHA-256 与盲测记录，权重取自子模块 `third_party/spirenet-universal/weights/`（`git submodule update --init third_party/spirenet-universal`），作为 `COOP` 槽候选参与上述排序；缺失或哈希不符时打包报错。它按 v0.114.0 词表训练（与 Mod 随包词表一致）。其原有胜率头与层数头在多人帧上失准，清单中的 `outcome_head`（`schemas/spirenet/universal_outcome_head.pt`，见第七节）在导出时替换这一个小输出头；没有它时导出写入 `multiseat_outcome_heads=false`。联机时 Mod 显示胜率和剩余层数，但不显示选项胜率变化。
+- **内置通用合作权重（[SpireNet-Universal](https://github.com/plebrother/spirenet-universal)，MIT）**：`schemas/spirenet/universal_release.json` 固定来源、SHA-256 与盲测记录，权重取自子模块 `third_party/spirenet-universal/weights/`（`git submodule update --init third_party/spirenet-universal`），作为 `COOP` 槽候选参与上述排序；缺失或哈希不符时打包报错。它按 v0.114.0 词表训练（与 Mod 随包词表一致）。其原有胜率头与层数头在多人帧上失准，清单中的 `outcome_head`（`schemas/spirenet/universal_outcome_head.pt`，见第七节）在导出时替换这一个小输出头；没有它时导出写入 `multiseat_outcome_heads=false`。联机时 Mod 显示胜率、剩余层数和本地座位各选项的胜率变化。
   - 2026-12-25 在本项目评估种子上、v0.115.0 宿主、PyTorch fp32：2P 161/272（59.2%）、3P 41/45、4P 60/63；同批 2P 配对 200 局胜 120 局，原 2P 合作模型胜 58 局。141 个真实多人帧上，纯 .NET 的 fp32 与 int8 首选动作均与 PyTorch 一致。
 - **联机公平观测与悬浮角标修复（`Sts2Rl.SpireObs`）**：
   - `RunContext.SeatScreen` / `SeatStatusBits` 通过公开 UI 可见同步器（`PeerInputSynchronizer`、`CombatManager`、`MapSelectionSynchronizer`、`EventSynchronizer`、`TreasureRoomRelicSynchronizer`、`RestSiteChoices`）补全多人各席位状态，消除原单人桩抛出的异常。
@@ -243,3 +243,12 @@ $H fit                                               # 写出 *-outcome.pt 与 r
 - 监控按进度日志显示状态，需把各步输出追加到 `artifacts/outcome_heads/pipeline.log`，全部结束时写一行 `HEADS_PIPELINE_EXIT=<退出码>`。
 - 达标线（评估集，每种人数）：平均预测与实际相差 ≤5 个百分点；局数 ≥30 的分档相差 ≤10 个百分点；Brier 低于恒定猜测；AUC ≥0.70。
 - 当前随包的输出头（2026-12-26）：训练集为自然对局 2P / 3P / 4P 874 / 863 / 5,796 局（4P 含追加的 5,000 局 A10），外加 3,000 局 4P 劣势局。正常评估集（500 / 499 / 1,487 局）三种人数全部达标：实际胜率 77.5% / 94.1% / 98.4%，平均预测 77.4% / 93.4% / 98.5%。4P 劣势评估集（642 局有样本）低于 60% 的三档：预测 8% / 30% / 51%，实际 5% / 29% / 50%（各 124～160 局）。int8 主干与 fp32 的胜率平均相差 ≤0.07 个百分点（最大 0.45）。
+- 选项胜率变化（2026-12-26，模拟器方向检查，随包 `COOP.snm`；单人列为同一取样下的专精模型对照）。这只检查方向，不验证数值大小；升级方向未达到单人水平，但没有超过 1 个百分点的反向值。
+
+  | 检查 | 单人 | 2P | 3P | 4P |
+  |---|---|---|---|---|
+  | 加一张诅咒，胜率下降 | 99.7% | 99.7% | 100% | 100% |
+  | 删一张打击，胜率不下降 | 99.4% | 100% | 98.6% | 96.1% |
+  | 升级一张牌，胜率不下降 | 99.4% | 88% | 84% | 83% |
+  | 升级反向超过 0.3 个百分点 | 0.3% | 1.4% | 0.3% | 0% |
+  | 选牌首选比最高预测选项低 ≥1 个百分点 | 1.5% | 8.8% | 1.7% | 0% |

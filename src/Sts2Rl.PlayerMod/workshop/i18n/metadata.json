@@ -2,51 +2,51 @@
   "english": {
     "title": "AI Helper & Auto-Play",
     "descriptionFile": "description.english.txt",
-    "changeNote": "- Rewards, shop, treasure, ancients and rest sites show each option's win rate change, including relics, potions, removal, reroll and skip; outside combat the win rate no longer counts choices not yet made (solo)\n- Separate switches for win rate and probability tags; fixed tags on duplicate cards and while scrolling\n- The win rate shows the latest change, with an adjustable threshold and local stock market colors\n- Much stronger co-op model (2–4 players) with a retrained co-op win rate; per-option changes are solo only\n- Warnings for unknown cards and unsupported characters\n- Less stutter; fixed errors on \"Continue\""
+    "changeNote": "- Rewards, shop, treasure, ancients and rest sites show each option's win rate change, including relics, potions, removal, reroll and skip; outside combat the win rate no longer counts choices not yet made\n- Separate switches for win rate and probability tags; fixed tags on duplicate cards and while scrolling\n- The win rate shows the latest change, with an adjustable threshold and local stock market colors\n- Much stronger co-op model (2–4 players) with a retrained co-op win rate and per-option changes in co-op too\n- Warnings for unknown cards and unsupported characters\n- Less stutter; fixed errors on \"Continue\""
   },
   "schinese": {
     "title": "AI 辅助与自动打牌",
     "descriptionFile": "description.schinese.txt",
-    "changeNote": "- 奖励、商店、宝箱、古神、营地等显示各选项（含遗物、药水、删牌、重掷、跳过）的胜率变化；非战斗胜率不再计入未做的选择（单人）\n- 胜率角标和概率角标可分别开关；修复重复牌和滚动时的角标问题\n- 胜率旁显示最近一步的变化，阈值可调，颜色按各地股市习惯\n- 联机合作模型大幅加强（2～4 人），联机胜率已为新模型重新训练；各选项的胜率变化仅单人显示\n- 新增未知牌、不支持角色提示\n- 减少卡顿，修复“继续游戏”时的报错"
+    "changeNote": "- 奖励、商店、宝箱、古神、营地等显示各选项（含遗物、药水、删牌、重掷、跳过）的胜率变化；非战斗胜率不再计入未做的选择\n- 胜率角标和概率角标可分别开关；修复重复牌和滚动时的角标问题\n- 胜率旁显示最近一步的变化，阈值可调，颜色按各地股市习惯\n- 联机合作模型大幅加强（2～4 人），联机胜率已为新模型重新训练；联机也显示各选项的胜率变化\n- 新增未知牌、不支持角色提示\n- 减少卡顿，修复“继续游戏”时的报错"
   },
   "tchinese": {
     "title": "AI 輔助與自動打牌",
     "descriptionFile": "description.tchinese.txt",
-    "changeNote": "- 獎勵、商店、寶箱、古神、營地等顯示各選項（含遺物、藥水、刪牌、重擲、跳過）的勝率變化；非戰鬥勝率不再計入未做的選擇（單人）\n- 勝率角標和機率角標可分別開關；修復重複牌和捲動時的角標問題\n- 勝率旁顯示最近一步的變化，閾值可調，顏色按各地股市習慣\n- 連線合作模型大幅加強（2～4 人），連線勝率已為新模型重新訓練；各選項的勝率變化僅單人顯示\n- 新增未知牌、不支援角色提示\n- 減少卡頓，修復「繼續遊戲」時的錯誤"
+    "changeNote": "- 獎勵、商店、寶箱、古神、營地等顯示各選項（含遺物、藥水、刪牌、重擲、跳過）的勝率變化；非戰鬥勝率不再計入未做的選擇\n- 勝率角標和機率角標可分別開關；修復重複牌和捲動時的角標問題\n- 勝率旁顯示最近一步的變化，閾值可調，顏色按各地股市習慣\n- 連線合作模型大幅加強（2～4 人），連線勝率已為新模型重新訓練；連線也顯示各選項的勝率變化\n- 新增未知牌、不支援角色提示\n- 減少卡頓，修復「繼續遊戲」時的錯誤"
   },
   "japanese": {
     "title": "AI アシスト＆自動プレイ",
     "descriptionFile": "description.japanese.txt",
-    "changeNote": "- 報酬・ショップ・宝箱・古の者・休憩所で各選択肢（レリック、ポーション、削除、引き直し、スキップを含む）の勝率変化を表示。戦闘外の勝率は未決定の選択を含まなくなりました（ソロ）\n- 勝率と確率の表示を別々に切り替え可能に。同じカードやスクロール時の表示を修正\n- 勝率の横に直近の変化を表示。しきい値は調整可能、色は各国の株式市場の慣習に合わせています\n- 協力モデルを大幅に強化（2～4人）。協力プレイの勝率は再学習済み。各選択肢の勝率変化はソロのみです\n- 未知のカードと未対応キャラクターの警告を追加\n- カクつきを軽減し、「続ける」時のエラーを修正"
+    "changeNote": "- 報酬・ショップ・宝箱・古の者・休憩所で各選択肢（レリック、ポーション、削除、引き直し、スキップを含む）の勝率変化を表示。戦闘外の勝率は未決定の選択を含まなくなりました\n- 勝率と確率の表示を別々に切り替え可能に。同じカードやスクロール時の表示を修正\n- 勝率の横に直近の変化を表示。しきい値は調整可能、色は各国の株式市場の慣習に合わせています\n- 協力モデルを大幅に強化（2～4人）。協力プレイの勝率は再学習済み。各選択肢の勝率変化も協力プレイで表示します\n- 未知のカードと未対応キャラクターの警告を追加\n- カクつきを軽減し、「続ける」時のエラーを修正"
   },
   "koreana": {
     "title": "AI 도우미 & 자동 플레이",
     "descriptionFile": "description.koreana.txt",
-    "changeNote": "- 보상·상점·보물·고대·휴식처에서 각 선택지(유물, 포션, 제거, 다시 뽑기, 건너뛰기 포함)의 승률 변화를 표시합니다. 전투 외 승률에는 아직 하지 않은 선택이 포함되지 않습니다(솔로)\n- 승률과 확률 표시를 따로 켜고 끌 수 있고, 같은 카드와 스크롤 시의 표시를 수정\n- 승률 옆에 최근 변화를 표시합니다. 임계값 조절 가능, 색상은 각국 증시 관례를 따릅니다\n- 협동 모델 대폭 강화(2~4인). 협동 승률은 다시 학습했으며, 선택지별 승률 변화는 솔로에서만 표시합니다\n- 알 수 없는 카드·미지원 캐릭터 경고 추가\n- 끊김 감소, \"계속하기\" 오류 수정"
+    "changeNote": "- 보상·상점·보물·고대·휴식처에서 각 선택지(유물, 포션, 제거, 다시 뽑기, 건너뛰기 포함)의 승률 변화를 표시합니다. 전투 외 승률에는 아직 하지 않은 선택이 포함되지 않습니다\n- 승률과 확률 표시를 따로 켜고 끌 수 있고, 같은 카드와 스크롤 시의 표시를 수정\n- 승률 옆에 최근 변화를 표시합니다. 임계값 조절 가능, 색상은 각국 증시 관례를 따릅니다\n- 협동 모델 대폭 강화(2~4인). 협동 승률은 다시 학습했으며, 선택지별 승률 변화는 협동에서도 표시합니다\n- 알 수 없는 카드·미지원 캐릭터 경고 추가\n- 끊김 감소, \"계속하기\" 오류 수정"
   },
   "russian": {
     "title": "ИИ-помощник и автоигра",
     "descriptionFile": "description.russian.txt",
-    "changeNote": "- Награды, магазин, сундуки, Древние и привалы показывают изменение винрейта для каждого варианта, включая реликвии, зелья, удаление, переброс и пропуск; вне боя винрейт больше не учитывает несделанный выбор (соло)\n- Отдельные переключатели меток винрейта и вероятности; исправлены метки на копиях карт и при прокрутке\n- Рядом с винрейтом показано последнее изменение; порог настраивается, цвета — по биржевой традиции языка\n- Кооперативная модель значительно усилена (2–4 игрока), винрейт в кооперативе переобучен; изменения по вариантам — только в соло\n- Предупреждения о незнакомых картах и неподдерживаемых персонажах\n- Меньше подтормаживаний; исправлены ошибки при «Продолжить»"
+    "changeNote": "- Награды, магазин, сундуки, Древние и привалы показывают изменение винрейта для каждого варианта, включая реликвии, зелья, удаление, переброс и пропуск; вне боя винрейт больше не учитывает несделанный выбор\n- Отдельные переключатели меток винрейта и вероятности; исправлены метки на копиях карт и при прокрутке\n- Рядом с винрейтом показано последнее изменение; порог настраивается, цвета — по биржевой традиции языка\n- Кооперативная модель значительно усилена (2–4 игрока), винрейт в кооперативе переобучен; изменения по вариантам есть и там\n- Предупреждения о незнакомых картах и неподдерживаемых персонажах\n- Меньше подтормаживаний; исправлены ошибки при «Продолжить»"
   },
   "german": {
     "title": "KI-Helfer & Auto-Play",
     "descriptionFile": "description.german.txt",
-    "changeNote": "- Belohnungen, Shop, Truhen, Uralte und Rastplätze zeigen die Änderung der Siegquote je Option, auch für Relikte, Tränke, Entfernen, Neuwürfeln und Überspringen; außerhalb des Kampfes zählen offene Entscheidungen nicht mehr mit (Solo)\n- Sieg- und Wahrscheinlichkeitsmarken getrennt schaltbar; Marken bei doppelten Karten und beim Scrollen korrigiert\n- Neben der Siegquote steht die letzte Änderung; Schwelle einstellbar, Farben nach Börsenbrauch\n- Deutlich stärkeres Koop-Modell (2–4 Spieler), Koop-Siegquote neu trainiert; Änderungen je Option nur solo\n- Warnungen für unbekannte Karten und nicht unterstützte Charaktere\n- Weniger Ruckeln; Fehler bei „Fortsetzen“ behoben"
+    "changeNote": "- Belohnungen, Shop, Truhen, Uralte und Rastplätze zeigen die Änderung der Siegquote je Option, auch für Relikte, Tränke, Entfernen, Neuwürfeln und Überspringen; außerhalb des Kampfes zählen offene Entscheidungen nicht mehr mit\n- Sieg- und Wahrscheinlichkeitsmarken getrennt schaltbar; Marken bei doppelten Karten und beim Scrollen korrigiert\n- Neben der Siegquote steht die letzte Änderung; Schwelle einstellbar, Farben nach Börsenbrauch\n- Deutlich stärkeres Koop-Modell (2–4 Spieler), Koop-Siegquote neu trainiert; Änderungen je Option auch im Koop\n- Warnungen für unbekannte Karten und nicht unterstützte Charaktere\n- Weniger Ruckeln; Fehler bei „Fortsetzen“ behoben"
   },
   "french": {
     "title": "Assistant IA & Auto-Play",
     "descriptionFile": "description.french.txt",
-    "changeNote": "- Récompenses, boutique, coffres, Anciens et feux de camp affichent la variation du taux de victoire par option, y compris reliques, potions, retrait, relance et passer ; hors combat, les choix pas encore faits ne comptent plus (solo)\n- Étiquettes de victoire et de probabilité activables séparément ; étiquettes corrigées sur les doublons et au défilement\n- La dernière variation s'affiche près du taux ; seuil réglable, couleurs selon les usages boursiers\n- Modèle coop bien plus fort (2 à 4 joueurs), taux de victoire coop réentraîné ; variations par option en solo\n- Alertes pour les cartes inconnues et les personnages non pris en charge\n- Moins de saccades ; erreurs de « Continuer » corrigées"
+    "changeNote": "- Récompenses, boutique, coffres, Anciens et feux de camp affichent la variation du taux de victoire par option, y compris reliques, potions, retrait, relance et passer ; hors combat, les choix pas encore faits ne comptent plus\n- Étiquettes de victoire et de probabilité activables séparément ; étiquettes corrigées sur les doublons et au défilement\n- La dernière variation s'affiche près du taux ; seuil réglable, couleurs selon les usages boursiers\n- Modèle coop bien plus fort (2 à 4 joueurs), taux de victoire coop réentraîné ; variations par option aussi en coop\n- Alertes pour les cartes inconnues et les personnages non pris en charge\n- Moins de saccades ; erreurs de « Continuer » corrigées"
   },
   "spanish": {
     "title": "Asistente IA y Juego Automático",
     "descriptionFile": "description.spanish.txt",
-    "changeNote": "- Recompensas, tienda, cofres, Antiguos y hogueras muestran el cambio de victoria de cada opción, incluidas reliquias, pociones, eliminación, volver a tirar y saltar; fuera del combate ya no cuentan elecciones pendientes (en solitario)\n- Botones separados para etiquetas de victoria y probabilidad; corregidas en cartas repetidas y al desplazarse\n- Junto a la victoria se muestra el último cambio; umbral ajustable y colores según la bolsa local\n- Modelo cooperativo mucho más fuerte (2–4 jugadores), victoria cooperativa reentrenada; cambios por opción solo en solitario\n- Avisos de cartas desconocidas y personajes no compatibles\n- Menos tirones; corregidos errores al «Continuar»"
+    "changeNote": "- Recompensas, tienda, cofres, Antiguos y hogueras muestran el cambio de victoria de cada opción, incluidas reliquias, pociones, eliminación, volver a tirar y saltar; fuera del combate ya no cuentan elecciones pendientes\n- Botones separados para etiquetas de victoria y probabilidad; corregidas en cartas repetidas y al desplazarse\n- Junto a la victoria se muestra el último cambio; umbral ajustable y colores según la bolsa local\n- Modelo cooperativo mucho más fuerte (2–4 jugadores), victoria cooperativa reentrenada; cambios por opción también en cooperativo\n- Avisos de cartas desconocidas y personajes no compatibles\n- Menos tirones; corregidos errores al «Continuar»"
   },
   "brazilian": {
     "title": "Assistente IA e Jogo Automático",
     "descriptionFile": "description.brazilian.txt",
-    "changeNote": "- Recompensas, loja, baús, Ancestrais e fogueiras mostram a mudança de vitória de cada opção, incluindo relíquias, poções, remoção, rolar de novo e pular; fora de combate, escolhas ainda não feitas não contam mais (solo)\n- Botões separados para marcas de vitória e probabilidade; marcas corrigidas em cartas repetidas e ao rolar\n- Ao lado da vitória aparece a última mudança; limite ajustável e cores conforme a bolsa local\n- Modelo cooperativo muito mais forte (2–4 jogadores), vitória no coop retreinada; mudanças por opção só no solo\n- Avisos de cartas desconhecidas e personagens sem suporte\n- Menos travadas; corrigidos erros no \"Continuar\""
+    "changeNote": "- Recompensas, loja, baús, Ancestrais e fogueiras mostram a mudança de vitória de cada opção, incluindo relíquias, poções, remoção, rolar de novo e pular; fora de combate, escolhas ainda não feitas não contam mais\n- Botões separados para marcas de vitória e probabilidade; marcas corrigidas em cartas repetidas e ao rolar\n- Ao lado da vitória aparece a última mudança; limite ajustável e cores conforme a bolsa local\n- Modelo cooperativo muito mais forte (2–4 jogadores), vitória no coop retreinada; mudanças por opção também no coop\n- Avisos de cartas desconhecidas e personagens sem suporte\n- Menos travadas; corrigidos erros no \"Continuar\""
   }
 }

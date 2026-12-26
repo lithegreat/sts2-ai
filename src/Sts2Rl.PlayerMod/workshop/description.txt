@@ -22,7 +22,7 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
 
 [h2]Key Features — Co-op / Multiplayer[/h2]
 [list]
-[*] [b]Automatic Co-op Model Routing[/b]: Switches to the co-op model SpireNet-Universal automatically in multiplayer (2–4 players). Co-op also shows the win rate and remaining floors; per-option win rate changes are solo only.
+[*] [b]Automatic Co-op Model Routing[/b]: Switches to the co-op model SpireNet-Universal automatically in multiplayer (2–4 players). Co-op also shows the team's win rate, remaining floors and how each of your options changes the win rate.
 [*] [b]Local Seat Only & Team Awareness[/b]: Reads teammate visible hands, statuses, and map/event/treasure votes while controlling only your own seat and rendering floating badges solely on your cards and buttons.
 [*] [b]Co-op Yield & Campfire Support[/b]: Cooperates on campfire heals and waits briefly when teammates have high-priority support cards to play (6.5s timeout, or press F7 to skip).
 [*] [b]Save & Load Resilience[/b]: Recovers cleanly after solo or multiplayer Save & Load without getting stuck.
@@ -51,7 +51,7 @@ If you like it, please give it a thumbs up.
 [b]v0.2.3[/b]
 [list]
 [*] Much stronger co-op model.
-[*] Co-op win rate and remaining floors are retrained for the new model; per-option win rate changes are solo only.
+[*] Co-op win rate and remaining floors are retrained for the new model; per-option win rate changes now show in co-op too.
 [*] Win rate changes now cover relics, potions (and discarding them), healing, removal, enchanting, transforming, reroll, skip and rest site actions, not just cards; "best" and "avg" mark values that depend on a later pick or chance.
 [*] Separate switches for win rate and probability tags; clickable buttons have their own color.
 [*] Every copy of a card gets a tag, and tags no longer jump on hover or pile up when scrolling.

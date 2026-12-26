@@ -102,9 +102,8 @@ internal sealed class NeutralEvaluation
                 }
             }
 
-            // Co-op gets no "~" figures: the refitted co-op head has only been checked for the win rate itself,
-            // not for differences between choices. Without a win probability there is nothing to compare either.
-            if (run.Players.Count > 1 || (current != null && !float.IsFinite(current.WinProbability)))
+            // Without a win probability there is nothing to compare.
+            if (current != null && !float.IsFinite(current.WinProbability))
             {
                 return new View(current, state, null, combat);
             }

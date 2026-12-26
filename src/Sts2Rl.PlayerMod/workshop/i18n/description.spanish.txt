@@ -22,7 +22,7 @@ Un asistente de IA que puede sugerir jugadas o jugar automáticamente por ti. Su
 
 [h2]Características — Cooperativo / Multijugador[/h2]
 [list]
-[*] [b]Cambio automático a modelo coop[/b]: en multijugador (2 a 4 jugadores) carga automáticamente el modelo cooperativo SpireNet-Universal. En cooperativo también se muestran la tasa de victorias y los pisos restantes; los cambios por opción, solo en solitario.
+[*] [b]Cambio automático a modelo coop[/b]: en multijugador (2 a 4 jugadores) carga automáticamente el modelo cooperativo SpireNet-Universal. En cooperativo también se muestran la victoria del equipo, los pisos restantes y el cambio de cada una de tus opciones.
 [*] [b]Solo tu asiento y visión de equipo[/b]: lee manos visibles, estados y votaciones (mapa / evento / tesoro) de aliados, controlando únicamente tu asiento y mostrando insignias solo en tus cartas y botones.
 [*] [b]Espera de apoyo y fogatas[/b]: coopera con curaciones en fogata y espera cartas de apoyo aliadas (límite de 6,5 s o F7 para omitir).
 [*] [b]Tolerancia a Save & Load[/b]: se recupera limpiamente tras guardar/cargar en solo y multijugador.
@@ -53,7 +53,7 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 [b]v0.2.3[/b]
 [list]
 [*] Modelo cooperativo mucho más fuerte.
-[*] Victoria y pisos restantes en cooperativo reentrenados para el nuevo modelo; cambios por opción solo en solitario.
+[*] Victoria y pisos restantes en cooperativo reentrenados para el nuevo modelo; los cambios por opción se ven también en cooperativo.
 [*] Los cambios de victoria ahora incluyen reliquias, pociones (y desecharlas), curación, eliminación, encantamiento, transformación, volver a tirar, saltar y acciones de hoguera; «máx.» y «med.» marcan los valores que dependen de una elección posterior o del azar.
 [*] Botones separados para victoria y probabilidad; los botones pulsables tienen color propio.
 [*] Cada copia de una carta lleva etiqueta; ya no saltan al pasar el ratón ni se acumulan al desplazarse.
