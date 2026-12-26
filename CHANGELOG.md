@@ -41,6 +41,8 @@
 - Much stronger co-op model (SpireNet-Universal) for 2–4 players. Co-op no longer shows the win rate, remaining floors or win rate changes (the new model cannot estimate them there).
 
 ### 开发者变更
+- `.snm` 加载与前向推理提速（并行解码权重、批量输入投影、缓冲池与 SIMD），测试程序新增 `--bench-snm` 测速。
+- 模型加载失败时 HUD 显示错误且不再反复重试。
 - 胜率变化角标扩展到遗物、药水、特殊卡牌、卡组包、回复、删牌/升级服务与奖励（取最优）、重掷（公开卡池期望）和跳过：`DeckWhatIf` 输出按选项分组的假设变化，编码器的假设状态覆盖血量、遗物和药水槽；重写 `AfterObtained` 的遗物不预估。
 - 角标按动作定位到同一张牌的所有节点，每帧跟随控件，滚出 `NCardGrid` 或裁剪区域后隐藏；胜率与概率角标分开开关（旧的单一开关设置沿用到两者）。
 - 诊断日志（主线程耗时、等待原因）默认编译掉；`package_player_mod.py --debug` / `release.py --debug` 才包含。
