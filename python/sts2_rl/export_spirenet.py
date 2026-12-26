@@ -57,7 +57,6 @@ SUPPORTED_DISABLED_MODULES = (
     "pile_forecast_v2",
     "calc6r6_inputs_v1",
     "regent_control_v2",
-    "draw_top_select_v1",
     "dominated_and_power_first_v1",
     "enchant_select_v1",
 )
@@ -171,8 +170,7 @@ def export_spirenet_checkpoint(
         if raw_mc.get(mod_flag, False):
             raise ValueError(
                 f"Checkpoint {checkpoint_path.name} enables '{mod_flag}', which is not yet supported by SNM1. "
-                "Supported checkpoints: SpireNet v2.1 (rf=795/6939/15131) and co-op fine-tuned checkpoints; "
-                "v2.2 1207 control modules (rf=134216475) require porting to export_spirenet.py and Sts2Rl.Inference/SpireNet/ first."
+                "Port this module to export_spirenet.py and src/Sts2Rl.Inference/SpireNet/ before exporting."
             )
 
     if int(extra.get("vocab_hash", vocab.hash)) != vocab.hash:
@@ -747,6 +745,16 @@ def export_spirenet_checkpoint(
         add_dec_buf("mo1.rel_macro_tbl", mo1._rel_macro_tbl)
         add_dec_buf("mo1.orobas_pool12_tbl", mo1._orobas_pool12_tbl)
 
+    if getattr(net, "draw_top_select_v1", None) is not None:
+        dts1 = net.draw_top_select_v1
+        mech_meta["draw_top_select_v1"] = {
+            k.lstrip("_"): (bool(v) if isinstance(v, bool) else int(v))
+            for k, v in dts1.__dict__.items()
+            if k != "training" and isinstance(v, (int, bool))
+        }
+        add_dec_buf("dts1.prompt_tbl", dts1._prompt_tbl)
+        add_dec_buf("dts1.card_tbl", dts1._card_tbl)
+
     meta: dict[str, Any] = {
         "format": "SNM1",
         "source_checkpoint": checkpoint_path.name,
@@ -789,6 +797,7 @@ def export_spirenet_checkpoint(
             "combat_tactical_v2": bool(getattr(mc, "combat_tactical_v2", False)),
             "class_deck_mech": bool(getattr(mc, "class_deck_mech", False)),
             "macro_obs_v1": bool(getattr(mc, "macro_obs_v1", False)),
+            "draw_top_select_v1": bool(getattr(mc, "draw_top_select_v1", False)),
         },
         "tokenizer_config": {
             "pool_children": bool(tc.pool_children),

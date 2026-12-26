@@ -488,6 +488,9 @@ public sealed partial class SpireNetModel
         if (_regentControlV1 != null) ApplyRegentControlV1PostKid(sample, P_v0, tmpD);
         if (_necroControlV1 != null) ApplyNecroControlV1PostKid(sample, P_v0, k0, v0, a0, tmpD);
         if (_necroControlV2 != null) ApplyNecroControlV2PostKid(sample, P_v0, k0, v0, a0, tmpD);
+        float[]? dts1PostGlobal = null;
+        float[]? dts1CardLogitTok = null;
+        if (_drawTopSelectV1 != null) ApplyDrawTopSelectV1PostKid(sample, P_v0, k0, v0, a0, ref dts1PostGlobal, ref dts1CardLogitTok, tmpD);
 
         // 4. Conditioning vector c (d_cond)
         int cDim = DCond;
@@ -673,6 +676,10 @@ public sealed partial class SpireNetModel
         {
             AddInPlace(h.AsSpan(0, d), fc1PostGlobal, d);
         }
+        if (dts1PostGlobal != null)
+        {
+            AddInPlace(h.AsSpan(0, d), dts1PostGlobal, d);
+        }
 
         // 6. Action scoring head
         ReadOnlySpan<float> g = h.AsSpan(0, d);
@@ -720,7 +727,12 @@ public sealed partial class SpireNetModel
             LayerNormNoAffine(actVec, normBuf);
             LinearInto(normBuf, _actScore1W, _actScore1B, mlpBuf, d, d);
             GeluTanhInPlace(mlpBuf);
-            logits[i] = Dot(mlpBuf, _actScore3W);
+            float logit = Dot(mlpBuf, _actScore3W);
+            if (dts1CardLogitTok != null && r0 >= 0 && r0 < T)
+            {
+                logit += dts1CardLogitTok[r0];
+            }
+            logits[i] = logit;
         }
 
         // Apply optional banned action indices (e.g. CycleBan)

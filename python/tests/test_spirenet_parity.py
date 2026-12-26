@@ -1273,6 +1273,316 @@ def test_spirenet_coop_control_v2_zero_init_solo_noop_and_csharp_parity(tmp_path
     assert int(np.argmax(pt_logits)) == int(cs["best_action"]), "coop_control_v2: top-1 mismatch"
     assert max_logit_diff < 5e-5, f"coop_control_v2 logit diff {max_logit_diff} >= 5e-5"
     assert abs(pt_val - cs["value"]) < 5e-5, "coop_control_v2: value diff too high"
+
+
+@pytest.mark.skipif(
+    not ((REPO_ROOT / "third_party" / "spirenet" / "py" / "spire" / "draw_top_select_v1.py").exists()
+         and (REPO_ROOT / "third_party" / "spirenet" / "host" / "vocab" / "vocab.json").exists()),
+    reason="Requires third_party/spirenet draw_top_select_v1 module and host vocab/catalog",
+)
+def test_spirenet_draw_top_select_v1_csharp_parity(tmp_path: Path) -> None:
+    """Verify draw_top_select_v1 (Draw-Top POS=0/1 + CardSelect polarity for Dredge/Graveblast/ThinkingAhead/Discard):
+    1) Exact 0.0 Step-0 forward parity on zero-init graft,
+    2) Strict fp32 numerical parity (<5e-5) between PyTorch and pure-.NET SpireNetModel.V22DrawTopSelect.cs
+       with non-zero weights on all 7 output projections (glob_in/post, draw_tok, choice_tok/logit, hand_tok/logit)."""
+    spirenet_py = REPO_ROOT / "third_party" / "spirenet" / "py"
+    vocab_dir = REPO_ROOT / "third_party" / "spirenet" / "host" / "vocab"
+    for mod in [m for m in list(sys.modules) if m == "spire" or m.startswith("spire.")]:
+        del sys.modules[mod]
+    sys.path.insert(0, str(spirenet_py))
+
+    from spire import schema as S
+    from spire.model import ModelConfig, SpireNet, model_config_dict
+    from spire.proto import parse_frame
+    from spire.tokenize import Tokenizer, TokenizerConfig
+    from spire.vocab import Catalog, Vocab
+
+    vocab = Vocab.load(vocab_dir / "vocab.json")
+    catalog = Catalog.load(vocab_dir / "catalog.json", vocab)
+    tc = TokenizerConfig(
+        token_buckets=(64, 128, 256),
+        coop_features=False,
+        forecast=False,
+        calc=False,
+        structured_obs=False,
+        public_inputs_v2=False,
+    )
+    tok = Tokenizer(vocab, tc, native=False)
+
+    base_mc = ModelConfig(
+        d_model=64, n_layers=1, n_heads=2, d_ff=128, d_id=32, d_cond=32, d_static=32,
+        seat_symmetry=True, value_bins=51, value_vmin=-0.5, value_vmax=2.5, value_sigma=0.05,
+        draw_top_select_v1=False,
+    )
+    dts_mc = ModelConfig(
+        d_model=64, n_layers=1, n_heads=2, d_ff=128, d_id=32, d_cond=32, d_static=32,
+        seat_symmetry=True, value_bins=51, value_vmin=-0.5, value_vmax=2.5, value_sigma=0.05,
+        draw_top_select_v1=True,
+    )
+    torch.manual_seed(54321)
+    net_base = SpireNet(tok.layout, base_mc, catalog).eval()
+    net_dts = SpireNet(tok.layout, dts_mc, catalog).eval()
+    missing, unexpected = net_dts.load_state_dict(net_base.state_dict(), strict=False)
+    assert not unexpected and missing and all(k.startswith("draw_top_select_v1.") for k in missing)
+
+    def _pack_frame(
+        *,
+        kind: int,
+        kind_sub: int,
+        in_combat: bool,
+        prompt_key: int,
+        energy: int,
+        cards: list[list[int]],
+        vars_rows: list[list[int]],
+        powers: list[list[int]],
+        actions: list[list[int]],
+    ) -> bytes:
+        import struct
+
+        ch_ic = vocab["character"].index["IRONCLAD"]
+        mon_id = next(v for k, v in vocab["monster"].index.items() if v > 1)
+        seat = [0] * 32
+        seat[int(S.SeatCol.SEAT)] = 0
+        seat[int(S.SeatCol.CHARACTER_ID)] = ch_ic
+        seat[int(S.SeatCol.CREATURE_ROW)] = 0
+        seat[int(S.SeatCol.HP)] = 64
+        seat[int(S.SeatCol.MAX_HP)] = 80
+        seat[int(S.SeatCol.ENERGY)] = energy
+        seat[int(S.SeatCol.MAX_ENERGY)] = 3
+        seat[int(S.SeatCol.ALIVE)] = 1
+
+        cre_p = [0] * 16
+        cre_p[int(S.CreatureCol.KIND)] = int(S.CreatureKind.PLAYER)
+        cre_p[int(S.CreatureCol.SEAT)] = 0
+        cre_p[int(S.CreatureCol.MODEL_ID)] = ch_ic
+        cre_p[int(S.CreatureCol.HP)] = 64
+        cre_p[int(S.CreatureCol.MAX_HP)] = 80
+        cre_p[int(S.CreatureCol.ALIVE)] = 1
+        cre_p[int(S.CreatureCol.HITTABLE)] = 1
+
+        cre_e = [0] * 16
+        cre_e[int(S.CreatureCol.KIND)] = int(S.CreatureKind.ENEMY)
+        cre_e[int(S.CreatureCol.SEAT)] = -1
+        cre_e[int(S.CreatureCol.MODEL_ID)] = mon_id
+        cre_e[int(S.CreatureCol.HP)] = 70
+        cre_e[int(S.CreatureCol.MAX_HP)] = 70
+        cre_e[int(S.CreatureCol.ALIVE)] = 1
+        cre_e[int(S.CreatureCol.HITTABLE)] = 1
+
+        raw_b = bytearray(
+            _build_minimal_frame(
+                vocab_hash=vocab.hash,
+                catalog_hash=catalog.hash,
+                kind=kind,
+                in_combat=in_combat,
+                floor=22,
+                n_seats=1,
+                acting_seat=0,
+                seats=[seat],
+                creatures=[cre_p, cre_e],
+                cards=cards,
+                vars_rows=vars_rows,
+                powers=powers,
+                intents=[],
+                options=[],
+                actions=actions,
+            )
+        )
+        # Patch GLOBAL[KIND_SUB]=1 and GLOBAL[PROMPT_KEY]=24
+        struct.pack_into("<i", raw_b, (16 + int(S.G.KIND_SUB)) * 4, kind_sub)
+        struct.pack_into("<i", raw_b, (16 + int(S.G.PROMPT_KEY)) * 4, prompt_key)
+        return bytes(raw_b)
+
+    def _card(zone: int, pos: int, cid: int, upg: int = 0, cost: int = 1, can_play: int = 1, pile: int = 0, var_off: int = -1, var_cnt: int = 0) -> list[int]:
+        r = [0] * 25
+        r[int(S.CardCol.ZONE)] = zone
+        r[int(S.CardCol.SEAT)] = 0
+        r[int(S.CardCol.POS)] = pos
+        r[int(S.CardCol.COUNT)] = 1
+        r[int(S.CardCol.CARD_ID)] = cid
+        r[int(S.CardCol.UPGRADE_LEVEL)] = upg
+        r[int(S.CardCol.ENERGY_COST)] = cost
+        r[int(S.CardCol.HAND_FLAGS)] = int(S.HandFlag.CAN_PLAY) if can_play else 0
+        r[int(S.CardCol.LINK_ROW)] = -1
+        r[int(S.CardCol.VAR_OFF)] = var_off
+        r[int(S.CardCol.VAR_CNT)] = var_cnt
+        r[int(S.CardCol.AUX)] = pile
+        return r
+
+    def _var(owner_row: int, vid: int, shown: int) -> list[int]:
+        r = [0] * 8
+        r[int(S.VarCol.OWNER_TABLE)] = int(S.Table.CARDS)
+        r[int(S.VarCol.OWNER_ROW)] = owner_row
+        r[int(S.VarCol.TARGET_ROW)] = -1
+        r[int(S.VarCol.VAR_ID)] = vid
+        r[int(S.VarCol.SHOWN)] = shown
+        r[int(S.VarCol.BASE)] = shown
+        return r
+
+    def _act(verb: int, src_t: int, src_r: int, tgt: int = -1) -> list[int]:
+        r = [0] * 7
+        r[int(S.ActionCol.VERB)] = verb
+        r[int(S.ActionCol.SEAT)] = 0
+        r[int(S.ActionCol.SRC_TABLE)] = src_t
+        r[int(S.ActionCol.SRC_ROW)] = src_r
+        r[int(S.ActionCol.TGT_ROW)] = tgt
+        r[int(S.ActionCol.AUX)] = -1
+        return r
+
+    cid_strike = vocab["card"].index["STRIKE_IRONCLAD"]
+    cid_bludgeon = vocab["card"].index["BLUDGEON"]
+    cid_shrug = vocab["card"].index["SHRUG_IT_OFF"]
+    cid_pommel = vocab["card"].index["POMMEL_STRIKE"]
+    vid_dmg = vocab["var_name"].index["Damage"]
+    vid_blk = vocab["var_name"].index["Block"]
+    pile_hand = vocab["enum:PileType"].index["Hand"]
+    pk_dredge = vocab["prompt_key"].index["cards/DREDGE.selectionScreenPrompt"]
+    pk_think = vocab["prompt_key"].index["cards/THINKING_AHEAD.selectionScreenPrompt"]
+    pk_discard = vocab["prompt_key"].index["card_selection/TO_DISCARD"]
+    pw_lute = vocab["power"].index.get("LOST_LUTE_POWER", 0)
+
+    frames = {
+        "dredge_select": _pack_frame(
+            kind=int(S.Kind.CARD_SELECT), kind_sub=0, in_combat=True, prompt_key=pk_dredge, energy=2,
+            cards=[
+                _card(int(S.Zone.CHOICE), 0, cid_strike, upg=0, cost=1, var_off=0, var_cnt=1),
+                _card(int(S.Zone.CHOICE), 1, cid_bludgeon, upg=1, cost=3, var_off=1, var_cnt=1),
+                _card(int(S.Zone.CHOICE), 2, cid_shrug, upg=0, cost=1, var_off=2, var_cnt=1),
+                _card(int(S.Zone.DRAW), 0, cid_pommel, upg=0, cost=1),
+                _card(int(S.Zone.DRAW), 1, cid_strike, upg=0, cost=1),
+            ],
+            vars_rows=[_var(0, vid_dmg, 6), _var(1, vid_dmg, 42), _var(2, vid_blk, 8)],
+            powers=[],
+            actions=[
+                _act(int(S.Verb.SELECT_CARD), int(S.Table.CARDS), 0),
+                _act(int(S.Verb.SELECT_CARD), int(S.Table.CARDS), 1),
+                _act(int(S.Verb.SELECT_CARD), int(S.Table.CARDS), 2),
+            ],
+        ),
+        "thinking_ahead_e0": _pack_frame(
+            kind=int(S.Kind.CARD_SELECT), kind_sub=0, in_combat=True, prompt_key=pk_think, energy=0,
+            cards=[
+                _card(int(S.Zone.CHOICE), 0, cid_strike, upg=0, cost=1, pile=pile_hand),
+                _card(int(S.Zone.CHOICE), 1, cid_bludgeon, upg=1, cost=3, pile=pile_hand),
+            ],
+            vars_rows=[],
+            powers=[[0, pw_lute, 1, 0, 0, 0, -1, 0, 0, 0]] if pw_lute > 0 else [],
+            actions=[
+                _act(int(S.Verb.SELECT_CARD), int(S.Table.CARDS), 0),
+                _act(int(S.Verb.SELECT_CARD), int(S.Table.CARDS), 1),
+            ],
+        ),
+        "discard_select": _pack_frame(
+            kind=int(S.Kind.CARD_SELECT), kind_sub=int(S.CardSelectSub.HAND_DISCARD), in_combat=True, prompt_key=pk_discard, energy=1,
+            cards=[
+                _card(int(S.Zone.CHOICE), 0, cid_strike, upg=0, cost=1, pile=pile_hand),
+                _card(int(S.Zone.CHOICE), 1, cid_bludgeon, upg=0, cost=3, pile=pile_hand),
+            ],
+            vars_rows=[],
+            powers=[],
+            actions=[
+                _act(int(S.Verb.SELECT_CARD), int(S.Table.CARDS), 0),
+                _act(int(S.Verb.SELECT_CARD), int(S.Table.CARDS), 1),
+            ],
+        ),
+        "combat_draw_top": _pack_frame(
+            kind=int(S.Kind.COMBAT), kind_sub=0, in_combat=True, prompt_key=0, energy=1,
+            cards=[
+                _card(int(S.Zone.HAND), 0, cid_pommel, upg=0, cost=1, can_play=1, var_off=0, var_cnt=1),
+                _card(int(S.Zone.HAND), 1, cid_bludgeon, upg=0, cost=3, can_play=0, var_off=1, var_cnt=1),
+                _card(int(S.Zone.DRAW), 0, cid_shrug, upg=1, cost=1),
+                _card(int(S.Zone.DRAW), 1, cid_strike, upg=0, cost=1),
+            ],
+            vars_rows=[_var(0, vid_dmg, 9), _var(1, vid_dmg, 32)],
+            powers=[[0, pw_lute, 1, 0, 0, 0, -1, 0, 0, 0]] if pw_lute > 0 else [],
+            actions=[
+                _act(int(S.Verb.PLAY_CARD), int(S.Table.CARDS), 0, 1),
+                _act(int(S.Verb.END_TURN), -1, -1),
+            ],
+        ),
+    }
+
+    # 1. Step-0 exact 0.0 parity
+    for fname, raw_b in frames.items():
+        fr = parse_frame(raw_b)
+        b = tok.collate([tok.encode(fr)])
+        with torch.no_grad():
+            o0 = net_base(b)
+            o1 = net_dts(b)
+        assert float((o0["logits"][0, : fr.n_actions] - o1["logits"][0, : fr.n_actions]).abs().max()) == 0.0, f"{fname}: step-0 drift"
+
+    # 2. Populate non-zero weights on all 7 output projections so every branch fires strongly
+    assert net_dts.draw_top_select_v1 is not None
+    with torch.no_grad():
+        g = torch.Generator().manual_seed(20261226)
+        dts = net_dts.draw_top_select_v1
+        for p_out in (
+            dts.glob_in_out.weight,
+            dts.glob_post_out.weight,
+            dts.draw_tok_out.weight,
+            dts.choice_tok_out.weight,
+            dts.choice_logit_out.weight,
+            dts.hand_tok_out.weight,
+            dts.hand_logit_out.weight,
+        ):
+            p_out.copy_(torch.empty_like(p_out).normal_(0.0, 0.35, generator=g))
+
+    # 3. Export .snm (fp32) and verify exact PyTorch <-> pure-.NET 9 parity across all 4 frames!
+    ck_path = tmp_path / "dts1_test.pt"
+    torch.save(
+        {
+            "ema": net_dts.state_dict(),
+            "model": net_dts.state_dict(),
+            "config": {"floors_scale": 50.0},
+            "extra": {
+                "model_config": model_config_dict(dts_mc),
+                "tokenizer": {
+                    "token_buckets": list(tc.token_buckets),
+                    "coop_features": False,
+                    "forecast": False,
+                    "calc": False,
+                    "structured_obs": False,
+                    "public_inputs_v2": False,
+                },
+            },
+        },
+        ck_path,
+    )
+    snm_path = tmp_path / "dts1_fp32.snm"
+    export_spirenet_checkpoint(
+        ck_path,
+        snm_path,
+        dtype="fp32",
+        spire_server_dir=str(spirenet_py),
+        vocab_dir=str(vocab_dir),
+        character="IRONCLAD",
+    )
+
+    exe = _ensure_csharp_runner()
+    for fname, raw_b in frames.items():
+        fr = parse_frame(raw_b)
+        b = tok.collate([tok.encode(fr)])
+        with torch.no_grad():
+            o_base = net_base(b)
+            out = net_dts(b)
+        delta = float((o_base["logits"][0, : fr.n_actions] - out["logits"][0, : fr.n_actions]).abs().max())
+        assert delta > 1e-3, f"{fname}: draw_top_select_v1 produced negligible delta ({delta})"
+
+        pt_logits = out["logits"][0, : fr.n_actions].numpy()
+        pt_val = float(out["value"][0])
+        pt_pwin = float(torch.sigmoid(out["pwin_logit"][0]))
+
+        fpath = tmp_path / f"{fname}.bin"
+        fpath.write_bytes(raw_b)
+        proc = subprocess.run([str(exe), "--infer-snm", str(snm_path), str(fpath)], capture_output=True, text=True, check=True)
+        cs = json.loads(proc.stdout.strip())
+        cs_logits = np.array(cs["logits"], dtype=np.float32)
+
+        max_logit_diff = float(np.max(np.abs(pt_logits - cs_logits)))
+        assert int(np.argmax(pt_logits)) == int(cs["best_action"]), f"{fname}: top-1 mismatch"
+        assert max_logit_diff < 5e-5, f"{fname}: draw_top_select_v1 logit diff {max_logit_diff} >= 5e-5"
+        assert abs(pt_val - cs["value"]) < 5e-5, f"{fname}: value diff too high"
+        assert abs(pt_pwin - cs["win_prob"]) < 5e-5, f"{fname}: pwin diff too high"
     assert abs(pt_pwin - cs["win_prob"]) < 5e-5, "coop_control_v2: pwin diff too high"
 
 

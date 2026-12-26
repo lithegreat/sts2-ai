@@ -20,9 +20,8 @@
     "calc6r6_inputs_v1",
     "pile_forecast_v2",
     "regent_control_v2",
-    "draw_top_select_v1",
     "dominated_and_power_first_v1",
     "enchant_select_v1"
   ],
-  "notes": "Full pure-.NET 9 port of SpireNet v2.2 (all 6 roles, 18 active modules, rf=134216475, 91.83% aggregate A10) verified bit-exact (~1e-6 fp32 max logit diff vs PyTorch) while maintaining full backward compatibility with v2.1 COOP.snm / COOP_2P.snm."
+  "notes": "Full pure-.NET 9 port of SpireNet v2.2 (all 6 roles, 18 active modules, rf=134216475, 91.83% aggregate A10) plus draw_top_select_v1 verified bit-exact (~1e-6 fp32 max logit diff vs PyTorch) while maintaining full backward compatibility with v2.1 COOP.snm / COOP_2P.snm."
 }

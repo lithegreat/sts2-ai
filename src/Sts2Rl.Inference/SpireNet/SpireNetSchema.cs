@@ -99,10 +99,18 @@ public static class SpireNetSchema
 
     // Kind & Zone & Enum constants
     public const int KindMap = 1;
+    public const int KindCardSelect = 3;
     public const int KindCardReward = 5;
     public const int KindShop = 7;
     public const int KindRest = 8;
     public const int KindCrystal = 12;
+    public const int CardSelectSubHandDiscard = 5;
+    public const int CardSelectSubHandUpgrade = 6;
+    public const int CardSelectSubDeckUpgrade = 7;
+    public const int CardSelectSubDeckTransform = 8;
+    public const int CardSelectSubDeckEnchant = 9;
+    public const int CardSelectSubDeckRemoval = 10;
+    public const int CostFlagCostsX = 1;
     public const int VerbCrystalClick = 15;
     public const int CardXSentinelEnergyX = -2;
     public const int CardXSentinelStarX = -3;
