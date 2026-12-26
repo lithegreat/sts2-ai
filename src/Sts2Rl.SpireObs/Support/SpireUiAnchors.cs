@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Godot;
 using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
+using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Map;
@@ -30,10 +31,17 @@ using SpireHost.Driver;
 
 namespace Sts2Rl.SpireObs;
 
-/// <summary><paramref name="Card"/> is the card <paramref name="Control"/> showed when collected (grids reuse their holders).</summary>
+/// <summary>
+/// <paramref name="Card"/> is the card <paramref name="Control"/> showed when collected (grids reuse their holders).
+/// <paramref name="Target"/> marks a creature the held card or potion can be aimed at.
+/// </summary>
 public readonly record struct SpireUiAnchor(
     Control Control, float Probability, bool IsTop, bool PreferLeft = false, WinForecast? Forecast = null,
-    CardModel? Card = null, bool Below = false);
+    CardModel? Card = null, bool Below = false, bool Target = false);
+
+/// <summary>A card or potion aimed at a creature; <paramref name="Source"/> is its CardModel or PotionModel.</summary>
+public readonly record struct TargetedAction(
+    AbstractModel Source, Creature Target, float Probability, WinForecast? Forecast);
 
 /// <summary>
 /// Resolves on-screen Godot UI Controls for SpireNet Decision actions so the HUD can project
@@ -106,6 +114,63 @@ public static class SpireUiAnchors
             // button above it and potion icons have each other beside them, so these badges go underneath.
             result.Add(new SpireUiAnchor(kv.Key, kv.Value.Prob, kv.Value.IsTop, kv.Value.PreferLeft, kv.Value.Forecast,
                 HolderOf(kv.Key)?.CardModel, Below: kv.Key is NRestSiteButton or NPotionPopupButton or NPotionHolder));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The local player's targeted card and potion actions, copied out because the scanner reuses
+    /// <paramref name="d"/> on its next scan.
+    /// </summary>
+    public static List<TargetedAction> CollectTargeted(Decision d, float[] probabilities, int localSeat = -1,
+        IReadOnlyDictionary<int, WinForecast>? forecast = null)
+    {
+        var result = new List<TargetedAction>();
+        int n = Math.Min(d.Actions.Count, probabilities.Length);
+        for (int i = 0; i < n; i++)
+        {
+            LegalAction act = d.Actions[i];
+            if (act.Target.Kind != RefKind.Creature || (localSeat >= 0 && act.Seat != localSeat)) continue;
+            AbstractModel? source = act.Verb switch
+            {
+                Verb.PlayCard => act.Source.Object as CardModel,
+                Verb.UsePotion when act.Source.Object is Player owner && act.Source.Index < owner.PotionSlots.Count
+                    => owner.PotionSlots[act.Source.Index],
+                _ => null
+            };
+            if (source != null)
+            {
+                WinForecast? predicted = forecast != null && forecast.TryGetValue(i, out WinForecast found) ? found : null;
+                result.Add(new TargetedAction(source, act.Target.Creature, probabilities[i], predicted));
+            }
+        }
+        return result;
+    }
+
+    /// <summary>The card the local player has picked up, or the potion they are choosing a target for.</summary>
+    public static AbstractModel? HeldModel()
+    {
+        var tracker = RunManager.Instance?.HoveredModelTracker;
+        if (tracker == null) return null;
+        // NTargetManager.Instance throws outside a run scene.
+        bool targeting = NRun.Instance?.GlobalUi?.TargetManager?.IsInSelection == true;
+        return targeting && tracker._localSelectedPotion is { } potion ? potion : tracker._localSelectedCard;
+    }
+
+    /// <summary>One anchor on every creature <paramref name="held"/> can be aimed at; the likeliest is the top one.</summary>
+    public static List<SpireUiAnchor> ForTargets(IReadOnlyList<TargetedAction> actions, AbstractModel held)
+    {
+        var result = new List<SpireUiAnchor>();
+        NCombatRoom? room = NCombatRoom.Instance;
+        if (room == null || !GodotObject.IsInstanceValid(room)) return result;
+        float best = actions.Where(a => a.Source == held).Select(a => a.Probability).DefaultIfEmpty().Max();
+        bool topTaken = false;
+        foreach (TargetedAction a in actions)
+        {
+            if (a.Source != held || room.GetCreatureNode(a.Target)?.Hitbox is not { } hitbox) continue;
+            bool isTop = !topTaken && best > 0f && a.Probability >= best;
+            topTaken |= isTop;
+            result.Add(new SpireUiAnchor(hitbox, a.Probability, isTop, Forecast: a.Forecast, Target: true));
         }
         return result;
     }

@@ -13,18 +13,21 @@
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
 
 **中文**
+- 拿起指向性的牌或使用药水选目标时，在敌人和联机队友身上显示推荐概率，并高亮最推荐的目标。
 - 修复药水栏已满且战后奖励有新药水时无法推荐丢弃旧药水换新药水的问题，并在丢药时估算完整换药（丢旧得新）的胜率变化。
 - 完善商店、事件与奖励界面的无意义丢药过滤：未满栏、商店无买得起的药水、事件不提供药水或已结束、或持有无法获取药水的遗物时不再推荐丢弃药水，并避免在商店买药后立刻丢弃刚买的药水；同时保留腰带扣、精致蕨叶、石化蟾蜍和混沌药水等合理丢药例外。
 - 联机营火现在支持推荐并执行治疗队友（Mend），并标注具体目标队友。
 - 补齐毒杀安全直结回合、提琴×赌博筹码 0 弃牌保护、多莉之镜禁复制诅咒，以及奖励页捡遗物后对已跳过选牌的静默预判（仍跳过时不再反复重开界面）。
 
 **English**
+- When you pick up a targeted card or aim a potion, each enemy or co-op teammate now shows the recommended probability, with the best target highlighted.
 - Fixed full-belt potion swapping on reward screens so the AI can recommend discarding an old potion to pick up a new reward potion, with full swap (discard + acquire) win rate change forecasts.
 - Tightened pointless potion-discard filtering across reward, shop, and event screens (requires a full belt and an obtainable/affordable potion, prevents discarding potions bought during the same shop visit, and preserves Belt Buckle, Delicate Frond, Petrified Toad, and Entropic Brew exemptions).
 - Co-op rest sites now support recommending and executing Mend (healing a teammate) with explicit target selection.
 - Added safe guaranteed poison-lethal instant EndTurn, Fiddle × Gambling Chip 0-discard safeguard, Dolly's Mirror anti-Curse copy ban, and post-relic 1-step pre-inference for skipped card rewards (keeps skipped screens closed when the model still skips).
 
 ### 开发者变更
+- `SpireUiAnchors` 新增 `CollectTargeted` / `HeldModel` / `ForTargets`：按 `HoveredModelTracker` 识别手持卡牌与选目标中的药水，在目标生物 `Hitbox` 上渲染概率角标与目标框。
 - 新增 `Sts2Rl.Inference/PotionDiscardGuard.cs`（含 `ShopPotionPurchaseTracker`），对齐上游 SpireAdvisor v1.9.0 `ux_guard.py` / `cycle.py` 的全场景丢药过滤，并在 `PlayerAiMod.SpireNet.cs` 中直接检查 `RewardContext.Set.Rewards`、`ShopContext.Inventory.AllEntries` 与 `EventContext.Options`；`DeckWhatIf.cs` 满栏丢药在奖励/商店界面改为估算“丢旧得新”整体换药变化。
 - `RoomDecisions.Rest` 放开 `MendRestSiteOption` 并按上游训练协议为每位队友生成独立动作（`aux = targetSeat`）；同步补齐 `Labels.cs` 目标队友文案、`SpireUiAnchors.cs` 队友角色角标、`Scanner.cs` 选目标期间等待与 `Assist.Rest` 经 `NTargetManager` 自动选择目标队友。
 - 为 `export_spirenet.py` 与纯 .NET 9 推理引擎（`SpireNetModel.V22DrawTopSelect.cs`）完整移植上游 `draw_top_select_v1` 模块，更新 `schemas/spirenet/upstream_release.json`，并在 `test_spirenet_parity.py` 验证与 PyTorch fp32 数值强一致（误差 `< 5e-5`）。

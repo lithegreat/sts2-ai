@@ -4,6 +4,7 @@ using System.Linq;
 using Godot;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Modding;
+using MegaCrit.Sts2.Core.Models;
 using SpireAdvisor.Advisor;
 using SpireAdvisor.Decisions;
 using SpireHost.Driver;
@@ -77,6 +78,11 @@ public sealed class AiModOverlay
     private readonly List<PanelContainer> _badgePool = new();
     // What the badges are attached to; they follow these every frame (lists scroll, cards move on hover).
     private readonly List<SpireUiAnchor> _badgeAnchors = new();
+    // From the last evaluation; _badgeAnchors adds the held card's or potion's targets to the screen's badges.
+    private readonly List<SpireUiAnchor> _screenAnchors = new();
+    private readonly List<TargetedAction> _targetedActions = new();
+    private AbstractModel? _heldModel;
+    private readonly Panel _targetFrame;
     // Look last applied to each pooled badge (-1 = none): theme overrides re-shape text even when unchanged.
     private readonly List<int> _badgeTiers = new();
     private readonly StyleBoxFlat _badgeStyleTop;
@@ -134,6 +140,14 @@ public sealed class AiModOverlay
         };
         _badgeRoot.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         _layer.AddChild(_badgeRoot);
+        _targetFrame = new Panel
+        {
+            Name = "TargetFrame",
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Visible = false
+        };
+        _targetFrame.AddThemeStyleboxOverride("panel", HudTheme.CreateTargetFrameStyle());
+        _badgeRoot.AddChild(_targetFrame);
 
         _panel = new PanelContainer
         {
@@ -590,7 +604,13 @@ public sealed class AiModOverlay
             FinishDrag();
         }
 
-        if (_badgeAnchors.Count > 0)
+        AbstractModel? held = _targetedActions.Count > 0 ? SpireUiAnchors.HeldModel() : null;
+        if (held != _heldModel)
+        {
+            _heldModel = held;
+            RenderBadges();
+        }
+        else if (_badgeAnchors.Count > 0)
         {
             PlaceBadges();
         }
@@ -828,15 +848,22 @@ public sealed class AiModOverlay
         }
 
         int effectiveSeat = localSeat >= 0 ? localSeat : (decision.ActingSeat >= 0 ? decision.ActingSeat : -1);
-        List<SpireUiAnchor> spireAnchors =
-            SpireUiAnchors.Collect(decision, pred.Probabilities, pred.BestAction, effectiveSeat, forecast);
-        RenderFloatingBadges(spireAnchors);
+        _screenAnchors.Clear();
+        _screenAnchors.AddRange(
+            SpireUiAnchors.Collect(decision, pred.Probabilities, pred.BestAction, effectiveSeat, forecast));
+        _targetedActions.Clear();
+        _targetedActions.AddRange(
+            SpireUiAnchors.CollectTargeted(decision, pred.Probabilities, effectiveSeat, forecast));
+        RenderBadges();
     }
 
-    private void RenderFloatingBadges(List<SpireUiAnchor> anchors)
+    private void RenderBadges()
     {
         bool probability = _prefs.ShowFloatingBadges;
         bool winRate = ShowWinRateBadges;
+        IEnumerable<SpireUiAnchor> anchors = _heldModel == null
+            ? _screenAnchors
+            : _screenAnchors.Concat(SpireUiAnchors.ForTargets(_targetedActions, _heldModel));
         _badgeAnchors.Clear();
         _badgeAnchors.AddRange(anchors.Where(a => probability || (winRate && a.Forecast != null)));
         EnsureBadgePool(_badgeAnchors.Count);
@@ -874,6 +901,7 @@ public sealed class AiModOverlay
     {
         Vector2 viewportSize = GetViewportSize();
         var viewport = new Rect2(Vector2.Zero, viewportSize);
+        _targetFrame.Visible = false;
         for (int i = 0; i < _badgePool.Count; i++)
         {
             PanelContainer badge = _badgePool[i];
@@ -890,6 +918,23 @@ public sealed class AiModOverlay
             Vector2 badgeSize = badge.GetCombinedMinimumSize();
             float bw = MathF.Max(46f, badgeSize.X);
             float bh = MathF.Max(22f, badgeSize.Y);
+            if (rec.Target)
+            {
+                // Inside the top of the creature: intents sit above it and the health bar below.
+                (float tx, float ty) = HudGeometry.ClampPosition(rect.GetCenter().X - bw / 2f, rect.Position.Y + 4f,
+                    viewportSize.X, viewportSize.Y, bw, bh, margin: 4f);
+                badge.Position = new Vector2(tx, ty);
+                badge.Visible = true;
+                if (rec.IsTop)
+                {
+                    float pulse = 0.65f + 0.35f * MathF.Sin(Time.GetTicksMsec() * 0.005f);
+                    _targetFrame.Position = rect.Position - new Vector2(6f, 6f);
+                    _targetFrame.Size = rect.Size + new Vector2(12f, 12f);
+                    _targetFrame.Modulate = new Color(1f, 1f, 1f, pulse);
+                    _targetFrame.Visible = true;
+                }
+                continue;
+            }
             BadgePlacement placement = rec.Below ? BadgePlacement.Below
                 : rec.PreferLeft ? BadgePlacement.LeftCenter
                 : BadgePlacement.AboveLeft;
@@ -968,6 +1013,10 @@ public sealed class AiModOverlay
     {
         if (!IsValid) return;
         _badgeAnchors.Clear();
+        _screenAnchors.Clear();
+        _targetedActions.Clear();
+        _heldModel = null;
+        _targetFrame.Visible = false;
         foreach (PanelContainer badge in _badgePool)
         {
             badge.Visible = false;

@@ -320,6 +320,21 @@ internal static class HudTheme
         bar.AddThemeStyleboxOverride("fill", fill);
     }
 
+    public static StyleBoxFlat CreateTargetFrameStyle()
+    {
+        var frame = new StyleBoxFlat
+        {
+            DrawCenter = false,
+            BorderColor = GoldAccent,
+            AntiAliasing = true,
+            ShadowColor = new Color(GoldAccent, 0.35f),
+            ShadowSize = 10
+        };
+        frame.SetBorderWidthAll(3);
+        frame.SetCornerRadiusAll(10);
+        return frame;
+    }
+
     public static StyleBoxFlat CreateFloatingBadgeStyle(bool isTop, float probability)
     {
         if (isTop)
