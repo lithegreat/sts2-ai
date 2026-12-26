@@ -103,7 +103,7 @@ public static class DeckWhatIf
             }
             // In combat only discarding is forecast (the deck is not part of combat observations), and only while its
             // button is open, or every card played would evaluate it again.
-            if (combat && (action.Verb != Verb.DiscardPotion || SpireUiAnchors.FindDiscardButton(action) == null))
+            if (combat && (action.Verb != Verb.DiscardPotion || SpireUiAnchors.FindPotionButton(action) == null))
             {
                 continue;
             }

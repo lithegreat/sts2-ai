@@ -53,14 +53,14 @@ public static class SpireUiAnchors
             WinForecast? predicted = forecast != null && forecast.TryGetValue(i, out WinForecast found) ? found : null;
             bool alwaysShow = i == bestAction
                 || predicted != null
-                || act.Verb is Verb.EndTurn or Verb.Proceed or Verb.Skip or Verb.ConfirmSelection
+                || act.Verb is Verb.EndTurn or Verb.Proceed or Verb.Skip or Verb.ConfirmSelection or Verb.UsePotion
                 || act.Source.Kind == RefKind.CardRewardAlt;
             if (p < 0.01f && !alwaysShow) continue;
 
             IReadOnlyList<Control?> controls;
             try
             {
-                controls = act.Verb == Verb.DiscardPotion ? new[] { FindDiscardButton(act) }
+                controls = act.Verb is Verb.UsePotion or Verb.DiscardPotion ? new[] { FindPotionButton(act) }
                     : d.Kind == DecisionKind.CardSelect && act.Verb == Verb.SelectCard
                     ? FindSelectionCards(d, act, searches)
                     : new[] { FindControlForAction(d, act, searches) };
@@ -71,7 +71,8 @@ public static class SpireUiAnchors
             }
 
             bool isTop = i == bestAction;
-            bool preferLeft = ShouldPlaceBadgeLeft(d.Kind, act);
+            // Left of the potion's use button, as the discard button is right under it.
+            bool preferLeft = act.Verb == Verb.UsePotion || ShouldPlaceBadgeLeft(d.Kind, act);
             foreach (Control? ctrl in controls)
             {
                 if (ctrl == null || !GodotObject.IsInstanceValid(ctrl) || !ctrl.IsVisibleInTree())
@@ -197,8 +198,8 @@ public static class SpireUiAnchors
         return controls;
     }
 
-    // Discarding is offered in the popup of the potion's slot, so the badge shows while that is open.
-    internal static Control? FindDiscardButton(LegalAction a)
+    // A potion's use and discard buttons are in the popup of its slot, so their badges show while that is open.
+    internal static Control? FindPotionButton(LegalAction a)
     {
         var holders = NRun.Instance?.GlobalUi?.TopBar?.PotionContainer?.Holders;
         int slot = a.Source.Index;
@@ -207,9 +208,11 @@ public static class SpireUiAnchors
             return null;
         }
         NPotionPopup? popup = holders[slot]._popup;
-        return popup != null && GodotObject.IsInstanceValid(popup) && !popup.IsMarkedForRemoval
-            ? popup._discardButton
-            : null;
+        if (popup == null || !GodotObject.IsInstanceValid(popup) || popup.IsMarkedForRemoval)
+        {
+            return null;
+        }
+        return a.Verb == Verb.DiscardPotion ? popup._discardButton : popup._useButton;
     }
 
     private static bool IsHandSelection(CardSelectKind kind) =>
