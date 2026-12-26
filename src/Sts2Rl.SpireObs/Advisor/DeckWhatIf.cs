@@ -52,6 +52,8 @@ public enum ForecastKind
     Expected,
     /// <summary>Skip or leave: the run stays as it is, which the other changes are measured against.</summary>
     Baseline,
+    /// <summary>Discarding a potion; named so it is not read as the value of drinking it.</summary>
+    Discard,
 }
 
 /// <summary>Win rate change of an option, in percentage points.</summary>
@@ -73,7 +75,10 @@ public sealed record ActionForecast(int ActionId, IReadOnlyList<WhatIfChange> Ou
     public WhatIfChange? Always { get; init; }
 
     public ForecastKind Kind =>
-        Odds != null ? ForecastKind.Expected : Outcomes.Count > 1 ? ForecastKind.Best : ForecastKind.Exact;
+        Odds != null ? ForecastKind.Expected
+        : Outcomes.Count > 1 ? ForecastKind.Best
+        : Outcomes.Count == 1 && Outcomes[0].DiscardSlot != null ? ForecastKind.Discard
+        : ForecastKind.Exact;
 }
 
 /// <summary>

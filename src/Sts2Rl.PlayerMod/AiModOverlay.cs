@@ -1393,6 +1393,7 @@ public sealed class AiModOverlay
             ForecastKind.Best => HudLocalization.For(language).FormatForecastBest(text),
             ForecastKind.Expected => HudLocalization.For(language).FormatForecastExpected(text),
             ForecastKind.Baseline => HudLocalization.For(language).ForecastBaseline,
+            ForecastKind.Discard => HudLocalization.For(language).FormatForecastDiscard(text),
             _ => text,
         };
         // Re-applying an unchanged theme color would re-shape the text every tick.

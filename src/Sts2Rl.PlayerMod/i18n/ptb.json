@@ -34,6 +34,7 @@
   "DeltaThresholdTooltip": "Mostrar mudanças de vitória a partir destes pontos: clique esq. próximo · clique dir. anterior",
   "FormatForecastBest": "máx. {0}",
   "FormatForecastExpected": "méd. {0}",
+  "FormatForecastDiscard": "descartar {0}",
   "ForecastTooltip": "Mudança estimada de vitória. máx.: com a melhor carta; méd.: média ao acaso; base: sem mudança",
   "ForecastBaseline": "base",
   "KpiWin": "VITÓRIA",

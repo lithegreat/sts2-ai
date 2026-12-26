@@ -34,6 +34,7 @@
   "DeltaThresholdTooltip": "Siegquoten-Änderungen ab so vielen Punkten anzeigen: Linksklick weiter · Rechtsklick zurück",
   "FormatForecastBest": "max. {0}",
   "FormatForecastExpected": "Ø {0}",
+  "FormatForecastDiscard": "Wegwerfen {0}",
   "ForecastTooltip": "Geschätzte Änderung der Siegquote. max.: mit der besten Karte; Ø: Zufallsmittel; Basis: unverändert",
   "ForecastBaseline": "Basis",
   "KpiWin": "SIEG %",

@@ -34,6 +34,7 @@
   "DeltaThresholdTooltip": "이 값(포인트) 이상의 승률 변화만 표시: 좌클릭 다음 · 우클릭 이전",
   "FormatForecastBest": "최대 {0}",
   "FormatForecastExpected": "기대 {0}",
+  "FormatForecastDiscard": "버리기 {0}",
   "ForecastTooltip": "선택 시 승률 변화(추정). 최대: 최적의 카드 선택 시, 기대: 무작위 결과의 평균, 기준: 현상 유지",
   "ForecastBaseline": "기준",
   "KpiWin": "승률",

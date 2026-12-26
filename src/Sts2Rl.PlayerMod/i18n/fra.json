@@ -34,6 +34,7 @@
   "DeltaThresholdTooltip": "Afficher les écarts de victoire d'au moins ce nombre de points : clic gauche suivant · clic droit précédent",
   "FormatForecastBest": "max {0}",
   "FormatForecastExpected": "moy. {0}",
+  "FormatForecastDiscard": "jeter {0}",
   "ForecastTooltip": "Variation estimée de victoire. max : avec la meilleure carte ; moy. : moyenne du hasard ; réf. : inchangé",
   "ForecastBaseline": "réf.",
   "KpiWin": "VICT. %",

@@ -34,6 +34,7 @@
   "DeltaThresholdTooltip": "Show win rate changes of at least this many points: left-click next · right-click previous",
   "FormatForecastBest": "best {0}",
   "FormatForecastExpected": "avg {0}",
+  "FormatForecastDiscard": "discard {0}",
   "ForecastTooltip": "Estimated win rate change. best: with the best card; avg: average of random results; base: no change",
   "ForecastBaseline": "base",
   "KpiWin": "WIN %",

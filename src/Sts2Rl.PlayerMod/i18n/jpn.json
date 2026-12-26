@@ -34,6 +34,7 @@
   "DeltaThresholdTooltip": "この値（ポイント）以上の勝率変化を表示：左クリックで次 · 右クリックで前",
   "FormatForecastBest": "最大 {0}",
   "FormatForecastExpected": "期待 {0}",
+  "FormatForecastDiscard": "破棄 {0}",
   "ForecastTooltip": "選んだ場合の勝率変化（推定）。最大：最適なカード選択時、期待：ランダム結果の平均、基準：現状維持",
   "ForecastBaseline": "基準",
   "KpiWin": "勝率",

@@ -34,6 +34,7 @@
   "DeltaThresholdTooltip": "胜率变化达到该值（百分点）才显示：左键下一档 · 右键上一档",
   "FormatForecastBest": "最高 {0}",
   "FormatForecastExpected": "期望 {0}",
+  "FormatForecastDiscard": "丢弃 {0}",
   "ForecastTooltip": "选它后胜率的估算变化。最高：需选中最优的牌；期望：随机结果的平均；基准：维持现状",
   "ForecastBaseline": "基准",
   "KpiWin": "胜率",

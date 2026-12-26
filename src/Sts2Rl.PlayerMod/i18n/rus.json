@@ -34,6 +34,7 @@
   "DeltaThresholdTooltip": "Показывать изменения винрейта не меньше стольких пунктов: ЛКМ — дальше · ПКМ — назад",
   "FormatForecastBest": "макс. {0}",
   "FormatForecastExpected": "средн. {0}",
+  "FormatForecastDiscard": "выброс {0}",
   "ForecastTooltip": "Оценка изменения винрейта. макс.: с лучшей картой; средн.: среднее случайных; база: без изменений",
   "ForecastBaseline": "база",
   "KpiWin": "ПОБЕДА",
