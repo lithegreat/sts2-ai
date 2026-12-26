@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from sts2_rl.coop_outcome_heads import _completed_shards, _done_game_ids, _metrics, _next_shard_index
-from sts2_rl.coop_outcome_monitor import parse_log, verdict
+from sts2_rl.coop_outcome_monitor import low_verdict, parse_log, verdict
 from sts2_rl.export_spirenet import has_multiseat_outcome_heads
 
 
@@ -32,6 +32,16 @@ def test_bins_with_too_few_games_are_not_judged() -> None:
     data = _games(20)
     metrics = _metrics(np.zeros(20), np.zeros(20), data, 50.0)["2p"]
     assert verdict(metrics)["bins"] is None
+
+
+def test_low_win_rate_bins_need_enough_games_in_each() -> None:
+    def bins(games: int, actual: float) -> dict[str, object]:
+        return {"calibration": [{"predicted": p, "actual": actual if p == 0.5 else p, "games": games}
+                                for p in (0.1, 0.3, 0.5)] + [{"predicted": 0.9, "actual": 0.1, "games": 500}]}
+
+    assert low_verdict(bins(120, 0.45))["bins"] is True  # the 90% bin is not part of this mark
+    assert low_verdict(bins(120, 0.3))["bins"] is False
+    assert low_verdict(bins(99, 0.5))["bins"] is None
 
 
 def test_log_parsing() -> None:

@@ -107,16 +107,25 @@ def _done_game_ids(directory: Path) -> set[str]:
     return done
 
 
+def _disruption(rng_seed: int, game_id: str) -> tuple[int, int, float, float]:
+    """(first floor, floor after the last, share of random actions, team HP to stop at) of one disadvantaged game."""
+    rng = random.Random(f"{rng_seed}:{game_id}")
+    start = rng.randint(1, 30)
+    return start, start + rng.randint(5, 20), rng.uniform(0.3, 1.0), rng.uniform(0.15, 0.6)
+
+
 def collect(args: argparse.Namespace) -> None:
     import numpy as np
     import torch
 
     net, tok, version, extra = _load(args.checkpoint, "cuda", args.out)
     from spire.actor import Actor, ActorConfig, JobList, TorchPolicy
-    from spire.schema import G
+    from spire.rewards import team_hp_fraction
+    from spire.schema import G, Table
     from spire.train import HostSection, make_hosts
 
-    out_dir: Path = args.out / args.split
+    split = f"{args.split}_low" if args.disrupt else args.split
+    out_dir: Path = args.out / split
     out_dir.mkdir(parents=True, exist_ok=True)
     done = _done_game_ids(out_dir)
     # Evaluation-domain seeds only for the held-out report, never for fitting. Each extra batch has its own
@@ -135,12 +144,30 @@ def collect(args: argparse.Namespace) -> None:
     hosts = make_hosts(
         HostSection(real=True, real_config=str(default_real_host_config(search=False)), envs_per_actor=workers,
                     start_timeout=360.0, reset_timeout=90.0, step_timeout=90.0, transport="stdio"),
-        workers, seed=rng_seed, log_dir=log_dir, name=f"heads-{args.split}")
+        workers, seed=rng_seed, log_dir=log_dir, name=f"heads-{split}")
     # Every cached CUDA graph keeps its own GPU memory; upstream's 160 nearly filled a 12 GB card.
     policy = TorchPolicy(net, tok, mode="greedy", use_graphs=True, max_graphs=args.max_graphs, compile_model=False,
                          version=version)
 
     sampler = random.Random(rng_seed)
+    disrupt_rng = random.Random(rng_seed + 1)
+    hurt: set[tuple[int, int]] = set()  # (env, episode) whose team HP already fell to the target
+
+    def disrupt(env_id: int, frame: Any, sample: Any, scores: Any, banned: Any) -> int | None:
+        start, end, share, hp_target = _disruption(rng_seed, actor.envs[env_id].job.seed_id)
+        if not start <= frame.gvals[G.TOTAL_FLOOR] < end:
+            return None
+        # Random combat play only until the team is hurt enough (random until the end just wipes it); random
+        # choices outside combat last the whole stretch and leave a weaker deck that resting does not undo.
+        if frame.gvals[G.IN_COMBAT]:
+            game = (env_id, frame.episode_id)
+            if game in hurt or team_hp_fraction(frame.table(Table.SEATS)) <= hp_target:
+                hurt.add(game)
+                return None
+        if disrupt_rng.random() >= share:
+            return None
+        legal = [a for a in np.flatnonzero(np.isfinite(scores)).tolist() if a not in banned]
+        return disrupt_rng.choice(legal) if legal else None
     pending: list[tuple[int, Any, int, int, int]] = []  # (env, sample, floor, chosen action, episode)
     open_games: dict[int, list[tuple[Any, Any, int, int]]] = {}  # env -> (features, original head, floor, episode)
     shard: dict[str, list[Any]] = {k: [] for k in
@@ -175,9 +202,13 @@ def collect(args: argparse.Namespace) -> None:
 
     def on_decision(env_id: int, frame: Any, action: int) -> None:
         stats["decisions"] += 1
+        env = actor.envs[env_id]
+        # Disadvantaged games are labelled only after the random play is over: from there the policy plays
+        # normally again, so the outcome still means "won when the model plays on from here".
+        if args.disrupt and frame.gvals[G.TOTAL_FLOOR] < _disruption(rng_seed, env.job.seed_id)[1]:
+            return
         if sampler.random() >= args.sample_rate:
             return
-        env = actor.envs[env_id]
         sample = tok.encode(frame)
         if env.history is not None:  # the same public history the acting forward saw
             sample.history[:] = env.history.fork().observe(frame)
@@ -233,7 +264,7 @@ def collect(args: argparse.Namespace) -> None:
         if stats["games"] % 50 == 0:
             elapsed = time.monotonic() - t0
             remaining = (len(jobs) - stats["games"]) * elapsed / stats["games"]
-            print(f"[{args.split}] {stats['games']}/{len(jobs)} games, {stats['wins']} wins, {stats['dropped']} dropped, "
+            print(f"[{split}] {stats['games']}/{len(jobs)} games, {stats['wins']} wins, {stats['dropped']} dropped, "
                   f"{stats['decisions'] / elapsed:.0f} decisions/s, feature/action match "
                   f"{stats['matched'] / max(1, stats['checked']):.3f}, elapsed {elapsed / 60:.0f} min, "
                   f"eta {remaining / 60:.0f} min", flush=True)
@@ -241,7 +272,7 @@ def collect(args: argparse.Namespace) -> None:
     actor = Actor(hosts, policy, tok, JobList(jobs),
                   ActorConfig(mode="eval", max_batch=max(4, min(64, workers)), min_group=max(1, workers // 4),
                               reset_flags=rf, max_episode_decisions=12000),
-                  on_episode=on_episode, on_decision=on_decision)
+                  on_episode=on_episode, on_decision=on_decision, override=disrupt if args.disrupt else None)
     try:
         actor.run()
     finally:
@@ -255,12 +286,12 @@ def collect(args: argparse.Namespace) -> None:
     print(json.dumps(stats))
 
 
-def _read(directory: Path) -> dict[str, Any]:
+def _read(*directories: Path) -> dict[str, Any]:
     import numpy as np
 
     keys = ("g", "orig", "floor", "win", "final_floor", "party", "asc", "game")
     buckets: dict[str, list[Any]] = {k: [] for k in keys}
-    for path in _completed_shards(directory):
+    for path in (p for d in directories for p in _completed_shards(d)):
         with np.load(path) as shard:
             for k in keys:
                 if k in shard:
@@ -318,7 +349,7 @@ def fit(args: argparse.Namespace) -> None:
     checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     net, _, _, _ = _load(args.checkpoint, "cpu", args.out)
     scale = float(checkpoint.get("config", {}).get("floors_scale", 50.0))
-    data = _read(args.out / "train")
+    data = _read(args.out / "train", args.out / "train_low")
     torch.manual_seed(0)
     head = copy.deepcopy(net.aux_head).float().to("cuda").train()
 
@@ -359,8 +390,8 @@ def fit(args: argparse.Namespace) -> None:
     head.eval()
 
     report: dict[str, Any] = {}
-    for split in ("train", "eval"):
-        if not _completed_shards(args.out / split):
+    for split in ("train", "eval", "eval_low"):
+        if split != "train" and not _completed_shards(args.out / split):
             continue
         subset = data if split == "train" else _read(args.out / split)
         if split == "train":  # only the games the fit never saw
@@ -368,7 +399,7 @@ def fit(args: argparse.Namespace) -> None:
             subset = {k: v[mask] for k, v in subset.items()}
         with torch.inference_mode():
             out = head(torch.from_numpy(subset["g"].astype(np.float32)).to("cuda")).cpu().numpy()
-        name = "validation" if split == "train" else "eval_seeds"
+        name = {"train": "validation", "eval": "eval_seeds", "eval_low": "eval_low"}[split]
         report[name] = {}
         # A10 on its own as well: easy lower ascensions flatter the pooled figures.
         for suffix, mask in (("", np.ones(len(out), bool)), ("_a10", subset["asc"] == 10)):
@@ -408,6 +439,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--parties", type=int, nargs="+", default=[2, 3, 4], choices=(2, 3, 4))
     c.add_argument("--ascension", type=int, help="Play every game at this ascension instead of the mix.")
     c.add_argument("--extra-batch", type=int, default=0, help="Number of a top-up batch: new seeds and game ids.")
+    c.add_argument("--disrupt", action="store_true",
+                   help="Make positions worse with random actions for a few floors; only label what comes after.")
     f = commands.add_parser("fit")
     f.add_argument("--epochs", type=int, default=60)
     args = parser.parse_args(argv)

@@ -19,19 +19,21 @@ from typing import Any
 
 from .coop_outcome_heads import DEFAULT_OUT
 
-PROGRESS = re.compile(r"^\[(train|eval)\] (\d+)/(\d+) games, (\d+) wins, (\d+) dropped, (\d+) decisions/s, "
+PROGRESS = re.compile(r"^\[(train_low|eval_low|train|eval)\] (\d+)/(\d+) games, (\d+) wins, (\d+) dropped, (\d+) decisions/s, "
                       r"feature/action match ([\d.]+), elapsed (\d+) min, eta (\d+) min")
 EPOCH = re.compile(r"^epoch (\d+): validation loss ([\d.]+)")
 FINISHED = re.compile(r"^HEADS_PIPELINE_EXIT=(\d+)")
+SPLITS = ("train", "eval", "train_low", "eval_low")
 
 # Pass marks, fixed before the results were in.
 MAX_MEAN_ERROR, MAX_BIN_ERROR, MIN_BIN_GAMES, MIN_AUC = 0.05, 0.10, 30, 0.70
+MIN_LOW_BIN_GAMES = 100
 
 _shard_cache: dict[Path, tuple[float, dict[str, Any]]] = {}
 
 
 def parse_log(text: str) -> dict[str, Any]:
-    progress: dict[str, list[dict[str, Any]]] = {"train": [], "eval": []}
+    progress: dict[str, list[dict[str, Any]]] = {split: [] for split in SPLITS}
     losses: list[float] = []
     exit_code: int | None = None
     notes: list[str] = []
@@ -58,6 +60,14 @@ def verdict(metrics: dict[str, Any]) -> dict[str, bool | None]:
         "brier": metrics["brier"] < metrics["brier_constant"],
         "auc": None if metrics["auc"] is None else metrics["auc"] >= MIN_AUC,
     }
+
+
+def low_verdict(metrics: dict[str, Any]) -> dict[str, bool | None]:
+    """Disadvantaged games are judged on the bins below 60% only, each needing enough games."""
+    bins = [b for b in metrics["calibration"] if b["predicted"] < 0.6]
+    judged = len(bins) == 3 and all(b["games"] >= MIN_LOW_BIN_GAMES for b in bins)
+    return {"mean": None, "brier": None, "auc": None,
+            "bins": all(abs(b["predicted"] - b["actual"]) <= MAX_BIN_ERROR for b in bins) if judged else None}
 
 
 def _shard_games(path: Path) -> dict[str, Any]:
@@ -109,6 +119,8 @@ def _processes() -> dict[str, str | None]:
             continue
         if "sts2_rl.coop_outcome_heads" in argv:
             step = "fit" if "fit" in argv else "eval" if "eval" in argv else "train"
+            if "--disrupt" in argv:
+                step += "_low"
         if "sts2_rl.spirenet_coop_autopilot" in argv:
             training = "running"
     return {"step": step, "training": training}
@@ -147,12 +159,12 @@ def snapshot(out_dir: Path) -> dict[str, Any]:
     # A report older than this run's log is left over from an earlier one.
     if phase == "done" and report_path.exists():
         report = json.loads(report_path.read_text(encoding="utf-8"))
-        for split in report.values():
+        for name, split in report.items():
             for variant in split.values():
                 for metrics in variant.values():
-                    metrics["pass"] = verdict(metrics)
+                    metrics["pass"] = (low_verdict if name == "eval_low" else verdict)(metrics)
     return {"now": time.time(), "phase": phase, "training": procs["training"], **log, "report": report,
-            "splits": {s: collection_summary(out_dir / s) for s in ("train", "eval")}, "system": _system()}
+            "splits": {s: collection_summary(out_dir / s) for s in SPLITS}, "system": _system()}
 
 
 DASHBOARD_HTML = r"""<!DOCTYPE html>
@@ -180,6 +192,8 @@ pre{margin:0;font-size:11px;color:var(--muted);white-space:pre-wrap}svg{width:10
 <div class="grid" id="kpis"></div>
 <div class="grid"><div class="card"><h3>采集速度（决策步/秒）</h3><div id="speed"></div></div>
 <div class="card"><h3>训练输出头：验证损失</h3><div id="loss"></div></div></div>
+<div class="grid"><div class="card"><h3>劣势局训练集</h3><div id="train_low"></div></div>
+<div class="card"><h3>劣势局评估集（不参与训练）</h3><div id="eval_low"></div></div></div>
 <div class="grid"><div class="card"><h3>训练集（已保存的对局）</h3><div id="train"></div></div>
 <div class="card"><h3>评估集（不参与训练）</h3><div id="eval"></div></div></div>
 <div id="results"></div>
@@ -188,7 +202,8 @@ pre{margin:0;font-size:11px;color:var(--muted);white-space:pre-wrap}svg{width:10
 <script>
 const $=id=>document.getElementById(id);
 const EVAL_GAMES=1000;
-const PHASE={train:['采集训练集','var(--accent)'],eval:['采集评估集','var(--accent)'],fit:['训练输出头','var(--warn)'],
+const PHASE={train:['采集训练集','var(--accent)'],eval:['采集评估集','var(--accent)'],train_low:['采集劣势局训练集','var(--accent)'],
+  eval_low:['采集劣势局评估集','var(--accent)'],fit:['训练输出头','var(--warn)'],
   done:['已完成','var(--ok)'],failed:['失败','var(--bad)'],stopped:['进程已停止','var(--muted)']};
 const pct=v=>v==null?'-':(v*100).toFixed(1)+'%';
 const hm=min=>min==null?'-':min>=60?`${Math.floor(min/60)} 小时 ${Math.round(min%60)} 分`:`${Math.round(min)} 分钟`;
@@ -209,8 +224,8 @@ function games(s){
 }
 const mark=v=>v==null?'<span class="muted">—</span>':v?'<span class="ok">✓</span>':'<span class="bad">✗</span>';
 function results(report){
-  if(!report)return '<div class="card"><h3>准确度结果</h3><div class="muted">全部完成后显示。达标线：平均预测与实际相差 ≤5 个百分点；局数 ≥30 的档位相差 ≤10 个百分点；Brier 低于恒定猜测；AUC ≥0.70。</div></div>';
-  const names={eval_seeds:'评估集（最终依据）',validation:'验证集（略偏乐观）'};
+  if(!report)return '<div class="card"><h3>准确度结果</h3><div class="muted">全部完成后显示。达标线：平均预测与实际相差 ≤5 个百分点；局数 ≥30 的档位相差 ≤10 个百分点；Brier 低于恒定猜测；AUC ≥0.70。劣势局评估集：预测低于 60% 的三档各 ≥100 局且相差 ≤10 个百分点。</div></div>';
+  const names={eval_low:'劣势局评估集（低胜率档的依据）',eval_seeds:'评估集（正常对局）',validation:'验证集（略偏乐观）'};
   return Object.entries(names).filter(([k])=>report[k]).map(([key,title])=>{
     let rows='';
     for(const [suffix,level] of [['','全部难度'],['_a10','仅 A10']])
@@ -243,22 +258,25 @@ async function refresh(){
   const [name,color]=PHASE[d.phase]||[d.phase,'var(--muted)'];
   $('phase').textContent=name;$('phase').style.color=color;
   $('sub').textContent=`联机训练：${d.training?'运行中':'已暂停'} · 更新于 ${new Date(d.now*1000).toLocaleTimeString()}`;
-  const t=last(d.progress.train),e=last(d.progress.eval),cur=d.phase==='eval'?e:t;
+  const low=d.progress.train_low.length>0||d.progress.eval_low.length>0||d.phase.endsWith('_low');
+  const keys=low?['train_low','eval_low']:['train','eval'],totals=low?[3000,1000]:[6000,EVAL_GAMES];
+  const [t,e]=keys.map(k=>last(d.progress[k])),cur=d.phase===keys[1]?e:t;
   let left=null;
-  if(d.phase==='train'&&t)left=t.eta_min+(t.done?EVAL_GAMES*t.elapsed_min/t.done:0)+5;
-  if(d.phase==='eval'&&e)left=e.eta_min+5;
-  const prog=(p,split,total)=>{const live=d.phase===split&&p,saved=d.splits[split].saved;
+  if(d.phase===keys[0]&&t)left=t.eta_min+(t.done?totals[1]*t.elapsed_min/t.done:0)+5;
+  if(d.phase===keys[1]&&e)left=e.eta_min+5;
+  const prog=(p,split,total,title)=>{const live=d.phase===split&&p,saved=d.splits[split].saved;
     // Outside its own phase a split shows what is on disk: collection may have been stopped early or topped up.
     const done=live?p.done:saved,all=live?p.total:saved||total;
-    return card(split==='train'?'训练集进度':'评估集进度',`${done} / ${all}`,live?`胜 ${p.wins} · 中断 ${p.dropped} · 本阶段剩余 ${hm(p.eta_min)}`:saved?'已保存':'尚未开始',done/all);};
+    return card(title,`${done} / ${all}`,live?`胜 ${p.wins} · 中断 ${p.dropped} · 本阶段剩余 ${hm(p.eta_min)}`:saved?'已保存':'尚未开始',done/all);};
   const s=d.system;
-  $('kpis').innerHTML=prog(t,'train',6000)+prog(e,'eval',EVAL_GAMES)
+  $('kpis').innerHTML=prog(t,keys[0],totals[0],low?'劣势局训练集进度':'训练集进度')+prog(e,keys[1],totals[1],low?'劣势局评估集进度':'评估集进度')
     +card('预计全部完成',left==null?'-':new Date((d.now+left*60)*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),left==null?'':'还需约 '+hm(left))
     +card('特征复现动作比例',cur?pct(cur.match):'-','采到的特征与模型打牌时一致的程度')
     +card('系统',s.gpu_util==null?'-':`GPU ${s.gpu_util}%`,`显存 ${(s.gpu_used_mb/1024||0).toFixed(1)} / ${(s.gpu_total_mb/1024||0).toFixed(1)} GB · 内存 ${(s.ram_used_gb||0).toFixed(1)} / ${(s.ram_total_gb||0).toFixed(1)} GB`);
-  $('speed').innerHTML=chart([...d.progress.train,...d.progress.eval].map(p=>p.speed),'#56b4ff');
+  $('speed').innerHTML=chart(['train','eval','train_low','eval_low'].flatMap(k=>d.progress[k]).map(p=>p.speed),'#56b4ff');
   $('loss').innerHTML=d.losses.length?chart(d.losses,'#fbbf24')+`<div class="muted">第 ${d.losses.length} 轮，最低 ${Math.min(...d.losses)}</div>`:'<div class="muted">采集完成后开始</div>';
   $('train').innerHTML=games(d.splits.train);$('eval').innerHTML=games(d.splits.eval);
+  $('train_low').innerHTML=games(d.splits.train_low);$('eval_low').innerHTML=games(d.splits.eval_low);
   $('results').innerHTML=results(d.report);
   $('tail').textContent=d.tail.join('\n');
 }
