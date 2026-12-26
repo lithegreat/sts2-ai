@@ -163,12 +163,24 @@ def test_coop_gate_ranks_checkpoints_by_their_own_eval(tmp_path: Path) -> None:
     weights.mkdir()
     (weights / "u.pt").write_bytes(b"pinned")
     manifest = tmp_path / "universal.json"
-    manifest.write_text(json.dumps({
+    pinned = {
         "file": "u.pt", "url": "https://example.invalid/u.pt", "sha256": hashlib.sha256(b"pinned").hexdigest(),
         "eval": record(1, 0.8, games=80),
-    }))
+    }
+    manifest.write_text(json.dumps(pinned))
     picked = select_coop_models(tmp_path, updates, weights, manifest)
     assert picked["coop"]["checkpoint"] == str(weights / "u.pt")
+    assert "outcome_head" not in picked["coop"]
+
+    (tmp_path / "head.pt").write_bytes(b"head")
+    pinned["outcome_head"] = {"file": "head.pt", "sha256": hashlib.sha256(b"head").hexdigest()}
+    manifest.write_text(json.dumps(pinned))
+    assert select_coop_models(tmp_path, updates, weights, manifest)["coop"]["outcome_head"] == str(tmp_path / "head.pt")
+
+    (tmp_path / "head.pt").write_bytes(b"altered")
+    with pytest.raises(ValueError, match="sha256"):
+        select_coop_models(tmp_path, updates, weights, manifest)
+    (tmp_path / "head.pt").write_bytes(b"head")
 
     (weights / "u.pt").write_bytes(b"altered")
     with pytest.raises(ValueError, match="sha256"):

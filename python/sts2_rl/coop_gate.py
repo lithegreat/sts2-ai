@@ -57,7 +57,8 @@ def _wilson_lower(wins: int, games: int, z: float = 1.96) -> float:
 
 def pinned_universal(weights_dir: Path, manifest: Path = UNIVERSAL_MANIFEST) -> tuple[Path, dict[str, Any]]:
     """The pinned universal checkpoint and its eval record. A missing or altered file is an error,
-    so that packaging cannot silently fall back to weaker models."""
+    so that packaging cannot silently fall back to weaker models. When the manifest pins a refitted
+    outcome head (a file next to it), the record carries its path as ``outcome_head``."""
     pinned = json.loads(manifest.read_text(encoding="utf-8"))
     checkpoint = weights_dir / pinned["file"]
     if not checkpoint.is_file():
@@ -65,10 +66,16 @@ def pinned_universal(weights_dir: Path, manifest: Path = UNIVERSAL_MANIFEST) -> 
             f"Missing pinned universal co-op weights {checkpoint}: "
             "run `git submodule update --init third_party/spirenet-universal`"
         )
-    digest = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
-    if digest != pinned["sha256"]:
-        raise ValueError(f"{checkpoint}: sha256 {digest} does not match {manifest.name} ({pinned['sha256']})")
-    return checkpoint, pinned["eval"]
+    record = dict(pinned["eval"])
+    files = [(checkpoint, pinned["sha256"])]
+    if head := pinned.get("outcome_head"):
+        record["outcome_head"] = str(manifest.parent / head["file"])
+        files.append((manifest.parent / head["file"], head["sha256"]))
+    for path, sha256 in files:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if digest != sha256:
+            raise ValueError(f"{path}: sha256 {digest} does not match {manifest.name} ({sha256})")
+    return checkpoint, record
 
 
 def select_coop_models(
@@ -118,6 +125,8 @@ def select_coop_models(
             "mean_floor": mean_floor,
             "updates": int(record.get("updates", 0)),
         }
+        if "outcome_head" in record:
+            selected[slot]["outcome_head"] = record["outcome_head"]
 
     fallback_2p = (records.get("coop", {}).get("by_party") or {}).get("2p")
     if selected.get("coop_2p") and fallback_2p and fallback_2p["win_rate"] >= selected["coop_2p"]["win_rate"]:

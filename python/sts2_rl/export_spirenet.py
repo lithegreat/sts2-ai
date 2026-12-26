@@ -128,6 +128,7 @@ def export_spirenet_checkpoint(
     spire_server_dir: str | None = None,
     vocab_dir: str | None = None,
     character: str = "",
+    outcome_head: Path | None = None,
 ) -> dict[str, Any]:
     # Event-option and power mech tables are parsed from localisation text; without it they
     # silently come out empty and the .snm no longer matches the trained model.
@@ -201,6 +202,11 @@ def export_spirenet_checkpoint(
     sd = ckpt.get("ema") or ckpt.get("model") or ckpt.get("state_dict")
     if sd is None:
         raise ValueError("Checkpoint missing ema/model/state_dict weights.")
+    if outcome_head is not None:  # refitted by coop_outcome_heads; replaces aux_head only
+        head = torch.load(outcome_head, map_location="cpu", weights_only=True)
+        assert head.keys() <= sd.keys() and all(k.startswith("aux_head.") for k in head)
+        sd = {**sd, **head}
+        extra = {**extra, "multiseat_outcome_heads_refit": True}
     net.load_state_dict(sd, strict=True)
     net.eval()
 
@@ -908,6 +914,7 @@ def main() -> None:
     parser.add_argument("--spire-server-dir", default=None)
     parser.add_argument("--vocab-dir", default=None)
     parser.add_argument("--character", default="")
+    parser.add_argument("--outcome-head", type=Path, help="Refitted win / floors head to put on the checkpoint.")
     args = parser.parse_args()
 
     info = export_spirenet_checkpoint(
@@ -917,6 +924,7 @@ def main() -> None:
         spire_server_dir=args.spire_server_dir,
         vocab_dir=args.vocab_dir,
         character=args.character,
+        outcome_head=args.outcome_head,
     )
     print(
         f"Exported SpireNet ({info['dtype']}, char={info['character'] or 'GENERIC'}, rf={info['reset_flags']}) "

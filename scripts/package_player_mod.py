@@ -166,11 +166,12 @@ def build_mod(out_dir: Path, debug: bool = False) -> None:
         (out_dir / legacy).unlink(missing_ok=True)
 
 
-def export_snm(checkpoint: Path, models_dir: Path, name: str, dtype: str) -> None:
+def export_snm(checkpoint: Path, models_dir: Path, name: str, dtype: str, outcome_head: str | None = None) -> None:
     models_dir.mkdir(parents=True, exist_ok=True)
     run(
         [venv_python(), "-m", "sts2_rl.export_spirenet", "--checkpoint", checkpoint,
-         "--output", models_dir / f"{name}.snm", "--dtype", dtype, "--character", name],
+         "--output", models_dir / f"{name}.snm", "--dtype", dtype, "--character", name,
+         *(["--outcome-head", outcome_head] if outcome_head else [])],
         env=python_env(),
     )
 
@@ -195,6 +196,7 @@ def export_solo_models(args: argparse.Namespace, models_dir: Path) -> None:
 def export_coop_models(args: argparse.Namespace, models_dir: Path) -> None:
     """COOP.snm (3P/4P) and COOP_2P.snm; without explicit paths coop_gate picks the best evaluated ones."""
     chosen = {"coop": args.coop_checkpoint, "coop_2p": args.coop_2p_checkpoint}
+    heads: dict[str, str] = {}  # only for checkpoints the gate picked, not explicitly given ones
     if None in chosen.values():
         output = capture(
             [venv_python(), "-m", "sts2_rl.coop_gate", "--run-root", data_path("artifacts/runs"),
@@ -211,11 +213,13 @@ def export_coop_models(args: argparse.Namespace, models_dir: Path) -> None:
         for slot, path in chosen.items():
             if path is None and gate.get(slot):
                 chosen[slot] = Path(gate[slot]["checkpoint"])
+                if head := gate[slot].get("outcome_head"):
+                    heads[slot] = head
     for slot, name in (("coop", "COOP"), ("coop_2p", "COOP_2P")):
         checkpoint = chosen[slot]
         if checkpoint is not None and checkpoint.is_file():
             print(f"  Exporting co-op model -> {name}.snm ({checkpoint})...")
-            export_snm(checkpoint, models_dir, name, args.dtype)
+            export_snm(checkpoint, models_dir, name, args.dtype, heads.get(slot))
         elif name == "COOP":
             print("  [WARN] No co-op checkpoint; multiplayer falls back to the per-character .snm models.")
 

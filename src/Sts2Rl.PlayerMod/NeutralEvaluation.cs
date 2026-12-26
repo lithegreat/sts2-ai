@@ -92,8 +92,9 @@ internal sealed class NeutralEvaluation
                 }
             }
 
-            // No win probability (see SpireNetModel.MultiSeatOutcomeHeads): nothing to compare choices by.
-            if (current != null && !float.IsFinite(current.WinProbability))
+            // Co-op gets no "~" figures: the refitted co-op head has only been checked for the win rate itself,
+            // not for differences between choices. Without a win probability there is nothing to compare either.
+            if (run.Players.Count > 1 || (current != null && !float.IsFinite(current.WinProbability)))
             {
                 return new View(current, state, null);
             }
