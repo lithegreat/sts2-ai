@@ -1338,7 +1338,14 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 stage1_games = int(getattr(args, "eval_stage1_games", 0) or 0)
                 early_stop_z = float(getattr(args, "eval_early_stop_z", 1.28))
                 early_stopped = False
-                if 0 < stage1_games < args.eval_games and float(state.get("best_eval_wr", -1.0)) > 0.0:
+                # Mixed-party panels are ordered [2P..., 3P..., 4P...], so a prefix slice only covers 2P and
+                # cannot be compared against the mixed 2P/3P/4P best_eval_wr; always run the full mixed panel.
+                use_stage1 = (
+                    args.party_mode != "mixed"
+                    and 0 < stage1_games < args.eval_games
+                    and float(state.get("best_eval_wr", -1.0)) > 0.0
+                )
+                if use_stage1:
                     s1 = _run_blind_eval_subprocess(
                         checkpoint_path=latest_ckpt,
                         games=args.eval_games,

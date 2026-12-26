@@ -694,6 +694,54 @@ def test_two_stage_eval_decision_and_merge() -> None:
     assert len(merged["details"]) == 2
 
 
+def test_mixed_party_eval_skips_unstratified_stage1_early_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sts2_rl import spirenet_coop_autopilot as ap
+
+    run_dir = tmp_path / "run"
+    (run_dir / "ckpt").mkdir(parents=True)
+    (run_dir / "ckpt" / "latest.pt").write_bytes(b"x")
+    (run_dir / "metrics.jsonl").write_text(
+        json.dumps({"kind": "learner", "updates": 480, "samples_seen": 100}) + "\n", encoding="utf-8"
+    )
+    (run_dir / "autopilot_state.json").write_text(json.dumps({
+        "stage": "hard_lineup_mining_100pct", "profile": "full_universal_wsl",
+        "best_eval_wr": 0.78, "best_eval_floor": 44.1,
+        "last_eval_updates": 240, "last_eval_time": 0.0,
+        "eval_panel": "fixed1:mixed:400", "last_launch_time": time.time(),
+    }), encoding="utf-8")
+
+    calls: list[tuple[int, int | None]] = []
+
+    def fake_eval(*, games: int, job_start: int = 0, job_end: int | None = None, **_: object) -> dict[str, object]:
+        calls.append((job_start, job_end))
+        return {
+            "t": 1.0, "games": games, "wins": 324, "win_rate": 0.81, "mean_floor": 44.6, "mean_steps": 2200.0,
+            "by_party": {
+                "2p": {"games": 160, "wins": 98, "win_rate": 0.6125, "mean_floor": 42.7},
+                "3p": {"games": 100, "wins": 90, "win_rate": 0.90, "mean_floor": 45.0},
+                "4p": {"games": 140, "wins": 136, "win_rate": 0.9714, "mean_floor": 46.4},
+            },
+            "elapsed_s": 10.0,
+        }
+
+    monkeypatch.setattr(ap, "_run_blind_eval_subprocess", fake_eval)
+    monkeypatch.setattr(ap, "_spire_train_pids", lambda *_: [1])
+    monkeypatch.setattr(ap, "_terminate_run_processes", lambda *_: True)
+    monkeypatch.setattr(ap, "_export_best_snm", lambda *_: None)
+    monkeypatch.setattr(ap, "_ensure_tb_bridge", lambda *_: None)
+    monkeypatch.setattr("sys.argv", [
+        "autopilot", "--run-name", "run", "--run-root", str(tmp_path), "--profile", "full_universal_wsl",
+        "--party-mode", "mixed", "--eval-games", "400", "--eval-stage1-games", "150",
+        "--no-auto-tune", "--target-win-rate", "0.88", "--once",
+    ])
+    assert ap.main() == 0
+    assert calls == [(0, None)]
+    state = json.loads((run_dir / "autopilot_state.json").read_text(encoding="utf-8"))
+    assert state["best_eval_wr"] == pytest.approx(0.81)
+
+
 def test_p0_p1_variant_overrides_and_swa(tmp_path: Path) -> None:
     torch = pytest.importorskip("torch")
     from sts2_rl.spirenet_coop_finetune import average_checkpoints_swa
