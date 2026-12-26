@@ -1,10 +1,13 @@
 """Co-op outcome-head refit: accuracy figures and what the monitor makes of them."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
-from sts2_rl.coop_outcome_heads import _metrics
+from sts2_rl.coop_outcome_heads import _completed_shards, _done_game_ids, _metrics, _next_shard_index
 from sts2_rl.coop_outcome_monitor import parse_log, verdict
+from sts2_rl.export_spirenet import has_multiseat_outcome_heads
 
 
 def _games(n: int = 200) -> dict[str, np.ndarray]:
@@ -39,3 +42,18 @@ def test_log_parsing() -> None:
         "HEADS_PIPELINE_EXIT=0\n")
     assert log["progress"]["train"][0]["done"] == 50 and log["progress"]["train"][0]["eta_min"] == 386
     assert log["losses"] == [0.5123] and log["exit_code"] == 0
+
+
+def test_export_enables_multiseat_outcome_heads_after_refit() -> None:
+    assert has_multiseat_outcome_heads({}) is True
+    assert has_multiseat_outcome_heads({"universal": True}) is False
+    assert has_multiseat_outcome_heads({"universal": True, "multiseat_outcome_heads_refit": True}) is True
+
+
+def test_shard_resume_ignores_partial_tmp_files(tmp_path: Path) -> None:
+    np.savez(tmp_path / "shard0002.npz", game_ids=np.asarray(["10", "11"]))
+    (tmp_path / "shard0003.tmp.npz").write_bytes(b"corrupted partial write")
+
+    assert [p.name for p in _completed_shards(tmp_path)] == ["shard0002.npz"]
+    assert _done_game_ids(tmp_path) == {"10", "11"}
+    assert _next_shard_index(tmp_path) == 3

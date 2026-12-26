@@ -35,7 +35,7 @@ import re
 import struct
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import numpy as np
 import torch
@@ -47,6 +47,11 @@ SNM_MAGIC = 0x314D4E53  # "SNM1"
 SNM_VERSION = 1
 # Quantizing only these keeps 99.8%+ of greedy decisions unchanged; all matrices would be nearer 99.5%.
 INT8_TENSORS = re.compile(r"^blocks\.\d+\.")
+
+
+def has_multiseat_outcome_heads(extra: Mapping[str, Any]) -> bool:
+    """Whether the checkpoint's win / remaining-floors heads are valid on multi-seat frames."""
+    return bool(extra.get("multiseat_outcome_heads_refit")) or not bool(extra.get("universal", False))
 
 SUPPORTED_DISABLED_MODULES = (
     "pile_forecast_v2",
@@ -746,8 +751,8 @@ def export_spirenet_checkpoint(
         "reset_flags": reset_flags,
         "floors_scale": floors_scale,
         # SpireNet-Universal trained its win / floors heads with long multi-seat episodes masked
-        # (rollout.max_pending_steps), so they are unusable there; see its model card.
-        "multiseat_outcome_heads": not extra.get("universal", False),
+        # (rollout.max_pending_steps), so they are unusable there until refitted by coop_outcome_heads.
+        "multiseat_outcome_heads": has_multiseat_outcome_heads(extra),
         "model_config": {
             "d_model": int(mc.d_model),
             "n_layers": int(mc.n_layers),
