@@ -50,7 +50,7 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 
 [hr][/hr]
 [h2]Neueste Updates[/h2]
-[b]v0.2.3[/b]
+[b]v0.3.0[/b]
 [list]
 [*] Deutlich stärkeres Koop-Modell.
 [*] Koop-Siegrate und verbleibende Etagen für das neue Modell neu trainiert; Änderungen je Option jetzt auch im Koop.

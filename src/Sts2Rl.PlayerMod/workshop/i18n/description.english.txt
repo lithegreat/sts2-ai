@@ -48,7 +48,7 @@ If you like it, please give it a thumbs up.
 
 [hr][/hr]
 [h2]Recent Updates[/h2]
-[b]v0.2.3[/b]
+[b]v0.3.0[/b]
 [list]
 [*] Much stronger co-op model.
 [*] Co-op win rate and remaining floors are retrained for the new model; per-option win rate changes now show in co-op too.

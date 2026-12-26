@@ -50,7 +50,7 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 
 [hr][/hr]
 [h2]Mises à jour récentes[/h2]
-[b]v0.2.3[/b]
+[b]v0.3.0[/b]
 [list]
 [*] Modèle coopératif nettement plus fort.
 [*] Taux de victoire et étages restants en coop réentraînés pour le nouveau modèle ; variations par option désormais aussi en coop.

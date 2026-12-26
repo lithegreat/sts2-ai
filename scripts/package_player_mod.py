@@ -124,8 +124,10 @@ Features:
   and auto-pause after 5 consecutive execution failures.
 - Modern draggable HUD overlay: drag header to reposition (persisted via official
   ModStorage), double-click header to reset, segmented mode switcher, clickable Top-5
-  recommendations with probability bars, KPI cards (Win% / Value / Est.HP / +Floors),
-  opacity cycle, floating badge toggle, and a compact top-move mode.
+  recommendations with probability bars and per-option win rate changes (solo & co-op),
+  KPI cards (Win% with latest delta / Value / Est.HP / +Floors), adjustable delta
+  threshold, opacity cycle, separate win-rate and probability floating badge toggles,
+  unknown-card / unsupported-character notices, and a compact top-move mode.
 - Hotkeys:
   - F7  : Step Once (execute 1 best AI action immediately).
   - F8  : Cycle Mode (OFF / ADVISOR / AUTO COMBAT / AUTO FULL RUN).

@@ -50,7 +50,7 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 
 [hr][/hr]
 [h2]Actualizaciones recientes[/h2]
-[b]v0.2.3[/b]
+[b]v0.3.0[/b]
 [list]
 [*] Modelo cooperativo mucho más fuerte.
 [*] Victoria y pisos restantes en cooperativo reentrenados para el nuevo modelo; los cambios por opción se ven también en cooperativo.
