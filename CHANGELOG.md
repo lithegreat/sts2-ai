@@ -16,7 +16,7 @@
 - 选牌奖励、商店、宝箱、古神事件、营地等界面的选项旁带正负号的百分数，表示选它之后胜率比现在高或低多少（估算值）：卡牌、遗物、药水、删牌、升级、附魔、变化（期望值）、丢弃药水（战斗中也有）、回复、重掷（期望值）。跳过/离开标“基准”，其他数值就是相对它的变化。标“最高”的删牌、锻造要选中最合适的那张才达到该值，标“期望”的重掷、变化是平均值。拾取时有额外效果的遗物不显示。
 - 非战斗界面的胜率不再计入尚未做出的选择，当前胜率加上选项的胜率变化通常就是选完后的胜率。
 - 胜率角标和概率角标可分别开关；可点击的按钮用单独的颜色，和只读信息区分开。
-- 打开药水弹窗时，饮用/投掷按钮旁显示 AI 推荐使用这瓶药水的概率。
+- 药水图标下方和药水弹窗的饮用/投掷按钮旁显示 AI 推荐使用这瓶药水的概率；战斗外图标下还显示丢弃它的胜率变化。
 - 修复升级、删牌界面多张打击和防御只有一张有角标、悬停时角标跳到别的牌上，以及滚动后角标堆在屏幕顶部的问题。
 - 胜率旁显示最近一步操作带来的胜率变化（胜率、局势分、预计血量的颜色按各地股市习惯，中文界面红涨绿跌）。
 - 胜率变化的显示阈值可在面板上调整（默认 0.3 个百分点）。
@@ -31,7 +31,7 @@
 - Options on card rewards, shop, treasure, ancient events and rest sites show the estimated win rate change as a signed percentage: cards, relics, potions, removal, upgrades, enchantments, transforms (expected value), discarding a potion (also in combat), healing, reroll (expected value). Skip/leave is tagged "base", the point the other changes are measured from. "best" marks removal and smithing values that assume the best card; "avg" marks the reroll and transform averages. Relics with a pickup effect show none.
 - Outside combat the win rate no longer counts choices not yet made, so current win rate plus an option's change is usually what you see afterwards.
 - Win rate tags and probability tags have separate switches; clickable buttons have their own color, unlike read-only figures.
-- The potion popup shows next to the use/throw button how likely the AI is to use that potion.
+- How likely the AI is to use a potion shows under its icon and next to the popup's use/throw button; outside combat the icon also shows the win rate change of discarding it.
 - Fixed upgrade and removal screens tagging only one Strike or Defend, tags jumping to another card on hover, and tags piling up at the top after scrolling.
 - The win rate now shows how much the latest step changed it (win rate, value and HP colors follow the local stock market convention; green up, red down in English).
 - The smallest win rate change to show is adjustable on the panel (default 0.3 points).

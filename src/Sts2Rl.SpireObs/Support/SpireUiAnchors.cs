@@ -28,9 +28,11 @@ using SpireHost.Driver;
 namespace Sts2Rl.SpireObs;
 
 /// <summary><paramref name="Card"/> is the card <paramref name="Control"/> showed when collected (grids reuse their holders).</summary>
+/// <param name="Probability">NaN on a potion icon that only has a discard forecast.</param>
+/// <param name="PotionIcon">Sits under a potion in the belt, which leaves little width.</param>
 public readonly record struct SpireUiAnchor(
     Control Control, float Probability, bool IsTop, bool PreferLeft = false, WinForecast? Forecast = null,
-    CardModel? Card = null, bool Below = false);
+    CardModel? Card = null, bool Below = false, bool PotionIcon = false);
 
 /// <summary>
 /// Resolves on-screen Godot UI Controls for SpireNet Decision actions so the HUD can project
@@ -60,7 +62,8 @@ public static class SpireUiAnchors
             IReadOnlyList<Control?> controls;
             try
             {
-                controls = act.Verb is Verb.UsePotion or Verb.DiscardPotion ? new[] { FindPotionButton(act) }
+                controls = act.Verb is Verb.UsePotion or Verb.DiscardPotion
+                    ? new[] { FindPotionButton(act) ?? FindPotionIcon(act) }
                     : d.Kind == DecisionKind.CardSelect && act.Verb == Verb.SelectCard
                     ? FindSelectionCards(d, act, searches)
                     : new[] { FindControlForAction(d, act, searches) };
@@ -71,23 +74,37 @@ public static class SpireUiAnchors
             }
 
             bool isTop = i == bestAction;
-            // Left of the potion's use button, as the discard button is right under it.
-            bool preferLeft = act.Verb == Verb.UsePotion || ShouldPlaceBadgeLeft(d.Kind, act);
             foreach (Control? ctrl in controls)
             {
                 if (ctrl == null || !GodotObject.IsInstanceValid(ctrl) || !ctrl.IsVisibleInTree())
                 {
                     continue;
                 }
-                if (byControl.TryGetValue(ctrl, out var existing))
+                bool onIcon = ctrl is NPotionHolder;
+                float prob = p;
+                if (onIcon && act.Verb == Verb.DiscardPotion)
                 {
-                    // Actions sharing one control (e.g. a closed shop's merchant) only show a forecast they agree on.
-                    byControl[ctrl] = (existing.Prob + p, existing.IsTop || isTop, existing.PreferLeft || preferLeft,
-                        existing.Forecast.Equals(predicted) ? predicted : null);
+                    // The icon's probability is that of using the potion; discarding only adds its forecast.
+                    if (predicted == null) continue;
+                    prob = float.NaN;
+                }
+                // Left of the potion's use button, as the discard button is right under it.
+                bool preferLeft = !onIcon && (act.Verb == Verb.UsePotion || ShouldPlaceBadgeLeft(d.Kind, act));
+                if (!byControl.TryGetValue(ctrl, out var existing))
+                {
+                    byControl[ctrl] = (prob, isTop && float.IsFinite(prob), preferLeft, predicted);
+                }
+                else if (onIcon)
+                {
+                    float sum = float.IsNaN(existing.Prob) ? prob : float.IsNaN(prob) ? existing.Prob : existing.Prob + prob;
+                    byControl[ctrl] = (sum, existing.IsTop || (isTop && float.IsFinite(prob)), false,
+                        existing.Forecast ?? predicted);
                 }
                 else
                 {
-                    byControl[ctrl] = (p, isTop, preferLeft, predicted);
+                    // Actions sharing one control (e.g. a closed shop's merchant) only show a forecast they agree on.
+                    byControl[ctrl] = (existing.Prob + prob, existing.IsTop || isTop, existing.PreferLeft || preferLeft,
+                        existing.Forecast.Equals(predicted) ? predicted : null);
                 }
             }
         }
@@ -95,10 +112,11 @@ public static class SpireUiAnchors
         var result = new List<SpireUiAnchor>(byControl.Count);
         foreach (var kv in byControl)
         {
-            // Rest site buttons have the player's figures above them and the potion popup's discard button has its use
-            // button above it, so their badges go underneath.
+            // Rest site buttons have the player's figures above them, the potion popup's discard button has its use
+            // button above it and potion icons have each other beside them, so these badges go underneath.
             result.Add(new SpireUiAnchor(kv.Key, kv.Value.Prob, kv.Value.IsTop, kv.Value.PreferLeft, kv.Value.Forecast,
-                HolderOf(kv.Key)?.CardModel, Below: kv.Key is NRestSiteButton or NPotionPopupButton));
+                HolderOf(kv.Key)?.CardModel, Below: kv.Key is NRestSiteButton or NPotionPopupButton or NPotionHolder,
+                PotionIcon: kv.Key is NPotionHolder));
         }
         return result;
     }
@@ -119,6 +137,12 @@ public static class SpireUiAnchors
         }
 
         rect = control.GetGlobalRect();
+        // The game's hover tips open under the potion belt; its badges would cover them.
+        if (anchor.PotionIcon && control.GetParent() is Control belt
+            && belt.GetGlobalRect().HasPoint(belt.GetGlobalMousePosition()))
+        {
+            return false;
+        }
         // The option's name hangs below a rest site button; the badge must clear it too.
         if (control is NRestSiteButton && control.GetNodeOrNull<Control>("%Label") is { } name)
         {
@@ -213,6 +237,19 @@ public static class SpireUiAnchors
             return null;
         }
         return a.Verb == Verb.DiscardPotion ? popup._discardButton : popup._useButton;
+    }
+
+    // The potion's icon in the top bar. None while a potion popup is open, which the icons' badges would cover.
+    private static Control? FindPotionIcon(LegalAction a)
+    {
+        var holders = NRun.Instance?.GlobalUi?.TopBar?.PotionContainer?.Holders;
+        int slot = a.Source.Index;
+        if (holders == null || slot >= holders.Count || !holders[slot].HasPotion
+            || holders.Any(h => h._popup is { } popup && GodotObject.IsInstanceValid(popup) && !popup.IsMarkedForRemoval))
+        {
+            return null;
+        }
+        return holders[slot];
     }
 
     private static bool IsHandSelection(CardSelectKind kind) =>

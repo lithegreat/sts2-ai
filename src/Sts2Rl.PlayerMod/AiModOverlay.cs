@@ -838,7 +838,8 @@ public sealed class AiModOverlay
         bool probability = _prefs.ShowFloatingBadges;
         bool winRate = ShowWinRateBadges;
         _badgeAnchors.Clear();
-        _badgeAnchors.AddRange(anchors.Where(a => probability || (winRate && a.Forecast != null)));
+        _badgeAnchors.AddRange(anchors.Where(a =>
+            (probability && float.IsFinite(a.Probability)) || (winRate && a.Forecast != null)));
         EnsureBadgePool(_badgeAnchors.Count);
 
         for (int i = 0; i < _badgeAnchors.Count; i++)
@@ -852,8 +853,14 @@ public sealed class AiModOverlay
             lbl.Text = rec.IsTop
                 ? $"★ {rec.Probability * 100f:0}%"
                 : $"{rec.Probability * 100f:0}%";
-            lbl.Visible = probability;
-            SetForecast((Label)badge.GetChild(0).GetChild(1), winRate ? rec.Forecast : null, _activeLang);
+            lbl.Visible = probability && float.IsFinite(rec.Probability);
+            var winLabel = (Label)badge.GetChild(0).GetChild(1);
+            SetForecast(winLabel, winRate ? rec.Forecast : null, _activeLang);
+            if (rec.PotionIcon)
+            {
+                // "discard -0.8%" on one line is wider than a potion slot.
+                winLabel.Text = winLabel.Text.Replace(' ', '\n');
+            }
             int tier = rec.IsTop ? 2 : (rec.Probability >= 0.10f ? 1 : 0);
             if (_badgeTiers[i] != tier)
             {
