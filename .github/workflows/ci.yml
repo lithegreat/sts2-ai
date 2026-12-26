@@ -61,13 +61,7 @@ jobs:
       # Parity tests are not run here: they need local model weights.
       - name: Run Python unit tests
         working-directory: python
-        run: >
-          python -m pytest -q
-          tests/test_seeds.py
-          tests/test_coop_config.py
-          tests/test_runtime_overrides.py
-          tests/test_spirenet_coop.py
-          tests/test_release_scripts.py
+        run: python -m pytest -q --ignore=tests/test_spirenet_parity.py
 
       - name: Validate Mod & Workshop JSON manifests
         run: |
