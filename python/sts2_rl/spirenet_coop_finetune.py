@@ -1199,6 +1199,8 @@ def main() -> int:
     env["SPIREHOST_LOCALIZATION"] = str(DEFAULT_LOC_JSON)
     # Compiled kernels must outlive the process (and /tmp, a RAM disk on WSL): a cold compile takes ~30 minutes.
     env.setdefault("TORCHINDUCTOR_CACHE_DIR", str(REPO_ROOT / "artifacts" / "torch_compile_cache"))
+    # Curb long-run CUDA caching allocator fragmentation on 12 GB WDDM/WSL2 GPUs (avoids >11 GiB VRAM paging slowdown).
+    env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "garbage_collection_threshold:0.75,max_split_size_mb:128")
     env["PYTHONPATH"] = str(SPIRENET_PY) + os.pathsep + str(REPO_ROOT / "python") + os.pathsep + env.get("PYTHONPATH", "")
 
     tb_proc: subprocess.Popen[bytes] | None = None
