@@ -1021,9 +1021,9 @@ public static partial class PlayerAiMod
 
         bool isInCombatDecision = scan.Decision.Kind == DecisionKind.Combat
             || (scan.Decision.Kind == DecisionKind.CardSelect && CombatManager.Instance?.IsInProgress == true);
-        bool shouldAutoAct =
-            _mode == AiModMode.AutoFullRun ||
-            (_mode == AiModMode.AutoCombat && isInCombatDecision);
+        bool shouldAutoAct = !scan.Preview &&
+            (_mode == AiModMode.AutoFullRun ||
+            (_mode == AiModMode.AutoCombat && isInCombatDecision));
 
         // Auto-advance unambiguous host-auto steps (e.g., single choice, confirm selection, or free gold reward).
         // When not auto-acting (e.g., Advisor mode), still refresh the HUD with the single 100% action so the
@@ -1057,13 +1057,14 @@ public static partial class PlayerAiMod
                 alertIsError: true,
                 localSeat: scan.LocalSeat,
                 stateKey: neutral?.State ?? 0,
-                forecast: neutral?.Forecast);
+                forecast: neutral?.Forecast,
+                preview: scan.Preview);
 
             long autoNowMs = clock.ElapsedMilliseconds;
             bool allowAutoStep = shouldAutoAct
                 && !SaveLoadTracker.IsInSettleGrace(autoNowMs)
                 && actionTimer.Elapsed.TotalSeconds >= delaySec;
-            if (allowAutoStep || _stepOnceRequested)
+            if (!scan.Preview && (allowAutoStep || _stepOnceRequested))
             {
                 SaveLoadSnapshot autoGen = CaptureSaveLoadSnapshot();
                 _stepOnceRequested = false;
@@ -1079,12 +1080,16 @@ public static partial class PlayerAiMod
             return true;
         }
 
-        TrackCardRewardSkipState(scan.Decision, localPlayer, scan.LocalSeat);
-        ShopPotionTracker.Sync(
-            ToPotionDiscardScene(scan.Decision.Kind),
-            run.TotalFloor,
-            localPlayer.Gold,
-            SnapshotOwnedPotions(localPlayer));
+        // Previews show a state mid-resolution, so nothing that remembers past states sees them.
+        if (!scan.Preview)
+        {
+            TrackCardRewardSkipState(scan.Decision, localPlayer, scan.LocalSeat);
+            ShopPotionTracker.Sync(
+                ToPotionDiscardScene(scan.Decision.Kind),
+                run.TotalFloor,
+                localPlayer.Gold,
+                SnapshotOwnedPotions(localPlayer));
+        }
 
         byte[] frameBytes;
         long encodeStart = Stopwatch.GetTimestamp();
@@ -1095,7 +1100,10 @@ public static partial class PlayerAiMod
         catch (Exception ex)
         {
             _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
-            _overlay?.SetDecisionTransition($"Encode wait: {ex.Message}");
+            if (!scan.Preview)
+            {
+                _overlay?.SetDecisionTransition($"Encode wait: {ex.Message}");
+            }
             return true;
         }
 
@@ -1103,13 +1111,15 @@ public static partial class PlayerAiMod
         SpireNetFrame parsedFrame = SpireNetFrame.Parse(frameBytes);
         SpireNetRoomKey roomKey = SpireNetCycleGuard.ExtractRoomKey(parsedFrame, _spireScanner.Episode);
         List<int> extraBans = BuildSpireNetExtraBans(scan.Decision, run, localPlayer, scan.LocalSeat);
-        int[] bannedActions = SpireCycleGuard.Observe(
-            frameHash,
-            roomKey,
-            parsedFrame.InCombat,
-            parsedFrame.Kind,
-            parsedFrame.NActions,
-            extraBans);
+        int[] bannedActions = scan.Preview
+            ? extraBans.ToArray()
+            : SpireCycleGuard.Observe(
+                frameHash,
+                roomKey,
+                parsedFrame.InCombat,
+                parsedFrame.Kind,
+                parsedFrame.NActions,
+                extraBans);
         TickTimings.Record(TickStage.Encode, encodeStart);
         string unknownCards = DescribeUnknownCards(_spireFrameSource.Vocab.UnknownCards);
 
@@ -1243,7 +1253,8 @@ public static partial class PlayerAiMod
             bannerIsError,
             localSeat: scan.LocalSeat,
             stateKey: neutral?.State ?? frameHash,
-            forecast: neutral?.Forecast);
+            forecast: neutral?.Forecast,
+            preview: scan.Preview);
         TickTimings.Record(TickStage.Hud, hudStart);
 
         bool stepNow = _stepOnceRequested;
@@ -1273,6 +1284,7 @@ public static partial class PlayerAiMod
             && !isDup;
 
         if (chosen >= 0
+            && !scan.Preview
             && chosen < scan.Decision.Actions.Count
             && scan.Decision.Actions[chosen].Seat == scan.LocalSeat
             && (stepNow || allowAutoDispatch))

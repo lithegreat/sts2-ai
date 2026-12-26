@@ -55,6 +55,7 @@
   "StatusPaused": "Пауза (F8 режим / F7 ход)",
   "StatusWaiting": "Ожидание следующего решения...",
   "StatusTransition": "Ожидание анимации...",
+  "StatusTeammateActing": "Союзник действует, не спешите",
   "StatusAutoPaused": "Автопауза (ошибок: {0}): {1}",
   "StatusWaitingTeammate": "Ждём союзника: {0} · {1} ({2:0.0}s) [F7 пропустить]",
   "WarnUnknownCards": "Карты, незнакомые модели: {0}. Советы могут быть неточными.",

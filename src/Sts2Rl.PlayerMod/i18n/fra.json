@@ -55,6 +55,7 @@
   "StatusPaused": "En pause (F8 mode / F7 un coup)",
   "StatusWaiting": "En attente de la prochaine décision...",
   "StatusTransition": "En attente de l'animation...",
+  "StatusTeammateActing": "Un allié joue, patience",
   "StatusAutoPaused": "Pause automatique ({0} erreurs) : {1}",
   "StatusWaitingTeammate": "Attente d'un allié : {0} · {1} ({2:0.0}s) [F7 passer]",
   "WarnUnknownCards": "Cartes inconnues du modèle : {0}. Les conseils peuvent être peu fiables.",

@@ -43,11 +43,19 @@ public static class CombatDecision
         CombatContext info,
         Decision d,
         bool includeTeammateActions,
-        out bool hasTeammateActions)
+        out bool hasTeammateActions,
+        out bool teammatesBusy)
     {
         hasTeammateActions = false;
+        teammatesBusy = false;
         NotReady engine = CombatReadiness.Engine(cm, rm, out CombatState? state);
-        if (engine != NotReady.Ready)
+        // Teammates' cards resolving do not stop the local player from playing; the result is a preview.
+        if (engine is NotReady.ExecutorRunning or NotReady.QueueNotEmpty
+            && Scanner.OnlyTeammatesBusy(rm, run, localPlayer))
+        {
+            teammatesBusy = true;
+        }
+        else if (engine != NotReady.Ready)
         {
             return engine;
         }
@@ -77,7 +85,7 @@ public static class CombatDecision
             // Populate SeatSlot for every seat in the run so ObsEncoder has valid CombatSeatInfo for teammates.
             int nSeats = run.Players.Count;
             CombatSeatInfo? mySeat = null;
-            List<CombatSeatInfo>? activeTeammates = includeTeammateActions && nSeats > 1
+            List<CombatSeatInfo>? activeTeammates = includeTeammateActions && !teammatesBusy && nSeats > 1
                 ? new List<CombatSeatInfo>(nSeats - 1)
                 : null;
             for (int s = 0; s < nSeats; s++)

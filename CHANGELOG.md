@@ -14,12 +14,15 @@
 
 **中文**
 - 最推荐的操作（出牌、按钮、地图节点、商品、药水等）加高亮框；推荐丢弃药水时，药水栏图标直接标红提示。
+- 修复联机时队友操作期间面板和角标消失：现在照常更新并以灰色显示、提示“队友操作中，别急”，等队友结算完再自动出手。
 
 **English**
 - The top recommended action (card, button, map node, shop item, potion, etc.) is now framed; when discarding a potion is recommended, its icon in the potion bar is marked in red.
+- Fixed the panel and tags disappearing while a co-op teammate is acting: they now keep updating, shown greyed with a "teammate is acting" note, and auto-play waits for the teammate to finish.
 
 ### 开发者变更
 - 最优锚点统一绘制脉动框（按控件旋转贴合）；`SpireUiAnchors` 在丢弃为最优且药水弹窗未打开时把锚点放到药水图标上，卡包选择改用 `NCardBundle.Hitbox`。
+- `Scanner` 在仅队友动作/选择导致忙碌时（`OnlyTeammatesBusy`）生成 `ScanResult.Preview` 决策：不含队友动作、不更新防循环/购药等状态、不派发，HUD 灰色显示。
 
 ## [0.3.1-rc.1] - 2026-12-26
 

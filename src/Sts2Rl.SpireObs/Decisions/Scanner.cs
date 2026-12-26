@@ -71,6 +71,11 @@ public sealed class ScanResult
 
     /// <summary>True when active teammates' playable cards/potions were included read-only for Co-op Yield scoring.</summary>
     public bool HasTeammateActions;
+
+    /// <summary>
+    /// Co-op: built while a teammate's action or choice is still resolving. Shown as provisional, never acted on.
+    /// </summary>
+    public bool Preview;
 }
 
 /// <summary>
@@ -224,6 +229,7 @@ public sealed class Scanner
         r.UiOnly = false;
         r.MapPeek = false;
         r.HasTeammateActions = false;
+        r.Preview = false;
         r.Note = "";
         RunManager rm = RunManager.Instance;
         if (rm == null || rm.IsCleaningUp)
@@ -389,6 +395,50 @@ public sealed class Scanner
         return !rm.ActionExecutor.IsRunning && rm.ActionExecutor.CurrentlyRunningAction == null && rm.ActionQueueSet.IsEmpty;
     }
 
+    // Quiet, or busy only because of teammates, in which case the decision is a preview.
+    private static bool QuietForLocal(RunManager rm, RunState run, Player me, ScanResult r)
+    {
+        if (Quiet(rm))
+        {
+            return true;
+        }
+        if (!OnlyTeammatesBusy(rm, run, me))
+        {
+            return false;
+        }
+        r.Preview = true;
+        return true;
+    }
+
+    /// <summary>Co-op: actions are running or queued and none of them is the local player's.</summary>
+    internal static bool OnlyTeammatesBusy(RunManager rm, RunState run, Player me)
+    {
+        if (run.Players.Count < 2)
+        {
+            return false;
+        }
+        var current = rm.ActionExecutor.CurrentlyRunningAction;
+        if (current?.OwnerId == me.NetId)
+        {
+            return false;
+        }
+        bool teammate = current != null;
+        // A teammate choosing cards keeps their action queued for as long as they take.
+        foreach (var queue in rm.ActionQueueSet._actionQueues)
+        {
+            if (queue.actions.Count == 0)
+            {
+                continue;
+            }
+            if (queue.ownerId == me.NetId)
+            {
+                return false;
+            }
+            teammate = true;
+        }
+        return teammate;
+    }
+
     private static bool TryResolveLocalSeat(RunState run, out Player me, out int localSeat)
     {
         IReadOnlyList<Player> players = run.Players;
@@ -422,13 +472,14 @@ public sealed class Scanner
 
         // P1: a selection prompt the game is waiting for (CARD_SELECT), or a nested selection screen.
         SelectionPrompt? prompt = SelectionCapture.Top();
+        if (prompt != null && !ReferenceEquals(prompt.Player, me))
+        {
+            // A teammate is choosing: the local player can keep playing meanwhile.
+            r.Preview = true;
+            prompt = null;
+        }
         if (prompt != null)
         {
-            if (!ReferenceEquals(prompt.Player, me))
-            {
-                r.Note = "prompt of another player";
-                return false;
-            }
             IReadOnlyCollection<CardModel>? selected = OpenSelection(prompt, top);
             if (selected == null)
             {
@@ -457,7 +508,7 @@ public sealed class Scanner
             case NCardRewardSelectionScreen crs:
                 return CardRewardDecision(crs, top, localSeat, r);
             case NChooseABundleSelectionScreen bs:
-                if (bs._completionSource == null || bs._completionSource.Task.IsCompleted || !Quiet(rm))
+                if (bs._completionSource == null || bs._completionSource.Task.IsCompleted || !QuietForLocal(rm, run, me, r))
                 {
                     r.Note = "bundle";
                     return false;
@@ -465,7 +516,7 @@ public sealed class Scanner
                 RoomDecisions.Bundle(me, bs._bundles, bs._canSkip, _bundle, _d, localSeat);
                 return true;
             case NCrystalSphereScreen cs when cs._entity.DivinationCount > 0:
-                if (!Quiet(rm))
+                if (!QuietForLocal(rm, run, me, r))
                 {
                     r.Note = "crystal sphere";
                     return false;
@@ -478,7 +529,7 @@ public sealed class Scanner
         NMapScreen? map = NMapScreen.Instance;
         if (map != null && map.IsOpen && map.IsTravelEnabled)
         {
-            if (!Quiet(rm))
+            if (!QuietForLocal(rm, run, me, r))
             {
                 r.Note = "busy";
                 return false;
@@ -491,7 +542,7 @@ public sealed class Scanner
         {
             RewardsSet set = rw._rewardsSet;
             bool completed = rm.RewardsSetSynchronizer.IsRewardsSetCompleted(set);
-            if ((completed && !rw._isTerminal) || !Quiet(rm) || AsyncActivityTracker.HasPendingRewardInSet(set))
+            if ((completed && !rw._isTerminal) || !QuietForLocal(rm, run, me, r) || AsyncActivityTracker.HasPendingRewardInSet(set))
             {
                 r.Note = "rewards";
                 return false;
@@ -531,13 +582,15 @@ public sealed class Scanner
                 _combat,
                 _d.Reset(DecisionKind.Combat, null, actingSeat: localSeat, context: _combat),
                 includeTeammateActions,
-                out bool hasTeammateActions);
+                out bool hasTeammateActions,
+                out bool teammatesBusy);
             if (why != NotReady.Ready)
             {
                 r.Note = why.ToString();
                 return false;
             }
             r.HasTeammateActions = hasTeammateActions;
+            r.Preview |= teammatesBusy;
             NPlayerHand? hand = NPlayerHand.Instance;
             if (hand != null && hand.IsInCardSelection)
             {
@@ -548,7 +601,7 @@ public sealed class Scanner
         }
 
         // P3: the room
-        if (!Quiet(rm))
+        if (!QuietForLocal(rm, run, me, r))
         {
             r.Note = "busy";
             return false;
@@ -560,8 +613,13 @@ public sealed class Scanner
             EventModel model = rm.EventSynchronizer.GetEventForPlayer(me);
             if (rm.EventSynchronizer._pendingOptionTasks.Exists(t => !t.IsCompleted))
             {
-                r.Note = "event option running";
-                return false;
+                if (run.Players.Count < 2)
+                {
+                    r.Note = "event option running";
+                    return false;
+                }
+                // The tasks do not say whose option is running, so co-op treats it as a teammate's.
+                r.Preview = true;
             }
             if (model is FakeMerchant fm && !fm.StartedFight)
             {

@@ -335,6 +335,14 @@ internal static class HudTheme
         return frame;
     }
 
+    public static StyleBoxFlat CreatePreviewBadgeStyle()
+    {
+        var style = CreateFloatingBadgeStyle(isTop: false, probability: 0.25f);
+        style.BgColor = new Color(0.11f, 0.12f, 0.13f, 0.90f);
+        style.BorderColor = TextMuted;
+        return style;
+    }
+
     public static StyleBoxFlat CreateFloatingBadgeStyle(bool isTop, float probability)
     {
         if (isTop)

@@ -88,6 +88,10 @@ public sealed class AiModOverlay
     private readonly List<StyleBoxFlat> _frameStyles = new();
     private readonly StyleBoxFlat _frameStyle;
     private readonly StyleBoxFlat _discardFrameStyle;
+    // Greyed looks for previews computed while a teammate's action is still resolving.
+    private readonly StyleBoxFlat _previewFrameStyle;
+    private readonly StyleBoxFlat _badgeStylePreview;
+    private bool _preview;
     // Look last applied to each pooled badge (-1 = none): theme overrides re-shape text even when unchanged.
     private readonly List<int> _badgeTiers = new();
     private readonly StyleBoxFlat _badgeStyleTop;
@@ -147,6 +151,8 @@ public sealed class AiModOverlay
         _layer.AddChild(_badgeRoot);
         _frameStyle = HudTheme.CreateHighlightFrameStyle(HudTheme.GoldAccent);
         _discardFrameStyle = HudTheme.CreateHighlightFrameStyle(HudTheme.AccentDanger);
+        _previewFrameStyle = HudTheme.CreateHighlightFrameStyle(HudTheme.TextMuted);
+        _badgeStylePreview = HudTheme.CreatePreviewBadgeStyle();
         _frameRoot = new Control
         {
             Name = "HighlightFrames",
@@ -756,7 +762,8 @@ public sealed class AiModOverlay
         bool alertIsError = true,
         int localSeat = -1,
         ulong stateKey = 0,
-        IReadOnlyDictionary<int, WinForecast>? forecast = null)
+        IReadOnlyDictionary<int, WinForecast>? forecast = null,
+        bool preview = false)
     {
         if (!IsValid) return;
 
@@ -766,9 +773,17 @@ public sealed class AiModOverlay
         bool wasActive = _activeSection.Visible;
         _idleCard.Visible = false;
         _activeSection.Visible = true;
-        _stepBtn.Disabled = false;
+        _preview = preview;
+        _stepBtn.Disabled = preview;
+        _kpiRow.Modulate = preview ? new Color(1f, 1f, 1f, 0.58f) : Colors.White;
 
-        if (!string.IsNullOrEmpty(alertBanner))
+        if (preview)
+        {
+            bool alerting = !string.IsNullOrEmpty(alertBanner);
+            ShowBanner(alerting ? $"{s.StatusTeammateActing}\n{alertBanner}" : s.StatusTeammateActing,
+                isError: alerting && alertIsError);
+        }
+        else if (!string.IsNullOrEmpty(alertBanner))
         {
             ShowBanner(alertBanner, isError: alertIsError);
         }
@@ -789,7 +804,10 @@ public sealed class AiModOverlay
                 _kpiWin.SetValue($"{winPct * 100f:0.0}%", HudTheme.GetWinRateColor(winPct, _activeLang));
                 _kpiFloors.SetValue(s.FormatRemFloors(MathF.Max(0f, pred.PredictedRemainingFloors)), HudTheme.AccentAdvisor);
                 _lastWinPct = winPct;
-                _winDelta.Observe(winPct, stateKey);
+                if (!preview)
+                {
+                    _winDelta.Observe(winPct, stateKey);
+                }
                 _kpiWin.SetDelta(ShownWinDelta, _activeLang);
             }
             else
@@ -834,6 +852,10 @@ public sealed class AiModOverlay
                 bool isBest = actionId == pred.BestAction || (i == 0 && pred.BestAction < 0);
                 WinForecast? predicted = forecast != null && forecast.TryGetValue(actionId, out WinForecast d) ? d : null;
                 _actionRows[i].Bind(actionId, label, prob, isBest, s, predicted, _activeLang);
+                if (preview)
+                {
+                    _actionRows[i].SetInteractive(false);
+                }
             }
             else
             {
@@ -889,8 +911,18 @@ public sealed class AiModOverlay
             }
             lbl.Text = rec.IsTop ? $"★ {percent}" : percent;
             lbl.Visible = probability;
-            SetForecast((Label)badge.GetChild(0).GetChild(1), winRate ? rec.Forecast : null, _activeLang);
+            var forecastLabel = (Label)badge.GetChild(0).GetChild(1);
+            SetForecast(forecastLabel, winRate ? rec.Forecast : null, _activeLang);
+            if (_preview && forecastLabel.Visible)
+            {
+                forecastLabel.AddThemeColorOverride("font_color", HudTheme.TextMuted);
+            }
             int tier = rec.IsTop ? 2 : (rec.Probability >= 0.10f ? 1 : 0);
+            if (_preview)
+            {
+                badgeStyle = _badgeStylePreview;
+                tier += 3;
+            }
             if (_badgeTiers[i] != tier)
             {
                 _badgeTiers[i] = tier;
@@ -898,7 +930,8 @@ public sealed class AiModOverlay
                 lbl.AddThemeFontSizeOverride("font_size", rec.IsTop ? 13 : 12);
                 lbl.AddThemeColorOverride(
                     "font_color",
-                    rec.IsTop
+                    _preview ? HudTheme.TextSecondary
+                        : rec.IsTop
                         ? new Color(1.00f, 0.93f, 0.42f)
                         : (rec.Probability >= 0.10f ? new Color(0.70f, 0.92f, 1.00f) : HudTheme.TextSecondary));
             }
@@ -972,7 +1005,7 @@ public sealed class AiModOverlay
             _frameStyles.Add(_frameStyle);
         }
         Panel frame = _framePool[index];
-        StyleBoxFlat style = rec.Discard ? _discardFrameStyle : _frameStyle;
+        StyleBoxFlat style = _preview ? _previewFrameStyle : rec.Discard ? _discardFrameStyle : _frameStyle;
         if (_frameStyles[index] != style)
         {
             _frameStyles[index] = style;
@@ -984,7 +1017,7 @@ public sealed class AiModOverlay
         frame.Rotation = rotation;
         frame.Position = rect.Position - padding.Rotated(rotation);
         frame.Size = rect.Size + padding * 2f;
-        frame.Modulate = new Color(1f, 1f, 1f, pulse);
+        frame.Modulate = new Color(1f, 1f, 1f, _preview ? 0.8f : pulse);
         frame.Visible = true;
     }
 

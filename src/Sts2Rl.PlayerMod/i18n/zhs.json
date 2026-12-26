@@ -55,6 +55,7 @@
   "StatusPaused": "已暂停（按 F8 切换模式 / F7 走一步）",
   "StatusWaiting": "等待下一步操作...",
   "StatusTransition": "等待动画完成...",
+  "StatusTeammateActing": "队友操作中，别急",
   "StatusAutoPaused": "已自动暂停（连续 {0} 次操作失败）：{1}",
   "StatusWaitingTeammate": "等队友先出：{0} · {1} ({2:0.0}s) [F7 跳过]",
   "WarnUnknownCards": "模型未见过的牌：{0}。建议可能不可靠。",

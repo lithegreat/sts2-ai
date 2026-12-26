@@ -100,6 +100,7 @@ public sealed class HudStrings
     public string StatusWaiting => Text();
     public string StatusUnsupportedCharacter => Text();
     public string StatusTransition => Text();
+    public string StatusTeammateActing => Text();
     public string StatusAutoPaused(int count, string err) => Format(nameof(StatusAutoPaused), count, err);
     public string StatusWaitingTeammate(string allyName, string actionLabel, float remainSec) =>
         Format(nameof(StatusWaitingTeammate), allyName, actionLabel, remainSec);
