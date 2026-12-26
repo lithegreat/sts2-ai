@@ -198,7 +198,7 @@ public static class SpireUiAnchors
     }
 
     // Discarding is offered in the popup of the potion's slot, so the badge shows while that is open.
-    private static Control? FindDiscardButton(LegalAction a)
+    internal static Control? FindDiscardButton(LegalAction a)
     {
         var holders = NRun.Instance?.GlobalUi?.TopBar?.PotionContainer?.Holders;
         int slot = a.Source.Index;

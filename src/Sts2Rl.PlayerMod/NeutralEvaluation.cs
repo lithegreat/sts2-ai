@@ -21,7 +21,9 @@ namespace Sts2AiAutoPlay;
 internal sealed class NeutralEvaluation
 {
     /// <summary><paramref name="Current"/> is null until the run as it is now has been evaluated.</summary>
-    public readonly record struct View(SpireNetPrediction? Current, ulong State, Dictionary<int, WinForecast>? Forecast);
+    /// <param name="ForecastOnly">In combat: the screen's own figures stand, only the forecasts are added.</param>
+    public readonly record struct View(SpireNetPrediction? Current, ulong State, Dictionary<int, WinForecast>? Forecast,
+        bool ForecastOnly = false);
 
     // Encoding happens on the main thread; a reroll or a removal needs dozens of frames.
     private const int BatchSize = 4;
@@ -34,11 +36,14 @@ internal sealed class NeutralEvaluation
     private (string[] Keys, Task<float[]> Task)? _optionJob;
     private string _lastError = string.Empty;
 
-    /// <summary>Null in combat, where the screen's own evaluation applies, or if the evaluation failed.</summary>
+    /// <summary>
+    /// Null in combat with nothing to forecast, where the screen's own evaluation applies, or if the evaluation failed.
+    /// </summary>
     public View? Tick(FrameSource source, SpireNetModel model, Decision screen, RunState run, Player player,
         int localSeat, int episodeId, int stepId)
     {
-        if (CombatManager.Instance?.IsInProgress == true || screen.Episode == null)
+        bool combat = CombatManager.Instance?.IsInProgress == true;
+        if ((combat && screen.Kind != DecisionKind.Combat) || screen.Episode == null)
         {
             return null;
         }
@@ -49,7 +54,12 @@ internal sealed class NeutralEvaluation
                 Reset();
                 _model = model;
             }
-            Decision neutral = DeckWhatIf.NeutralDecision(run, player, localSeat, screen.Episode);
+            if (combat && DeckWhatIf.Collect(screen, run, player, localSeat).Count == 0)
+            {
+                return null;
+            }
+            // Outside combat choices are compared on the map decision, in combat on the combat screen itself.
+            Decision neutral = combat ? screen : DeckWhatIf.NeutralDecision(run, player, localSeat, screen.Episode);
             byte[] frame = source.Encode(neutral, episodeId, stepId, 0);
             ulong state = FrameSource.ContentHash(frame);
 
@@ -96,7 +106,7 @@ internal sealed class NeutralEvaluation
             // not for differences between choices. Without a win probability there is nothing to compare either.
             if (run.Players.Count > 1 || (current != null && !float.IsFinite(current.WinProbability)))
             {
-                return new View(current, state, null);
+                return new View(current, state, null, combat);
             }
 
             List<ActionForecast> forecasts = DeckWhatIf.Collect(screen, run, player, localSeat);
@@ -138,7 +148,7 @@ internal sealed class NeutralEvaluation
                         frames.Select(f => model.Predict(SpireNetFrame.Parse(f)).WinProbability).ToArray()));
                 }
             }
-            return new View(current, state, Deltas(forecasts, current));
+            return new View(current, state, Deltas(forecasts, current), combat);
         }
         catch (Exception ex)
         {

@@ -13,7 +13,7 @@
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
 
 **中文**
-- 选牌奖励、商店、宝箱、古神事件、营地等界面的选项旁带正负号的百分数，表示选它之后胜率比现在高或低多少（估算值）：卡牌、遗物、药水、删牌、升级、附魔、变化（期望值）、丢弃药水、回复、重掷（期望值）。跳过/离开标“基准”，其他数值就是相对它的变化。标“最高”的删牌、锻造要选中最合适的那张才达到该值，标“期望”的重掷、变化是平均值。拾取时有额外效果的遗物不显示。
+- 选牌奖励、商店、宝箱、古神事件、营地等界面的选项旁带正负号的百分数，表示选它之后胜率比现在高或低多少（估算值）：卡牌、遗物、药水、删牌、升级、附魔、变化（期望值）、丢弃药水（战斗中也有）、回复、重掷（期望值）。跳过/离开标“基准”，其他数值就是相对它的变化。标“最高”的删牌、锻造要选中最合适的那张才达到该值，标“期望”的重掷、变化是平均值。拾取时有额外效果的遗物不显示。
 - 非战斗界面的胜率不再计入尚未做出的选择，当前胜率加上选项的胜率变化通常就是选完后的胜率。
 - 胜率角标和概率角标可分别开关；可点击的按钮用单独的颜色，和只读信息区分开。
 - 修复升级、删牌界面多张打击和防御只有一张有角标、悬停时角标跳到别的牌上，以及滚动后角标堆在屏幕顶部的问题。
@@ -27,7 +27,7 @@
 - 联机合作模型大幅加强（SpireNet-Universal，支持 2～4 人）。联机胜率和剩余层数已为新模型重新训练；各选项的胜率变化仅单人显示。
 
 **English**
-- Options on card rewards, shop, treasure, ancient events and rest sites show the estimated win rate change as a signed percentage: cards, relics, potions, removal, upgrades, enchantments, transforms (expected value), discarding a potion, healing, reroll (expected value). Skip/leave is tagged "base", the point the other changes are measured from. "best" marks removal and smithing values that assume the best card; "avg" marks the reroll and transform averages. Relics with a pickup effect show none.
+- Options on card rewards, shop, treasure, ancient events and rest sites show the estimated win rate change as a signed percentage: cards, relics, potions, removal, upgrades, enchantments, transforms (expected value), discarding a potion (also in combat), healing, reroll (expected value). Skip/leave is tagged "base", the point the other changes are measured from. "best" marks removal and smithing values that assume the best card; "avg" marks the reroll and transform averages. Relics with a pickup effect show none.
 - Outside combat the win rate no longer counts choices not yet made, so current win rate plus an option's change is usually what you see afterwards.
 - Win rate tags and probability tags have separate switches; clickable buttons have their own color, unlike read-only figures.
 - Fixed upgrade and removal screens tagging only one Strike or Defend, tags jumping to another card on hover, and tags piling up at the top after scrolling.

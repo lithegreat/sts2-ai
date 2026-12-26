@@ -16,6 +16,7 @@ using MegaCrit.Sts2.Core.Odds;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
+using Sts2Rl.SpireObs;
 using SpireAdvisor.Decisions;
 using SpireAdvisor.Game;
 using SpireHost.Driver;
@@ -85,17 +86,19 @@ public static class DeckWhatIf
     public static List<ActionForecast> Collect(Decision d, RunState run, Player player, int localSeat)
     {
         var forecasts = new List<ActionForecast>();
-        // The deck is not part of combat observations.
-        if (CombatManager.Instance?.IsInProgress == true)
-        {
-            return forecasts;
-        }
+        bool combat = CombatManager.Instance?.IsInProgress == true;
         var declines = new List<int>();
         bool comparable = false;
         for (int i = 0; i < d.Actions.Count; i++)
         {
             LegalAction action = d.Actions[i];
             if (action.Seat != localSeat)
+            {
+                continue;
+            }
+            // In combat only discarding is forecast (the deck is not part of combat observations), and only while its
+            // button is open, or every card played would evaluate it again.
+            if (combat && (action.Verb != Verb.DiscardPotion || SpireUiAnchors.FindDiscardButton(action) == null))
             {
                 continue;
             }

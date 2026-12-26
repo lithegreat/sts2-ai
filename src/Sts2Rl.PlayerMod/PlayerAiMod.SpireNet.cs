@@ -414,7 +414,7 @@ public static partial class PlayerAiMod
     // Outside combat the figures come from the neutral evaluation; the recommendations stay the screen's own.
     private static SpireNetPrediction WithNeutralFigures(SpireNetPrediction screen, NeutralEvaluation.View? neutral)
     {
-        if (neutral is not { } view)
+        if (neutral is not { ForecastOnly: false } view)
         {
             return screen;
         }
