@@ -152,8 +152,8 @@ python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 -
 WSL2 RTX 5070 2P 高吞吐档位（76 环境 Linux `epoll` + 1 核低抖动宿主 + 零磁盘内存权重同步；需先将 `.wslconfig` memory 设为 28GB，并在计划重启 WSL 后恢复训练），在 WSL 的 bash 中于仓库根目录执行：
 
 ```bash
-# 推荐：站在 SpireNet-Universal（59.2% 2P A10 基线）上续训 2P（自动词表迁移 + 预装重训胜率头 + v2.2/coop 零损嫁接 + 85% 2P 纯 PPO / 15% 单人锚定 v2.2 六教师 solo-only 策略+价值蒸馏 + 32768 大批次 + 高探索熵 + random_ban + 直接纯 A10 起步）
-PYTHONPATH=python .venv/bin/python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_universal_a10_all6 --profile full_2p_universal_wsl --party-mode 2p --eval-device cuda --eval-pause-trainer --eval-games 600 --eval-stage1-games 200 --target-win-rate 0.70
+# 推荐：统一多人模型（2P/3P/4P → 单一 COOP.snm，站在 SpireNet-Universal 上续训：60% 2P / 12.5% 3P / 12.5% 4P 纯 PPO + 15% 单人 v2.2 六教师 solo-only 策略+价值蒸馏 + 3P≥88%/4P≥92% 不退化门控 + 400 局联合盲测）
+PYTHONPATH=python .venv/bin/python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_universal_a10_all6 --profile full_universal_wsl --party-mode mixed --eval-device cuda --eval-pause-trainer --eval-games 400 --eval-stage1-games 150 --target-win-rate 0.88
 
 # 旧 v2.2 路线（从既有 2P run 恢复）
 PYTHONPATH=python .venv/bin/python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_v22_a10_all6 --profile full_2p_wsl --party-mode 2p --eval-device cuda --eval-pause-trainer --eval-games 600 --eval-stage1-games 200 --target-win-rate 0.5

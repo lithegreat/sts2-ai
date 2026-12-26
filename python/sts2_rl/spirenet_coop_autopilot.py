@@ -411,6 +411,7 @@ def compute_curriculum_stage_and_sampling(
     best_eval_wr: float,
     party_mode: str = "mixed",
     solo_anchor_share: float = 0.0,
+    focus_2p: bool = False,
 ) -> tuple[str, dict[str, Any], dict[str, Any]]:
     """Select the live curriculum stage and sampling.json payload from recent episode outcomes."""
     episodes = _normal_episodes(episodes)
@@ -555,21 +556,50 @@ def compute_curriculum_stage_and_sampling(
             tot = sum(w for _, w in raw_w) or 1.0
             return [[lu, round(group_budget * (w / tot), 5)] for lu, w in raw_w]
 
-        # Dynamically adapt 2P/3P/4P budgets toward whichever party size lags (giving 2P up to 55% while <45% WR).
-        wr2 = wr10_2p if n10_2p >= 12 else 0.15
-        wr3 = wr10_3p if n10_3p >= 12 else 0.35
-        wr4 = wr10_4p if n10_4p >= 12 else 0.62
-        raw_b2 = max(0.25, min(0.55, 0.30 + 0.45 * (1.0 - wr2)))
-        raw_b3 = max(0.18, min(0.28, 0.18 + 0.15 * (1.0 - wr3)))
-        raw_b4 = max(0.22, min(0.45, 0.25 + 0.25 * (1.0 - wr4)))
-        b_sum = raw_b2 + raw_b3 + raw_b4
-        b2, b3, b4 = raw_b2 / b_sum, raw_b3 / b_sum, raw_b4 / b_sum
+        # Dynamically adapt 2P/3P/4P budgets. In focus_2p mode (unified Universal COOP.snm), concentrate ~60% of
+        # episodes on 2P while keeping ~12.5% each on 3P/4P (rising automatically if 3P or 4P lags) plus optional
+        # solo anchor games weighted by inverse 2P role win rate.
+        solo_share = min(0.40, max(0.0, float(solo_anchor_share)))
+        coop_share = 1.0 - solo_share
+        if focus_2p:
+            wr2 = wr10_2p if n10_2p >= 12 else 0.59
+            wr3 = wr10_3p if n10_3p >= 10 else 0.91
+            wr4 = wr10_4p if n10_4p >= 10 else 0.95
+            # Base co-op split (0.60 / 0.125 / 0.125 of total when solo_share=0.15); auto-boost 3P/4P if they dip.
+            raw_b3 = min(0.24, 0.125 + max(0.0, 0.88 - wr3) * 0.60)
+            raw_b4 = min(0.24, 0.125 + max(0.0, 0.93 - wr4) * 0.60)
+            raw_b2 = max(0.35, coop_share - raw_b3 - raw_b4)
+            b_sum = raw_b2 + raw_b3 + raw_b4
+            b2, b3, b4 = coop_share * raw_b2 / b_sum, coop_share * raw_b3 / b_sum, coop_share * raw_b4 / b_sum
+            squads_2p = ALL_21_RANDOM_2P
+        else:
+            wr2 = wr10_2p if n10_2p >= 12 else 0.15
+            wr3 = wr10_3p if n10_3p >= 12 else 0.35
+            wr4 = wr10_4p if n10_4p >= 12 else 0.62
+            raw_b2 = max(0.25, min(0.55, 0.30 + 0.45 * (1.0 - wr2)))
+            raw_b3 = max(0.18, min(0.28, 0.18 + 0.15 * (1.0 - wr3)))
+            raw_b4 = max(0.22, min(0.45, 0.25 + 0.25 * (1.0 - wr4)))
+            b_sum = raw_b2 + raw_b3 + raw_b4
+            b2, b3, b4 = coop_share * raw_b2 / b_sum, coop_share * raw_b3 / b_sum, coop_share * raw_b4 / b_sum
+            squads_2p = ALL_15_DISTINCT_2P
 
         lineups = (
-            _mine_group(ALL_15_DISTINCT_2P, a10_2p, b2)
+            _mine_group(squads_2p, a10_2p, b2)
             + _mine_group(ALL_20_DISTINCT_3P, a10_3p, b3)
             + _mine_group(ALL_21_RANDOM_4P, a10_4p, b4)
         )
+        if solo_share > 0.0:
+            per_lu_wins_m: dict[str, list[int]] = {}
+            for e in a10_2p:
+                per_lu_wins_m.setdefault(str(e.get("lineup", "")), []).append(1 if e.get("result") == "win" else 0)
+            wr_p = wr10_2p if n10_2p else 0.50
+            role_w: list[tuple[str, float]] = []
+            for role in ALL_ROLES:
+                r_wins = [w for lu, hs in per_lu_wins_m.items() if role in lu.split("+") for w in hs]
+                r_wr = (sum(r_wins) + 6.0 * wr_p) / (len(r_wins) + 6.0)
+                role_w.append((role, min(2.40, max(0.40, (1.05 - r_wr) ** 1.6))))
+            tot_r = sum(w for _, w in role_w) or 1.0
+            lineups += [[role, round(solo_share * w / tot_r, 5)] for role, w in role_w]
         ascensions = [[10, 1.0]]
 
     payload = {
@@ -1023,7 +1053,10 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
     else:
         start_stage = (
             "hard_lineup_mining_100pct"
-            if args.party_mode == "2p" and (getattr(args, "skip_a5_ramp", False) or args.profile == "full_2p_universal_wsl")
+            if (
+                args.profile in ("full_2p_universal_wsl", "full_universal_wsl")
+                or (args.party_mode == "2p" and getattr(args, "skip_a5_ramp", False))
+            )
             else "bootstrap_a0_a5_a10"
         )
         state = {
@@ -1149,17 +1182,20 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 _launch_trainer(args.run_name, args.run_root, state["profile"], lr=new_lr)
                 time.sleep(25)
 
+        pol_live = resolve_preset_triad(state["profile"])[2]
         eff_solo_share = (
             float(args.solo_anchor_share)
             if getattr(args, "solo_anchor_share", None) is not None
-            else float(resolve_preset_triad(state["profile"])[2].get("solo_anchor_share", 0.0))
+            else float(pol_live.get("solo_anchor_share", 0.0))
         )
+        eff_focus_2p = bool(pol_live.get("focus_2p", False))
         new_stage, sampling_payload, diag = compute_curriculum_stage_and_sampling(
             episodes,
             current_stage=state["stage"],
             best_eval_wr=float(state.get("best_eval_wr", 0.0)),
             party_mode=args.party_mode,
             solo_anchor_share=eff_solo_share,
+            focus_2p=eff_focus_2p,
         )
         sampling_path = run_dir / "sampling.json"
         # Guard periodic lineup re-weighting against post-restart survivorship bias (early Act 1/2
@@ -1376,10 +1412,30 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
 
                 wr = float(panel_summary["win_rate"])
                 fl = float(panel_summary["mean_floor"])
-                is_new_best = (not early_stopped) and (
+                panel_bp = panel_summary.get("by_party") or {}
+                min_3p = float(pol_live.get("eval_min_3p_wr", 0.0))
+                min_4p = float(pol_live.get("eval_min_4p_wr", 0.0))
+                regressed_3p = (
+                    args.party_mode == "mixed" and min_3p > 0.0
+                    and "3p" in panel_bp and int(panel_bp["3p"].get("games", 0)) > 0
+                    and float(panel_bp["3p"]["win_rate"]) < min_3p
+                )
+                regressed_4p = (
+                    args.party_mode == "mixed" and min_4p > 0.0
+                    and "4p" in panel_bp and int(panel_bp["4p"].get("games", 0)) > 0
+                    and float(panel_bp["4p"]["win_rate"]) < min_4p
+                )
+                higher_wr = (
                     (wr > float(state["best_eval_wr"]))
                     or (math.isclose(wr, float(state["best_eval_wr"])) and fl > float(state["best_eval_floor"]))
                 )
+                if (not early_stopped) and higher_wr and (regressed_3p or regressed_4p):
+                    log(
+                        f"Skipping new best (WR={wr*100:.1f}%): non-regression guard blocked promotion "
+                        f"(3P={panel_bp.get('3p', {}).get('win_rate', 0.0)*100:.1f}% vs min {min_3p*100:.1f}%, "
+                        f"4P={panel_bp.get('4p', {}).get('win_rate', 0.0)*100:.1f}% vs min {min_4p*100:.1f}%)."
+                    )
+                is_new_best = (not early_stopped) and higher_wr and not (regressed_3p or regressed_4p)
                 if is_new_best:
                     state["best_eval_wr"] = wr
                     state["best_eval_floor"] = fl
@@ -1407,7 +1463,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 state["last_eval_time"] = time.time()
 
                 target_wr = args.target_win_rate
-                if (not early_stopped) and target_wr is not None and wr >= target_wr:
+                if (not early_stopped) and not (regressed_3p or regressed_4p) and target_wr is not None and wr >= target_wr:
                     log(f"Panel win rate {wr*100:.1f}% >= target {target_wr*100:.1f}%; confirming on {args.eval_games} fresh seeds...")
                     confirm = _run_blind_eval_subprocess(
                         checkpoint_path=latest_ckpt,

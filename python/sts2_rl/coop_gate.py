@@ -16,7 +16,7 @@ UNIVERSAL_MANIFEST = Path(__file__).resolve().parents[2] / "schemas" / "spirenet
 
 # Slot -> (run directories, best checkpoint file name)
 SLOTS: dict[str, tuple[tuple[str, ...], str]] = {
-    "coop": (("spirenet_coop_a10_all6",), "best_coop_4p_a10.pt"),
+    "coop": (("spirenet_coop_universal_a10_all6", "spirenet_coop_a10_all6"), "best_coop_4p_a10.pt"),
     "coop_2p": (
         ("spirenet_coop_2p_universal_a10_all6", "spirenet_coop_2p_v22_a10_all6", "spirenet_coop_2p_a10_all6"),
         "best_coop_2p_a10.pt",

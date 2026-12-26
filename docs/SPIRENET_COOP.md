@@ -46,7 +46,10 @@ python -m sts2_rl.spirenet_coop_finetune --profile full_2p --run-name spirenet_c
 # 5. WSL2 / Linux 2P A10 极速档位（28 GB WSL 内存上限下 76 个 1 核低抖动 Linux epoll 宿主 + online 采样 + 席位缩放熵 + POSIX midrun_fork 24–40 层分叉 / rare_fork / 兄弟局 RLOO 聚簇 + state_only 高置信过滤 + 双 CUDA Graphs）
 python -m sts2_rl.spirenet_coop_finetune --profile full_2p_wsl --run-name spirenet_coop_2p_v22_a10_all6
 
-# 6. 基于 SpireNet-Universal（59.2% 2P A10 基线）的 WSL2 2P 续训档位（自动迁移 v0.114.0→v0.115.0 词表、预装重训 aux_head 并零初始化嫁接 v2.2 共享 + coop_control_v1/v2；85% 2P 纯 PPO + 15% 单人锚定局由 6 个 v2.2 专精教师做 solo-only 策略 KL + 价值蒸馏且保留双 CUDA Graph；iteration_samples=32768、warmup=100、ent_coef=0.0012、combat_temperature=0.88、random_ban p=0.15 + midrun_fork + RLOO，autopilot 自动跳过 A5 直接全 A10 起步）
+# 6. 推荐：基于 SpireNet-Universal 的统一多人（2P/3P/4P → 单一 COOP.snm）WSL2 续训档位（重点 2P：60% 2P / 12.5% 3P / 12.5% 4P 纯 PPO + 15% 单人锚定由 6 个 v2.2 专精教师做 solo-only 策略 KL + 价值蒸馏；盲测保存/部署硬要求 3P ≥ 88% 且 4P ≥ 92% 不退化；max_pending_steps=5120 零截断）
+python -m sts2_rl.spirenet_coop_finetune --profile full_universal_wsl --run-name spirenet_coop_universal_a10_all6
+
+# 7. 纯 2P 专用（输出独立 COOP_2P.snm）基于 SpireNet-Universal 的 WSL2 续训档位
 python -m sts2_rl.spirenet_coop_finetune --profile full_2p_universal_wsl --run-name spirenet_coop_2p_universal_a10_all6
 ```
 

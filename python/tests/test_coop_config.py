@@ -77,6 +77,36 @@ def test_universal_2p_wsl_profile_enables_random_ban_and_warmup(tmp_path: Path) 
     assert cfg["ppo"]["seat_distil_every"] == 2
 
 
+def test_prepare_fast_path_preserves_false_fool_mech_and_zero_plan_slots(tmp_path: Path) -> None:
+    from sts2_rl.spirenet_coop_finetune import prepare_seed_checkpoint_and_config
+
+    run_dir = tmp_path / "u_fast"
+    (run_dir / "ckpt").mkdir(parents=True)
+    (run_dir / "ckpt" / "seed_init.pt").write_bytes(b"placeholder")
+    # spire.train strips false/zero model defaults (fool_mech=False, plan_slots=0) from config.json.
+    (run_dir / "config.json").write_text(json.dumps({
+        "model": {"structured_obs": True, "public_inputs_v2": True, "calc6_inputs": True,
+                  "coop_control_v1": True, "coop_control_v2": True, "random_ban_input": True},
+        "actor": {"reset_flags": 134216475},
+    }), encoding="utf-8")
+    cfg_path, _ = prepare_seed_checkpoint_and_config(
+        init_checkpoint=tmp_path / "unused.pt",
+        run_name="u_fast",
+        run_root=tmp_path,
+        ascension=10,
+        profile_name="full_2p_universal_wsl",
+        lr=2.0e-5,
+        max_updates=None,
+        duration_s=None,
+        seed=7,
+    )
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert cfg["model"]["fool_mech"] is False
+    assert cfg["model"]["plan_slots"] == 0
+    assert cfg["model"]["random_ban_input"] is True
+
+
+
 def test_preset_mixing_and_dot_overrides_strict_validation(tmp_path: Path) -> None:
     cfg = build_coop_config(
         run_name="test_mix",

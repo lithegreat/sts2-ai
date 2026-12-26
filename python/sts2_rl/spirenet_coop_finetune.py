@@ -120,10 +120,10 @@ V22_RESET_FLAGS: int = 134216475  # Calc3/4/5/6 + StructuredRefs + PublicInputsV
 
 
 def resolve_default_init_checkpoint(profile_name: str, explicit_ckpt: Path | None = None) -> Path:
-    """Resolve init checkpoint: respect explicit override; universal profile uses SpireNet-Universal."""
+    """Resolve init checkpoint: respect explicit override; universal profiles use SpireNet-Universal."""
     if explicit_ckpt is not None:
         return explicit_ckpt
-    if profile_name == "full_2p_universal_wsl":
+    if profile_name in ("full_2p_universal_wsl", "full_universal_wsl"):
         return DEFAULT_UNIVERSAL_CKPT
     if profile_name == "full_2p" and DEFAULT_COOP_4P_BEST.exists():
         return DEFAULT_COOP_4P_BEST
@@ -320,7 +320,7 @@ def build_coop_config(
         "rewards": dict(rew["rewards"]),
         "rollout": {
             "segment_len": 256,
-            "max_pending_steps": 4096,
+            "max_pending_steps": int(pol.get("max_pending_steps", 4096)),
             "keep_bootstrap_sample": True,
         },
         "episodes": {
@@ -542,8 +542,8 @@ def prepare_seed_checkpoint_and_config(
             lr=lr,
             max_updates=max_updates,
             duration_s=duration_s,
-            use_fool_mech=bool(prev_m.get("fool_mech", True)),
-            plan_slots=int(prev_m.get("plan_slots", 1)),
+            use_fool_mech=bool(prev_m.get("fool_mech", False)),
+            plan_slots=int(prev_m.get("plan_slots", 0)),
             structured_obs=bool(prev_m.get("structured_obs", True)),
             public_inputs_v2=bool(prev_m.get("public_inputs_v2", True)),
             reset_flags=int(prev_a.get("reset_flags", V22_RESET_FLAGS if prev_v22 else 15131)),

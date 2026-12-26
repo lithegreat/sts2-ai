@@ -819,4 +819,40 @@ def test_2p_curriculum_solo_anchor_share_prioritizes_weak_roles() -> None:
     assert solo["FOOL"] > solo["REGENT"] * 1.5
 
 
+def test_mixed_focus_2p_curriculum_and_3p_4p_dip_guard() -> None:
+    # Steady state (3P ~91%, 4P ~95%): ~60% 2P / 12.5% 3P / 12.5% 4P / 15% 1P solo anchor.
+    steady = (
+        [{"ep_source": "normal", "ascension": 10, "lineup": "FOOL+SILENT", "result": "loss", "floor": 30}] * 15
+        + [{"ep_source": "normal", "ascension": 10, "lineup": "IRONCLAD+REGENT", "result": "win", "floor": 46}] * 25
+        + [{"ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT", "result": "win", "floor": 46}] * 14
+        + [{"ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT", "result": "loss", "floor": 40}] * 1
+        + [{"ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT+SILENT", "result": "win", "floor": 46}] * 19
+        + [{"ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT+SILENT", "result": "loss", "floor": 42}] * 1
+    )
+    stage, samp, _ = compute_curriculum_stage_and_sampling(
+        steady, current_stage="hard_lineup_mining_100pct", best_eval_wr=0.79, party_mode="mixed",
+        solo_anchor_share=0.15, focus_2p=True,
+    )
+    assert stage == "hard_lineup_mining_100pct"
+    by_n = {k: sum(w for lu, w in samp["lineups"] if len(lu.split("+")) == k) for k in (1, 2, 3, 4)}
+    assert by_n[1] == pytest.approx(0.15, abs=2e-3)
+    assert by_n[2] == pytest.approx(0.60, abs=5e-3)
+    assert by_n[3] == pytest.approx(0.125, abs=5e-3)
+    assert by_n[4] == pytest.approx(0.125, abs=5e-3)
+    assert sum(1 for lu, _ in samp["lineups"] if len(lu.split("+")) == 2) == 21  # includes mirror pairs
+
+    # When 3P dips to 75%, its share automatically rises to protect 3P mastery.
+    dipped = [e for e in steady if len(e["lineup"].split("+")) != 3] + (
+        [{"ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT", "result": "win", "floor": 46}] * 12
+        + [{"ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT", "result": "loss", "floor": 38}] * 4
+    )
+    _, samp_dip, _ = compute_curriculum_stage_and_sampling(
+        dipped, current_stage="hard_lineup_mining_100pct", best_eval_wr=0.79, party_mode="mixed",
+        solo_anchor_share=0.15, focus_2p=True,
+    )
+    b3_dip = sum(w for lu, w in samp_dip["lineups"] if len(lu.split("+")) == 3)
+    assert b3_dip > by_n[3] + 0.05
+
+
+
 
