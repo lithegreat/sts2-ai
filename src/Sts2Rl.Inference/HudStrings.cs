@@ -73,6 +73,7 @@ public sealed class HudStrings
     public string ProbBadgesTooltip => Text();
     public string DeltaThresholdTooltip => Text();
     public string ForecastTooltip => Text();
+    public string ForecastBaseline => Text();
     public string FormatForecastBest(string change) => Format(nameof(FormatForecastBest), change);
     public string FormatForecastExpected(string change) => Format(nameof(FormatForecastExpected), change);
 

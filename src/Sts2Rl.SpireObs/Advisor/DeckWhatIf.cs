@@ -42,6 +42,8 @@ public enum ForecastKind
     Best,
     /// <summary>Average over the cards a reroll may draw.</summary>
     Expected,
+    /// <summary>Skip or leave: the run stays as it is, which the other changes are measured against.</summary>
+    Baseline,
 }
 
 /// <summary>Win rate change of an option, in percentage points.</summary>

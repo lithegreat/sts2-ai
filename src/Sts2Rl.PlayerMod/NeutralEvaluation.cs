@@ -196,7 +196,7 @@ internal sealed class NeutralEvaluation
         {
             foreach (ActionForecast skip in forecasts.Where(f => f.Outcomes.Count == 0))
             {
-                deltas[skip.ActionId] = new WinForecast(0f, ForecastKind.Exact);
+                deltas[skip.ActionId] = new WinForecast(0f, ForecastKind.Baseline);
             }
         }
         return deltas;
