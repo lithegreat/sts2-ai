@@ -231,12 +231,13 @@ SpireNet-Universal 在多人帧上的胜率头和层数头不可用。本工具�
 export PYTHONPATH=python
 H=".venv/bin/python -m sts2_rl.coop_outcome_heads"   # 默认输出到 artifacts/outcome_heads/
 $H collect --split train --games-per-party 2000      # 训练种子域；分片保存，中断后重跑即续采
-$H collect --split eval --games-per-party 200        # 评估种子域，只用于报告
+$H collect --split eval --games-per-party 500         # 评估种子域，只用于报告
 $H fit                                               # 写出 *-outcome.pt 与 report.json
 
 .venv/bin/python -m sts2_rl.coop_outcome_monitor     # 进度与结果监控 http://127.0.0.1:8766
 ```
 
 - 对局为 2P / 3P / 4P 各三分之一，A10 / A5 / A0 为 70% / 15% / 15%，贪心出牌；旧版词表的检查点会先迁移到模拟器词表。
+- 训练集约 1,200 局后验证指标基本不再提升（固定测试局上的学习曲线，2026-12-26），不必采满默认的每种人数 2,000 局；评估集需要更大，每种人数 200 局时 2P 胜率本身就有约 ±6 个百分点的抽样误差。
 - 监控按进度日志显示状态，需把各步输出追加到 `artifacts/outcome_heads/pipeline.log`，全部结束时写一行 `HEADS_PIPELINE_EXIT=<退出码>`。
 - 达标线（评估集，每种人数）：平均预测与实际相差 ≤5 个百分点；局数 ≥30 的分档相差 ≤10 个百分点；Brier 低于恒定猜测；AUC ≥0.70。

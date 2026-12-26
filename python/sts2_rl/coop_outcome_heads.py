@@ -85,6 +85,27 @@ def _jobs(games_per_party: int, rng_seed: int, vocab: Any) -> list[Any]:
     return jobs
 
 
+def _completed_shards(directory: Path) -> list[Path]:
+    """Completed shard files in sorted order, excluding partial ``.tmp.npz`` writes."""
+    return [p for p in sorted(directory.glob("shard*.npz")) if not p.name.endswith(".tmp.npz")]
+
+
+def _next_shard_index(directory: Path) -> int:
+    """Next unused shard index so resuming never overwrites an existing shard."""
+    indices = [int(s) for p in _completed_shards(directory) if (s := p.stem.removeprefix("shard")).isdigit()]
+    return max(indices, default=-1) + 1
+
+
+def _done_game_ids(directory: Path) -> set[str]:
+    import numpy as np
+
+    done: set[str] = set()
+    for shard in _completed_shards(directory):
+        with np.load(shard) as data:
+            done.update(str(j) for j in data["game_ids"])
+    return done
+
+
 def collect(args: argparse.Namespace) -> None:
     import numpy as np
     import torch
@@ -96,7 +117,7 @@ def collect(args: argparse.Namespace) -> None:
 
     out_dir: Path = args.out / args.split
     out_dir.mkdir(parents=True, exist_ok=True)
-    done = {str(j) for shard in out_dir.glob("shard*.npz") for j in np.load(shard)["game_ids"]}
+    done = _done_game_ids(out_dir)
     # Evaluation-domain seeds only for the held-out report, never for fitting.
     rng_seed = EVAL_SEED_BASE + 77 if args.split == "eval" else 20261226
     jobs = [j for j in _jobs(args.games_per_party, rng_seed, tok.vocab) if j.seed_id not in done]
@@ -112,7 +133,9 @@ def collect(args: argparse.Namespace) -> None:
         HostSection(real=True, real_config=str(default_real_host_config(search=False)), envs_per_actor=workers,
                     start_timeout=360.0, reset_timeout=90.0, step_timeout=90.0, transport="stdio"),
         workers, seed=rng_seed, log_dir=log_dir, name=f"heads-{args.split}")
-    policy = TorchPolicy(net, tok, mode="greedy", use_graphs=True, max_graphs=160, compile_model=False, version=version)
+    # Every cached CUDA graph keeps its own GPU memory; upstream's 160 nearly filled a 12 GB card.
+    policy = TorchPolicy(net, tok, mode="greedy", use_graphs=True, max_graphs=args.max_graphs, compile_model=False,
+                         version=version)
 
     sampler = random.Random(rng_seed)
     pending: list[tuple[int, Any, int, int, int]] = []  # (env, sample, floor, chosen action, episode)
@@ -120,7 +143,7 @@ def collect(args: argparse.Namespace) -> None:
     shard: dict[str, list[Any]] = {k: [] for k in
                                    ("g", "orig", "floor", "win", "final_floor", "party", "asc", "game", "game_ids")}
     stats = {"games": 0, "wins": 0, "dropped": 0, "decisions": 0, "checked": 0, "matched": 0}
-    shard_index = len(list(out_dir.glob("shard*.npz")))
+    shard_index = _next_shard_index(out_dir)
     captured: list[Any] = []
     actor: Any = None
 
@@ -232,9 +255,14 @@ def collect(args: argparse.Namespace) -> None:
 def _read(directory: Path) -> dict[str, Any]:
     import numpy as np
 
-    shards = [np.load(p) for p in sorted(directory.glob("shard*.npz")) if not p.name.endswith(".tmp.npz")]
     keys = ("g", "orig", "floor", "win", "final_floor", "party", "asc", "game")
-    return {k: np.concatenate([s[k] for s in shards if k in s]) for k in keys}
+    buckets: dict[str, list[Any]] = {k: [] for k in keys}
+    for path in _completed_shards(directory):
+        with np.load(path) as shard:
+            for k in keys:
+                if k in shard:
+                    buckets[k].append(shard[k])
+    return {k: np.concatenate(buckets[k]) for k in keys}
 
 
 def _metrics(logit: Any, floors: Any, data: dict[str, Any], scale: float) -> dict[str, Any]:
@@ -299,6 +327,8 @@ def fit(args: argparse.Namespace) -> None:
     ), 1).astype(np.float32)).to("cuda")
     held_out = torch.from_numpy(data["game"] % 10 == 0).to("cuda")
     train_rows, valid_rows = torch.nonzero(~held_out).squeeze(1), torch.nonzero(held_out).squeeze(1)
+    if len(train_rows) == 0 or len(valid_rows) == 0:
+        raise ValueError(f"Need both training and validation samples (got train={len(train_rows)}, valid={len(valid_rows)})")
 
     def loss_of(rows: Any) -> Any:
         out, t = head(g[rows]), target[rows]
@@ -327,7 +357,7 @@ def fit(args: argparse.Namespace) -> None:
 
     report: dict[str, Any] = {}
     for split in ("train", "eval"):
-        if not list((args.out / split).glob("shard*.npz")):
+        if not _completed_shards(args.out / split):
             continue
         subset = data if split == "train" else _read(args.out / split)
         if split == "train":  # only the games the fit never saw
@@ -344,8 +374,11 @@ def fit(args: argparse.Namespace) -> None:
             report[name][f"original{suffix}"] = _metrics(part["orig"][:, 0], part["orig"][:, 1], part, scale)
 
     for name, tensor in best_state.items():
-        checkpoint["ema"][f"aux_head.{name}"] = tensor.cpu().to(checkpoint["ema"][f"aux_head.{name}"].dtype)
-    checkpoint["extra"]["multiseat_outcome_heads_refit"] = True
+        key = f"aux_head.{name}"
+        for bucket in ("ema", "model"):
+            if isinstance(checkpoint.get(bucket), dict) and key in checkpoint[bucket]:
+                checkpoint[bucket][key] = tensor.cpu().to(checkpoint[bucket][key].dtype)
+    checkpoint.setdefault("extra", {})["multiseat_outcome_heads_refit"] = True
     target_path = args.out / f"{args.checkpoint.stem}-outcome.pt"
     torch.save(checkpoint, target_path)
     (args.out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -364,6 +397,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--workers", type=int, default=64)
     c.add_argument("--sample-rate", type=float, default=0.04)
     c.add_argument("--batch", type=int, default=256)
+    c.add_argument("--max-graphs", type=int, default=64)
     f = commands.add_parser("fit")
     f.add_argument("--epochs", type=int, default=60)
     args = parser.parse_args(argv)
