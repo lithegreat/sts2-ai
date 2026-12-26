@@ -82,7 +82,12 @@ public sealed class AiModOverlay
     private readonly List<SpireUiAnchor> _screenAnchors = new();
     private readonly List<TargetedAction> _targetedActions = new();
     private AbstractModel? _heldModel;
-    private readonly Panel _targetFrame;
+    // Pulsing frames around the recommended controls, drawn under the badges.
+    private readonly Control _frameRoot;
+    private readonly List<Panel> _framePool = new();
+    private readonly List<StyleBoxFlat> _frameStyles = new();
+    private readonly StyleBoxFlat _frameStyle;
+    private readonly StyleBoxFlat _discardFrameStyle;
     // Look last applied to each pooled badge (-1 = none): theme overrides re-shape text even when unchanged.
     private readonly List<int> _badgeTiers = new();
     private readonly StyleBoxFlat _badgeStyleTop;
@@ -140,14 +145,14 @@ public sealed class AiModOverlay
         };
         _badgeRoot.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         _layer.AddChild(_badgeRoot);
-        _targetFrame = new Panel
+        _frameStyle = HudTheme.CreateHighlightFrameStyle(HudTheme.GoldAccent);
+        _discardFrameStyle = HudTheme.CreateHighlightFrameStyle(HudTheme.AccentDanger);
+        _frameRoot = new Control
         {
-            Name = "TargetFrame",
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-            Visible = false
+            Name = "HighlightFrames",
+            MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        _targetFrame.AddThemeStyleboxOverride("panel", HudTheme.CreateTargetFrameStyle());
-        _badgeRoot.AddChild(_targetFrame);
+        _badgeRoot.AddChild(_frameRoot);
 
         _panel = new PanelContainer
         {
@@ -876,9 +881,13 @@ public sealed class AiModOverlay
                 ? _badgeStyleTop
                 : (rec.Probability >= 0.10f ? _badgeStyleSecondary : _badgeStyleLow);
             var lbl = (Label)badge.GetChild(0).GetChild(0);
-            lbl.Text = rec.IsTop
-                ? $"★ {rec.Probability * 100f:0}%"
-                : $"{rec.Probability * 100f:0}%";
+            string percent = $"{rec.Probability * 100f:0}%";
+            if (rec.Discard)
+            {
+                // The potion's icon also stands for using it, so the action has to be named.
+                percent = HudLocalization.For(_activeLang).FormatForecastDiscard(percent);
+            }
+            lbl.Text = rec.IsTop ? $"★ {percent}" : percent;
             lbl.Visible = probability;
             SetForecast((Label)badge.GetChild(0).GetChild(1), winRate ? rec.Forecast : null, _activeLang);
             int tier = rec.IsTop ? 2 : (rec.Probability >= 0.10f ? 1 : 0);
@@ -901,7 +910,8 @@ public sealed class AiModOverlay
     {
         Vector2 viewportSize = GetViewportSize();
         var viewport = new Rect2(Vector2.Zero, viewportSize);
-        _targetFrame.Visible = false;
+        float pulse = 0.65f + 0.35f * MathF.Sin(Time.GetTicksMsec() * 0.005f);
+        int frames = 0;
         for (int i = 0; i < _badgePool.Count; i++)
         {
             PanelContainer badge = _badgePool[i];
@@ -918,6 +928,10 @@ public sealed class AiModOverlay
             Vector2 badgeSize = badge.GetCombinedMinimumSize();
             float bw = MathF.Max(46f, badgeSize.X);
             float bh = MathF.Max(22f, badgeSize.Y);
+            if (rec.IsTop && _prefs.ShowFloatingBadges)
+            {
+                PlaceFrame(frames++, rec, rect, pulse);
+            }
             if (rec.Target)
             {
                 // Inside the top of the creature: intents sit above it and the health bar below.
@@ -925,14 +939,6 @@ public sealed class AiModOverlay
                     viewportSize.X, viewportSize.Y, bw, bh, margin: 4f);
                 badge.Position = new Vector2(tx, ty);
                 badge.Visible = true;
-                if (rec.IsTop)
-                {
-                    float pulse = 0.65f + 0.35f * MathF.Sin(Time.GetTicksMsec() * 0.005f);
-                    _targetFrame.Position = rect.Position - new Vector2(6f, 6f);
-                    _targetFrame.Size = rect.Size + new Vector2(12f, 12f);
-                    _targetFrame.Modulate = new Color(1f, 1f, 1f, pulse);
-                    _targetFrame.Visible = true;
-                }
                 continue;
             }
             BadgePlacement placement = rec.Below ? BadgePlacement.Below
@@ -951,6 +957,42 @@ public sealed class AiModOverlay
             // A card partly scrolled out keeps its badge inside the list, not over the screen's header.
             badge.Position = new Vector2(bx, MathF.Max(by, areaTop));
             badge.Visible = true;
+        }
+        HideFrames(from: frames);
+    }
+
+    private void PlaceFrame(int index, in SpireUiAnchor rec, Rect2 rect, float pulse)
+    {
+        if (index == _framePool.Count)
+        {
+            var created = new Panel { MouseFilter = Control.MouseFilterEnum.Ignore };
+            created.AddThemeStyleboxOverride("panel", _frameStyle);
+            _frameRoot.AddChild(created);
+            _framePool.Add(created);
+            _frameStyles.Add(_frameStyle);
+        }
+        Panel frame = _framePool[index];
+        StyleBoxFlat style = rec.Discard ? _discardFrameStyle : _frameStyle;
+        if (_frameStyles[index] != style)
+        {
+            _frameStyles[index] = style;
+            frame.AddThemeStyleboxOverride("panel", style);
+        }
+        // The global rect starts at the control's rotated corner but keeps the unrotated size (fanned hand cards).
+        float rotation = rec.Control.GetGlobalTransform().Rotation;
+        var padding = new Vector2(6f, 6f);
+        frame.Rotation = rotation;
+        frame.Position = rect.Position - padding.Rotated(rotation);
+        frame.Size = rect.Size + padding * 2f;
+        frame.Modulate = new Color(1f, 1f, 1f, pulse);
+        frame.Visible = true;
+    }
+
+    private void HideFrames(int from)
+    {
+        for (int i = from; i < _framePool.Count; i++)
+        {
+            _framePool[i].Visible = false;
         }
     }
 
@@ -1016,7 +1058,7 @@ public sealed class AiModOverlay
         _screenAnchors.Clear();
         _targetedActions.Clear();
         _heldModel = null;
-        _targetFrame.Visible = false;
+        HideFrames(from: 0);
         foreach (PanelContainer badge in _badgePool)
         {
             badge.Visible = false;

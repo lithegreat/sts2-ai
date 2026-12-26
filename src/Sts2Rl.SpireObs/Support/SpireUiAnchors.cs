@@ -34,10 +34,11 @@ namespace Sts2Rl.SpireObs;
 /// <summary>
 /// <paramref name="Card"/> is the card <paramref name="Control"/> showed when collected (grids reuse their holders).
 /// <paramref name="Target"/> marks a creature the held card or potion can be aimed at.
+/// <paramref name="Discard"/> marks a control where the recommendation is to discard a potion.
 /// </summary>
 public readonly record struct SpireUiAnchor(
     Control Control, float Probability, bool IsTop, bool PreferLeft = false, WinForecast? Forecast = null,
-    CardModel? Card = null, bool Below = false, bool Target = false);
+    CardModel? Card = null, bool Below = false, bool Target = false, bool Discard = false);
 
 /// <summary>A card or potion aimed at a creature; <paramref name="Source"/> is its CardModel or PotionModel.</summary>
 public readonly record struct TargetedAction(
@@ -53,6 +54,7 @@ public static class SpireUiAnchors
         IReadOnlyDictionary<int, WinForecast>? forecast = null)
     {
         var byControl = new Dictionary<Control, (float Prob, bool IsTop, bool PreferLeft, WinForecast? Forecast)>();
+        var discards = new HashSet<Control>();
         // Scene-tree searches shared by all actions of this decision.
         var searches = new Dictionary<(Node, Type), object>();
         int n = Math.Min(d.Actions.Count, probabilities.Length);
@@ -71,9 +73,11 @@ public static class SpireUiAnchors
             IReadOnlyList<Control?> controls;
             try
             {
-                // The potion's icon only carries the use probability; discarding shows in the popup.
+                // The potion's icon carries the use probability; discarding shows in the popup, and on the
+                // icon only when it is the recommendation.
                 controls = act.Verb == Verb.UsePotion ? new[] { FindPotionButton(act) ?? FindPotionIcon(act) }
-                    : act.Verb == Verb.DiscardPotion ? new[] { FindPotionButton(act) }
+                    : act.Verb == Verb.DiscardPotion
+                    ? new[] { FindPotionButton(act) ?? (i == bestAction ? FindPotionIcon(act) : null) }
                     : d.Kind == DecisionKind.CardSelect && act.Verb == Verb.SelectCard
                     ? FindSelectionCards(d, act, searches)
                     : d.Kind == DecisionKind.Rest && act.Verb == Verb.ChooseOption && act.Source.Object is MendRestSiteOption
@@ -94,6 +98,12 @@ public static class SpireUiAnchors
                 {
                     continue;
                 }
+                if (act.Verb == Verb.DiscardPotion)
+                {
+                    discards.Add(ctrl);
+                    // Replaces the use probability on the potion's icon (use actions sort first).
+                    byControl.Remove(ctrl);
+                }
                 if (byControl.TryGetValue(ctrl, out var existing))
                 {
                     // Actions sharing one control (e.g. a closed shop's merchant) only show a forecast they agree on.
@@ -113,7 +123,8 @@ public static class SpireUiAnchors
             // Rest site buttons have the player's figures above them, the potion popup's discard button has its use
             // button above it and potion icons have each other beside them, so these badges go underneath.
             result.Add(new SpireUiAnchor(kv.Key, kv.Value.Prob, kv.Value.IsTop, kv.Value.PreferLeft, kv.Value.Forecast,
-                HolderOf(kv.Key)?.CardModel, Below: kv.Key is NRestSiteButton or NPotionPopupButton or NPotionHolder));
+                HolderOf(kv.Key)?.CardModel, Below: kv.Key is NRestSiteButton or NPotionPopupButton or NPotionHolder,
+                Discard: discards.Contains(kv.Key)));
         }
         return result;
     }
@@ -538,9 +549,9 @@ public static class SpireUiAnchors
                     if (a.Verb == Verb.ChooseOption && bs._bundleRow != null && GodotObject.IsInstanceValid(bs._bundleRow))
                     {
                         int idx = a.Source.Index;
-                        if (idx >= 0 && idx < bs._bundleRow.GetChildCount() && bs._bundleRow.GetChild(idx) is Control c)
+                        if (idx >= 0 && idx < bs._bundleRow.GetChildCount() && bs._bundleRow.GetChild(idx) is NCardBundle c)
                         {
-                            return c;
+                            return c.Hitbox;
                         }
                     }
                 }

@@ -10,6 +10,17 @@
 
 ## [Unreleased]
 
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 最推荐的操作（出牌、按钮、地图节点、商品、药水等）加高亮框；推荐丢弃药水时，药水栏图标直接标红提示。
+
+**English**
+- The top recommended action (card, button, map node, shop item, potion, etc.) is now framed; when discarding a potion is recommended, its icon in the potion bar is marked in red.
+
+### 开发者变更
+- 最优锚点统一绘制脉动框（按控件旋转贴合）；`SpireUiAnchors` 在丢弃为最优且药水弹窗未打开时把锚点放到药水图标上，卡包选择改用 `NCardBundle.Hitbox`。
+
 ## [0.3.1-rc.1] - 2026-12-26
 
 相关反馈：#2（本版包含满栏换药、商店/事件丢药限制、联机营火治疗队友；取回手牌的推荐尚未改变，内置 v2.2 权重未启用 `draw_top_select_v1`）。

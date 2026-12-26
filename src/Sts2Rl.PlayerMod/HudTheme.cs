@@ -320,14 +320,14 @@ internal static class HudTheme
         bar.AddThemeStyleboxOverride("fill", fill);
     }
 
-    public static StyleBoxFlat CreateTargetFrameStyle()
+    public static StyleBoxFlat CreateHighlightFrameStyle(Color color)
     {
         var frame = new StyleBoxFlat
         {
             DrawCenter = false,
-            BorderColor = GoldAccent,
+            BorderColor = color,
             AntiAliasing = true,
-            ShadowColor = new Color(GoldAccent, 0.35f),
+            ShadowColor = new Color(color, 0.35f),
             ShadowSize = 10
         };
         frame.SetBorderWidthAll(3);
