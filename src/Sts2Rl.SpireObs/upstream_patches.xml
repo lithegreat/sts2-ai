@@ -1,0 +1,274 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UpstreamPatches>
+  <!-- Exact-anchor patches applied at compile time to unmodified third_party/spire-advisor/mod/ files.
+       Each <Find> (after stripping one optional leading newline) must match uniquely (exactly once). -->
+
+  <Patch Source="HostSrc/SpireHost.Driver/HookCache.Playability.cs" Link="HostSrc/SpireHost.Driver/HookCache.Playability.cs">
+    <Edit Reason="PE audit: remove System.Environment.GetEnvironmentVariable">
+      <Find><![CDATA[
+    public static readonly bool ExactCheck = Environment.GetEnvironmentVariable("SPIREHOST_EXACT_CHECK") == "1";]]></Find>
+      <Replace><![CDATA[
+    public static readonly bool ExactCheck = false;]]></Replace>
+    </Edit>
+  </Patch>
+
+  <Patch Source="HostSrc/SpireHost.Driver/HookCache.Previews.cs" Link="HostSrc/SpireHost.Driver/HookCache.Previews.cs">
+    <Edit Reason="Null-guard poison.Owner.CombatState during transient combat teardown">
+      <Find><![CDATA[
+        decimal num = default(decimal);
+        int num2 = Math.Min(poison.Amount, poison.TriggerCount);
+        for (int i = 0; i < num2; i++)
+        {
+            decimal damage = poison.Amount - i;
+            damage = ModifyDamage(poison.Owner.CombatState.RunState, poison.Owner.CombatState, poison.Owner, null, damage, ValueProp.Unblockable | ValueProp.Unpowered, null, null, ModifyDamageHookType.All, CardPreviewMode.None);
+            num += damage;
+        }]]></Find>
+      <Replace><![CDATA[
+        decimal num = default(decimal);
+        int num2 = Math.Min(poison.Amount, poison.TriggerCount);
+        var combatState = poison.Owner.CombatState;
+        if (combatState == null)
+        {
+            return 0;
+        }
+        for (int i = 0; i < num2; i++)
+        {
+            decimal damage = poison.Amount - i;
+            damage = ModifyDamage(combatState.RunState, combatState, poison.Owner, null, damage, ValueProp.Unblockable | ValueProp.Unpowered, null, null, ModifyDamageHookType.All, CardPreviewMode.None);
+            num += damage;
+        }]]></Replace>
+    </Edit>
+  </Patch>
+
+  <Patch Source="HostSrc/SpireHost.Driver/LocText.cs" Link="HostSrc/SpireHost.Driver/LocText.cs">
+    <Edit Reason="PE audit: drop System.IO import">
+      <Find><![CDATA[using System.IO;
+]]></Find>
+      <Replace><![CDATA[]]></Replace>
+    </Edit>
+    <Edit Reason="PE audit: accept in-memory JSON string from ModStorage instead of reading File on disk">
+      <Find><![CDATA[
+    public static int LoadEnglishBaseline(string jsonPath)
+    {
+        if (string.IsNullOrEmpty(jsonPath) || !File.Exists(jsonPath))
+        {
+            return 0;
+        }
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllBytes(jsonPath));]]></Find>
+      <Replace><![CDATA[
+    public static int LoadEnglishBaselineJson(string? json)
+    {
+        if (string.IsNullOrEmpty(json))
+        {
+            return 0;
+        }
+        using JsonDocument doc = JsonDocument.Parse(json);]]></Replace>
+    </Edit>
+  </Patch>
+
+  <Patch Source="HostSrc/SpireHost.Obs/Encoding/EncoderOptions.cs" Link="HostSrc/SpireHost.Obs/Encoding/EncoderOptions.cs">
+    <Edit Reason="PE audit: remove System.Environment.GetEnvironmentVariable">
+      <Find><![CDATA[
+    private static bool EnvDisabled(string name)
+    {
+        string? v = System.Environment.GetEnvironmentVariable(name);
+        return !string.IsNullOrEmpty(v) && v != "0" && !string.Equals(v, "false", System.StringComparison.OrdinalIgnoreCase);
+    }]]></Find>
+      <Replace><![CDATA[
+    private static bool EnvDisabled(string name) => false;]]></Replace>
+    </Edit>
+  </Patch>
+
+  <Patch Source="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.cs">
+    <Edit Reason="HUD What-If hook for hypothetical seat HP, MaxHP, Gold and DeckCount">
+      <Find><![CDATA[
+            row[SeatC.Hp] = c.CurrentHp;
+            row[SeatC.MaxHp] = c.MaxHp;
+            row[SeatC.Gold] = p.Gold;
+            row[SeatC.PotionSlots] = p.MaxPotionCount;
+            row[SeatC.DeckCount] = p.Deck.Cards.Count;]]></Find>
+      <Replace><![CDATA[
+            HypotheticalPlayer? whatIf = WhatIf?.Player == p ? WhatIf : null;
+            row[SeatC.Hp] = whatIf?.Hp ?? c.CurrentHp;
+            row[SeatC.MaxHp] = whatIf?.MaxHp ?? c.MaxHp;
+            row[SeatC.Gold] = whatIf?.Gold ?? p.Gold;
+            row[SeatC.PotionSlots] = p.MaxPotionCount;
+            row[SeatC.DeckCount] = DeckOf(p).Count;]]></Replace>
+    </Edit>
+  </Patch>
+
+  <Patch Source="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Cards.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Cards.cs">
+    <Edit Reason="HUD What-If hook for hypothetical deck cards">
+      <Find><![CDATA[
+                EncodeMultiset(players[s].Deck.Cards, Zone.Deck, s);]]></Find>
+      <Replace><![CDATA[
+                EncodeMultiset(DeckOf(players[s]), Zone.Deck, s);]]></Replace>
+    </Edit>
+  </Patch>
+
+  <Patch Source="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Items.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Items.cs">
+    <Edit Reason="HUD What-If hook for hypothetical relics">
+      <Find><![CDATA[
+            IReadOnlyList<RelicModel> relics = players[s].Relics;]]></Find>
+      <Replace><![CDATA[
+            IReadOnlyList<RelicModel> relics = WhatIf?.Player == players[s] ? WhatIf.Relics : players[s].Relics;]]></Replace>
+    </Edit>
+    <Edit Reason="HUD What-If hook for hypothetical potion slots">
+      <Find><![CDATA[
+            IReadOnlyList<PotionModel?> slots = p.PotionSlots;]]></Find>
+      <Replace><![CDATA[
+            IReadOnlyList<PotionModel?> slots = WhatIf?.Player == p ? WhatIf.PotionSlots : p.PotionSlots;]]></Replace>
+    </Edit>
+  </Patch>
+
+  <Patch Source="HostSrc/SpireHost.Obs/Vocab/CanonicalJson.cs" Link="HostSrc/SpireHost.Obs/Vocab/CanonicalJson.cs">
+    <Edit Reason="PE audit: drop System.IO and System.Security.Cryptography imports">
+      <Find><![CDATA[using System.IO;
+using System.Security.Cryptography;
+]]></Find>
+      <Replace><![CDATA[]]></Replace>
+    </Edit>
+    <Edit Reason="PE audit: route SHA-256 through pure managed ManagedSha256">
+      <Find><![CDATA[
+        byte[] digest = SHA256.HashData(Serialize(value));]]></Find>
+      <Replace><![CDATA[
+        byte[] digest = SpireAdvisor.ManagedSha256.HashData(Serialize(value));]]></Replace>
+    </Edit>
+    <Edit Reason="PE audit: remove File.ReadAllText helper">
+      <Find><![CDATA[    public static object? ParseFile(string path) => Parse(File.ReadAllText(path, System.Text.Encoding.UTF8));
+]]></Find>
+      <Replace><![CDATA[]]></Replace>
+    </Edit>
+  </Patch>
+
+  <Patch Source="HostSrc/SpireHost.Obs/Vocab/Vocab.cs" Link="HostSrc/SpireHost.Obs/Vocab/Vocab.cs">
+    <Edit Reason="PE audit: drop System.IO import">
+      <Find><![CDATA[using System.IO;
+]]></Find>
+      <Replace><![CDATA[]]></Replace>
+    </Edit>
+    <Edit Reason="Track unknown cards per frame for HUD warning banner">
+      <Find><![CDATA[
+    public long UnknownLookups { get; private set; }]]></Find>
+      <Replace><![CDATA[
+    public long UnknownLookups { get; private set; }
+
+    /// <summary>Cards mapped to UNK since the set was last cleared, recorded on every lookup (cached ones too).</summary>
+    public readonly SortedSet<string> UnknownCards = new SortedSet<string>(StringComparer.Ordinal);]]></Replace>
+    </Edit>
+    <Edit Reason="Record unknown card lookups in Id()">
+      <Find><![CDATA[
+        ReportUnknown(cat, name);
+        return UnkId;]]></Find>
+      <Replace><![CDATA[
+        ReportUnknown(cat, name);
+        NoteUnknownCard(cat, name);
+        return UnkId;]]></Replace>
+    </Edit>
+    <Edit Reason="Record unknown card lookups in ModelIdOf() even on cached UNK hits">
+      <Find><![CDATA[
+        if (c.ByModelId.TryGetValue(id, out int v))
+        {
+            return v;
+        }
+        if (!c.Index.TryGetValue(id.Entry, out v))
+        {
+            ReportUnknown(cat, id.Entry);
+            v = UnkId;
+        }
+        c.ByModelId[id] = v;
+        return v;]]></Find>
+      <Replace><![CDATA[
+        if (!c.ByModelId.TryGetValue(id, out int v))
+        {
+            if (!c.Index.TryGetValue(id.Entry, out v))
+            {
+                ReportUnknown(cat, id.Entry);
+                v = UnkId;
+            }
+            c.ByModelId[id] = v;
+        }
+        if (v == UnkId)
+        {
+            NoteUnknownCard(cat, id.Entry);
+        }
+        return v;
+    }
+
+    private void NoteUnknownCard(string cat, string name)
+    {
+        if (cat == "card")
+        {
+            UnknownCards.Add(name);
+        }]]></Replace>
+    </Edit>
+    <Edit Reason="Avoid System.IO.InvalidDataException after dropping System.IO">
+      <Find><![CDATA[
+            throw new InvalidDataException("vocab.json: missing 'categories'");]]></Find>
+      <Replace><![CDATA[
+            throw new InvalidOperationException("vocab.json: missing 'categories'");]]></Replace>
+    </Edit>
+    <Edit Reason="Avoid System.IO.InvalidDataException after dropping System.IO">
+      <Find><![CDATA[
+                throw new InvalidDataException($"vocab category {kv.Key}: entries must start with <PAD>, <UNK>");]]></Find>
+      <Replace><![CDATA[
+                throw new InvalidOperationException($"vocab category {kv.Key}: entries must start with <PAD>, <UNK>");]]></Replace>
+    </Edit>
+  </Patch>
+
+  <Patch Source="HostSrc/SpireHost.Obs/Vocab/VocabExport.cs" Link="HostSrc/SpireHost.Obs/Vocab/VocabExport.cs">
+    <Edit Reason="PE audit: drop System.IO import">
+      <Find><![CDATA[using System.IO;
+]]></Find>
+      <Replace><![CDATA[]]></Replace>
+    </Edit>
+    <Edit Reason="Avoid SlotNameScan IL reader dependency">
+      <Find><![CDATA[
+        SortedSet<string> slots = SlotNameScan.Scan(out _);]]></Find>
+      <Replace><![CDATA[
+        SortedSet<string> slots = new SortedSet<string>(StringComparer.Ordinal);]]></Replace>
+    </Edit>
+    <Edit Reason="PE audit: remove Directory/File/Path disk writer">
+      <Find><![CDATA[    public static void Write(string dir, VocabSet vocab, JObj catalog)
+    {
+        Directory.CreateDirectory(dir);
+        JObj vj = vocab.ToJson();
+        File.WriteAllText(Path.Combine(dir, "vocab.json"), CanonicalJson.Pretty(vj), new System.Text.UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(dir, "catalog.json"), CanonicalJson.Pretty(catalog), new System.Text.UTF8Encoding(false));
+    }
+]]></Find>
+      <Replace><![CDATA[]]></Replace>
+    </Edit>
+  </Patch>
+
+  <Patch Source="src/Game/Assist.cs" Link="Game/Assist.cs">
+    <Edit Reason="Expose CurrentSelection for PlayerAiMod and SpireUiAnchors">
+      <Find><![CDATA[
+    public static bool Running { get; private set; }]]></Find>
+      <Replace><![CDATA[
+    public static bool Running { get; private set; }
+
+    public static CardSelectBuilder? CurrentSelection { get; set; }]]></Replace>
+    </Edit>
+    <Edit Reason="Expose Perform() for PlayerAiMod execution path">
+      <Find><![CDATA[
+    private static async Task<bool> Perform(DecisionKind kind, LegalAction a, object? context)]]></Find>
+      <Replace><![CDATA[
+    public static async Task<bool> Perform(DecisionKind kind, LegalAction a, object? context)]]></Replace>
+    </Edit>
+    <Edit Reason="Support co-op MendRestSiteOption teammate targeting via CoopRestAssist">
+      <Find><![CDATA[
+            case DecisionKind.Rest:
+                return Rest(a);]]></Find>
+      <Replace><![CDATA[
+            case DecisionKind.Rest:
+                return await CoopRestAssist.RestAsync(a, Rest);]]></Replace>
+    </Edit>
+    <Edit Reason="Read active card selection builder from Assist.CurrentSelection">
+      <Find><![CDATA[
+                CardSelectBuilder? b = Entry.Loop?.LastScan?.Selection;]]></Find>
+      <Replace><![CDATA[
+                CardSelectBuilder? b = CurrentSelection;]]></Replace>
+    </Edit>
+  </Patch>
+</UpstreamPatches>

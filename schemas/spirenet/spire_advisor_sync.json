@@ -1,0 +1,19 @@
+{
+  "repository": "YuuLuo/spire-advisor",
+  "integrated_tag": "v1.9.0",
+  "integrated_commit": "e4e55d5c72b6e3ef425ffd2249d6d971ad799e6a",
+  "ignored_hostsrc_files": [
+    "SpireHost.Core/Boot/GameAssemblies.cs",
+    "SpireHost.Core/Engine/HostProfile.cs",
+    "SpireHost.Obs/Vocab/SlotNameScan.cs"
+  ],
+  "tracked_upstream_sha256": {
+    "mod/src/Advisor/FrameSource.cs": "ecea9335c63afac22c9a265585e288df52342aee2041b5ec01613e04819114fd",
+    "mod/src/Decisions/Labels.cs": "32ac63906630dbdfb581118a76b6fd0019d2d88be08fdca4a97cf3bf4eae5c69",
+    "mod/src/Decisions/Rooms.cs": "6e896a1e787d49ed5e62bbbb7af53e7c14ca195fd231b413981cba67e7ea3f7d",
+    "mod/src/Decisions/Scanner.cs": "4915f1a37d0e4ccd11b4f3f372962e00b84479ce6be6a325414b5a3c2d5053d3",
+    "mod/Shim/RunContext.cs": "a54ccee038c2fe2d6b795d7145c0c61ae26e95429dbb54a6f41c3e187b13dd90",
+    "server/ux_guard.py": "567d08ee7e3fbcc8998a98b85fbf57d1b95230fb1bfc8b3137d59a771c7e6dec"
+  },
+  "notes": "Tracks the reviewed third_party/spire-advisor baseline. HostSrc (24 linked + 10 compile-time patched + 3 ignored = 37) and Game (3 linked + Assist.cs patched) auto-sync directly from the submodule; the 6 tracked files above are verified by LF-normalized SHA-256 so upstream edits never go unnoticed."
+}

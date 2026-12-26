@@ -50,6 +50,46 @@ def test_upstream_check_opens_one_issue_per_new_release(monkeypatch: pytest.Monk
     assert issues == ["Upstream SpireNet v9 is available"]
 
 
+def test_advisor_upstream_check_opens_deduped_release_and_commit_issues(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import check_spirenet_and_release as check
+
+    issues: list[str] = []
+    state = {"tag": "v1.9.0", "sha": "e4e55d5c72b6e3ef425ffd2249d6d971ad799e6a"}
+    monkeypatch.setattr(check, "LOG_DIR", tmp_path)
+
+    def fake_capture(command: list[str], **_kwargs) -> str:
+        if command[1] == "api" and command[2].endswith("/releases/latest"):
+            return json.dumps({"tag_name": state["tag"]})
+        if command[1] == "api" and command[2].endswith("/commits/main"):
+            return json.dumps({"sha": state["sha"]})
+        return json.dumps([{"title": title} for title in issues])
+
+    monkeypatch.setattr(check, "capture", fake_capture)
+    monkeypatch.setattr(check, "run", lambda command, **_: issues.append(command[command.index("--title") + 1]))
+
+    manifest = {"integrated_tag": "v1.9.0", "integrated_commit": "e4e55d5c72b6e3ef425ffd2249d6d971ad799e6a"}
+    check.report_advisor_upstream(manifest, dry_run=False)
+    assert issues == []
+
+    # Commits ahead on main without a new release open a single open tracking issue.
+    state["sha"] = "1111111122222222333333334444444455555555"
+    check.report_advisor_upstream(manifest, dry_run=False)
+    state["sha"] = "aaaaaaaa22222222333333334444444455555555"
+    check.report_advisor_upstream(manifest, dry_run=False)
+    assert issues == ["Upstream spire-advisor has new commits since v1.9.0 (11111111)"]
+
+    # New release tag opens exactly one issue per tag.
+    state["tag"] = "v1.10.0"
+    check.report_advisor_upstream(manifest, dry_run=False)
+    check.report_advisor_upstream(manifest, dry_run=False)
+    assert issues == [
+        "Upstream spire-advisor has new commits since v1.9.0 (11111111)",
+        "Upstream spire-advisor v1.10.0 is available",
+    ]
+
+
 @pytest.mark.parametrize("skipped", ["--no-workshop", "--no-i18n"])
 def test_release_stops_before_tagging_without_cmd_exe(monkeypatch: pytest.MonkeyPatch, skipped: str) -> None:
     import release

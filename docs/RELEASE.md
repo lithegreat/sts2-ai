@@ -74,9 +74,23 @@ WSL 中若 `git push` 无法读取 HTTPS 凭据，先运行一次 `gh auth setup
 
 ---
 
-## 4. 上游 SpireNet 模型检查与多人模型发布
+## 4. 上游 SpireNet / SpireAdvisor 同步检查与多人模型发布
 
-**上游检查**由 GitHub Actions 每周运行（[upstream-check.yml](../.github/workflows/upstream-check.yml)，周日 08:00 UTC，也可在 Actions 页面手动触发）。发现新版本时开一个 issue，每个版本只开一次。定时任务只用 GitHub Actions，不在本机创建计划任务或 cron。
+**上游监控**由 GitHub Actions 每日运行（[upstream-check.yml](../.github/workflows/upstream-check.yml)，每日 08:00 UTC，也可在 Actions 页面手动触发），同时检查 `YuuLuo/spirenet` 新 Release 以及 `YuuLuo/spire-advisor` 的新 Release 和 `main` 提交，并自动开去重 Issue。定时任务只用 GitHub Actions，不在本机创建计划任务或 cron。
+
+**同步 `third_party/spire-advisor` 工作流**：
+
+```bash
+# 校验全部本地同步不变量（加 --remote 同时对比 GitHub 上游状态）
+python scripts/sync_spire_advisor.py --check --remote
+
+# 拉取上游更新、自动重生成 UxGuardTables.g.cs、同步 PinnedVersion 并校验编译期补丁
+python scripts/sync_spire_advisor.py --update
+
+# 查看剩余 5 个本地覆写与 ux_guard.py 的上游精确 diff，人工合入后确认基线
+python scripts/sync_spire_advisor.py --diff
+python scripts/sync_spire_advisor.py --ack
+```
 
 **多人模型发布**需要本地权重与游戏程序集，GitHub 托管 runner 上没有，在本机手动运行：
 

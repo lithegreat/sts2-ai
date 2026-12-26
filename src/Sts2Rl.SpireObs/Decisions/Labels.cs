@@ -10,6 +10,7 @@ using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Rewards;
+using MegaCrit.Sts2.Core.Runs;
 using SpireHost.Driver;
 
 namespace SpireAdvisor.Decisions;
@@ -175,6 +176,11 @@ public static class Labels
             case RefKind.RestOption:
             {
                 RestSiteOption o = a.Source.RestOption;
+                if (o is MendRestSiteOption)
+                {
+                    string targetName = MendTargetName(d, a.Aux);
+                    return string.IsNullOrEmpty(targetName) ? Text(o.Title) : Text(o.Title) + " -> " + targetName;
+                }
                 return o.OptionId switch
                 {
                     "HEAL" => L("Heal"),
@@ -205,6 +211,23 @@ public static class Labels
             default:
                 return a.Source.ToString();
         }
+    }
+
+    private static string MendTargetName(Decision d, int targetSeat)
+    {
+        IReadOnlyList<Player>? players = d.Episode?.Run?.Players ?? RunManager.Instance?.DebugOnlyGetState()?.Players;
+        if (players == null || targetSeat < 0 || targetSeat >= players.Count)
+        {
+            return targetSeat >= 0 ? $"P{targetSeat + 1}" : "";
+        }
+        Player target = players[targetSeat];
+        string name = target.Creature?.Name ?? "";
+        if (!string.IsNullOrEmpty(name))
+        {
+            return name;
+        }
+        string title = Text(target.Character?.Title);
+        return !string.IsNullOrEmpty(title) ? title : $"P{targetSeat + 1}";
     }
 
     private static string Select(CardSelectKind? kind, string card) => kind switch

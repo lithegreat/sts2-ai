@@ -44,8 +44,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Checkout SpireNet submodule
-        run: git submodule update --init --depth 1 third_party/spirenet
+      - name: Checkout SpireNet & SpireAdvisor submodules
+        run: git submodule update --init --depth 1 third_party/spirenet third_party/spire-advisor
 
       - name: Setup Python 3.12
         uses: actions/setup-python@v5

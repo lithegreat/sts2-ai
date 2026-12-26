@@ -540,8 +540,20 @@ public static class RoomDecisions
         d.Reset(DecisionKind.Rest, null, actingSeat: seat, context: context);
         for (int i = 0; i < options.Count; i++)
         {
-            if (!options[i].IsEnabled || options[i] is MendRestSiteOption)
+            if (!options[i].IsEnabled)
             {
+                continue;
+            }
+            if (options[i] is MendRestSiteOption)
+            {
+                // One action per teammate seat, matching SpireHost.Driver.Rooms/Rest.cs (aux = target seat).
+                for (int t = 0; t < run.Players.Count; t++)
+                {
+                    if (t != seat)
+                    {
+                        d.Add(Verb.ChooseOption, seat, GameRef.OfRestOption(options[i], i), aux: t);
+                    }
+                }
                 continue;
             }
             d.Add(Verb.ChooseOption, seat, GameRef.OfRestOption(options[i], i));

@@ -10,6 +10,7 @@ using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Events;
 using MegaCrit.Sts2.Core.Factories;
+using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Cards;
@@ -90,7 +91,7 @@ public sealed record ActionForecast(int ActionId, IReadOnlyList<WhatIfChange> Ou
     public ForecastKind Kind =>
         Odds != null ? ForecastKind.Expected
         : Outcomes.Count > 1 ? ForecastKind.Best
-        : Outcomes.Count == 1 && Outcomes[0].DiscardSlot != null ? ForecastKind.Discard
+        : Outcomes.Count == 1 && Outcomes[0].DiscardSlot != null && Outcomes[0].Potion == null ? ForecastKind.Discard
         : ForecastKind.Exact;
 }
 
@@ -127,7 +128,7 @@ public static class DeckWhatIf
             else if (Describe(d, i, player, run) is ActionForecast forecast)
             {
                 forecasts.Add(forecast);
-                comparable |= action.Verb != Verb.DiscardPotion;
+                comparable |= action.Verb != Verb.DiscardPotion || forecast.Kind != ForecastKind.Discard;
             }
         }
         // "Leaving it" is only worth showing next to something to compare it with; holding a potion is not that.
@@ -362,7 +363,7 @@ public static class DeckWhatIf
         {
             int slot = action.Source.Index;
             return action.Source.PotionOwner == player
-                ? new ActionForecast(actionId, [new WhatIfChange($"Discard:{slot}") { DiscardSlot = slot }])
+                ? DescribePotionDiscard(d, actionId, slot, player, run)
                 : null;
         }
         if (action.Verb == Verb.SelectCard && source is CardModel selected
@@ -395,6 +396,62 @@ public static class DeckWhatIf
             _ => null,
         };
         return outcomes is { Count: > 0 } ? new ActionForecast(actionId, outcomes) : null;
+    }
+
+    private static ActionForecast DescribePotionDiscard(Decision d, int actionId, int slot, Player player, RunState run)
+    {
+        if (!player.HasOpenPotionSlots)
+        {
+            List<WhatIfChange>? swaps = null;
+            if (d.Kind == DecisionKind.Reward && d.Context is RewardContext rc && rc.Set != null)
+            {
+                List<Reward> rewards = rc.Set.Rewards;
+                for (int i = 0; i < rewards.Count; i++)
+                {
+                    Reward r = rewards[i];
+                    if (r.SuccessfullySelected || r is LinkedRewardSet || r.ParentRewardSet != null)
+                    {
+                        continue;
+                    }
+                    if (r is PotionReward { Potion: { } potion }
+                        && Hook.ShouldProcurePotion(run, player.Creature.CombatState, potion, player))
+                    {
+                        swaps ??= new List<WhatIfChange>();
+                        swaps.Add(new WhatIfChange($"Swap:{slot}:{potion.Id.Entry}:0")
+                        {
+                            DiscardSlot = slot,
+                            Potion = potion,
+                            Cost = 0,
+                        });
+                    }
+                }
+            }
+            else if (d.Kind == DecisionKind.Shop && d.Context is ShopContext sc && sc.Inventory != null)
+            {
+                List<MerchantEntry> entries = sc.Inventory.AllEntries;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    if (entries[i] is MerchantPotionEntry { IsStocked: true, EnoughGold: true, Model: { } potion } pe
+                        && Hook.ShouldProcurePotion(run, player.Creature.CombatState, potion, player))
+                    {
+                        swaps ??= new List<WhatIfChange>();
+                        swaps.Add(new WhatIfChange($"Swap:{slot}:{potion.Id.Entry}:{pe.Cost}")
+                        {
+                            DiscardSlot = slot,
+                            Potion = potion,
+                            Cost = pe.Cost,
+                        });
+                    }
+                }
+            }
+
+            if (swaps is { Count: > 0 })
+            {
+                return new ActionForecast(actionId, swaps);
+            }
+        }
+
+        return new ActionForecast(actionId, [new WhatIfChange($"Discard:{slot}") { DiscardSlot = slot }]);
     }
 
     private static WhatIfChange? SelectionChange(Decision d, LegalAction action)

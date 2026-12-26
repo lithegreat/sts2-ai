@@ -14,6 +14,7 @@ from release_common import (
 )
 
 UPSTREAM_FILE = REPO_ROOT / "schemas/spirenet/upstream_release.json"
+ADVISOR_SYNC_FILE = REPO_ROOT / "schemas/spirenet/spire_advisor_sync.json"
 STATE_FILE = REPO_ROOT / "artifacts/release_state.json"
 LOG_DIR = REPO_ROOT / "artifacts/logs"
 
@@ -66,6 +67,85 @@ def report_upstream(upstream: dict, *, dry_run: bool) -> None:
         run(["gh", "issue", "create", "--title", title, "--body", body])
 
 
+def check_advisor_upstream(advisor: dict) -> tuple[str, str, str, str]:
+    """(integrated_tag, latest_tag, integrated_commit, latest_commit)."""
+    integrated_tag = str(advisor.get("integrated_tag", ""))
+    integrated_commit = str(advisor.get("integrated_commit", ""))
+    repository = advisor.get("repository", "YuuLuo/spire-advisor")
+
+    latest_tag = ""
+    raw_rel = capture(["gh", "api", f"repos/{repository}/releases/latest"])
+    if raw_rel:
+        latest_tag = str(json.loads(raw_rel).get("tag_name", ""))
+    else:
+        log(f"[WARN] Could not query gh api repos/{repository}/releases/latest")
+
+    latest_commit = ""
+    raw_commit = capture(["gh", "api", f"repos/{repository}/commits/main"])
+    if raw_commit:
+        latest_commit = str(json.loads(raw_commit).get("sha", ""))
+    else:
+        log(f"[WARN] Could not query gh api repos/{repository}/commits/main")
+
+    if latest_tag and latest_tag != integrated_tag:
+        log(f"[NEW SPIRE-ADVISOR RELEASE] {repository} latest={latest_tag} (integrated={integrated_tag})")
+    elif latest_commit and integrated_commit and latest_commit != integrated_commit:
+        log(f"[NEW SPIRE-ADVISOR COMMIT] {repository} main={latest_commit[:10]} (integrated={integrated_commit[:10]})")
+    elif latest_tag:
+        log(f"spire-advisor upstream is up to date ({integrated_tag} @ {integrated_commit[:10]}).")
+    return integrated_tag, latest_tag, integrated_commit, latest_commit
+
+
+def report_advisor_upstream(advisor: dict, *, dry_run: bool) -> None:
+    """For CI: open one deduplicated issue when YuuLuo/spire-advisor publishes a new release or main commits."""
+    if not advisor:
+        return
+    integrated_tag, latest_tag, integrated_commit, latest_commit = check_advisor_upstream(advisor)
+    if not latest_tag or not latest_commit:
+        raise ScriptError("Could not query latest upstream spire-advisor release/commit")
+
+    repository = advisor.get("repository", "YuuLuo/spire-advisor")
+    if latest_tag != integrated_tag:
+        title = f"Upstream spire-advisor {latest_tag} is available"
+        listed = capture(["gh", "issue", "list", "--state", "all", "--limit", "200", "--json", "title"])
+        if listed is None:
+            raise ScriptError("Could not list GitHub issues")
+        if any(issue["title"] == title for issue in json.loads(listed)):
+            log(f"An issue for spire-advisor {latest_tag} already exists.")
+            return
+        body = (
+            f"Integrated: `{integrated_tag}` (`{integrated_commit[:10]}`). "
+            f"Latest: [`{latest_tag}`](https://github.com/{repository}/releases/tag/{latest_tag}) (`{latest_commit[:10]}`).\n\n"
+            "Sync workflow:\n"
+            f"1. `python scripts/sync_spire_advisor.py --update --ref {latest_tag}`\n"
+            "2. `python scripts/sync_spire_advisor.py --diff` (review any changed tracked overrides)\n"
+            "3. `python scripts/sync_spire_advisor.py --ack`\n"
+            "4. Verify with `pytest tests/test_ux_guard_sync.py` and `python scripts/package_player_mod.py`."
+        )
+    elif integrated_commit and latest_commit != integrated_commit:
+        prefix = "Upstream spire-advisor has new commits since "
+        listed = capture(["gh", "issue", "list", "--state", "open", "--limit", "200", "--json", "title"])
+        if listed is None:
+            raise ScriptError("Could not list open GitHub issues")
+        if any(issue["title"].startswith(prefix) for issue in json.loads(listed)):
+            log("An open issue tracking newer spire-advisor main commits already exists.")
+            return
+        title = f"{prefix}{integrated_tag} ({latest_commit[:8]})"
+        body = (
+            f"Integrated: `{integrated_tag}` (`{integrated_commit[:10]}`). "
+            f"Upstream `main` HEAD: [`{latest_commit[:10]}`](https://github.com/{repository}/compare/{integrated_commit[:10]}...{latest_commit[:10]}).\n\n"
+            "Run `python scripts/sync_spire_advisor.py --update` and `python scripts/sync_spire_advisor.py --diff` "
+            "to inspect whether any bug fixes or encoder changes should be synced."
+        )
+    else:
+        return
+
+    if dry_run:
+        log(f"[DRY-RUN] Would open issue: {title}")
+    else:
+        run(["gh", "issue", "create", "--title", title, "--body", body])
+
+
 def sha256(path: str) -> str:
     with open(path, "rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
@@ -88,12 +168,16 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     upstream = read_json(UPSTREAM_FILE) if UPSTREAM_FILE.is_file() else {}
+    advisor = read_json(ADVISOR_SYNC_FILE) if ADVISOR_SYNC_FILE.is_file() else {}
     if args.upstream_only:
         report_upstream(upstream, dry_run=args.dry_run)
+        report_advisor_upstream(advisor, dry_run=args.dry_run)
         return
 
     log("=== SpireNet & Co-op Release Check ===")
     integrated, latest = check_upstream(upstream)
+    if advisor:
+        check_advisor_upstream(advisor)
 
     # The co-op checkpoints packaging will ship, with their own blind-eval records.
     output = capture(

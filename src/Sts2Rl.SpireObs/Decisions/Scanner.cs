@@ -174,7 +174,7 @@ public sealed class Scanner
         _lastCombatRound = -1;
         Context?.DrawKnowledge.Clear();
         DrawKnowledgeTracker.ResetTransientState();
-        IntentTracker.Clear();
+        SpireObsBridge.ClearIntentTracker();
         AsyncActivityTracker.Clear();
         SelectionCapture.PruneForRun(run);
         if (run != null && ReferenceEquals(run, _run))
@@ -207,7 +207,7 @@ public sealed class Scanner
             _lastCombatRound = -1;
             SelectionCapture.PruneForRun(run);
             AsyncActivityTracker.Clear();
-            IntentTracker.Clear();
+            SpireObsBridge.ClearIntentTracker();
             if (!fromHook)
             {
                 DrawKnowledgeTracker.ResetTransientState();
@@ -273,7 +273,7 @@ public sealed class Scanner
             {
                 Context?.DrawKnowledge.Clear();
                 DrawKnowledgeTracker.ResetTransientState();
-                IntentTracker.Clear();
+                SpireObsBridge.ClearIntentTracker();
                 AsyncActivityTracker.Clear();
                 SelectionCapture.PruneForRun(run);
             }
@@ -583,7 +583,7 @@ public sealed class Scanner
         NRestSiteRoom? rest = nrun.RestSiteRoom;
         if (rest != null && run.CurrentRoom is RestSiteRoom)
         {
-            if (rest._roomExiting)
+            if (rest._roomExiting || NTargetManager.Instance?.IsInSelection == true)
             {
                 r.Note = "rest";
                 return false;

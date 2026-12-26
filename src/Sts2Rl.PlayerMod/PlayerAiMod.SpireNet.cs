@@ -7,7 +7,12 @@ using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.Events;
@@ -18,6 +23,7 @@ using SpireAdvisor.Advisor;
 using SpireAdvisor.Decisions;
 using SpireAdvisor.Game;
 using SpireHost.Driver;
+using SpireHost.Obs.Schema;
 using Sts2Rl.Inference;
 using Sts2Rl.Inference.SpireNet;
 
@@ -25,13 +31,23 @@ namespace Sts2AiAutoPlay;
 
 public static partial class PlayerAiMod
 {
+    private sealed class SkippedCardRewardEntry
+    {
+        public List<CardCreationResult> SeenOptions { get; init; } = new();
+        public List<CardRewardAlternative> SeenAlternatives { get; init; } = new();
+        public Dictionary<string, int> MutatingRelics { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+        public string CheckedStateSig { get; set; } = string.Empty;
+        public bool Unblocked { get; set; }
+    }
+
     private static readonly Dictionary<string, SpireNetModel> SnmCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, Task<SpireNetModel>> SnmLoads = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, string> SnmLoadErrors = new(StringComparer.OrdinalIgnoreCase);
     private static readonly SpireNetCycleGuard SpireCycleGuard = new();
     private static readonly SpireNetPredictionCache SpirePredictionCache = new();
     private static readonly CoopYieldGuard CoopYield = new();
-    private static readonly HashSet<CardReward> SkippedCardRewards = new();
+    private static readonly ShopPotionPurchaseTracker ShopPotionTracker = new();
+    private static readonly Dictionary<CardReward, SkippedCardRewardEntry> SkippedCardRewards = new();
 
     private static FrameSource? _spireFrameSource;
     private static Scanner? _spireScanner;
@@ -51,7 +67,8 @@ public static partial class PlayerAiMod
     private static long _lastSpireDispatchedAtMs;
     private static RewardsSet? _trackedRewardsSet;
     private static CardReward? _lastViewedCardReward;
-    private static int _trackedRelicCount;
+    private static List<CardCreationResult>? _lastViewedCardRewardOptions;
+    private static List<CardRewardAlternative>? _lastViewedCardRewardAlts;
 
     private static void InitSpireNetSubsystem(ModStorage storage)
     {
@@ -79,7 +96,7 @@ public static partial class PlayerAiMod
                 IntentTracker.Install(harmony);
                 PreviewCloneGuard.Install(harmony);
                 AsyncActivityTracker.Install(harmony);
-                DrawKnowledgeTracker.RunContextProvider = () => _spireScanner?.Context;
+                SpireAdvisor.SpireObsBridge.RunContextProvider = () => _spireScanner?.Context;
                 DrawKnowledgeTracker.Install(harmony);
                 _spireHooksInstalled = true;
             }
@@ -224,20 +241,95 @@ public static partial class PlayerAiMod
         _lastSpireDispatchedAtMs = 0;
         _trackedRewardsSet = null;
         _lastViewedCardReward = null;
-        _trackedRelicCount = 0;
+        _lastViewedCardRewardOptions = null;
+        _lastViewedCardRewardAlts = null;
         SkippedCardRewards.Clear();
         SpireCycleGuard.Reset();
+        ShopPotionTracker.Reset();
         Neutral.Reset();
         CoopYield.Reset();
         Assist.CurrentSelection = null;
         _overlay?.ResetEvaluation();
     }
 
-    private static void TrackCardRewardSkipState(Decision decision, Player localPlayer)
+    private static string ComputeRewardRecheckSignature(Player player)
+    {
+        var relicPart = string.Join(",", player.Relics.Select(r => $"{r.Id.Entry}:{r.DisplayAmount}"));
+        var deckPart = string.Join(",", player.Deck.Cards.Select(DeckWhatIf.KeyOf));
+        return relicPart + "|" + deckPart;
+    }
+
+    private static List<string> CollectOwnedRelicIds(Player player)
+    {
+        var ids = new List<string>(player.Relics.Count);
+        for (int i = 0; i < player.Relics.Count; i++)
+        {
+            ids.Add(player.Relics[i].Id.Entry);
+        }
+        return ids;
+    }
+
+    private static void RecordSkippedCardReward(CardReward reward, Player localPlayer)
+    {
+        List<string> ownedRelics = CollectOwnedRelicIds(localPlayer);
+        SkippedCardRewards[reward] = new SkippedCardRewardEntry
+        {
+            SeenOptions = ReferenceEquals(reward, _lastViewedCardReward) && _lastViewedCardRewardOptions != null
+                ? new List<CardCreationResult>(_lastViewedCardRewardOptions)
+                : new List<CardCreationResult>(),
+            SeenAlternatives = ReferenceEquals(reward, _lastViewedCardReward) && _lastViewedCardRewardAlts != null
+                ? new List<CardRewardAlternative>(_lastViewedCardRewardAlts)
+                : new List<CardRewardAlternative>(),
+            MutatingRelics = UxGuardRules.CountMutatingRelics(ownedRelics),
+            CheckedStateSig = ComputeRewardRecheckSignature(localPlayer),
+            Unblocked = false,
+        };
+    }
+
+    private static bool PreInferSkippedCardRewardWantsSkip(
+        CardReward reward,
+        SkippedCardRewardEntry entry,
+        Decision rewardDecision,
+        int localSeat)
+    {
+        if (_spireFrameSource == null || _activeSnm == null || _spireScanner == null
+            || rewardDecision.Episode == null
+            || entry.SeenOptions.Count == 0
+            || entry.SeenAlternatives.Count == 0)
+        {
+            return false;
+        }
+        try
+        {
+            Decision preDecision = SpireAdvisor.SpireObsBridge.BuildCardRewardPreInferDecision(
+                reward, entry.SeenOptions, entry.SeenAlternatives, rewardDecision.Episode, localSeat);
+            if (preDecision.Actions.Count == 0)
+            {
+                return false;
+            }
+            byte[] preBytes = _spireFrameSource.Encode(preDecision, _spireScanner.Episode, _spireStepId, 0);
+            SpireNetPrediction prePred = _activeSnm.Predict(SpireNetFrame.Parse(preBytes));
+            if (prePred.BestAction < 0 || prePred.BestAction >= preDecision.Actions.Count)
+            {
+                return false;
+            }
+            LegalAction best = preDecision.Actions[prePred.BestAction];
+            return best.Source.Kind == RefKind.CardRewardAlt
+                && string.Equals(best.Source.CardRewardAlt.OptionId, "Skip", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void TrackCardRewardSkipState(Decision decision, Player localPlayer, int localSeat)
     {
         if (decision.Kind == DecisionKind.CardReward && decision.Context is CardRewardContext crc)
         {
             _lastViewedCardReward = crc.Reward;
+            _lastViewedCardRewardOptions = crc.Options.ToList();
+            _lastViewedCardRewardAlts = crc.Alternatives.ToList();
             return;
         }
 
@@ -246,28 +338,67 @@ public static partial class PlayerAiMod
             if (!ReferenceEquals(rc.Set, _trackedRewardsSet))
             {
                 _trackedRewardsSet = rc.Set;
-                _trackedRelicCount = localPlayer.Relics.Count;
                 SkippedCardRewards.Clear();
                 _lastViewedCardReward = null;
+                _lastViewedCardRewardOptions = null;
+                _lastViewedCardRewardAlts = null;
             }
             else
             {
-                // Acquiring a new relic (e.g., Egg/Lens) on the same reward screen allows one fresh re-evaluation.
-                if (localPlayer.Relics.Count > _trackedRelicCount)
-                {
-                    _trackedRelicCount = localPlayer.Relics.Count;
-                    SkippedCardRewards.Clear();
-                }
-
                 // Returned from a CardReward screen to the same RewardsSet without picking a card -> mark skipped.
                 if (_lastViewedCardReward != null)
                 {
                     if (!_lastViewedCardReward.SuccessfullySelected
                         && rc.Set.Rewards.Contains(_lastViewedCardReward))
                     {
-                        SkippedCardRewards.Add(_lastViewedCardReward);
+                        RecordSkippedCardReward(_lastViewedCardReward, localPlayer);
                     }
                     _lastViewedCardReward = null;
+                    _lastViewedCardRewardOptions = null;
+                    _lastViewedCardRewardAlts = null;
+                }
+
+                // If player acquired a relic or modified the deck on this same RewardsSet, re-check skipped CardRewards:
+                // mutating relics (Egg/Lens/Glitter/etc.) unblock immediately; non-mutating relics run 1-step pre-inference
+                // on the already-seen offers so the screen is never re-opened pointlessly if the model still skips.
+                if (SkippedCardRewards.Count > 0)
+                {
+                    string curSig = ComputeRewardRecheckSignature(localPlayer);
+                    Dictionary<string, int> curMutating = UxGuardRules.CountMutatingRelics(CollectOwnedRelicIds(localPlayer));
+                    List<CardReward>? toRemove = null;
+                    foreach (var kv in SkippedCardRewards)
+                    {
+                        CardReward cr = kv.Key;
+                        SkippedCardRewardEntry entry = kv.Value;
+                        if (cr.SuccessfullySelected || !rc.Set.Rewards.Contains(cr))
+                        {
+                            toRemove ??= new List<CardReward>();
+                            toRemove.Add(cr);
+                            continue;
+                        }
+                        if (entry.Unblocked || string.Equals(entry.CheckedStateSig, curSig, StringComparison.Ordinal))
+                        {
+                            continue;
+                        }
+                        if (UxGuardRules.HasNewMutatingRelic(entry.MutatingRelics, curMutating))
+                        {
+                            toRemove ??= new List<CardReward>();
+                            toRemove.Add(cr);
+                            continue;
+                        }
+                        entry.CheckedStateSig = curSig;
+                        if (!PreInferSkippedCardRewardWantsSkip(cr, entry, decision, localSeat))
+                        {
+                            entry.Unblocked = true;
+                        }
+                    }
+                    if (toRemove != null)
+                    {
+                        for (int i = 0; i < toRemove.Count; i++)
+                        {
+                            SkippedCardRewards.Remove(toRemove[i]);
+                        }
+                    }
                 }
             }
             return;
@@ -276,10 +407,123 @@ public static partial class PlayerAiMod
         if (decision.Kind != DecisionKind.Map)
         {
             _lastViewedCardReward = null;
+            _lastViewedCardRewardOptions = null;
+            _lastViewedCardRewardAlts = null;
         }
     }
 
-    private static List<int> BuildSpireNetExtraBans(Decision decision, int localSeat)
+    private static PotionDiscardScene ToPotionDiscardScene(DecisionKind kind) => kind switch
+    {
+        DecisionKind.Combat => PotionDiscardScene.Combat,
+        DecisionKind.Map => PotionDiscardScene.Map,
+        DecisionKind.Rest => PotionDiscardScene.Rest,
+        DecisionKind.Reward => PotionDiscardScene.Reward,
+        DecisionKind.Shop => PotionDiscardScene.Shop,
+        DecisionKind.Event => PotionDiscardScene.Event,
+        _ => PotionDiscardScene.Other,
+    };
+
+    private static Dictionary<int, string> SnapshotOwnedPotions(Player player)
+    {
+        var owned = new Dictionary<int, string>();
+        IReadOnlyList<PotionModel?> slots = player.PotionSlots;
+        for (int i = 0; i < slots.Count; i++)
+        {
+            if (slots[i] is { } p && !p.HasBeenRemovedFromState)
+            {
+                owned[i] = p.Id.Entry;
+            }
+        }
+        return owned;
+    }
+
+    private static bool HasUnclaimedProcurablePotionReward(Decision decision, RunState run, Player localPlayer)
+    {
+        if (decision.Context is not RewardContext rc || rc.Set == null)
+        {
+            return false;
+        }
+        List<Reward> rewards = rc.Set.Rewards;
+        for (int i = 0; i < rewards.Count; i++)
+        {
+            Reward r = rewards[i];
+            if (r.SuccessfullySelected || r is LinkedRewardSet || r.ParentRewardSet != null)
+            {
+                continue;
+            }
+            if (r is PotionReward { Potion: { } potion }
+                && Hook.ShouldProcurePotion(run, localPlayer.Creature.CombatState, potion, localPlayer))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool ShopHasAffordableProcurablePotion(Decision decision, RunState run, Player localPlayer)
+    {
+        if (decision.Context is not ShopContext sc || sc.Inventory == null)
+        {
+            return false;
+        }
+        List<MerchantEntry> entries = sc.Inventory.AllEntries;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (entries[i] is MerchantPotionEntry { IsStocked: true, EnoughGold: true, Model: { } potion }
+                && Hook.ShouldProcurePotion(run, localPlayer.Creature.CombatState, potion, localPlayer))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool EventHasPotionOption(Decision decision, int localSeat)
+    {
+        if (decision.Context is not EventContext ec || ec.Finished)
+        {
+            return false;
+        }
+        var clickableOptionIndices = new HashSet<int>();
+        for (int i = 0; i < decision.Actions.Count; i++)
+        {
+            LegalAction a = decision.Actions[i];
+            if (a.Seat == localSeat && a.Verb == Verb.ChooseOption && a.Source.Kind == RefKind.EventOption)
+            {
+                clickableOptionIndices.Add(a.Source.Index);
+            }
+        }
+        for (int k = 0; k < ec.Options.Count; k++)
+        {
+            EventOptionInfo opt = ec.Options[k];
+            if (opt.Synthesized || opt.Index < 0 || opt.IsLocked || opt.IsProceed)
+            {
+                continue;
+            }
+            if (clickableOptionIndices.Count > 0 && !clickableOptionIndices.Contains(opt.Index))
+            {
+                continue;
+            }
+            if (!string.IsNullOrEmpty(opt.TextKey) && PotionDiscardGuard.EventPotionOptionKeys.Contains(opt.TextKey))
+            {
+                return true;
+            }
+            if (opt.Relic != null && PotionDiscardGuard.PotionGrantingRelics.Contains(opt.Relic.Id.Entry))
+            {
+                return true;
+            }
+            for (int m = 0; m < opt.Models.Count; m++)
+            {
+                if (opt.Models[m] is RelicModel rm && PotionDiscardGuard.PotionGrantingRelics.Contains(rm.Id.Entry))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static List<int> BuildSpireNetExtraBans(Decision decision, RunState run, Player localPlayer, int localSeat)
     {
         var bans = new List<int>(4);
         int n = decision.Actions.Count;
@@ -298,7 +542,8 @@ public static partial class PlayerAiMod
                     && a.Verb == Verb.ChooseOption
                     && a.Source.Kind == RefKind.Reward
                     && a.Source.Reward is CardReward cr
-                    && SkippedCardRewards.Contains(cr))
+                    && SkippedCardRewards.TryGetValue(cr, out SkippedCardRewardEntry? skipEntry)
+                    && !skipEntry.Unblocked)
                 {
                     bans.Add(i);
                 }
@@ -310,82 +555,309 @@ public static partial class PlayerAiMod
             return bans;
         }
 
-        // 2. On Reward screen, claim unclaimed Gold / Relic rewards before opening CardReward.
-        if (decision.Kind == DecisionKind.Reward && GuardOptions.PrioritizeFreeRewards)
+        var ownedRelics = new List<string>(localPlayer.Relics.Count);
+        for (int r = 0; r < localPlayer.Relics.Count; r++)
         {
-            bool hasUnclaimedGoldOrRelic = false;
+            ownedRelics.Add(localPlayer.Relics[r].Id.Entry);
+        }
+
+        // 2. On Reward screen: claim BOWLER_HAT / DRAGON_FRUIT before Gold (unless ECTOPLASM),
+        //    and claim Gold / Relic before opening CardReward / SpecialCardReward.
+        if (decision.Kind == DecisionKind.Reward)
+        {
+            var rewardInfos = new List<RewardActionInfo>(n);
             for (int i = 0; i < n; i++)
             {
                 LegalAction a = decision.Actions[i];
-                if (a.Verb == Verb.ChooseOption
-                    && a.Source.Kind == RefKind.Reward
-                    && a.Source.Reward is GoldReward or RelicReward)
+                if (a.Seat != localSeat || a.Verb != Verb.ChooseOption || a.Source.Kind != RefKind.Reward)
                 {
-                    hasUnclaimedGoldOrRelic = true;
-                    break;
+                    continue;
                 }
-            }
-            if (hasUnclaimedGoldOrRelic)
-            {
-                for (int i = 0; i < n; i++)
+                RewardActionKind rk = a.Source.Reward switch
                 {
-                    LegalAction a = decision.Actions[i];
-                    if (a.Verb == Verb.ChooseOption
-                        && a.Source.Kind == RefKind.Reward
-                        && a.Source.Reward is CardReward
-                        && !bans.Contains(i))
-                    {
-                        bans.Add(i);
-                    }
+                    GoldReward => RewardActionKind.Gold,
+                    RelicReward => RewardActionKind.Relic,
+                    CardReward => RewardActionKind.Card,
+                    SpecialCardReward => RewardActionKind.SpecialCard,
+                    _ => RewardActionKind.Other,
+                };
+                string relicId = a.Source.Reward is RelicReward { Relic: { } rel } ? rel.Id.Entry : string.Empty;
+                rewardInfos.Add(new RewardActionInfo(i, rk, relicId));
+            }
+            List<int> rewardBans = UxGuardRules.GetRewardOrderingBans(rewardInfos, ownedRelics, GuardOptions.PrioritizeFreeRewards);
+            for (int i = 0; i < rewardBans.Count; i++)
+            {
+                if (!bans.Contains(rewardBans[i]))
+                {
+                    bans.Add(rewardBans[i]);
                 }
             }
         }
 
-        // 3. Block pointless DiscardPotion (combat / map / rest / reward without PotionReward).
-        if (GuardOptions.BlockPointlessPotionDiscard)
+        // 2b. On Event screen: avoid unsafe options (e.g., Trial.DoubleDown abandon-run loop).
+        if (decision.Kind == DecisionKind.Event)
         {
-            bool allowDiscard = decision.Kind == DecisionKind.Shop || decision.Kind == DecisionKind.Event;
-            if (decision.Kind == DecisionKind.Reward)
-            {
-                for (int i = 0; i < n; i++)
-                {
-                    LegalAction a = decision.Actions[i];
-                    if (a.Source.Kind == RefKind.Reward && a.Source.Reward is PotionReward)
-                    {
-                        allowDiscard = true;
-                        break;
-                    }
-                }
-            }
-            if (!allowDiscard)
-            {
-                for (int i = 0; i < n; i++)
-                {
-                    if (decision.Actions[i].Seat == localSeat
-                        && decision.Actions[i].Verb == Verb.DiscardPotion
-                        && !bans.Contains(i))
-                    {
-                        bans.Add(i);
-                    }
-                }
-            }
-        }
-
-        // 4. Commit-select: prevent Cancel loop on out-of-combat DeckUpgrade / DeckEnchant prompts.
-        if (decision.Kind == DecisionKind.CardSelect
-            && decision.Context is CardSelectContext csc
-            && csc.Kind is CardSelectKind.DeckUpgrade or CardSelectKind.DeckEnchant)
-        {
+            var eventOpts = new List<EventOptionActionInfo>(n);
             for (int i = 0; i < n; i++)
             {
-                if (decision.Actions[i].Verb == Verb.Cancel && !bans.Contains(i))
+                LegalAction a = decision.Actions[i];
+                if (a.Seat == localSeat && a.Verb == Verb.ChooseOption && a.Source.Kind == RefKind.EventOption)
                 {
-                    bans.Add(i);
+                    eventOpts.Add(new EventOptionActionInfo(i, a.Source.EventOption.TextKey));
+                }
+            }
+            List<int> unsafeEventBans = UxGuardRules.GetUnsafeEventOptionBans(eventOpts);
+            for (int i = 0; i < unsafeEventBans.Count; i++)
+            {
+                if (!bans.Contains(unsafeEventBans[i]))
+                {
+                    bans.Add(unsafeEventBans[i]);
+                }
+            }
+        }
+
+        // 3. Block pointless DiscardPotion (aligned with SpireAdvisor v1.9.0 ux_guard.py / cycle.py).
+        if (GuardOptions.BlockPointlessPotionDiscard)
+        {
+            var discardActions = new List<PotionSlotAction>();
+            var useActions = new List<PotionSlotAction>();
+            IReadOnlyList<PotionModel?> slots = localPlayer.PotionSlots;
+            for (int i = 0; i < n; i++)
+            {
+                LegalAction a = decision.Actions[i];
+                if (a.Seat != localSeat || a.Source.Kind != RefKind.PotionSlot)
+                {
+                    continue;
+                }
+                int slotIdx = a.Source.Index;
+                string pid = slotIdx >= 0 && slotIdx < slots.Count && slots[slotIdx] != null
+                    ? slots[slotIdx]!.Id.Entry
+                    : string.Empty;
+                if (a.Verb == Verb.DiscardPotion)
+                {
+                    discardActions.Add(new PotionSlotAction(i, slotIdx, pid));
+                }
+                else if (a.Verb == Verb.UsePotion)
+                {
+                    useActions.Add(new PotionSlotAction(i, slotIdx, pid));
+                }
+            }
+
+            if (discardActions.Count > 0)
+            {
+                PotionDiscardScene scene = ToPotionDiscardScene(decision.Kind);
+                EventContext? evCtx = decision.Kind == DecisionKind.Event ? decision.Context as EventContext : null;
+                var ctx = new PotionDiscardContext
+                {
+                    Scene = scene,
+                    BeltFull = localPlayer.MaxPotionCount > 0 && !localPlayer.HasOpenPotionSlots,
+                    OwnedRelicIds = ownedRelics,
+                    HasUnclaimedProcurablePotionReward = decision.Kind == DecisionKind.Reward
+                        && HasUnclaimedProcurablePotionReward(decision, run, localPlayer),
+                    ShopHasAffordableProcurablePotion = decision.Kind == DecisionKind.Shop
+                        && ShopHasAffordableProcurablePotion(decision, run, localPlayer),
+                    ShopBoughtSlots = decision.Kind == DecisionKind.Shop ? ShopPotionTracker.BoughtSlots : null,
+                    EventId = evCtx?.EventId,
+                    EventIsFinished = evCtx?.Finished ?? false,
+                    EventHasPotionOption = decision.Kind == DecisionKind.Event && EventHasPotionOption(decision, localSeat),
+                    DiscardActions = discardActions,
+                    UseActions = useActions,
+                };
+
+                List<int> discardBans = PotionDiscardGuard.GetBannedActionIndices(ctx);
+                for (int i = 0; i < discardBans.Count; i++)
+                {
+                    if (!bans.Contains(discardBans[i]))
+                    {
+                        bans.Add(discardBans[i]);
+                    }
+                }
+            }
+        }
+
+        // 4. CardSelect guardrails: prevent Cancel loop on DeckUpgrade/DeckEnchant and avoid duplicating Curses on Dolly's Mirror.
+        if (decision.Kind == DecisionKind.CardSelect && decision.Context is CardSelectContext csc)
+        {
+            if (csc.Kind is CardSelectKind.DeckUpgrade or CardSelectKind.DeckEnchant)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    if (decision.Actions[i].Verb == Verb.Cancel && !bans.Contains(i))
+                    {
+                        bans.Add(i);
+                    }
+                }
+            }
+
+            string promptFullKey = string.IsNullOrEmpty(csc.PromptKey)
+                ? string.Empty
+                : $"{csc.PromptTable}/{csc.PromptKey}";
+            if (string.Equals(promptFullKey, UxGuardRules.DollysMirrorPromptKey, StringComparison.Ordinal))
+            {
+                var candidates = new List<CardSelectCandidateInfo>(n);
+                for (int i = 0; i < n; i++)
+                {
+                    LegalAction a = decision.Actions[i];
+                    if (a.Seat == localSeat && a.Verb == Verb.SelectCard && a.Source.Object is CardModel cm)
+                    {
+                        candidates.Add(new CardSelectCandidateInfo(i, cm.Type == CardType.Curse));
+                    }
+                }
+                List<int> curseBans = UxGuardRules.GetDollysMirrorCurseBans(promptFullKey, candidates);
+                for (int i = 0; i < curseBans.Count; i++)
+                {
+                    if (!bans.Contains(curseBans[i]))
+                    {
+                        bans.Add(curseBans[i]);
+                    }
+                }
+            }
+
+            if (string.Equals(promptFullKey, UxGuardRules.GamblingChipPromptKey, StringComparison.Ordinal))
+            {
+                bool hasConfirm = false;
+                var chipCandidates = new List<FiddleChipCandidateInfo>(n);
+                for (int i = 0; i < n; i++)
+                {
+                    LegalAction a = decision.Actions[i];
+                    if (a.Seat != localSeat)
+                    {
+                        continue;
+                    }
+                    if (a.Verb == Verb.ConfirmSelection)
+                    {
+                        hasConfirm = true;
+                    }
+                    else if (a.Verb == Verb.SelectCard && a.Source.Object is CardModel cm)
+                    {
+                        bool hasSly = SpireAdvisor.SpireObsBridge.CardHasSly(cm);
+                        chipCandidates.Add(new FiddleChipCandidateInfo(i, cm.Id.Entry, hasSly));
+                    }
+                }
+                List<int> chipBans = UxGuardRules.GetFiddleGamblingChipBans(promptFullKey, ownedRelics, hasConfirm, chipCandidates);
+                for (int i = 0; i < chipBans.Count; i++)
+                {
+                    if (!bans.Contains(chipBans[i]))
+                    {
+                        bans.Add(chipBans[i]);
+                    }
                 }
             }
         }
 
         return bans;
+    }
+
+    private static SpireNetPrediction TryApplySafePoisonLethalOverride(
+        Decision decision,
+        SpireNetFrame parsedFrame,
+        RunState run,
+        int localSeat,
+        SpireNetPrediction pred)
+    {
+        if (!GuardOptions.Enabled
+            || decision.Kind != DecisionKind.Combat
+            || decision.Context is not CombatContext cc
+            || pred.BestAction < 0
+            || pred.BestAction >= decision.Actions.Count)
+        {
+            return pred;
+        }
+
+        LegalAction chosen = decision.Actions[pred.BestAction];
+        if (chosen.Seat != localSeat || chosen.Verb is not (Verb.PlayCard or Verb.DiscardPotion))
+        {
+            return pred;
+        }
+
+        int endTurnIdx = -1;
+        for (int i = 0; i < decision.Actions.Count; i++)
+        {
+            LegalAction a = decision.Actions[i];
+            if (a.Seat == localSeat && a.Verb == Verb.EndTurn)
+            {
+                endTurnIdx = i;
+                break;
+            }
+        }
+        if (endTurnIdx < 0 || endTurnIdx == pred.BestAction)
+        {
+            return pred;
+        }
+
+        int nCre = parsedFrame.RowCounts[SpireNetSchema.TCreatures];
+        var enemies = new List<EnemyPoisonSnapshot>(nCre);
+        for (int r = 0; r < nCre; r++)
+        {
+            int seat = parsedFrame.GetCell(SpireNetSchema.TCreatures, r, CreatureC.Seat);
+            if (seat < 0)
+            {
+                bool alive = parsedFrame.GetCell(SpireNetSchema.TCreatures, r, CreatureC.Alive) != 0;
+                int hp = parsedFrame.GetCell(SpireNetSchema.TCreatures, r, CreatureC.Hp);
+                int poisonNext = parsedFrame.GetCell(SpireNetSchema.TCreatures, r, CreatureC.PoisonNextTurn);
+                enemies.Add(new EnemyPoisonSnapshot(alive, hp, poisonNext));
+            }
+        }
+
+        var enemyPowers = new List<string>();
+        var playerPowers = new List<string>();
+        for (int i = 0; i < cc.Creatures.Count; i++)
+        {
+            Creature c = cc.Creatures[i];
+            if (i >= cc.AllyCount)
+            {
+                for (int p = 0; p < c.Powers.Count; p++)
+                {
+                    enemyPowers.Add(c.Powers[p].Id.Entry);
+                }
+            }
+            else if (c.IsPlayer && c.IsAlive)
+            {
+                for (int p = 0; p < c.Powers.Count; p++)
+                {
+                    playerPowers.Add(c.Powers[p].Id.Entry);
+                }
+            }
+        }
+
+        var playerRelics = new List<string>();
+        var handCards = new List<string>();
+        var drawCards = new List<string>();
+        for (int s = 0; s < run.Players.Count; s++)
+        {
+            Player p = run.Players[s];
+            for (int r = 0; r < p.Relics.Count; r++)
+            {
+                playerRelics.Add(p.Relics[r].Id.Entry);
+            }
+            if (p.Creature.IsAlive && p.PlayerCombatState is { } pcs)
+            {
+                IReadOnlyList<CardModel> hand = pcs.Hand.Cards;
+                for (int h = 0; h < hand.Count; h++)
+                {
+                    handCards.Add(hand[h].Id.Entry);
+                }
+                IReadOnlyList<CardModel> draw = pcs.DrawPile.Cards;
+                for (int dr = 0; dr < draw.Count; dr++)
+                {
+                    drawCards.Add(draw[dr].Id.Entry);
+                }
+            }
+        }
+
+        var ctx = new PoisonLethalContext
+        {
+            EndTurnActionIndex = endTurnIdx,
+            Enemies = enemies,
+            AllEnemyPowerIds = enemyPowers,
+            AlivePlayerPowerIds = playerPowers,
+            PlayerRelicIds = playerRelics,
+            HandCardIds = handCards,
+            DrawCardIds = drawCards,
+        };
+        return UxGuardRules.IsSafePoisonLethal(ctx)
+            ? UxGuardRules.ApplyPoisonLethalOverride(pred, endTurnIdx)
+            : pred;
     }
 
     /// <summary>
@@ -607,7 +1079,12 @@ public static partial class PlayerAiMod
             return true;
         }
 
-        TrackCardRewardSkipState(scan.Decision, localPlayer);
+        TrackCardRewardSkipState(scan.Decision, localPlayer, scan.LocalSeat);
+        ShopPotionTracker.Sync(
+            ToPotionDiscardScene(scan.Decision.Kind),
+            run.TotalFloor,
+            localPlayer.Gold,
+            SnapshotOwnedPotions(localPlayer));
 
         byte[] frameBytes;
         long encodeStart = Stopwatch.GetTimestamp();
@@ -625,7 +1102,7 @@ public static partial class PlayerAiMod
         ulong frameHash = FrameSource.ContentHash(frameBytes);
         SpireNetFrame parsedFrame = SpireNetFrame.Parse(frameBytes);
         SpireNetRoomKey roomKey = SpireNetCycleGuard.ExtractRoomKey(parsedFrame, _spireScanner.Episode);
-        List<int> extraBans = BuildSpireNetExtraBans(scan.Decision, scan.LocalSeat);
+        List<int> extraBans = BuildSpireNetExtraBans(scan.Decision, run, localPlayer, scan.LocalSeat);
         int[] bannedActions = SpireCycleGuard.Observe(
             frameHash,
             roomKey,
@@ -734,6 +1211,11 @@ public static partial class PlayerAiMod
             CoopYield.Reset();
         }
 
+        if (!shouldYieldToTeammate)
+        {
+            displayPred = TryApplySafePoisonLethalOverride(scan.Decision, parsedFrame, run, scan.LocalSeat, displayPred);
+        }
+
         if (unknownCards.Length > 0 && !(bannerIsError && bannerText.Length > 0))
         {
             string warning = strings.WarnUnknownCards(unknownCards);
@@ -802,12 +1284,19 @@ public static partial class PlayerAiMod
             _lastSpireDispatchedAction = chosen;
             _lastSpireDispatchedAtMs = nowMs;
             SpireCycleGuard.RecordDispatched(frameHash, chosen, parsedFrame.InCombat, parsedFrame.Kind);
+            if (scan.Decision.Kind == DecisionKind.Shop
+                && scan.Decision.Actions[chosen].Verb == Verb.ChooseOption
+                && scan.Decision.Actions[chosen].Source.Kind == RefKind.ShopEntry
+                && scan.Decision.Actions[chosen].Source.ShopEntry is MerchantPotionEntry { Model: { } boughtPot })
+            {
+                ShopPotionTracker.RecordPendingPurchase(SnapshotOwnedPotions(localPlayer), boughtPot.Id.Entry);
+            }
             if (scan.Decision.Kind == DecisionKind.CardReward
                 && scan.Decision.Context is CardRewardContext skipCtx
                 && scan.Decision.Actions[chosen].Source.Kind == RefKind.CardRewardAlt
                 && string.Equals(scan.Decision.Actions[chosen].Source.CardRewardAlt.OptionId, "Skip", StringComparison.OrdinalIgnoreCase))
             {
-                SkippedCardRewards.Add(skipCtx.Reward);
+                RecordSkippedCardReward(skipCtx.Reward, localPlayer);
             }
             await ExecuteSpireNetActionAsync(scan.Decision, chosen, scan.LocalSeat, genBefore);
         }

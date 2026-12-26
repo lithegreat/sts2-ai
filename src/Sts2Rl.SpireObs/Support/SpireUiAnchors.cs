@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using Godot;
 using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes;
@@ -20,6 +22,7 @@ using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
+using MegaCrit.Sts2.Core.Runs;
 using SpireAdvisor.Advisor;
 using SpireAdvisor.Decisions;
 using SpireAdvisor.Game;
@@ -65,6 +68,8 @@ public static class SpireUiAnchors
                     : act.Verb == Verb.DiscardPotion ? new[] { FindPotionButton(act) }
                     : d.Kind == DecisionKind.CardSelect && act.Verb == Verb.SelectCard
                     ? FindSelectionCards(d, act, searches)
+                    : d.Kind == DecisionKind.Rest && act.Verb == Verb.ChooseOption && act.Source.Object is MendRestSiteOption
+                    ? FindMendControls(d, act, searches)
                     : new[] { FindControlForAction(d, act, searches) };
             }
             catch
@@ -247,6 +252,34 @@ public static class SpireUiAnchors
             DecisionKind.Reward => action.Verb != Verb.Proceed,
             _ => false
         };
+    }
+
+    private static List<Control?> FindMendControls(Decision d, LegalAction a, Dictionary<(Node, Type), object> searches)
+    {
+        var controls = new List<Control?>(2);
+        NRestSiteRoom? rr = NRestSiteRoom.Instance;
+        if (rr == null || !GodotObject.IsInstanceValid(rr))
+        {
+            return controls;
+        }
+        Control? btn = Find<NRestSiteButton>(rr, searches)
+            .FirstOrDefault(b => GodotObject.IsInstanceValid(b) && ReferenceEquals(b.Option, a.Source.Object));
+        if (btn != null)
+        {
+            controls.Add(btn);
+        }
+        IReadOnlyList<Player>? players = d.Episode?.Run?.Players ?? RunManager.Instance?.DebugOnlyGetState()?.Players;
+        if (players != null && a.Aux >= 0 && a.Aux < players.Count)
+        {
+            Player target = players[a.Aux];
+            NRestSiteCharacter? tc = rr.GetCharacterForPlayer(target)
+                ?? rr.characterAnims.FirstOrDefault(c => GodotObject.IsInstanceValid(c) && c.Player == target);
+            if (tc?.Hitbox != null && GodotObject.IsInstanceValid(tc.Hitbox))
+            {
+                controls.Add(tc.Hitbox);
+            }
+        }
+        return controls;
     }
 
     private static List<T> Find<T>(Node root, Dictionary<(Node, Type), object> searches) where T : Node

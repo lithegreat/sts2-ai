@@ -12,8 +12,50 @@
     <DebugSymbols>false</DebugSymbols>
     <NoWarn>$(NoWarn);CS8632;CS0618;CS0436;CS1998;MSB3277;MSB3243</NoWarn>
     <SpirePublicizedDir>$(MSBuildThisFileDirectory)..\..\third_party\spirenet\host\publicized\</SpirePublicizedDir>
+    <SpireAdvisorModDir>$(MSBuildThisFileDirectory)..\..\third_party\spire-advisor\mod\</SpireAdvisorModDir>
     <GameDataDir>$(MSBuildThisFileDirectory)..\..\runtime\game\data_sts2_windows_x86_64\</GameDataDir>
   </PropertyGroup>
+
+  <Target Name="CheckSpireAdvisorSubmodule" BeforeTargets="BeforeCompile" Condition="!Exists('$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Schema/SchemaV1.cs')">
+    <Error Text="Missing third_party/spire-advisor submodule. Run: git submodule update --init third_party/spire-advisor" />
+  </Target>
+
+  <!-- Unmodified upstream HostSrc / Decisions / Game / Shim files compiled directly from third_party/spire-advisor.
+       Minimal PE-audit / WhatIf / co-op tweaks are applied at build time via UpstreamPatch.targets + upstream_patches.xml.
+       Only genuinely diverged multi-seat / i18n / ModStorage overrides live locally under src/Sts2Rl.SpireObs/. -->
+  <ItemGroup>
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Driver/DecisionContexts.cs" Link="HostSrc/SpireHost.Driver/DecisionContexts.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Driver/DecisionModel.cs" Link="HostSrc/SpireHost.Driver/DecisionModel.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Driver/DrawPileKnowledge.cs" Link="HostSrc/SpireHost.Driver/DrawPileKnowledge.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Driver/DriverApi.cs" Link="HostSrc/SpireHost.Driver/DriverApi.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Driver/HookCache.cs" Link="HostSrc/SpireHost.Driver/HookCache.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Driver.Combat/CardClassKey.cs" Link="HostSrc/SpireHost.Driver.Combat/CardClassKey.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Driver.Combat/CombatReadiness.cs" Link="HostSrc/SpireHost.Driver.Combat/CombatReadiness.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/FrameWriter.cs" Link="HostSrc/SpireHost.Obs/Encoding/FrameWriter.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Actions.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Actions.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Calc.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Calc.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Calc5.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Calc5.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Calc6.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Calc6.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Calc6r5.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Calc6r5.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Calc6r6.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Calc6r6.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Combat.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Combat.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Enums.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Enums.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Forecast.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Forecast.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Map.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Map.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Options.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Options.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/ObsEncoder.PublicV2.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.PublicV2.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Structured.cs" Link="HostSrc/SpireHost.Obs/Encoding/ObsEncoder.Structured.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Encoding/PublicCardKey.cs" Link="HostSrc/SpireHost.Obs/Encoding/PublicCardKey.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Schema/SchemaV1.cs" Link="HostSrc/SpireHost.Obs/Schema/SchemaV1.cs" />
+    <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Vocab/Templates.cs" Link="HostSrc/SpireHost.Obs/Vocab/Templates.cs" />
+    <Compile Include="$(SpireAdvisorModDir)Shim/IgnoresAccessChecksTo.cs" Link="Shim/IgnoresAccessChecksTo.cs" />
+    <Compile Include="$(SpireAdvisorModDir)src/Decisions/CardSelect.cs" Link="Decisions/CardSelect.cs" />
+    <Compile Include="$(SpireAdvisorModDir)src/Game/Capture.cs" Link="Game/Capture.cs" />
+    <Compile Include="$(SpireAdvisorModDir)src/Game/DrawKnowledgeTracker.cs" Link="Game/DrawKnowledgeTracker.cs" />
+    <Compile Include="$(SpireAdvisorModDir)src/Game/WinHistory.cs" Link="Game/WinHistory.cs" />
+  </ItemGroup>
+
+  <Import Project="UpstreamPatch.targets" />
 
   <ItemGroup>
     <Reference Include="sts2">

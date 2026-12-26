@@ -1,10 +1,11 @@
-name: SpireNet upstream check
+name: SpireNet & SpireAdvisor upstream check
 
-# Weekly check for new YuuLuo/spirenet releases; opens one issue per new release.
+# Daily check for new YuuLuo/spirenet and YuuLuo/spire-advisor releases/commits;
+# opens one deduplicated issue per new upstream change.
 # Co-op model packaging needs local weights and game assemblies, so it is not done here.
 on:
   schedule:
-    - cron: "0 8 * * 0" # Sundays 08:00 UTC
+    - cron: "0 8 * * *" # Daily 08:00 UTC
   workflow_dispatch:
 
 permissions:

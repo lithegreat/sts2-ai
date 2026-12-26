@@ -2,13 +2,33 @@
 
 本项目采用 [Semantic Versioning](https://semver.org/) 管理 Mod 版本：
 - Mod 代码与功能发版使用 `vX.Y.Z` tag（与 [Sts2AiAutoPlay.json](src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json) 的 `version` 严格一致），推送 tag 后自动触发 [release.yml](.github/workflows/release.yml)。
-- 多人模型包由 [check_spirenet_and_release.py](scripts/check_spirenet_and_release.py) 在本机手动发布，使用 `coop-models-YYYYMMDD-HHmm` tag；上游 SpireNet 版本检查由 [upstream-check.yml](.github/workflows/upstream-check.yml) 每周运行。
+- 多人模型包由 [check_spirenet_and_release.py](scripts/check_spirenet_and_release.py) 在本机手动发布，使用 `coop-models-YYYYMMDD-HHmm` tag；上游 SpireNet 与 spire-advisor 版本/提交检查由 [upstream-check.yml](.github/workflows/upstream-check.yml) 每日运行。
 
 每个版本建议包含：
 - **面向玩家（Steam 创意工坊公开评论 / ChangeNote）**：通俗易懂的中英双语更新摘要，可直接复制粘贴到创意工坊评论区。
 - **开发者变更**：技术改动与验证说明。
 
 ## [Unreleased]
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 修复药水栏已满且战后奖励有新药水时无法推荐丢弃旧药水换新药水的问题，并在丢药时估算完整换药（丢旧得新）的胜率变化。
+- 完善商店、事件与奖励界面的无意义丢药过滤：未满栏、商店无买得起的药水、事件不提供药水或已结束、或持有无法获取药水的遗物时不再推荐丢弃药水，并避免在商店买药后立刻丢弃刚买的药水；同时保留腰带扣、精致蕨叶、石化蟾蜍和混沌药水等合理丢药例外。
+- 联机营火现在支持推荐并执行治疗队友（Mend），并标注具体目标队友。
+- 补齐毒杀安全直结回合、提琴×赌博筹码 0 弃牌保护、多莉之镜禁复制诅咒，以及奖励页捡遗物后对已跳过选牌的静默预判（仍跳过时不再反复重开界面）。
+
+**English**
+- Fixed full-belt potion swapping on reward screens so the AI can recommend discarding an old potion to pick up a new reward potion, with full swap (discard + acquire) win rate change forecasts.
+- Tightened pointless potion-discard filtering across reward, shop, and event screens (requires a full belt and an obtainable/affordable potion, prevents discarding potions bought during the same shop visit, and preserves Belt Buckle, Delicate Frond, Petrified Toad, and Entropic Brew exemptions).
+- Co-op rest sites now support recommending and executing Mend (healing a teammate) with explicit target selection.
+- Added safe guaranteed poison-lethal instant EndTurn, Fiddle × Gambling Chip 0-discard safeguard, Dolly's Mirror anti-Curse copy ban, and post-relic 1-step pre-inference for skipped card rewards (keeps skipped screens closed when the model still skips).
+
+### 开发者变更
+- 新增 `Sts2Rl.Inference/PotionDiscardGuard.cs`（含 `ShopPotionPurchaseTracker`），对齐上游 SpireAdvisor v1.9.0 `ux_guard.py` / `cycle.py` 的全场景丢药过滤，并在 `PlayerAiMod.SpireNet.cs` 中直接检查 `RewardContext.Set.Rewards`、`ShopContext.Inventory.AllEntries` 与 `EventContext.Options`；`DeckWhatIf.cs` 满栏丢药在奖励/商店界面改为估算“丢旧得新”整体换药变化。
+- `RoomDecisions.Rest` 放开 `MendRestSiteOption` 并按上游训练协议为每位队友生成独立动作（`aux = targetSeat`）；同步补齐 `Labels.cs` 目标队友文案、`SpireUiAnchors.cs` 队友角色角标、`Scanner.cs` 选目标期间等待与 `Assist.Rest` 经 `NTargetManager` 自动选择目标队友。
+- 为 `export_spirenet.py` 与纯 .NET 9 推理引擎（`SpireNetModel.V22DrawTopSelect.cs`）完整移植上游 `draw_top_select_v1` 模块，更新 `schemas/spirenet/upstream_release.json`，并在 `test_spirenet_parity.py` 验证与 PyTorch fp32 数值强一致（误差 `< 5e-5`）。
+- 大幅降低与上游 `third_party/spire-advisor` 的重复维护成本并建立防漏同步体系：`Sts2Rl.SpireObs.csproj` 直接链接编译 `third_party/spire-advisor/mod/` 中 29 个未改动文件，并通过纯 .NET 9 MSBuild 目标（`UpstreamPatch.targets` + `upstream_patches.xml`）在编译期对 11 个仅需微小 PE/WhatIf/联机改动的上游文件（含全部 `HostSrc` 与 `Game/Assist.cs`）应用精确锚点补丁，净删 ~5,500 行本地上游副本，仅保留 5 个深度联机/多语言/内存加载覆写；新增 `schemas/spirenet/spire_advisor_sync.json` 与 `scripts/sync_spire_advisor.py`（支持 `--check`/`--diff`/`--update`/`--ack`），配合 `python/sts2_rl/codegen_ux_guard.py`、`python/tests/test_ux_guard_sync.py` 与每日运行的 `upstream-check.yml`（同时监控 `YuuLuo/spirenet` 与 `YuuLuo/spire-advisor` Release 和 `main` 提交），确保上游新增 `HostSrc`、锚点变化、`PinnedVersion`、`UxGuardTables.g.cs` 或剩余覆写基线发生任何变动时均被及时发现。
 
 ## [0.3.0] - 2026-12-26
 

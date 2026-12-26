@@ -23,13 +23,16 @@
    - 定时任务只用 GitHub Actions（`.github/workflows/`）；不要在本机创建计划任务、cron 或常驻服务。多人模型发布依赖本地权重，手动运行脚本。
    - 玩家端 Mod 必须保持纯托管 .NET 9（零原生 DLL / P/Invoke / `System.IO` / `System.Net` / 进程调用，全部读写经 `ModStorage`），并保证 `package_player_mod.py` 的 Steam Workshop 规则 1–5 PE 自检（`src/Sts2Rl.PeAudit`）通过。
    - 严禁向游戏原始安装目录或用户个人 Steam 存档写入任何测试/训练文件。
-5. **文档与代码同步**
+5. **上游最小化复用与防漂移（`third_party/spire-advisor`）**
+   - 复用上游代码严格遵循优先级：**`.csproj` 直接链接编译 > 代码生成（如 `codegen_ux_guard.py`） > 编译期精确锚点补丁（`UpstreamPatch.targets` + `upstream_patches.xml`，新增辅助逻辑放 `Support/` 或 `partial class`） > 本地完整覆写**；严禁为微小改动整份拷贝上游文件（`src/Sts2Rl.SpireObs/{HostSrc,Game}/` 禁止保留本地副本）。
+   - 上游 `HostSrc/` 全部 `.cs` 文件须 100% 纳入受控清单（直链 / 补丁 / `ignored_hostsrc_files`）；仅允许真正深度分叉的覆写保留本地文件，并与其对应上游文件及 `server/ux_guard.py` 一起在 `schemas/spirenet/spire_advisor_sync.json` 记录 SHA-256 基线，改动后通过 `python scripts/sync_spire_advisor.py --check` 与 `test_ux_guard_sync.py` 校验 0 漂移。
+6. **文档与代码同步**
    - 凡新增模块、改动架构/协议/导出格式、增删 CLI 参数或变更用户可见行为，必须在同一任务中及时更新 `README.md`、`README.zh-CN.md`、`docs/` 下对应分类文档（索引见 `docs/README.md`）与 `AGENTS.md`（保持 `AGENTS.md` 渐进式披露的精简结构）。
    - 创意工坊描述（`src/Sts2Rl.PlayerMod/workshop/description.txt` 与 `src/Sts2Rl.PlayerMod/workshop/i18n/` 下全部语言文件）分两处维护（默认的 `description.txt` 只用英文，内容与 `description.english.txt` 一致），改动须同步到全部语言，并在需要时通过 `scripts/sync_workshop_i18n.py` 校验/同步：
      - “主要功能”与胜率：只在有重要功能改变或内置模型胜率改变时于同一任务中更新；小型提示、修复（含性能、稳定性修复）不写入。
      - “最近更新”小节（开源致谢之前，前后用 `[hr][/hr]` 分隔）：每次更新时写入更新说明（含修复），只保留最近两个版本，取自 `CHANGELOG.md` 的面向玩家部分。
      - 改动说明（ChangeNote）：`release.py` 与 `sync_workshop_i18n.py` 上传时自动在首行加 `v版本号`，源文件里不要手写；每次发版更新 `workshop/i18n/metadata.json` 中各语言的 `changeNote`。
-6. **原子化 Git 提交**
+7. **原子化 Git 提交**
    - 每次提交只包含一个逻辑完整、可独立回滚的变更；提交前确认 `git status` 与 `git diff` 干净准确。
 
 ### 核心验证命令
@@ -54,8 +57,8 @@ python scripts/package_player_mod.py
 | 任务领域 | 关注目录 / 核心入口 | 修改前必读（第 2 层） | 最小验证范围 |
 |---|---|---|---|
 | **SpireNet 多人合作训练 / 评估 / 监控** | `configs/coop/`（WSL RTX 5070 `full_2p_wsl` 需要 28GB WSL 内存上限，76 环境 Linux `epoll`；低内存宿主见 `configs/coop/hosts/`）、`python/sts2_rl/coop_config.py`、`coop_gate.py`（打包选模）、`coop_monitor.py`（2P/3P/4P 实时中文 Web 作战大屏）、`runtime_overrides.py`、`spirenet_coop_finetune.py`、`spirenet_coop_autopilot.py`、`eval_coop_vs_specialists.py`、`train_ab.py`（训练 A/B 与吞吐对比）、`spirenet_tb_bridge.py`、`steam_presence.py`、`coop_outcome_heads.py` / `coop_outcome_monitor.py`（重训联机胜率/层数输出头及其监控）、`seeds.py`、`third_party/spirenet/` | `docs/SPIRENET_COOP.md`、`schemas/seed_domains_v1.json` | `pytest tests/test_seeds.py tests/test_coop_config.py tests/test_runtime_overrides.py tests/test_spirenet_coop.py` + `--prepare-only` 冒烟 |
-| **纯 .NET 9 SpireNet 推理引擎 / `.snm` 导出** | `src/Sts2Rl.Inference/`（`SpireNet/`、`TensorOps.cs`、`CharacterModelResolver.cs`、`CoopYieldGuard.cs`、`SaveLoadGuard.cs`、`ActionStabilityGuard.cs`、`PlayerUxGuard.cs`、`HudPreferences.cs`）、`python/sts2_rl/export_spirenet.py`、`python/sts2_rl/codegen_snm_loader.py`、`schemas/spirenet/upstream_release.json`、`schemas/spirenet/universal_release.json`（内置合作权重固定版本，权重在子模块 `third_party/spirenet-universal/`） | `python/tests/test_spirenet_parity.py`、`schemas/spirenet/upstream_release.json` | `dotnet run --project tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj -c Release` + `pytest tests/test_spirenet_parity.py` |
-| **玩家端 Mod（HUD / 观测 / 打包 / 工坊发布）** | `src/Sts2Rl.PlayerMod/`（`PlayerAiMod*.cs`、`AiModOverlay.cs`、`HudTheme.cs`、`HudLocalization.cs`、`i18n/<语言代码>.json`（文案类型定义在 `src/Sts2Rl.Inference/HudStrings.cs`）、`workshop/`）、`src/Sts2Rl.SpireObs/`（`SpireUiAnchors.cs`、`DrawKnowledgeTracker.cs`、`Advisor/DeckWhatIf.cs`）、`src/Sts2Rl.WorkshopI18n/`、`src/Sts2Rl.PeAudit/`、`scripts/`（`package_player_mod.py`、`release.py`、`check_spirenet_and_release.py`、`sync_workshop_i18n.py`、`release_common.py`）、`.github/workflows/`、`CHANGELOG.md` | `scripts/package_player_mod.py`（产物清单、PE 规则 1–5 自检与安装布局） | `python scripts/package_player_mod.py` + `pytest tests/test_release_scripts.py` |
+| **纯 .NET 9 SpireNet 推理引擎 / `.snm` 导出** | `src/Sts2Rl.Inference/`（`SpireNet/`、`TensorOps.cs`、`CharacterModelResolver.cs`、`CoopYieldGuard.cs`、`SaveLoadGuard.cs`、`ActionStabilityGuard.cs`、`PlayerUxGuard.cs`、`PotionDiscardGuard.cs`、`UxGuardTables.g.cs`、`HudPreferences.cs`）、`python/sts2_rl/export_spirenet.py`、`python/sts2_rl/codegen_snm_loader.py`、`python/sts2_rl/codegen_ux_guard.py`、`schemas/spirenet/upstream_release.json`、`schemas/spirenet/universal_release.json`（内置合作权重固定版本，权重在子模块 `third_party/spirenet-universal/`） | `python/tests/test_spirenet_parity.py`、`schemas/spirenet/upstream_release.json` | `dotnet run --project tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj -c Release` + `pytest tests/test_spirenet_parity.py tests/test_ux_guard_sync.py` |
+| **玩家端 Mod（HUD / 观测 / 打包 / 工坊发布）** | `src/Sts2Rl.PlayerMod/`（`PlayerAiMod*.cs`、`AiModOverlay.cs`、`HudTheme.cs`、`HudLocalization.cs`、`i18n/<语言代码>.json`（文案类型定义在 `src/Sts2Rl.Inference/HudStrings.cs`）、`workshop/`）、`src/Sts2Rl.SpireObs/`（29 个未改动上游文件直接由 `.csproj` 链接自 `third_party/spire-advisor/mod/`；11 个微小改动文件经 `UpstreamPatch.targets` + `upstream_patches.xml` 在编译期注入；本地仅保留 5 个深度联机/多语言/内存加载覆写与 `Support/`、`Advisor/DeckWhatIf.cs`）、`schemas/spirenet/spire_advisor_sync.json`、`src/Sts2Rl.WorkshopI18n/`、`src/Sts2Rl.PeAudit/`、`scripts/`（`package_player_mod.py`、`release.py`、`sync_spire_advisor.py`、`check_spirenet_and_release.py`、`sync_workshop_i18n.py`、`release_common.py`）、`.github/workflows/`、`CHANGELOG.md` | `scripts/package_player_mod.py`（产物清单、PE 规则 1–5 自检与安装布局）、`schemas/spirenet/spire_advisor_sync.json` | `python scripts/sync_spire_advisor.py --check` + `python scripts/package_player_mod.py` + `pytest tests/test_release_scripts.py tests/test_ux_guard_sync.py` |
 
 ---
 
@@ -65,4 +68,5 @@ python scripts/package_player_mod.py
 
 - **查 `sts2.dll` API 与宿主约束**：直接核对本地程序集元数据或反编译源码，未核实的 API 不要凭空假设。
 - **升级上游 SpireNet 模型（如 `v2.2`）**：先核对 `schemas/spirenet/upstream_release.json` 与上游 `YuuLuo/spirenet` / `YuuLuo/spire-advisor` 改动，同步补齐 `export_spirenet.py` 与 `src/Sts2Rl.Inference/SpireNet/` 算子，并以 `test_spirenet_parity.py` 验证位级/浮点对齐后再替换内置权重。
+- **同步 `third_party/spire-advisor` 上游更新**：依次运行 `python scripts/sync_spire_advisor.py --update [--ref <tag>]` → `--diff` 审查并合并受影响的本地覆写 / `ux_guard.py` 逻辑 → 补齐新增 `HostSrc` 文件或修复失效补丁锚点 → `--ack` 更新 `schemas/spirenet/spire_advisor_sync.json` 基线 → 运行 `pytest tests/test_ux_guard_sync.py` 与 `python scripts/package_player_mod.py` 验证编译与 PE 合规。
 - **新增或修改测试**：优先在现有测试文件中补充最小聚焦用例；不要生成临时规划 Markdown 文件，并在任务结束前清理临时产物。

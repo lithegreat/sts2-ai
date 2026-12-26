@@ -1,0 +1,122 @@
+<Project>
+  <!-- Pure .NET 9 MSBuild inline task: applies exact-anchor patches from upstream_patches.xml
+       to third_party/spire-advisor/mod/ sources into obj/upstream_patched/ at compile time. -->
+  <UsingTask TaskName="ApplySpireAdvisorPatchesTask"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <SpecPath ParameterType="System.String" Required="true" />
+      <UpstreamDir ParameterType="System.String" Required="true" />
+      <OutputDir ParameterType="System.String" Required="true" />
+      <GeneratedFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text" />
+      <Using Namespace="System.Xml.Linq" />
+      <Using Namespace="Microsoft.Build.Framework" />
+      <Using Namespace="Microsoft.Build.Utilities" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        if (!File.Exists(SpecPath))
+        {
+            Log.LogError("Missing upstream patch spec: {0}", SpecPath);
+            return false;
+        }
+
+        static string NormalizeSnippet(string raw)
+        {
+            string s = raw.Replace("\r\n", "\n");
+            return s.StartsWith("\n", StringComparison.Ordinal) ? s.Substring(1) : s;
+        }
+
+        XDocument doc = XDocument.Load(SpecPath, LoadOptions.PreserveWhitespace);
+        XElement root = doc.Root;
+        if (root == null)
+        {
+            Log.LogError("Empty upstream patch spec: {0}", SpecPath);
+            return false;
+        }
+
+        var outputs = new List<ITaskItem>();
+        var utf8NoBom = new UTF8Encoding(false);
+
+        foreach (XElement patch in root.Elements("Patch"))
+        {
+            string sourceRel = (string)patch.Attribute("Source") ?? "";
+            string linkRel = (string)patch.Attribute("Link") ?? "";
+            string sourcePath = Path.GetFullPath(Path.Combine(UpstreamDir, sourceRel.Replace('/', Path.DirectorySeparatorChar)));
+            if (!File.Exists(sourcePath))
+            {
+                Log.LogError("Upstream source file missing for patch: {0}", sourcePath);
+                return false;
+            }
+
+            string text = File.ReadAllText(sourcePath, Encoding.UTF8).Replace("\r\n", "\n");
+            int editIdx = 0;
+            foreach (XElement edit in patch.Elements("Edit"))
+            {
+                editIdx++;
+                string find = NormalizeSnippet((string)edit.Element("Find") ?? "");
+                string replace = NormalizeSnippet((string)edit.Element("Replace") ?? "");
+                string reason = (string)edit.Attribute("Reason") ?? "";
+
+                int first = text.IndexOf(find, StringComparison.Ordinal);
+                if (first < 0)
+                {
+                    Log.LogError(
+                        "Upstream patch failed for '{0}' (edit #{1}: {2}): anchor not found. " +
+                        "Update src/Sts2Rl.SpireObs/upstream_patches.xml to match third_party/spire-advisor.",
+                        sourceRel, editIdx, reason);
+                    return false;
+                }
+                int second = text.IndexOf(find, first + find.Length, StringComparison.Ordinal);
+                if (second >= 0)
+                {
+                    Log.LogError(
+                        "Upstream patch failed for '{0}' (edit #{1}: {2}): anchor matched more than once; make anchor more specific.",
+                        sourceRel, editIdx, reason);
+                    return false;
+                }
+                text = text.Substring(0, first) + replace + text.Substring(first + find.Length);
+            }
+
+            string outPath = Path.GetFullPath(Path.Combine(OutputDir, linkRel.Replace('/', Path.DirectorySeparatorChar)));
+            string outParent = Path.GetDirectoryName(outPath);
+            if (!string.IsNullOrEmpty(outParent))
+            {
+                Directory.CreateDirectory(outParent);
+            }
+
+            string header = "// Patched from third_party/spire-advisor/mod/" + sourceRel + " via upstream_patches.xml\n";
+            string finalText = header + text;
+            if (!File.Exists(outPath) || File.ReadAllText(outPath, Encoding.UTF8) != finalText)
+            {
+                File.WriteAllText(outPath, finalText, utf8NoBom);
+            }
+
+            var item = new TaskItem(outPath);
+            item.SetMetadata("Link", linkRel);
+            outputs.Add(item);
+        }
+
+        GeneratedFiles = outputs.ToArray();
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="ApplyUpstreamSpireAdvisorPatches"
+          BeforeTargets="BeforeCompile"
+          DependsOnTargets="CheckSpireAdvisorSubmodule">
+    <ApplySpireAdvisorPatchesTask
+        SpecPath="$(MSBuildThisFileDirectory)upstream_patches.xml"
+        UpstreamDir="$(SpireAdvisorModDir)"
+        OutputDir="$(IntermediateOutputPath)upstream_patched">
+      <Output TaskParameter="GeneratedFiles" ItemName="_PatchedUpstreamCompile" />
+    </ApplySpireAdvisorPatchesTask>
+    <ItemGroup>
+      <Compile Include="@(_PatchedUpstreamCompile)" />
+    </ItemGroup>
+  </Target>
+</Project>
