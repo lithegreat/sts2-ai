@@ -40,9 +40,12 @@ public readonly record struct SpireUiAnchor(
     Control Control, float Probability, bool IsTop, bool PreferLeft = false, WinForecast? Forecast = null,
     CardModel? Card = null, bool Below = false, bool Target = false, bool Discard = false);
 
-/// <summary>A card or potion aimed at a creature; <paramref name="Source"/> is its CardModel or PotionModel.</summary>
+/// <summary>
+/// A card, potion or Mend aimed at a creature; <paramref name="Source"/> is its CardModel, PotionModel or,
+/// for Mend, <see cref="MendRestSiteOption"/>'s type.
+/// </summary>
 public readonly record struct TargetedAction(
-    AbstractModel Source, Creature Target, float Probability, WinForecast? Forecast);
+    object Source, Creature Target, float Probability, WinForecast? Forecast);
 
 /// <summary>
 /// Resolves on-screen Godot UI Controls for SpireNet Decision actions so the HUD can project
@@ -80,8 +83,6 @@ public static class SpireUiAnchors
                     ? new[] { FindPotionButton(act) ?? (i == bestAction ? FindPotionIcon(act) : null) }
                     : d.Kind == DecisionKind.CardSelect && act.Verb == Verb.SelectCard
                     ? FindSelectionCards(d, act, searches)
-                    : d.Kind == DecisionKind.Rest && act.Verb == Verb.ChooseOption && act.Source.Object is MendRestSiteOption
-                    ? FindMendControls(d, act, searches)
                     : new[] { FindControlForAction(d, act, searches) };
             }
             catch
@@ -137,53 +138,77 @@ public static class SpireUiAnchors
         IReadOnlyDictionary<int, WinForecast>? forecast = null)
     {
         var result = new List<TargetedAction>();
+        IReadOnlyList<Player>? players = d.Episode?.Run?.Players ?? RunManager.Instance?.DebugOnlyGetState()?.Players;
         int n = Math.Min(d.Actions.Count, probabilities.Length);
         for (int i = 0; i < n; i++)
         {
             LegalAction act = d.Actions[i];
-            if (act.Target.Kind != RefKind.Creature || (localSeat >= 0 && act.Seat != localSeat)) continue;
-            AbstractModel? source = act.Verb switch
+            if (localSeat >= 0 && act.Seat != localSeat) continue;
+            Creature? target = act.Target.Kind == RefKind.Creature ? act.Target.Creature : null;
+            object? source = act.Verb switch
             {
                 Verb.PlayCard => act.Source.Object as CardModel,
                 Verb.UsePotion when act.Source.Object is Player owner && act.Source.Index < owner.PotionSlots.Count
                     => owner.PotionSlots[act.Source.Index],
                 _ => null
             };
-            if (source != null)
+            // Mend names its teammate by seat.
+            if (d.Kind == DecisionKind.Rest && act.Source.Object is MendRestSiteOption
+                && players != null && act.Aux >= 0 && act.Aux < players.Count)
+            {
+                source = typeof(MendRestSiteOption);
+                target = players[act.Aux].Creature;
+            }
+            if (source != null && target != null)
             {
                 WinForecast? predicted = forecast != null && forecast.TryGetValue(i, out WinForecast found) ? found : null;
-                result.Add(new TargetedAction(source, act.Target.Creature, probabilities[i], predicted));
+                result.Add(new TargetedAction(source, target, probabilities[i], predicted));
             }
         }
         return result;
     }
 
-    /// <summary>The card the local player has picked up, or the potion they are choosing a target for.</summary>
-    public static AbstractModel? HeldModel()
+    /// <summary>
+    /// The card the local player has picked up, or what they are choosing a target for: a potion or Mend.
+    /// </summary>
+    public static object? HeldModel()
     {
         var tracker = RunManager.Instance?.HoveredModelTracker;
         if (tracker == null) return null;
         // NTargetManager.Instance throws outside a run scene.
         bool targeting = NRun.Instance?.GlobalUi?.TargetManager?.IsInSelection == true;
-        return targeting && tracker._localSelectedPotion is { } potion ? potion : tracker._localSelectedCard;
+        if (targeting && tracker._localSelectedPotion is { } potion) return potion;
+        if (tracker._localSelectedCard is { } card) return card;
+        // Otherwise the only targeting at a rest site is choosing whom to Mend.
+        return targeting && NRestSiteRoom.Instance != null ? typeof(MendRestSiteOption) : null;
     }
 
     /// <summary>One anchor on every creature <paramref name="held"/> can be aimed at; the likeliest is the top one.</summary>
-    public static List<SpireUiAnchor> ForTargets(IReadOnlyList<TargetedAction> actions, AbstractModel held)
+    public static List<SpireUiAnchor> ForTargets(IReadOnlyList<TargetedAction> actions, object held)
     {
         var result = new List<SpireUiAnchor>();
-        NCombatRoom? room = NCombatRoom.Instance;
-        if (room == null || !GodotObject.IsInstanceValid(room)) return result;
         float best = actions.Where(a => a.Source == held).Select(a => a.Probability).DefaultIfEmpty().Max();
         bool topTaken = false;
         foreach (TargetedAction a in actions)
         {
-            if (a.Source != held || room.GetCreatureNode(a.Target)?.Hitbox is not { } hitbox) continue;
+            if (a.Source != held) continue;
+            Control? hitbox = held is Type ? RestCharacterHitbox(a.Target.Player)
+                : NCombatRoom.Instance?.GetCreatureNode(a.Target)?.Hitbox;
+            if (hitbox == null || !GodotObject.IsInstanceValid(hitbox)) continue;
             bool isTop = !topTaken && best > 0f && a.Probability >= best;
             topTaken |= isTop;
             result.Add(new SpireUiAnchor(hitbox, a.Probability, isTop, Forecast: a.Forecast, Target: true));
         }
         return result;
+    }
+
+    private static Control? RestCharacterHitbox(Player? player)
+    {
+        NRestSiteRoom? rr = NRestSiteRoom.Instance;
+        if (player == null || rr == null || !GodotObject.IsInstanceValid(rr)) return null;
+        NRestSiteCharacter? character = rr.GetCharacterForPlayer(player)
+            ?? rr.characterAnims.FirstOrDefault(c => GodotObject.IsInstanceValid(c) && c.Player == player);
+        return character?.Hitbox;
     }
 
     /// <summary>
@@ -328,34 +353,6 @@ public static class SpireUiAnchors
             DecisionKind.Reward => action.Verb != Verb.Proceed,
             _ => false
         };
-    }
-
-    private static List<Control?> FindMendControls(Decision d, LegalAction a, Dictionary<(Node, Type), object> searches)
-    {
-        var controls = new List<Control?>(2);
-        NRestSiteRoom? rr = NRestSiteRoom.Instance;
-        if (rr == null || !GodotObject.IsInstanceValid(rr))
-        {
-            return controls;
-        }
-        Control? btn = Find<NRestSiteButton>(rr, searches)
-            .FirstOrDefault(b => GodotObject.IsInstanceValid(b) && ReferenceEquals(b.Option, a.Source.Object));
-        if (btn != null)
-        {
-            controls.Add(btn);
-        }
-        IReadOnlyList<Player>? players = d.Episode?.Run?.Players ?? RunManager.Instance?.DebugOnlyGetState()?.Players;
-        if (players != null && a.Aux >= 0 && a.Aux < players.Count)
-        {
-            Player target = players[a.Aux];
-            NRestSiteCharacter? tc = rr.GetCharacterForPlayer(target)
-                ?? rr.characterAnims.FirstOrDefault(c => GodotObject.IsInstanceValid(c) && c.Player == target);
-            if (tc?.Hitbox != null && GodotObject.IsInstanceValid(tc.Hitbox))
-            {
-                controls.Add(tc.Hitbox);
-            }
-        }
-        return controls;
     }
 
     private static List<T> Find<T>(Node root, Dictionary<(Node, Type), object> searches) where T : Node

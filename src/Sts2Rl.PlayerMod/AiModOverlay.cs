@@ -4,7 +4,6 @@ using System.Linq;
 using Godot;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Modding;
-using MegaCrit.Sts2.Core.Models;
 using SpireAdvisor.Advisor;
 using SpireAdvisor.Decisions;
 using SpireHost.Driver;
@@ -81,7 +80,7 @@ public sealed class AiModOverlay
     // From the last evaluation; _badgeAnchors adds the held card's or potion's targets to the screen's badges.
     private readonly List<SpireUiAnchor> _screenAnchors = new();
     private readonly List<TargetedAction> _targetedActions = new();
-    private AbstractModel? _heldModel;
+    private object? _heldModel;
     // Pulsing frames around the recommended controls, drawn under the badges.
     private readonly Control _frameRoot;
     private readonly List<Panel> _framePool = new();
@@ -615,7 +614,7 @@ public sealed class AiModOverlay
             FinishDrag();
         }
 
-        AbstractModel? held = _targetedActions.Count > 0 ? SpireUiAnchors.HeldModel() : null;
+        object? held = _targetedActions.Count > 0 ? SpireUiAnchors.HeldModel() : null;
         if (held != _heldModel)
         {
             _heldModel = held;
@@ -646,7 +645,9 @@ public sealed class AiModOverlay
     public void SetDecisionTransition(string status)
     {
         if (!IsValid) return;
-        ClearBadges();
+        // Choosing a Mend target reads as a transition, so the held item's targets stay.
+        _screenAnchors.Clear();
+        RenderBadges();
         if (_activeSection.Visible)
         {
             _metaLabel.Text = status;
