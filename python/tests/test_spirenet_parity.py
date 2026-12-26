@@ -3,7 +3,6 @@ and our pure-.NET 9 SIMD SpireNetModel (.snm) inference engine."""
 from __future__ import annotations
 
 import json
-import math
 import os
 import subprocess
 import sys
@@ -13,6 +12,7 @@ import numpy as np
 import pytest
 import torch
 
+from sts2_rl.coop_gate import UNIVERSAL_MANIFEST
 from sts2_rl.export_spirenet import INT8_TENSORS, export_spirenet_checkpoint, quantize_int8_rows
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -321,6 +321,13 @@ def test_spirenet_multiplayer_coop_parity(tmp_path: Path, character: str, ckpt_n
     from spire.vocab import Catalog, Vocab
     from test_server import _pack_obs_frame
 
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    extra = ckpt["extra"]
+    head_path = None
+    if extra.get("universal"):  # ships with the refitted win / floors head pinned next to the manifest
+        pinned = json.loads(UNIVERSAL_MANIFEST.read_text(encoding="utf-8"))
+        head_path = UNIVERSAL_MANIFEST.parent / pinned["outcome_head"]["file"]
+
     snm_path = tmp_path / f"{character}_coop_fp32.snm"
     export_spirenet_checkpoint(
         ckpt_path,
@@ -329,12 +336,11 @@ def test_spirenet_multiplayer_coop_parity(tmp_path: Path, character: str, ckpt_n
         spire_server_dir=str(SPIRE_SERVER),
         vocab_dir=str(SPIRE_VOCAB),
         character=character,
+        outcome_head=head_path,
     )
 
     vocab = Vocab.load(SPIRE_VOCAB / "vocab.json")
     catalog = Catalog.load(SPIRE_VOCAB / "catalog.json", vocab)
-    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-    extra = ckpt["extra"]
     mc = ModelConfig.from_dict(extra["model_config"])
     tok_fields = {f.name for f in TokenizerConfig.__dataclass_fields__.values()}
     tc_kw = {
@@ -345,6 +351,9 @@ def test_spirenet_multiplayer_coop_parity(tmp_path: Path, character: str, ckpt_n
     tok = Tokenizer(vocab, TokenizerConfig(**tc_kw), native=False)
     net = SpireNet(tok.layout, mc, catalog)
     net.load_state_dict(ckpt["ema"], strict=True)
+    if head_path is not None:
+        head = torch.load(head_path, map_location="cpu", weights_only=True)
+        net.load_state_dict({**ckpt["ema"], **head}, strict=True)
     net.eval()
 
     char_me = vocab["character"].index[character]
@@ -444,10 +453,9 @@ def test_spirenet_multiplayer_coop_parity(tmp_path: Path, character: str, ckpt_n
     assert int(np.argmax(pt_logits)) == int(cs["best_action"]), f"{character} 3P co-op: top-1 mismatch"
     assert float(np.max(np.abs(pt_logits - cs_logits))) < 5e-5, f"{character} 3P co-op: logit diff too high"
     assert abs(pt_val - cs["value"]) < 5e-5, f"{character} 3P co-op: value diff too high"
-    if extra.get("universal"):  # no multi-seat outcome heads
-        assert math.isnan(float(cs["win_prob"])) and math.isnan(float(cs["rem_floors"]))
-    else:
-        assert abs(pt_pwin - cs["win_prob"]) < 5e-5, f"{character} 3P co-op: pwin diff too high"
+    assert abs(pt_pwin - cs["win_prob"]) < 5e-5, f"{character} 3P co-op: pwin diff too high"
+    pt_floors = float(out["floors_pred"][0]) * float(ckpt.get("config", {}).get("floors_scale", 50.0))
+    assert abs(pt_floors - cs["rem_floors"]) < 5e-3, f"{character} 3P co-op: remaining floors diff too high"
 
 
 V22_DIR = REPO_ROOT / ".tools" / "spirenet-weights" / "v2.2"

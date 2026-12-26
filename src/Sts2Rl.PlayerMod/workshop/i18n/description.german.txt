@@ -22,7 +22,7 @@ Ein KI-Assistent, der Züge vorschlägt oder automatisch für dich spielt. Einfa
 
 [h2]Funktionen — Koop / Mehrspieler[/h2]
 [list]
-[*] [b]Automatische Koop-Modellwahl[/b]: Wechselt im Mehrspielermodus (2–4 Spieler) automatisch zum Koop-Modell SpireNet-Universal. Im Koop werden Siegrate, verbleibende Etagen und Siegquoten-Änderungen nicht angezeigt.
+[*] [b]Automatische Koop-Modellwahl[/b]: Wechselt im Mehrspielermodus (2–4 Spieler) automatisch zum Koop-Modell SpireNet-Universal. Auch im Koop werden Siegrate und verbleibende Etagen angezeigt; Änderungen je Option nur solo.
 [*] [b]Nur eigener Platz & Team-Übersicht[/b]: Liest sichtbare Handkarten, Status und Abstimmungen (Karte / Ereignis / Schatz) der Mitspieler, steuert aber nur deinen Platz und zeigt Badges nur auf deinen Karten und Buttons.
 [*] [b]Koop-Warten & Lagerfeuer[/b]: Unterstützt gegenseitiges Heilen am Lagerfeuer und wartet kurz auf Support-Karten von Teammitgliedern (6,5 s Timeout oder F7 zum Überspringen).
 [*] [b]Save-&-Load-Schutz[/b]: Erholt sich sauber nach Speichern & Laden im Solo- und Koop-Modus.
@@ -53,7 +53,7 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 [b]v0.2.3[/b]
 [list]
 [*] Deutlich stärkeres Koop-Modell.
-[*] Im Koop werden Siegrate, verbleibende Etagen und Siegquoten-Änderungen nicht mehr angezeigt (das neue Modell kann sie nicht verlässlich schätzen).
+[*] Koop-Siegrate und verbleibende Etagen für das neue Modell neu trainiert; Änderungen je Option nur solo.
 [*] Siegquoten-Änderungen gibt es jetzt auch für Relikte, Tränke, Heilen, Entfernen, Neuwürfeln und Überspringen; „max.“ und „Ø“ kennzeichnen Werte, die von der nächsten Wahl abhängen.
 [*] Getrennte Schalter für Sieg- und Wahrscheinlichkeitsmarken; anklickbare Knöpfe haben eine eigene Farbe.
 [*] Jede Kopie einer Karte wird markiert; Marken springen beim Überfahren nicht mehr und stapeln sich nicht beim Scrollen.

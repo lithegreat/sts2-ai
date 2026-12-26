@@ -24,7 +24,7 @@
 - 减少卡顿：面板和角标只在内容变化时重绘样式，切换角色时模型在后台加载。
 - 修复点“继续游戏”载入存档时日志中的报错。
 - 等待下一步时面板不再清空，仍可查看胜率等信息。
-- 联机合作模型大幅加强（SpireNet-Universal，支持 2～4 人）。联机时不再显示胜率、剩余层数和胜率变化（新模型无法可靠估计）。
+- 联机合作模型大幅加强（SpireNet-Universal，支持 2～4 人）。联机胜率和剩余层数已为新模型重新训练；各选项的胜率变化仅单人显示。
 
 **English**
 - Options on card rewards, shop, treasure, ancient events and rest sites show the estimated win rate change as a signed percentage: cards, relics, potions, removal, upgrades, healing, reroll (expected value) and skip/leave. "best" marks removal and smithing values that assume the best card; "avg" marks the reroll average. Relics with a pickup effect show none.
@@ -38,7 +38,7 @@
 - Fixed errors logged while loading a saved run ("Continue").
 - The panel no longer empties while waiting for the next step; win rate and other figures stay visible.
 - Less stutter: the panel and badges only restyle when something changes, and models load in the background when you switch characters.
-- Much stronger co-op model (SpireNet-Universal) for 2–4 players. Co-op no longer shows the win rate, remaining floors or win rate changes (the new model cannot estimate them there).
+- Much stronger co-op model (SpireNet-Universal) for 2–4 players. The co-op win rate and remaining floors are retrained for it; per-option win rate changes are solo only.
 
 ### 开发者变更
 - `.snm` 加载与前向推理提速（并行解码权重、批量输入投影、缓冲池与 SIMD），测试程序新增 `--bench-snm` 测速。
@@ -47,7 +47,7 @@
 - 角标按动作定位到同一张牌的所有节点，每帧跟随控件，滚出 `NCardGrid` 或裁剪区域后隐藏；胜率与概率角标分开开关（旧的单一开关设置沿用到两者）。
 - 诊断日志（主线程耗时、等待原因）默认编译掉；`package_player_mod.py --debug` / `release.py --debug` 才包含。
 - 内置合作权重改为 [SpireNet-Universal](https://github.com/plebrother/spirenet-universal)（MIT），由 [universal_release.json](schemas/spirenet/universal_release.json) 固定来源与 SHA-256（权重取自子模块 `third_party/spirenet-universal`），`coop_gate` 把它作为 `COOP` 槽候选；缺失或哈希不符时打包直接报错。2P 旧模型因此不再打包，安装脚本会删除残留的 `COOP_2P.snm`。
-- 该权重的胜率头与层数头在多人帧上不可用：导出元数据 `multiseat_outcome_heads=false`，纯 .NET 推理在多席位帧返回 NaN，HUD 显示“-”。
+- 该权重原有的胜率头与层数头在多人帧上不可用，已用 `coop_outcome_heads` 冻结主干重训：小权重 `schemas/spirenet/universal_outcome_head.pt` 由清单固定 SHA-256，打包导出时套到通用权重上。联机不显示选项胜率变化（尚未单独验证）。
 - 自动驾驶只在 `coop_gate` 会打包新最佳模型时才写入 `dist/` 的 Mod 目录。
 
 ## [0.2.2] - 2026-12-25

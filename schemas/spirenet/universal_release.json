@@ -5,6 +5,10 @@
   "file": "UNIVERSAL-distill-u3734-291M-ema.pt",
   "url": "https://github.com/plebrother/spirenet-universal/raw/e323226/weights/UNIVERSAL-distill-u3734-291M-ema.pt",
   "sha256": "a52d6a35094dde8c87d4a9bdf81f4a321b142ffc743a3ce36924c71386a10b1e",
+  "outcome_head": {
+    "file": "universal_outcome_head.pt",
+    "sha256": "7e8accf5b6ca9e58095957031786ea3814c79350b5d37c606df5c649b406bc0f"
+  },
   "eval": {
     "updates": 3734,
     "games": 100,

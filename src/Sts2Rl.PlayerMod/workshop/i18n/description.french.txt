@@ -22,7 +22,7 @@ Un assistant IA capable de suggérer des coups ou de jouer automatiquement à vo
 
 [h2]Fonctionnalités — Coop / Multijoueur[/h2]
 [list]
-[*] [b]Sélection auto du modèle coop[/b] : charge automatiquement le modèle coopératif SpireNet-Universal en multijoueur (2 à 4 joueurs). En coop, le taux de victoire, les étages restants et les variations de victoire ne sont pas affichés.
+[*] [b]Sélection auto du modèle coop[/b] : charge automatiquement le modèle coopératif SpireNet-Universal en multijoueur (2 à 4 joueurs). En coop aussi, le taux de victoire et les étages restants sont affichés ; les variations par option, en solo uniquement.
 [*] [b]Siège local uniquement & vision d'équipe[/b] : lit les mains visibles, statuts et votes (carte / événement / trésor) des alliés, tout en ne contrôlant que votre siège et en filtrant les badges sur vos propres cartes/boutons.
 [*] [b]Attente de soutien & feux de camp[/b] : gère les soins au feu de camp et attend les cartes de soutien des alliés (délai de 6,5 s ou F7 pour passer).
 [*] [b]Résilience Save & Load[/b] : reprend proprement après une sauvegarde/rechargement en solo comme en multijoueur.
@@ -53,7 +53,7 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 [b]v0.2.3[/b]
 [list]
 [*] Modèle coopératif nettement plus fort.
-[*] En coop, le taux de victoire, les étages restants et les variations de victoire ne sont plus affichés (le nouveau modèle ne les estime pas correctement).
+[*] Taux de victoire et étages restants en coop réentraînés pour le nouveau modèle ; variations par option en solo uniquement.
 [*] Les variations de victoire couvrent désormais reliques, potions, soin, retrait, relance et passer ; « max » et « moy. » signalent les valeurs qui dépendent du choix suivant.
 [*] Boutons séparés pour victoire et probabilité ; les boutons cliquables ont leur propre couleur.
 [*] Chaque exemplaire d'une carte est étiqueté ; les étiquettes ne sautent plus au survol ni ne s'empilent au défilement.
