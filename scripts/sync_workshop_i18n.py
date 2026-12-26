@@ -21,9 +21,8 @@ DEFAULT_I18N_DIR = REPO_ROOT / "src/Sts2Rl.PlayerMod/workshop/i18n"
 DEFAULT_MOD_ID_FILE = REPO_ROOT / "dist/Sts2AiAutoPlay_Workshop/mod_id.txt"
 
 
-def build(configuration: str, *, skip: bool) -> Path:
-    """The tool's .exe where Steam is reachable, its portable .dll on plain Linux."""
-    windows = IS_WINDOWS or IS_WSL
+def build(configuration: str, *, skip: bool, windows: bool) -> Path:
+    """The tool's .exe where Steam is reachable, its portable .dll on plain Linux or dry runs."""
     out = PROJECT_DIR / "bin" / configuration / ("win-x64" if windows else "portable")
     if not skip:
         target = ["-r", "win-x64", "--self-contained", "false"] if windows else []
@@ -49,7 +48,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if not (IS_WINDOWS or IS_WSL or args.dry_run):
         raise ScriptError("Uploading Workshop text needs Windows or WSL; only --dry-run works here.")
-    program = build(args.configuration, skip=args.skip_build)
+    via_windows = IS_WSL and not args.dry_run
+    program = build(args.configuration, skip=args.skip_build, windows=IS_WINDOWS or via_windows)
     version = read_json(REPO_ROOT / "src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json")["version"]
 
     def command(executable: list, i18n_dir: Path, mod_id_file: Path, convert=str) -> list:
@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> None:
         return [*executable, *options, *(["--dry-run"] if args.dry_run else [])]
 
     i18n_dir, mod_id_file = args.i18n_dir.resolve(), args.mod_id_file.resolve()
-    if not IS_WSL:
+    if not via_windows:
         executable = [program] if IS_WINDOWS else ["dotnet", program]
         run(command(executable, i18n_dir, mod_id_file))
         return

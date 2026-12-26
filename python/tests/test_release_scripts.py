@@ -67,6 +67,24 @@ def test_release_stops_before_tagging_without_cmd_exe(monkeypatch: pytest.Monkey
         release.main(["--version", "9.9.9", "--push", skipped])
 
 
+def test_sync_workshop_i18n_dry_run_skips_windows_stage_on_wsl(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import sync_workshop_i18n as sync
+
+    ran: list[list] = []
+    fake_dll = tmp_path / "Sts2Rl.WorkshopI18n.dll"
+    monkeypatch.setattr(sync, "IS_WINDOWS", False)
+    monkeypatch.setattr(sync, "IS_WSL", True)
+    monkeypatch.setattr(sync, "build", lambda _cfg, *, skip, windows: (assert_false(windows), fake_dll)[1])
+    monkeypatch.setattr(sync, "windows_stage", lambda: (_ for _ in ()).throw(AssertionError("should not stage on dry-run")))
+    monkeypatch.setattr(sync, "run", lambda cmd: ran.append(list(cmd)))
+
+    def assert_false(flag: bool) -> None:
+        assert not flag
+
+    sync.main(["--dry-run"])
+    assert len(ran) == 1 and ran[0][:2] == ["dotnet", fake_dll] and "--dry-run" in ran[0]
+
+
 def test_installer_is_safe_for_cmd_exe(tmp_path: Path) -> None:
     write_installer(tmp_path)
     bat = (tmp_path / "Install_Sts2AiAutoPlay.bat").read_bytes()
