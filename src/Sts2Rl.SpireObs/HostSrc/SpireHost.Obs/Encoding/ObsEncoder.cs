@@ -18,7 +18,7 @@ using SpireHost.Obs.Vocab;
 namespace SpireHost.Obs.Encoding;
 
 /// <summary>A player's deck, gold, HP, relics and potion belt as they would be after a choice the UI offers (HUD what-if).</summary>
-public sealed record HypotheticalPlayer(Player Player, IReadOnlyList<CardModel> Cards, int Gold, int Hp,
+public sealed record HypotheticalPlayer(Player Player, IReadOnlyList<CardModel> Cards, int Gold, int Hp, int MaxHp,
     IReadOnlyList<RelicModel> Relics, IReadOnlyList<PotionModel?> PotionSlots);
 
 /// <summary>
@@ -499,7 +499,7 @@ public sealed partial class ObsEncoder
             row[SeatC.Alive] = c.IsAlive ? 1 : 0;
             HypotheticalPlayer? whatIf = WhatIf?.Player == p ? WhatIf : null;
             row[SeatC.Hp] = whatIf?.Hp ?? c.CurrentHp;
-            row[SeatC.MaxHp] = c.MaxHp;
+            row[SeatC.MaxHp] = whatIf?.MaxHp ?? c.MaxHp;
             row[SeatC.Gold] = whatIf?.Gold ?? p.Gold;
             row[SeatC.PotionSlots] = p.MaxPotionCount;
             row[SeatC.DeckCount] = DeckOf(p).Count;

@@ -54,7 +54,7 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 [list]
 [*] Modelo cooperativo muito mais forte.
 [*] Vitória e andares restantes no coop retreinados para o novo modelo; mudanças por opção só no solo.
-[*] As mudanças de vitória agora incluem relíquias, poções (e descartá-las), cura, remoção, encantamento, transformação, rolar de novo e pular; “máx.” e “méd.” marcam valores que dependem de uma escolha posterior ou do acaso.
+[*] As mudanças de vitória agora incluem relíquias, poções (e descartá-las), cura, remoção, encantamento, transformação, rolar de novo, pular e ações da fogueira; “máx.” e “méd.” marcam valores que dependem de uma escolha posterior ou do acaso.
 [*] Botões separados para vitória e probabilidade; botões clicáveis têm cor própria.
 [*] Todas as cópias de uma carta recebem marca; as marcas não pulam mais ao passar o mouse nem se acumulam ao rolar.
 [*] Fora de combate a vitória não conta mais escolhas ainda não feitas.

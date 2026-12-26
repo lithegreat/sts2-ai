@@ -114,8 +114,8 @@ internal sealed class NeutralEvaluation
             {
                 var keys = new List<string>(BatchSize);
                 var frames = new List<byte[]>(BatchSize);
-                // Offered items first: a reroll's or a transform's card pool takes a few seconds.
-                foreach (WhatIfChange change in forecasts.OrderBy(f => f.Odds != null).SelectMany(Changes))
+                // Small sets first: offered items show at once, whole card pools and pairs take a few seconds.
+                foreach (WhatIfChange change in forecasts.OrderBy(f => f.Outcomes.Count).SelectMany(Changes))
                 {
                     if (_wins.ContainsKey(change.Key) || keys.Contains(change.Key))
                     {

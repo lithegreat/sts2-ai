@@ -12,6 +12,9 @@ using MegaCrit.Sts2.Core.Events;
 using MegaCrit.Sts2.Core.Factories;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Cards;
+using MegaCrit.Sts2.Core.Models.Enchantments;
+using MegaCrit.Sts2.Core.Models.Relics;
 using MegaCrit.Sts2.Core.Odds;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Rooms;
@@ -36,6 +39,16 @@ public sealed record WhatIfChange(string Key)
     /// <summary>Upgrades of the cards in <see cref="Add"/> that still have to be created.</summary>
     public int AddUpgrades { get; init; }
     public int? DiscardSlot { get; init; }
+    public CardModel? AlsoRemove { get; init; }
+    /// <summary>Deck cards that get a copy.</summary>
+    public IReadOnlyList<CardModel> Copy { get; init; } = Array.Empty<CardModel>();
+    /// <summary>Deck cards replaced by a card of another kind, keeping their upgrades.</summary>
+    public IReadOnlyList<(CardModel Card, CardModel Into)> Become { get; init; } = Array.Empty<(CardModel, CardModel)>();
+    /// <summary>A relic the player owns that changes: into <see cref="Into"/>, or as <see cref="Adjust"/> does.</summary>
+    public RelicModel? OwnedRelic { get; init; }
+    public RelicModel? Into { get; init; }
+    public Action<RelicModel>? Adjust { get; init; }
+    public int MaxHpGain { get; init; }
     public RelicModel? Relic { get; init; }
     public PotionModel? Potion { get; init; }
     public int Heal { get; init; }
@@ -165,26 +178,35 @@ public static class DeckWhatIf
             {
                 foreach (CardModel card in change.Add)
                 {
-                    if (card.IsMutable)
-                    {
-                        deck.Add(card);
-                    }
-                    else
-                    {
-                        // A card from the pool (reroll) needs an owned instance.
-                        CardModel created = player.RunState.CreateCard(card, player);
-                        temporary.Add((player.RunState, created));
-                        for (int i = 0; i < change.AddUpgrades && created.IsUpgradable; i++)
-                        {
-                            created.UpgradeInternal();
-                            created.FinalizeUpgradeInternal();
-                        }
-                        deck.Add(created);
-                    }
+                    // A card from the pool (reroll) needs an owned instance.
+                    deck.Add(card.IsMutable ? card : CreateOwned(card, change.AddUpgrades));
                 }
                 if (change.Remove != null && !deck.Remove(change.Remove))
                 {
                     return null;
+                }
+                if (change.AlsoRemove != null && !deck.Remove(change.AlsoRemove))
+                {
+                    return null;
+                }
+                foreach (CardModel original in change.Copy)
+                {
+                    ICardScope? scope = original.CardScope;
+                    if (scope == null)
+                    {
+                        return null;
+                    }
+                    CardModel copy = scope.CloneCard(original);
+                    temporary.Add((scope, copy));
+                    deck.Add(copy);
+                }
+                foreach ((CardModel card, CardModel into) in change.Become)
+                {
+                    if (!deck.Remove(card))
+                    {
+                        return null;
+                    }
+                    deck.Add(CreateOwned(into, card.CurrentUpgradeLevel));
                 }
                 if (change.Upgrade != null)
                 {
@@ -243,6 +265,18 @@ public static class DeckWhatIf
                     relic.Owner = player;
                     relics.Add(relic);
                 }
+                if (change.OwnedRelic != null)
+                {
+                    int index = relics.IndexOf(change.OwnedRelic);
+                    if (index < 0)
+                    {
+                        return null;
+                    }
+                    RelicModel relic = change.Into?.ToMutable() ?? (RelicModel)change.OwnedRelic.MutableClone();
+                    relic.Owner = player;
+                    change.Adjust?.Invoke(relic);
+                    relics[index] = relic;
+                }
                 if (change.Potion != null)
                 {
                     int slot = potions.IndexOf(null);
@@ -256,8 +290,10 @@ public static class DeckWhatIf
                 }
                 // A shop removal also counts towards the next removal price.
                 int removals = change.Remove != null && change.Cost > 0 ? 1 : 0;
-                int hp = Math.Min(player.Creature.MaxHp, player.Creature.CurrentHp + change.Heal);
-                source.Encoder.WhatIf = new HypotheticalPlayer(player, deck, player.Gold - change.Cost, hp, relics, potions);
+                int maxHp = player.Creature.MaxHp + change.MaxHpGain;
+                int hp = Math.Min(maxHp, player.Creature.CurrentHp + change.Heal + change.MaxHpGain);
+                source.Encoder.WhatIf =
+                    new HypotheticalPlayer(player, deck, player.Gold - change.Cost, hp, maxHp, relics, potions);
                 player.ExtraFields.CardShopRemovalsUsed += removals;
                 try
                 {
@@ -276,6 +312,19 @@ public static class DeckWhatIf
                     scope.RemoveCard(card);
                 }
             }
+        }
+
+        // An owned instance of a card, removed again with the other temporaries.
+        CardModel CreateOwned(CardModel canonical, int upgrades)
+        {
+            CardModel created = player.RunState.CreateCard(canonical, player);
+            temporary.Add((player.RunState, created));
+            for (int i = 0; i < upgrades && created.IsUpgradable; i++)
+            {
+                created.UpgradeInternal();
+                created.FinalizeUpgradeInternal();
+            }
+            return created;
         }
     }
 
@@ -339,6 +388,7 @@ public static class DeckWhatIf
                 GainRelic(relic, 0),
             (DecisionKind.Rest, SmithRestSiteOption) => Upgrades(player),
             (DecisionKind.Rest, HealRestSiteOption) => [Heal(player)],
+            (DecisionKind.Rest, RestSiteOption rest) => Campfire(rest, player),
             (DecisionKind.Bundle, IReadOnlyList<CardModel> cards) =>
                 [new WhatIfChange("Bundle:" + string.Join(",", cards.Select(KeyOf))) { Add = cards }],
             (DecisionKind.CardSelect, _) => SelectionChange(d, action) is WhatIfChange change ? [change] : null,
@@ -422,6 +472,73 @@ public static class DeckWhatIf
             Draws = context.Options.Count,
             CanSkip = context.Reward.CanSkip,
         };
+    }
+
+    // The rest site options that relics and cards add. Digging gives a random relic and gets none.
+    private static IReadOnlyList<WhatIfChange>? Campfire(RestSiteOption option, Player player)
+    {
+        switch (option)
+        {
+            case LiftRestSiteOption when player.GetRelic<Girya>() is { } girya:
+                return [new("Lift") { OwnedRelic = girya, Adjust = r => ((Girya)r).TimesLifted++ }];
+            case KindleRestSiteOption when player.GetRelic<PumpkinCandle>() is { } candle:
+                return
+                [
+                    new("Kindle")
+                    {
+                        OwnedRelic = candle,
+                        Adjust = r => ((PumpkinCandle)r).KindleCount += PumpkinCandle.kindleAmount,
+                    },
+                ];
+            case RestoreRestSiteOption when player.GetRelic<Wuppy>() is { } wuppy:
+                return [new("Restore") { OwnedRelic = wuppy, Adjust = r => ((Wuppy)r).CurrentHp = ((Wuppy)r).MaxHp }];
+            case CloneRestSiteOption:
+                return [new("Clone") { Copy = player.Deck.Cards.Where(c => c.Enchantment is Clone).ToList() }];
+            case HatchRestSiteOption:
+                return [new("Hatch") { Relic = ModelDb.Relic<Byrdpip>(), Become = Becoming<ByrdonisEgg, ByrdSwoop>(player) }];
+            case EvolveRestSiteOption when player.GetRelic<Byrdpip>() is { } pip:
+                return
+                [
+                    new("Evolve")
+                    {
+                        OwnedRelic = pip,
+                        Into = ModelDb.Relic<Byrdine>(),
+                        Become = Becoming<ByrdSwoop, GodByrd>(player),
+                    },
+                ];
+            case CookRestSiteOption:
+                return Cooking(player);
+            default:
+                return null;
+        }
+    }
+
+    private static List<(CardModel, CardModel)> Becoming<TFrom, TInto>(Player player) where TInto : CardModel =>
+        player.Deck.Cards.Where(c => c is TFrom).Select(c => (c, (CardModel)ModelDb.Card<TInto>())).ToList();
+
+    // Cooking removes two cards and raises max HP; one outcome for each distinct pair.
+    private static List<WhatIfChange> Cooking(Player player)
+    {
+        List<CardModel> cards = player.Deck.Cards.Where(c => c.IsRemovable).ToList();
+        string[] keys = cards.Select(KeyOf).ToArray();
+        var pairs = new Dictionary<(string, string), WhatIfChange>();
+        for (int i = 0; i < cards.Count; i++)
+        {
+            for (int j = i + 1; j < cards.Count; j++)
+            {
+                (string, string) pair = string.CompareOrdinal(keys[i], keys[j]) <= 0 ? (keys[i], keys[j]) : (keys[j], keys[i]);
+                if (!pairs.ContainsKey(pair))
+                {
+                    pairs.Add(pair, new WhatIfChange($"Cook:{pair.Item1}+{pair.Item2}")
+                    {
+                        Remove = cards[i],
+                        AlsoRemove = cards[j],
+                        MaxHpGain = CookRestSiteOption._maxHpGain,
+                    });
+                }
+            }
+        }
+        return pairs.Values.ToList();
     }
 
     private static WhatIfChange AddCard(CardModel card, int cost) =>

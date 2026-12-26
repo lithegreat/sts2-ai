@@ -54,7 +54,7 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 [list]
 [*] Modèle coopératif nettement plus fort.
 [*] Taux de victoire et étages restants en coop réentraînés pour le nouveau modèle ; variations par option en solo uniquement.
-[*] Les variations de victoire couvrent désormais reliques, potions (et leur abandon), soin, retrait, enchantement, transformation, relance et passer ; « max » et « moy. » signalent les valeurs qui dépendent d'un choix ultérieur ou du hasard.
+[*] Les variations de victoire couvrent désormais reliques, potions (et leur abandon), soin, retrait, enchantement, transformation, relance, passer et actions au feu de camp ; « max » et « moy. » signalent les valeurs qui dépendent d'un choix ultérieur ou du hasard.
 [*] Boutons séparés pour victoire et probabilité ; les boutons cliquables ont leur propre couleur.
 [*] Chaque exemplaire d'une carte est étiqueté ; les étiquettes ne sautent plus au survol ni ne s'empilent au défilement.
 [*] Hors combat, le taux de victoire n'inclut plus les choix pas encore faits.
