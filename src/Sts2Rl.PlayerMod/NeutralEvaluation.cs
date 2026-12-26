@@ -23,7 +23,7 @@ internal sealed class NeutralEvaluation
     public readonly record struct View(SpireNetPrediction? Current, ulong State, Dictionary<int, float>? Forecast);
 
     private SpireNetModel? _model;
-    private (ulong State, SpireNetPrediction Pred)? _current;
+    private (ulong State, SpireNetPrediction? Pred)? _current;
     private (ulong State, Task<SpireNetPrediction> Task)? _currentJob;
     private ulong _optionState;
     private readonly Dictionary<string, float> _wins = new(StringComparer.Ordinal);
@@ -52,7 +52,16 @@ internal sealed class NeutralEvaluation
             if (_currentJob is { Task.IsCompleted: true } done)
             {
                 _currentJob = null;
-                _current = (done.State, done.Task.GetAwaiter().GetResult());
+                if (done.Task.IsCompletedSuccessfully)
+                {
+                    _current = (done.State, done.Task.Result);
+                }
+                else
+                {
+                    // Remember the failed state so the same screen does not re-dispatch failing inference every tick.
+                    _current = (done.State, null);
+                    LogFailure(done.Task.Exception?.GetBaseException() ?? new TaskCanceledException(done.Task));
+                }
             }
             if (_current?.State != state && _currentJob == null)
             {
@@ -69,6 +78,10 @@ internal sealed class NeutralEvaluation
             if (_optionJob is { Task.IsCompleted: true } option)
             {
                 _optionJob = null;
+                if (!option.Task.IsCompletedSuccessfully)
+                {
+                    LogFailure(option.Task.Exception?.GetBaseException() ?? new TaskCanceledException(option.Task));
+                }
                 _wins[option.Key] = option.Task.IsCompletedSuccessfully ? option.Task.Result : float.NaN;
             }
 
@@ -95,12 +108,17 @@ internal sealed class NeutralEvaluation
         }
         catch (Exception ex)
         {
-            if (ex.Message != _lastError)
-            {
-                _lastError = ex.Message;
-                GD.PrintErr($"[Sts2AiAutoPlay] Neutral evaluation failed: {ex}");
-            }
+            LogFailure(ex);
             return null;
+        }
+    }
+
+    private void LogFailure(Exception ex)
+    {
+        if (ex.Message != _lastError)
+        {
+            _lastError = ex.Message;
+            GD.PrintErr($"[Sts2AiAutoPlay] Neutral evaluation failed: {ex}");
         }
     }
 

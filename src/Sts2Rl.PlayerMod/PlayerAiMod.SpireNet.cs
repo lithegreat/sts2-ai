@@ -27,6 +27,7 @@ public static partial class PlayerAiMod
 {
     private static readonly Dictionary<string, SpireNetModel> SnmCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, Task<SpireNetModel>> SnmLoads = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, string> SnmLoadErrors = new(StringComparer.OrdinalIgnoreCase);
     private static readonly SpireNetCycleGuard SpireCycleGuard = new();
     private static readonly SpireNetPredictionCache SpirePredictionCache = new();
     private static readonly CoopYieldGuard CoopYield = new();
@@ -38,6 +39,7 @@ public static partial class PlayerAiMod
     private static string _activeSnmKey = string.Empty;
     private static string _activeSnmTag = string.Empty;
     private static bool _noModelForCharacter;
+    private static string _snmLoadError = string.Empty;
     private static string _unsupportedRouteKey = string.Empty;
     private static string _lastWaitNote = string.Empty;
     private static readonly Dictionary<string, CardModel?> UnknownCardModels = new(StringComparer.Ordinal);
@@ -127,6 +129,7 @@ public static partial class PlayerAiMod
     /// </summary>
     private static bool TrySwitchSpireNetModel(string? characterKey, bool isMultiplayer = false, int playerCount = 1, bool wait = false)
     {
+        _snmLoadError = string.Empty;
         if (_storage == null)
         {
             return false;
@@ -162,6 +165,11 @@ public static partial class PlayerAiMod
         {
             return true;
         }
+        if (SnmLoadErrors.TryGetValue(cacheKey, out string? cachedError))
+        {
+            _snmLoadError = cachedError;
+            return false;
+        }
 
         try
         {
@@ -174,6 +182,9 @@ public static partial class PlayerAiMod
                         : storage.ReadModFolderBytes(relPath);
                     if (bytes == null || bytes.Length == 0)
                     {
+                        _snmLoadError = $"Failed loading SpireNet {displayName}: empty model file";
+                        SnmLoadErrors[cacheKey] = _snmLoadError;
+                        GD.PrintErr($"[Sts2AiAutoPlay] {_snmLoadError}");
                         return false;
                     }
                     load = Task.Run(() => SpireNetModel.LoadFromBytes(bytes));
@@ -197,7 +208,9 @@ public static partial class PlayerAiMod
         }
         catch (Exception ex)
         {
-            GD.PrintErr($"[Sts2AiAutoPlay] Failed loading SpireNet {displayName}: {ex.Message}");
+            _snmLoadError = $"Failed loading SpireNet {displayName}: {ex.Message}";
+            SnmLoadErrors[cacheKey] = _snmLoadError;
+            GD.PrintErr($"[Sts2AiAutoPlay] {_snmLoadError}");
             return false;
         }
     }
@@ -450,6 +463,14 @@ public static partial class PlayerAiMod
         {
             if (routeKey == _unsupportedRouteKey || !TrySwitchSpireNetModel(charKey, isMultiplayer, playerCount))
             {
+                if (!string.IsNullOrEmpty(_snmLoadError))
+                {
+                    _stepOnceRequested = false;
+                    _pendingManualActionId = -1;
+                    _overlay?.UpdateHeader(_mode, delaySec, _snmLoadError);
+                    _overlay?.ClearRecommendations(_snmLoadError);
+                    return true;
+                }
                 if (routeKey != _unsupportedRouteKey && !_noModelForCharacter)
                 {
                     return false;
