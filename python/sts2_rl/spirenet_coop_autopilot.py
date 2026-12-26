@@ -905,7 +905,7 @@ def _run_blind_eval_subprocess(
 def _packaging_would_ship(run_root: Path, checkpoint: Path) -> bool:
     """Whether ``coop_gate`` would package ``checkpoint``, e.g. over the pinned universal weights."""
     try:
-        picked = select_coop_models(run_root, weights_dir=REPO_ROOT / ".tools" / "spirenet-weights")
+        picked = select_coop_models(run_root, weights_dir=REPO_ROOT / "third_party" / "spirenet-universal" / "weights")
     except (OSError, ValueError):
         return False
     return any(m and Path(m["checkpoint"]) == checkpoint for m in (picked["coop"], picked["coop_2p"]))

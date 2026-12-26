@@ -61,7 +61,7 @@
 python scripts/package_player_mod.py
 ```
 
-脚本会自动完成：编译 `Sts2AiAutoPlay`、导出 6 个单人专精 `.snm` 与多人 `COOP.snm`（需先按 [SPIRENET_COOP.md](./SPIRENET_COOP.md) 放好固定的通用合作权重）、在 `dist\Sts2AiAutoPlay\` 生成一键安装脚本，并同步在 `dist\Sts2AiAutoPlay_Workshop\` 构建通过规则 1–5 PE 自检的 Steam Workshop 上传工作区。
+脚本会自动完成：编译 `Sts2AiAutoPlay`、导出 6 个单人专精 `.snm` 与多人 `COOP.snm`（固定的通用合作权重来自子模块，需先执行 `git submodule update --init third_party/spirenet-universal`）、在 `dist\Sts2AiAutoPlay\` 生成一键安装脚本，并同步在 `dist\Sts2AiAutoPlay_Workshop\` 构建通过规则 1–5 PE 自检的 Steam Workshop 上传工作区。
 
 #### 第 2 步：安装到游戏
 > 要求游戏使用 `public-beta` 分支（`v0.115.0` 及以上），不支持正式版。Mod 依赖该版本新增的 `extra_dlls` 与 `ModStorage`，旧版游戏加载时会报 `System.Reflection.ReflectionTypeLoadException`；清单中的 `min_game_version` 让旧版游戏改为提示版本不支持。

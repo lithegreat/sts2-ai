@@ -198,7 +198,7 @@ def export_coop_models(args: argparse.Namespace, models_dir: Path) -> None:
     if None in chosen.values():
         output = capture(
             [venv_python(), "-m", "sts2_rl.coop_gate", "--run-root", data_path("artifacts/runs"),
-             "--weights-dir", data_path(".tools/spirenet-weights")],
+             "--weights-dir", data_path("third_party/spirenet-universal/weights")],
             env=python_env(),
         )
         if output is None:

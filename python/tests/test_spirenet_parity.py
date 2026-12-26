@@ -298,7 +298,8 @@ def test_spirenet_v21_all_six_roles_parity(
     ("IRONCLAD", "IRONCLAD-S49-v41954-ema.pt"),
     ("SILENT", "SILENT-S35v3-v133333-ema.pt"),
     ("DEFECT", "DEFECT-S48-v31332-ema.pt"),
-    ("REGENT", "../universal/UNIVERSAL-distill-u3734-291M-ema.pt"),  # the pinned co-op weights
+    # the pinned co-op weights (an absolute path replaces V21_DIR)
+    ("REGENT", str(REPO_ROOT / "third_party/spirenet-universal/weights/UNIVERSAL-distill-u3734-291M-ema.pt")),
 ])
 def test_spirenet_multiplayer_coop_parity(tmp_path: Path, character: str, ckpt_name: str) -> None:
     """Verify 2-seat and 3-seat co-op TEAM-view frames (including multiseat_intent_missing & acting_seat=1)

@@ -28,7 +28,7 @@ from .spirenet_common import (
     default_real_host_config,
 )
 
-DEFAULT_CKPT = REPO_ROOT / ".tools" / "spirenet-weights" / "universal" / "UNIVERSAL-distill-u3734-291M-ema.pt"
+DEFAULT_CKPT = REPO_ROOT / "third_party" / "spirenet-universal" / "weights" / "UNIVERSAL-distill-u3734-291M-ema.pt"
 DEFAULT_OUT = REPO_ROOT / "artifacts" / "outcome_heads"
 OLD_VOCAB_DIR = REPO_ROOT / "third_party" / "spire-advisor" / "vocab"
 ASCENSIONS, ASCENSION_WEIGHTS = (10, 5, 0), (70, 15, 15)

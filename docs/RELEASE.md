@@ -17,7 +17,7 @@
 
 ```bash
 # 编译 Release、导出 6 个单人 + 多人 (.snm)、生成安装包与 Workshop 工作区，并运行 PE 规则 1–5 自检
-# 需要 .tools/spirenet-weights/universal/ 下的固定通用合作权重（下载地址见 schemas/spirenet/universal_release.json）
+# 需要子模块里的固定通用合作权重：git submodule update --init third_party/spirenet-universal
 python scripts/package_player_mod.py
 
 # 可选：指定权重目录或合作检查点

@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> None:
     # The co-op checkpoints packaging will ship, with their own blind-eval records.
     output = capture(
         [venv_python(), "-m", "sts2_rl.coop_gate", "--run-root", data_path("artifacts/runs"),
-         "--weights-dir", data_path(".tools/spirenet-weights")],
+         "--weights-dir", data_path("third_party/spirenet-universal/weights")],
         env=python_env(),
     )
     if output is None:

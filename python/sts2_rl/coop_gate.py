@@ -61,7 +61,10 @@ def pinned_universal(weights_dir: Path, manifest: Path = UNIVERSAL_MANIFEST) -> 
     pinned = json.loads(manifest.read_text(encoding="utf-8"))
     checkpoint = weights_dir / pinned["file"]
     if not checkpoint.is_file():
-        raise FileNotFoundError(f"Missing pinned universal co-op weights: download {pinned['url']} to {checkpoint}")
+        raise FileNotFoundError(
+            f"Missing pinned universal co-op weights {checkpoint}: "
+            "run `git submodule update --init third_party/spirenet-universal`"
+        )
     digest = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
     if digest != pinned["sha256"]:
         raise ValueError(f"{checkpoint}: sha256 {digest} does not match {manifest.name} ({pinned['sha256']})")

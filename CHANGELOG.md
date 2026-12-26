@@ -46,7 +46,7 @@
 - 胜率变化角标扩展到遗物、药水、特殊卡牌、卡组包、回复、删牌/升级服务与奖励（取最优）、重掷（公开卡池期望）和跳过：`DeckWhatIf` 输出按选项分组的假设变化，编码器的假设状态覆盖血量、遗物和药水槽；重写 `AfterObtained` 的遗物不预估。
 - 角标按动作定位到同一张牌的所有节点，每帧跟随控件，滚出 `NCardGrid` 或裁剪区域后隐藏；胜率与概率角标分开开关（旧的单一开关设置沿用到两者）。
 - 诊断日志（主线程耗时、等待原因）默认编译掉；`package_player_mod.py --debug` / `release.py --debug` 才包含。
-- 内置合作权重改为 [SpireNet-Universal](https://github.com/plebrother/spirenet-universal)（MIT），由 [universal_release.json](schemas/spirenet/universal_release.json) 固定来源与 SHA-256，`coop_gate` 把它作为 `COOP` 槽候选；缺失或哈希不符时打包直接报错。2P 旧模型因此不再打包，安装脚本会删除残留的 `COOP_2P.snm`。
+- 内置合作权重改为 [SpireNet-Universal](https://github.com/plebrother/spirenet-universal)（MIT），由 [universal_release.json](schemas/spirenet/universal_release.json) 固定来源与 SHA-256（权重取自子模块 `third_party/spirenet-universal`），`coop_gate` 把它作为 `COOP` 槽候选；缺失或哈希不符时打包直接报错。2P 旧模型因此不再打包，安装脚本会删除残留的 `COOP_2P.snm`。
 - 该权重的胜率头与层数头在多人帧上不可用：导出元数据 `multiseat_outcome_heads=false`，纯 .NET 推理在多席位帧返回 NaN，HUD 显示“-”。
 - 自动驾驶只在 `coop_gate` 会打包新最佳模型时才写入 `dist/` 的 Mod 目录。
 
