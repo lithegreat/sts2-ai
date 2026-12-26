@@ -6,7 +6,7 @@ from immutable per-phase reward contracts:
   Allowed hot-reload keys & hard safety bounds:
     - lr:                  [1e-6, 1e-4]
     - kl_lr_target:        [0.002, 0.025]
-    - ent_coef:            [0.0, 5e-4]
+    - ent_coef:            [0.0, 5e-3]
     - ent_coef_by_kind:    list of [kind_id, coef in [0.0, 0.05]]
     - uniform_kl_by_kind:  list of [kind_id, coef in [0.0, 0.02]]
     - exploration_by_kind: list of [kind_id, eps  in [0.0, 0.15]]
@@ -41,7 +41,7 @@ RUNTIME_OVERRIDES_FILENAME = "runtime_overrides.json"
 SCALAR_BOUNDS: dict[str, tuple[float, float]] = {
     "lr": (1e-6, 1e-4),
     "kl_lr_target": (0.002, 0.025),
-    "ent_coef": (0.0, 5e-4),
+    "ent_coef": (0.0, 5e-3),
     "combat_temperature": (0.70, 1.15),
     "confident_tau": (0.50, 0.995),
     "confident_keep": (0.05, 1.0),

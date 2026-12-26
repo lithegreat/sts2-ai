@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .coop_config import PROFILE_PRESET_MAP
+from .coop_config import PROFILE_PRESET_MAP, resolve_preset_triad
 from .coop_gate import select_coop_models
 from .runtime_overrides import (
     RUNTIME_OVERRIDES_FILENAME,
@@ -410,6 +410,7 @@ def compute_curriculum_stage_and_sampling(
     current_stage: str,
     best_eval_wr: float,
     party_mode: str = "mixed",
+    solo_anchor_share: float = 0.0,
 ) -> tuple[str, dict[str, Any], dict[str, Any]]:
     """Select the live curriculum stage and sampling.json payload from recent episode outcomes."""
     episodes = _normal_episodes(episodes)
@@ -504,7 +505,19 @@ def compute_curriculum_stage_and_sampling(
                 if raw_wr < 0.10:
                     lineup_ascensions.append([lu, [[8, 0.35], [10, 0.65]]])
         tot2 = sum(w for _, w in raw_w_2p) or 1.0
-        lineups = [[lu, round(w / tot2, 5)] for lu, w in raw_w_2p]
+        solo_share = min(0.40, max(0.0, float(solo_anchor_share)))
+        coop_share = 1.0 - solo_share
+        lineups = [[lu, round(coop_share * w / tot2, 5)] for lu, w in raw_w_2p]
+        if solo_share > 0.0:
+            # Weight solo anchor games by each role's inverse 2P win rate so weak roles (e.g. Fool)
+            # receive more single-player teacher distillation without starving the rest.
+            role_w: list[tuple[str, float]] = []
+            for role in ALL_ROLES:
+                r_wins = [w for lu, hs in per_lu_wins_2p.items() if role in lu.split("+") for w in hs]
+                r_wr = (sum(r_wins) + 6.0 * wr_pool) / (len(r_wins) + 6.0)
+                role_w.append((role, min(2.40, max(0.40, (1.05 - r_wr) ** 1.6))))
+            tot_r = sum(w for _, w in role_w) or 1.0
+            lineups += [[role, round(solo_share * w / tot_r, 5)] for role, w in role_w]
     elif stage == "bootstrap_a0_a5_a10":
         lineups = [[lu, round(0.70 / len(ALL_15_DISTINCT_4P), 5)] for lu in ALL_15_DISTINCT_4P]
         lineups += [[lu, round(0.30 / len(PAIRS_2P), 5)] for lu in PAIRS_2P]
@@ -1008,8 +1021,13 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
         if args.profile and args.profile != "lite":
             state["profile"] = args.profile
     else:
+        start_stage = (
+            "hard_lineup_mining_100pct"
+            if args.party_mode == "2p" and (getattr(args, "skip_a5_ramp", False) or args.profile == "full_2p_universal_wsl")
+            else "bootstrap_a0_a5_a10"
+        )
         state = {
-            "stage": "bootstrap_a0_a5_a10",
+            "stage": start_stage,
             "profile": args.profile,
             "best_eval_wr": -1.0,
             "best_eval_floor": 0.0,
@@ -1034,7 +1052,8 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
         stale_s = (time.time() - metrics_path.stat().st_mtime) if metrics_path.exists() else 0.0
         # Time spent paused for an eval (or down) before the last launch is not a stall.
         stale_s = min(stale_s, time.time() - float(state.get("last_launch_time", 0.0)))
-        cur_lr = float(state.get("lr", 1.8e-5))
+        default_profile_lr = float(resolve_preset_triad(state["profile"])[2].get("default_lr", 1.8e-5))
+        cur_lr = float(state.get("lr", default_profile_lr))
         if not train_pids:
             log(f"Trainer not running; launching with profile={state['profile']} lr={cur_lr:.2e} (--resume)...")
             _launch_trainer(args.run_name, args.run_root, state["profile"], lr=cur_lr)
@@ -1130,11 +1149,17 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 _launch_trainer(args.run_name, args.run_root, state["profile"], lr=new_lr)
                 time.sleep(25)
 
+        eff_solo_share = (
+            float(args.solo_anchor_share)
+            if getattr(args, "solo_anchor_share", None) is not None
+            else float(resolve_preset_triad(state["profile"])[2].get("solo_anchor_share", 0.0))
+        )
         new_stage, sampling_payload, diag = compute_curriculum_stage_and_sampling(
             episodes,
             current_stage=state["stage"],
             best_eval_wr=float(state.get("best_eval_wr", 0.0)),
             party_mode=args.party_mode,
+            solo_anchor_share=eff_solo_share,
         )
         sampling_path = run_dir / "sampling.json"
         # Guard periodic lineup re-weighting against post-restart survivorship bias (early Act 1/2
@@ -1456,6 +1481,8 @@ def main() -> int:
     ap.add_argument("--eval-pause-trainer", action="store_true", help="Temporarily pause trainer during periodic blind eval so GPU/CPU are 100% exclusive (prevents WDDM VRAM contention & CPU timeouts), then auto-resume.")
     ap.add_argument("--target-win-rate", type=float, default=None, help="Stop once the panel win rate reaches this (0-1) and an equally large eval on fresh seeds confirms it.")
     ap.add_argument("--auto-upgrade-full", action="store_true", default=True)
+    ap.add_argument("--skip-a5-ramp", action="store_true", help="Start 2P autopilot directly at pure A10 hard-lineup mining (automatic for full_2p_universal_wsl).")
+    ap.add_argument("--solo-anchor-share", type=float, default=None, help="Optional share (0..0.4) of 1P A10 anchor games mixed into 2P curriculum for solo-only teacher distillation (default: from policy preset).")
     ap.add_argument("--no-auto-tune", action="store_true", help="Disable closed-loop runtime_overrides.json auto-tuning.")
     ap.add_argument("--once", action="store_true")
     # Subprocess mode for memory-isolated blind evaluation

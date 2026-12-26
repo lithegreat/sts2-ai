@@ -46,6 +46,37 @@ def test_all_declarative_presets_load_and_build(profile_name: str, tmp_path: Pat
     assert cfg["ppo"]["shaping_fade_updates"] == rew["shaping_fade_updates"]
 
 
+def test_universal_2p_wsl_profile_enables_random_ban_and_warmup(tmp_path: Path) -> None:
+    cfg = build_coop_config(
+        run_name="test_u2p",
+        run_root=tmp_path,
+        ascension=10,
+        profile_name="full_2p_universal_wsl",
+        lr=2.0e-5,
+        max_updates=200,
+        duration_s=None,
+        use_fool_mech=False,
+        plan_slots=0,
+        structured_obs=True,
+        public_inputs_v2=True,
+        reset_flags=15131,
+        seed=42,
+        random_ban_input=True,
+    )
+    assert cfg["model"]["random_ban_input"] is True
+    assert cfg["random_ban"] == {"p_episode": 0.15, "ban_frac": 0.30, "seed": 20261226}
+    assert cfg["learner"]["iteration_samples"] == 32768
+    assert cfg["ppo"]["warmup_updates"] == 100
+    assert cfg["ppo"]["ent_coef"] == pytest.approx(0.0012)
+    assert cfg["ppo"]["combat_temperature"] == pytest.approx(0.88)
+    assert cfg["ppo"]["ema_decay"] == pytest.approx(0.996)
+    assert cfg["ppo"]["seat_distil_coef"] == pytest.approx(0.5)
+    assert cfg["ppo"]["seat_distil_v_coef"] == pytest.approx(0.5)
+    assert cfg["ppo"]["seat_distil_solo_only"] is True
+    assert cfg["ppo"]["seat_distil_rows"] == 512
+    assert cfg["ppo"]["seat_distil_every"] == 2
+
+
 def test_preset_mixing_and_dot_overrides_strict_validation(tmp_path: Path) -> None:
     cfg = build_coop_config(
         run_name="test_mix",

@@ -44,7 +44,7 @@ def test_validate_runtime_overrides_accepts_safe_and_rejects_unsafe() -> None:
             "lr": 1.8e-5,
             "kl_lr_target": 0.006,
             "combat_temperature": 0.94,
-            "ent_coef": 2e-5,
+            "ent_coef": 0.0012,
             "ent_coef_by_kind": [[1, 0.005], [5, 0.008]],
             "confident_tau": 0.95,
             "p_hard": 0.25,

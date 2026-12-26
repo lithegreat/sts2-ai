@@ -30,7 +30,12 @@ def default_real_host_config(*, search: bool = False) -> Path:
 DEFAULT_RUN_ROOT = REPO_ROOT / "artifacts" / "runs"
 V21_DIR = REPO_ROOT / ".tools" / "spirenet-weights" / "v2.1"
 V22_DIR = REPO_ROOT / ".tools" / "spirenet-weights" / "v2.2"
+OLD_VOCAB_DIR = REPO_ROOT / "third_party" / "spire-advisor" / "vocab"
 DEFAULT_INIT_CKPT = V21_DIR / "FOOL-S44f-v186154-ema.pt"
+DEFAULT_UNIVERSAL_CKPT = (
+    REPO_ROOT / "third_party" / "spirenet-universal" / "weights" / "UNIVERSAL-distill-u3734-291M-ema.pt"
+)
+DEFAULT_UNIVERSAL_OUTCOME_HEAD = REPO_ROOT / "schemas" / "spirenet" / "universal_outcome_head.pt"
 DEFAULT_COOP_4P_BEST = DEFAULT_RUN_ROOT / "spirenet_coop_a10_all6" / "ckpt" / "best_coop_4p_a10.pt"
 DEFAULT_LOC_JSON = REPO_ROOT / "schemas" / "spirenet" / "fair-localization-eng.json"
 DEFAULT_REMOVAL_RATINGS = SPIRENET_PY / "configs" / "removal-ratings.json"

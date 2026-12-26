@@ -45,6 +45,9 @@ python -m sts2_rl.spirenet_coop_finetune --profile full_2p --run-name spirenet_c
 
 # 5. WSL2 / Linux 2P A10 极速档位（28 GB WSL 内存上限下 76 个 1 核低抖动 Linux epoll 宿主 + online 采样 + 席位缩放熵 + POSIX midrun_fork 24–40 层分叉 / rare_fork / 兄弟局 RLOO 聚簇 + state_only 高置信过滤 + 双 CUDA Graphs）
 python -m sts2_rl.spirenet_coop_finetune --profile full_2p_wsl --run-name spirenet_coop_2p_v22_a10_all6
+
+# 6. 基于 SpireNet-Universal（59.2% 2P A10 基线）的 WSL2 2P 续训档位（自动迁移 v0.114.0→v0.115.0 词表、预装重训 aux_head 并零初始化嫁接 v2.2 共享 + coop_control_v1/v2；85% 2P 纯 PPO + 15% 单人锚定局由 6 个 v2.2 专精教师做 solo-only 策略 KL + 价值蒸馏且保留双 CUDA Graph；iteration_samples=32768、warmup=100、ent_coef=0.0012、combat_temperature=0.88、random_ban p=0.15 + midrun_fork + RLOO，autopilot 自动跳过 A5 直接全 A10 起步）
+python -m sts2_rl.spirenet_coop_finetune --profile full_2p_universal_wsl --run-name spirenet_coop_2p_universal_a10_all6
 ```
 
 `full_2p_wsl` 使用 `76` 个 1 核低内存低 GC 抖动宿主（`configs/coop/hosts/linux_search_lowmem_1c.toml`），在 Linux 下通过单线程 `epoll`（`PosixPipeMux`，`transport="pipe"`）取代 stdio 读线程并兼容 POSIX `midrun_fork`，配合 `threads` 模式的零磁盘 `InMemoryWeightBridge` 内存权重同步、`RolloutStore.add_batch` 批量记录与 RLOO 兄弟分叉聚簇抽样，`max_batch=64`、`min_group=28`。WSL 用户需在 Windows 用户目录的 `.wslconfig` 设置 `[wsl2] memory=28GB`，并在计划中的 WSL 重启后启动或恢复训练；重启前仍受原内存上限约束，不要在运行中强行关闭 WSL。

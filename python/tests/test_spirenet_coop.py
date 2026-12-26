@@ -802,3 +802,21 @@ def test_coop_monitor_supports_2p_4p_and_mixed_runs(tmp_path: Path) -> None:
     assert all(r["party"] == "4P" for r in snap_4p["lineup_weakest"])
 
 
+def test_2p_curriculum_solo_anchor_share_prioritizes_weak_roles() -> None:
+    eps = (
+        [{"ep_source": "normal", "ascension": 10, "lineup": "FOOL+SILENT", "result": "loss", "floor": 26}] * 20
+        + [{"ep_source": "normal", "ascension": 10, "lineup": "IRONCLAD+REGENT", "result": "win", "floor": 46}] * 20
+    )
+    stage, samp, _ = compute_curriculum_stage_and_sampling(
+        eps, current_stage="hard_lineup_mining_100pct", best_eval_wr=0.59, party_mode="2p", solo_anchor_share=0.15
+    )
+    assert stage == "hard_lineup_mining_100pct"
+    solo = {lu: w for lu, w in samp["lineups"] if "+" not in lu}
+    duo = {lu: w for lu, w in samp["lineups"] if "+" in lu}
+    assert len(solo) == 6 and len(duo) == 21
+    assert sum(solo.values()) == pytest.approx(0.15, abs=1e-3)
+    assert sum(duo.values()) == pytest.approx(0.85, abs=1e-3)
+    assert solo["FOOL"] > solo["REGENT"] * 1.5
+
+
+

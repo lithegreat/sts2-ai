@@ -33,7 +33,10 @@ from .spirenet_common import (
     DEFAULT_LOC_JSON,
     DEFAULT_REMOVAL_RATINGS,
     DEFAULT_RUN_ROOT,
+    DEFAULT_UNIVERSAL_CKPT,
+    DEFAULT_UNIVERSAL_OUTCOME_HEAD,
     HOST_VOCAB_DIR,
+    OLD_VOCAB_DIR,
     REPO_ROOT,
     SPIRENET_PY,
     SPIRENET_ROOT,
@@ -117,9 +120,11 @@ V22_RESET_FLAGS: int = 134216475  # Calc3/4/5/6 + StructuredRefs + PublicInputsV
 
 
 def resolve_default_init_checkpoint(profile_name: str, explicit_ckpt: Path | None = None) -> Path:
-    """Resolve init checkpoint: respect explicit override; for full_2p prefer best_coop_4p_a10.pt when available."""
+    """Resolve init checkpoint: respect explicit override; universal profile uses SpireNet-Universal."""
     if explicit_ckpt is not None:
         return explicit_ckpt
+    if profile_name == "full_2p_universal_wsl":
+        return DEFAULT_UNIVERSAL_CKPT
     if profile_name == "full_2p" and DEFAULT_COOP_4P_BEST.exists():
         return DEFAULT_COOP_4P_BEST
     return DEFAULT_INIT_CKPT
@@ -140,6 +145,7 @@ def build_coop_config(
     public_inputs_v2: bool,
     reset_flags: int,
     seed: int,
+    random_ban_input: bool = False,
     v22_shared: bool = False,
     coop_control_v1: bool | None = None,
     coop_control_v2: bool | None = None,
@@ -196,6 +202,7 @@ def build_coop_config(
             "structured_obs": structured_obs,
             "public_inputs_v2": public_inputs_v2,
             "fool_mech": use_fool_mech,
+            **({"random_ban_input": True} if random_ban_input else {}),
         }
     use_coop_ctrl = v22_shared if coop_control_v1 is None else bool(coop_control_v1)
     use_coop_ctrl_v2 = v22_shared if coop_control_v2 is None else bool(coop_control_v2)
@@ -279,9 +286,11 @@ def build_coop_config(
             "seed": 0,
             "shaping_end_scale": rew.get("shaping_end_scale", 0.10),
             "shaping_fade_updates": rew.get("shaping_fade_updates", 300),
-            # per-seat distillation from the six single-character specialists ("" = off)
+            # per-seat / solo-only distillation from the six single-character specialists ("" = off)
             "seat_distil_dir": str(V22_DIR) if float(pol.get("seat_distil_coef", 0.0)) > 0.0 else "",
             "seat_distil_coef": float(pol.get("seat_distil_coef", 0.0)),
+            "seat_distil_v_coef": float(pol.get("seat_distil_v_coef", 0.0)),
+            "seat_distil_solo_only": bool(pol.get("seat_distil_solo_only", False)),
             "seat_distil_rows": int(pol.get("seat_distil_rows", 256)),
             "seat_distil_every": int(pol.get("seat_distil_every", 4)),
             **(
@@ -320,6 +329,17 @@ def build_coop_config(
             "seeds": "rng",
             "lineup_ascensions": [],
         },
+        **(
+            {
+                "random_ban": {
+                    "p_episode": float(pol["random_ban_p_episode"]),
+                    "ban_frac": float(pol.get("random_ban_frac", 0.30)),
+                    "seed": int(pol.get("random_ban_seed", seed)),
+                }
+            }
+            if random_ban_input and float(pol.get("random_ban_p_episode", 0.0)) > 0.0
+            else {}
+        ),
         "hard_case": {
             "mode": str(pol.get("hard_case_mode", "seed_replay")),
             "p_hard": pol.get("p_hard", 0.30),
@@ -498,6 +518,7 @@ def prepare_seed_checkpoint_and_config(
         reward_preset=reward_preset,
         policy_preset=policy_preset,
     )
+    v22_graft = bool(v22_graft or pol_preset_dict.get("v22_graft", False))
 
     # Zero-PyTorch fast path on resume: reuse existing model architecture flags from saved config
     # so the launcher wrapper consumes ~25 MB RAM instead of ~540 MB.
@@ -527,6 +548,7 @@ def prepare_seed_checkpoint_and_config(
             public_inputs_v2=bool(prev_m.get("public_inputs_v2", True)),
             reset_flags=int(prev_a.get("reset_flags", V22_RESET_FLAGS if prev_v22 else 15131)),
             seed=seed,
+            random_ban_input=bool(prev_m.get("random_ban_input", False)),
             v22_shared=prev_v22,
             coop_control_v1=prev_coop_ctrl,
             coop_control_v2=prev_coop_ctrl_v2,
@@ -560,18 +582,48 @@ def prepare_seed_checkpoint_and_config(
     from spire.tokenize import Tokenizer, TokenizerConfig
     from spire.train import build
     from spire.vocab import Catalog, Vocab
+    from spire.vocab_migration import migrate_checkpoint_vocab
+
+    host_vocab_path = HOST_VOCAB_DIR / "vocab.json"
+    host_catalog_path = HOST_VOCAB_DIR / "catalog.json"
+    host_vocab = Vocab.load(host_vocab_path)
 
     src_ck = torch.load(init_checkpoint, map_location="cpu", weights_only=False)
     src_extra = src_ck.get("extra", {})
+    if src_extra.get("vocab_hash") != host_vocab.hash:
+        migrated_path = run_dir / "ckpt" / f"{init_checkpoint.stem}-host-vocab.pt"
+        if not migrated_path.exists():
+            migrated_path.parent.mkdir(parents=True, exist_ok=True)
+            migrate_checkpoint_vocab(
+                init_checkpoint,
+                migrated_path,
+                old_vocab_path=OLD_VOCAB_DIR / "vocab.json",
+                old_catalog_path=OLD_VOCAB_DIR / "catalog.json",
+                new_vocab_path=host_vocab_path,
+                new_catalog_path=host_catalog_path,
+            )
+            print(f"Migrated checkpoint vocab {src_extra.get('vocab_hash')} -> {host_vocab.hash}: {migrated_path}")
+        src_ck = torch.load(migrated_path, map_location="cpu", weights_only=False)
+        src_extra = src_ck.get("extra", {})
     src_mc = dict(src_extra["model_config"])
     src_sd = src_ck.get("ema") or src_ck.get("model")
     if src_sd is None:
         raise ValueError(f"Checkpoint {init_checkpoint} has neither 'ema' nor 'model' weights.")
 
+    loaded_universal_head = False
+    if bool(src_extra.get("universal", False)) and DEFAULT_UNIVERSAL_OUTCOME_HEAD.is_file():
+        head_sd = torch.load(DEFAULT_UNIVERSAL_OUTCOME_HEAD, map_location="cpu", weights_only=True)
+        if not (head_sd.keys() <= src_sd.keys() and all(k.startswith("aux_head.") for k in head_sd)):
+            raise ValueError(f"Unexpected keys in universal outcome head {DEFAULT_UNIVERSAL_OUTCOME_HEAD}")
+        src_sd = {**src_sd, **head_sd}
+        loaded_universal_head = True
+        print(f"Loaded refitted co-op outcome head into aux_head -> {DEFAULT_UNIVERSAL_OUTCOME_HEAD.name}")
+
     use_fool_mech = bool(src_mc.get("fool_mech", False))
     plan_slots = int(src_mc.get("plan_slots", 0))
     structured_obs = bool(src_mc.get("structured_obs", True))
     public_inputs_v2 = bool(src_mc.get("public_inputs_v2", True))
+    use_random_ban_input = bool(src_mc.get("random_ban_input", False))
     use_v22 = v22_graft or bool(src_mc.get("calc6_inputs", False))
     if use_v22:
         rf = V22_RESET_FLAGS
@@ -601,6 +653,7 @@ def prepare_seed_checkpoint_and_config(
         public_inputs_v2=public_inputs_v2,
         reset_flags=rf,
         seed=seed,
+        random_ban_input=use_random_ban_input,
         v22_shared=use_v22,
         hw_preset=hw_preset,
         reward_preset=reward_preset,
@@ -619,8 +672,8 @@ def prepare_seed_checkpoint_and_config(
         auto_tune_targets=pol_preset_dict.get("auto_tune_targets"),
     )
     if not seed_ckpt_path.exists():
-        vocab = Vocab.load(HOST_VOCAB_DIR / "vocab.json")
-        catalog = Catalog.load(HOST_VOCAB_DIR / "catalog.json", vocab)
+        vocab = host_vocab
+        catalog = Catalog.load(host_catalog_path, vocab)
         tc = build(TokenizerConfig, cfg_dict["tokenizer"])
         tok = Tokenizer(vocab, tc, native=False)
         mc_kwargs: dict[str, Any] = {
@@ -643,6 +696,7 @@ def prepare_seed_checkpoint_and_config(
             "structured_obs": structured_obs,
             "public_inputs_v2": public_inputs_v2,
             "fool_mech": use_fool_mech,
+            **({"random_ban_input": True} if use_random_ban_input else {}),
         }
         if use_v22:
             for mod_name in V22_SHARED_MODULES:
@@ -701,6 +755,7 @@ def prepare_seed_checkpoint_and_config(
             "init_from": init_checkpoint.name,
             "v22_graft": bool(use_v22),
             "actor_reset_flags": rf,
+            **({"multiseat_outcome_heads_refit": True} if loaded_universal_head else {}),
         }
         learner.save(seed_ckpt_path, extra=extra)
         print(f"Prepared trainable co-op seed checkpoint -> {seed_ckpt_path} (from {init_checkpoint.name}, rf={rf})")

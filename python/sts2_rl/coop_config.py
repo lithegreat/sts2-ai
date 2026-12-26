@@ -29,11 +29,12 @@ PROFILE_PRESET_MAP: dict[str, tuple[str, str, str]] = {
     "full": ("rtx5070_4p", "a10_standard", "mixed_a10"),
     "full_2p": ("rtx5070_2p", "a10_2p_ramp", "2p_a10"),
     "full_2p_wsl": ("rtx5070_2p_wsl", "a10_2p_ramp", "2p_a10_wsl_fork"),
+    "full_2p_universal_wsl": ("rtx5070_2p_universal_wsl", "a10_win_polish", "2p_a10_universal_wsl"),
     "full_4p_v22": ("rtx5070_4p_v22", "a10_win_polish", "4p_v22_a10"),
 }
 
 _ALLOWED_OVERRIDE_ROOTS = frozenset(
-    {"ppo", "rewards", "hard_case", "actor", "hosts", "learner", "rollout", "episodes", "model", "tokenizer"}
+    {"ppo", "rewards", "hard_case", "random_ban", "actor", "hosts", "learner", "rollout", "episodes", "model", "tokenizer"}
 )
 
 
