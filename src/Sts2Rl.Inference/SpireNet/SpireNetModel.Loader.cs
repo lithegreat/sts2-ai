@@ -1,8 +1,12 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Tasks;
 
 namespace Sts2Rl.Inference.SpireNet;
 
@@ -376,56 +380,85 @@ public sealed partial class SpireNetModel
     public static SpireNetModel LoadFromBytes(byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(bytes);
-        using var ms = new MemoryStream(bytes, writable: false);
-        return LoadFromStream(ms);
+        return LoadFromMemory(bytes);
     }
 
     public static SpireNetModel LoadFromStream(Stream stream)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        using var br = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+        if (stream is MemoryStream ms && ms.TryGetBuffer(out ArraySegment<byte> seg))
+        {
+            return LoadFromMemory(seg.AsMemory((int)ms.Position));
+        }
+        using var copy = new MemoryStream();
+        stream.CopyTo(copy);
+        return LoadFromMemory(copy.GetBuffer().AsMemory(0, (int)copy.Length));
+    }
 
-        uint magic = br.ReadUInt32();
+    private readonly record struct DeferredTensor(string Name, byte Dtype, int[] Shape, int Numel, int Offset);
+
+    private static uint ReadU32(ReadOnlySpan<byte> buf, ref int pos)
+    {
+        uint v = BinaryPrimitives.ReadUInt32LittleEndian(buf.Slice(pos, 4));
+        pos += 4;
+        return v;
+    }
+
+    private static ushort ReadU16(ReadOnlySpan<byte> buf, ref int pos)
+    {
+        ushort v = BinaryPrimitives.ReadUInt16LittleEndian(buf.Slice(pos, 2));
+        pos += 2;
+        return v;
+    }
+
+    private static SpireNetModel LoadFromMemory(ReadOnlyMemory<byte> memory)
+    {
+        ReadOnlySpan<byte> buf = memory.Span;
+        int pos = 0;
+
+        uint magic = ReadU32(buf, ref pos);
         if (magic != SnmMagic) throw new InvalidDataException($"Invalid .snm magic: 0x{magic:X8}");
-        uint version = br.ReadUInt32();
+        uint version = ReadU32(buf, ref pos);
         if (version != SnmVersion) throw new InvalidDataException($"Unsupported .snm version: {version}");
 
-        int metaLen = (int)br.ReadUInt32();
-        byte[] metaBytes = br.ReadBytes(metaLen);
-        using JsonDocument doc = JsonDocument.Parse(metaBytes);
+        int metaLen = (int)ReadU32(buf, ref pos);
+        using JsonDocument doc = JsonDocument.Parse(memory.Slice(pos, metaLen));
+        pos += metaLen;
         JsonElement meta = doc.RootElement;
         SpireNetLayoutMeta layout = ParseLayoutMeta(meta.GetProperty("layout"));
 
-        uint decCount = br.ReadUInt32();
+        uint decCount = ReadU32(buf, ref pos);
         var decInt = new Dictionary<string, int[]>(StringComparer.Ordinal);
         var decF32 = new Dictionary<string, float[]>(StringComparer.Ordinal);
         var decU8 = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         for (uint i = 0; i < decCount; i++)
         {
-            ushort nameLen = br.ReadUInt16();
-            byte dtype = br.ReadByte();
-            byte ndim = br.ReadByte();
-            string name = Encoding.UTF8.GetString(br.ReadBytes(nameLen));
+            ushort nameLen = ReadU16(buf, ref pos);
+            byte dtype = buf[pos++];
+            byte ndim = buf[pos++];
+            string name = Encoding.UTF8.GetString(buf.Slice(pos, nameLen));
+            pos += nameLen;
             int numel = 1;
-            for (int d = 0; d < ndim; d++) numel *= (int)br.ReadUInt32();
+            for (int d = 0; d < ndim; d++) numel *= (int)ReadU32(buf, ref pos);
 
             if (dtype == 0) // f32
             {
-                byte[] raw = br.ReadBytes(numel * 4);
                 float[] arr = new float[numel];
-                Buffer.BlockCopy(raw, 0, arr, 0, raw.Length);
+                MemoryMarshal.Cast<byte, float>(buf.Slice(pos, numel * 4)).CopyTo(arr);
+                pos += numel * 4;
                 decF32[name] = arr;
             }
             else if (dtype == 1) // i32
             {
-                byte[] raw = br.ReadBytes(numel * 4);
                 int[] arr = new int[numel];
-                Buffer.BlockCopy(raw, 0, arr, 0, raw.Length);
+                MemoryMarshal.Cast<byte, int>(buf.Slice(pos, numel * 4)).CopyTo(arr);
+                pos += numel * 4;
                 decInt[name] = arr;
             }
             else if (dtype == 2) // u8
             {
-                decU8[name] = br.ReadBytes(numel);
+                decU8[name] = buf.Slice(pos, numel).ToArray();
+                pos += numel;
             }
             else
             {
@@ -448,60 +481,103 @@ public sealed partial class SpireNetModel
             NumWCol = decInt["num_wcol"],
         };
 
-        uint tensorCount = br.ReadUInt32();
-        var tensors = new Dictionary<string, (float[] Data, int[] Shape)>((int)tensorCount, StringComparer.Ordinal);
+        uint tensorCount = ReadU32(buf, ref pos);
+        var entries = new DeferredTensor[tensorCount];
         for (uint i = 0; i < tensorCount; i++)
         {
-            ushort nameLen = br.ReadUInt16();
-            byte dtype = br.ReadByte();
-            byte ndim = br.ReadByte();
-            string name = Encoding.UTF8.GetString(br.ReadBytes(nameLen));
+            ushort nameLen = ReadU16(buf, ref pos);
+            byte dtype = buf[pos++];
+            byte ndim = buf[pos++];
+            string name = Encoding.UTF8.GetString(buf.Slice(pos, nameLen));
+            pos += nameLen;
             int[] shape = new int[ndim];
             long numel = 1;
             for (int d = 0; d < ndim; d++)
             {
-                int dim = (int)br.ReadUInt32();
+                int dim = (int)ReadU32(buf, ref pos);
                 shape[d] = dim;
                 numel *= dim;
             }
 
-            float[] data = new float[numel];
-            if (dtype == 1) // fp16
+            int byteLen = dtype switch
             {
-                byte[] raw = br.ReadBytes((int)(numel * 2));
-                for (int k = 0; k < numel; k++)
-                {
-                    data[k] = (float)BitConverter.ToHalf(raw, k * 2);
-                }
-            }
-            else if (dtype == 0) // fp32
+                0 => checked((int)(numel * 4)),
+                1 => checked((int)(numel * 2)),
+                2 => checked(shape[0] * 2 + (int)numel),
+                _ => throw new InvalidDataException($"Unknown weight dtype {dtype} for '{name}'."),
+            };
+            entries[i] = new DeferredTensor(name, dtype, shape, checked((int)numel), pos);
+            pos += byteLen;
+        }
+
+        var decoded = new float[tensorCount][];
+        Parallel.For(0, (int)tensorCount, ParallelOpts, i =>
+        {
+            DeferredTensor entry = entries[i];
+            float[] data = new float[entry.Numel];
+            ReadOnlySpan<byte> src = memory.Span;
+            if (entry.Dtype == 0) // fp32
             {
-                byte[] raw = br.ReadBytes((int)(numel * 4));
-                Buffer.BlockCopy(raw, 0, data, 0, raw.Length);
+                MemoryMarshal.Cast<byte, float>(src.Slice(entry.Offset, entry.Numel * 4)).CopyTo(data);
             }
-            else if (dtype == 2) // int8, one fp16 scale per row
+            else if (entry.Dtype == 1) // fp16
             {
-                int rows = shape[0];
-                int cols = (int)(numel / rows);
-                byte[] scales = br.ReadBytes(rows * 2);
-                byte[] raw = br.ReadBytes((int)numel);
-                for (int r = 0; r < rows; r++)
-                {
-                    float scale = (float)BitConverter.ToHalf(scales, r * 2);
-                    for (int k = r * cols; k < (r + 1) * cols; k++)
-                    {
-                        data[k] = (sbyte)raw[k] * scale;
-                    }
-                }
+                ReadOnlySpan<Half> halves = MemoryMarshal.Cast<byte, Half>(src.Slice(entry.Offset, entry.Numel * 2));
+                for (int k = 0; k < halves.Length; k++) data[k] = (float)halves[k];
             }
-            else
+            else // int8, one fp16 scale per row
             {
-                throw new InvalidDataException($"Unknown weight dtype {dtype} for '{name}'.");
+                int rows = entry.Shape[0];
+                int cols = entry.Numel / rows;
+                ReadOnlySpan<Half> scales = MemoryMarshal.Cast<byte, Half>(src.Slice(entry.Offset, rows * 2));
+                ReadOnlySpan<sbyte> q = MemoryMarshal.Cast<byte, sbyte>(src.Slice(entry.Offset + rows * 2, entry.Numel));
+                DequantizeInt8Rows(scales, q, data, rows, cols);
             }
-            tensors[name] = (data, shape);
+            decoded[i] = data;
+        });
+
+        var tensors = new Dictionary<string, (float[] Data, int[] Shape)>((int)tensorCount, StringComparer.Ordinal);
+        for (int i = 0; i < entries.Length; i++)
+        {
+            tensors[entries[i].Name] = (decoded[i], entries[i].Shape);
         }
 
         return new SpireNetModel(meta, layout, decoder, decF32, decInt, decU8, tensors);
+    }
+
+    private static void DequantizeInt8Rows(
+        ReadOnlySpan<Half> scales, ReadOnlySpan<sbyte> q, Span<float> dst, int rows, int cols)
+    {
+        int sbLen = Vector<sbyte>.Count;
+        int fLen = Vector<float>.Count;
+        bool useSimd = Vector.IsHardwareAccelerated && cols >= sbLen;
+        int limit = cols - sbLen;
+        for (int r = 0; r < rows; r++)
+        {
+            float scale = (float)scales[r];
+            int rowOff = r * cols;
+            int c = 0;
+            if (useSimd)
+            {
+                var vScale = new Vector<float>(scale);
+                for (; c <= limit; c += sbLen)
+                {
+                    int baseIdx = rowOff + c;
+                    var vsb = new Vector<sbyte>(q.Slice(baseIdx, sbLen));
+                    Vector.Widen(vsb, out Vector<short> s0, out Vector<short> s1);
+                    Vector.Widen(s0, out Vector<int> i0, out Vector<int> i1);
+                    Vector.Widen(s1, out Vector<int> i2, out Vector<int> i3);
+                    (Vector.ConvertToSingle(i0) * vScale).CopyTo(dst.Slice(baseIdx, fLen));
+                    (Vector.ConvertToSingle(i1) * vScale).CopyTo(dst.Slice(baseIdx + fLen, fLen));
+                    (Vector.ConvertToSingle(i2) * vScale).CopyTo(dst.Slice(baseIdx + 2 * fLen, fLen));
+                    (Vector.ConvertToSingle(i3) * vScale).CopyTo(dst.Slice(baseIdx + 3 * fLen, fLen));
+                }
+            }
+            for (; c < cols; c++)
+            {
+                dst[rowOff + c] = q[rowOff + c] * scale;
+            }
+        }
     }
 
     private static SpireNetLayoutMeta ParseLayoutMeta(JsonElement l)

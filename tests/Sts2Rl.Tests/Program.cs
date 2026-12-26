@@ -13,6 +13,11 @@ internal static partial class Program
         {
             return RunInferSnm(args[1], args[2]);
         }
+        if (args.Length >= 3 && args[0] == "--bench-snm")
+        {
+            int iters = args.Length >= 4 && int.TryParse(args[3], out int n) && n > 0 ? n : 15;
+            return RunBenchSnm(args[1], args[2], iters);
+        }
 
         var tests = new (string Name, Action Test)[]
         {
@@ -74,6 +79,65 @@ internal static partial class Program
             probs = res.Probabilities,
         };
         // Win probability is NaN for models without multi-seat outcome heads.
+        Console.WriteLine(JsonSerializer.Serialize(output, new JsonSerializerOptions
+        {
+            NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
+        }));
+        return 0;
+    }
+
+    private static int RunBenchSnm(string modelPath, string framePath, int iters)
+    {
+        byte[] modelBytes = File.ReadAllBytes(modelPath);
+        byte[] frameBytes = File.ReadAllBytes(framePath);
+
+        // Warmup load + timed load
+        SpireNetModel model = SpireNetModel.LoadFromBytes(modelBytes);
+        var loadTimes = new double[3];
+        long loadAlloc = 0;
+        for (int i = 0; i < loadTimes.Length; i++)
+        {
+            long before = GC.GetTotalAllocatedBytes(precise: true);
+            var swLoad = Stopwatch.StartNew();
+            model = SpireNetModel.LoadFromBytes(modelBytes);
+            swLoad.Stop();
+            loadTimes[i] = swLoad.Elapsed.TotalMilliseconds;
+            loadAlloc = GC.GetTotalAllocatedBytes(precise: true) - before;
+        }
+        Array.Sort(loadTimes);
+
+        // Warmup inference (JIT + tiered PGO)
+        SpireNetPrediction res = model.Predict(frameBytes);
+        for (int i = 0; i < 3; i++) res = model.Predict(frameBytes);
+
+        using Process proc = Process.GetCurrentProcess();
+        var wallTimes = new double[iters];
+        TimeSpan cpuBefore = proc.TotalProcessorTime;
+        long allocBefore = GC.GetTotalAllocatedBytes(precise: true);
+        for (int i = 0; i < iters; i++)
+        {
+            var sw = Stopwatch.StartNew();
+            res = model.Predict(frameBytes);
+            sw.Stop();
+            wallTimes[i] = sw.Elapsed.TotalMilliseconds;
+        }
+        long allocAfter = GC.GetTotalAllocatedBytes(precise: true);
+        TimeSpan cpuAfter = proc.TotalProcessorTime;
+        Array.Sort(wallTimes);
+
+        var output = new
+        {
+            model = Path.GetFileName(modelPath),
+            d_model = model.DModel,
+            n_layers = model.NLayers,
+            load_ms = Math.Round(loadTimes[loadTimes.Length / 2], 2),
+            load_alloc_mb = Math.Round(loadAlloc / (1024.0 * 1024.0), 2),
+            infer_wall_ms = Math.Round(wallTimes[iters / 2], 2),
+            infer_cpu_ms = Math.Round((cpuAfter - cpuBefore).TotalMilliseconds / iters, 2),
+            infer_alloc_kb = Math.Round((allocAfter - allocBefore) / (1024.0 * iters), 1),
+            best_action = res.BestAction,
+            value = res.Value,
+        };
         Console.WriteLine(JsonSerializer.Serialize(output, new JsonSerializerOptions
         {
             NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
