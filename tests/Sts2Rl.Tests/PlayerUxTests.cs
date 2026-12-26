@@ -411,4 +411,275 @@ internal static partial class Program
         Assert(!r7.ShouldYield && r7.LocalBestAction == 0 && r7.LocalProbabilities[2] == 0f,
             "Disabling yield must never pause auto-play while still keeping actions local-only.");
     }
+
+    private static void PotionDiscardGuardTest()
+    {
+        PotionSlotAction[] twoDiscards =
+        {
+            new(ActionIndex: 1, SlotIndex: 0, PotionId: "POTION_SHAPED_ROCK"),
+            new(ActionIndex: 2, SlotIndex: 1, PotionId: "POTION_SHAPED_ROCK"),
+        };
+
+        // 1. Reward: full belt + unclaimed procurable potion reward -> MUST allow discard (issue #2 item 1).
+        var rewFullWithPotion = PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext
+        {
+            Scene = PotionDiscardScene.Reward,
+            BeltFull = true,
+            HasUnclaimedProcurablePotionReward = true,
+            DiscardActions = twoDiscards,
+        });
+        Assert(rewFullWithPotion.Count == 0, "Full belt with unclaimed potion reward must allow discarding.");
+
+        // 2. Reward: full belt + NO potion reward -> ban all discards.
+        var rewFullNoPotion = PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext
+        {
+            Scene = PotionDiscardScene.Reward,
+            BeltFull = true,
+            HasUnclaimedProcurablePotionReward = false,
+            DiscardActions = twoDiscards,
+        });
+        Assert(rewFullNoPotion.Count == 2, "Full belt without potion reward must ban discarding.");
+
+        // 3. Reward: NOT full belt + potion reward -> ban all discards (issue #2 item 2).
+        var rewNotFullWithPotion = PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext
+        {
+            Scene = PotionDiscardScene.Reward,
+            BeltFull = false,
+            HasUnclaimedProcurablePotionReward = true,
+            DiscardActions = twoDiscards,
+        });
+        Assert(rewNotFullWithPotion.Count == 2, "Open potion slot on Reward screen must ban discarding.");
+
+        // 4. Reward: full belt + potion reward + SOZU -> ban all discards.
+        var rewSozu = PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext
+        {
+            Scene = PotionDiscardScene.Reward,
+            BeltFull = true,
+            OwnedRelicIds = new[] { "SOZU" },
+            HasUnclaimedProcurablePotionReward = true,
+            DiscardActions = twoDiscards,
+        });
+        Assert(rewSozu.Count == 2, "Sozu must ban discarding on Reward screen.");
+
+        // 5. Shop: full belt + NO affordable potion -> ban all discards (issue #2 item 2).
+        var shopNoPotion = PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext
+        {
+            Scene = PotionDiscardScene.Shop,
+            BeltFull = true,
+            ShopHasAffordableProcurablePotion = false,
+            DiscardActions = twoDiscards,
+        });
+        Assert(shopNoPotion.Count == 2, "Shop without affordable potion must ban discarding.");
+
+        // 6. Shop: full belt + affordable potion + slot 1 bought in this shop visit -> ban ONLY slot 1.
+        var tracker = new ShopPotionPurchaseTracker();
+        tracker.Sync(PotionDiscardScene.Shop, totalFloor: 8, gold: 200, new Dictionary<int, string> { [0] = "FIRE_POTION" });
+        tracker.RecordPendingPurchase(new Dictionary<int, string> { [0] = "FIRE_POTION" }, "BLOCK_POTION");
+        tracker.Sync(PotionDiscardScene.Shop, totalFloor: 8, gold: 150, new Dictionary<int, string> { [0] = "FIRE_POTION", [1] = "BLOCK_POTION" });
+        var shopBoughtSlot = PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext
+        {
+            Scene = PotionDiscardScene.Shop,
+            BeltFull = true,
+            ShopHasAffordableProcurablePotion = true,
+            ShopBoughtSlots = tracker.BoughtSlots,
+            DiscardActions = new[]
+            {
+                new PotionSlotAction(1, 0, "FIRE_POTION"),
+                new PotionSlotAction(2, 1, "BLOCK_POTION"),
+            },
+        });
+        Assert(shopBoughtSlot.Count == 1 && shopBoughtSlot[0] == 2,
+            "Shop must allow discarding old slot 0 to swap while banning freshly bought slot 1.");
+        tracker.Sync(PotionDiscardScene.Map, totalFloor: 8, gold: 150, new Dictionary<int, string> { [0] = "FIRE_POTION", [1] = "BLOCK_POTION" });
+        Assert(tracker.BoughtSlots.Count == 0, "Leaving shop to Map must clear shop-bought slot tracking.");
+
+        // 7. Event: full belt + no potion option -> ban; full belt + potion option -> allow; THE_ARCHITECT -> always ban.
+        var evNoPot = PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext
+        {
+            Scene = PotionDiscardScene.Event,
+            BeltFull = true,
+            EventId = "BIG_FISH",
+            EventHasPotionOption = false,
+            DiscardActions = twoDiscards,
+        });
+        Assert(evNoPot.Count == 2, "Event without potion-granting option must ban discarding.");
+        var evWithPot = PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext
+        {
+            Scene = PotionDiscardScene.Event,
+            BeltFull = true,
+            EventId = "WELLSPRING",
+            EventHasPotionOption = true,
+            DiscardActions = twoDiscards,
+        });
+        Assert(evWithPot.Count == 0, "Full belt on event with potion option must allow discarding.");
+        var evArch = PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext
+        {
+            Scene = PotionDiscardScene.Event,
+            BeltFull = true,
+            OwnedRelicIds = new[] { "DELICATE_FROND" },
+            EventId = "THE_ARCHITECT",
+            EventHasPotionOption = true,
+            DiscardActions = twoDiscards,
+        });
+        Assert(evArch.Count == 2, "Post-victory THE_ARCHITECT event must always ban discarding.");
+
+        // 8. Relic exemptions & Entropic Brew discard-before-drink exemption.
+        Assert(PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext
+        {
+            Scene = PotionDiscardScene.Combat,
+            BeltFull = false,
+            OwnedRelicIds = new[] { "BELT_BUCKLE" },
+            DiscardActions = twoDiscards,
+        }).Count == 0, "Belt Buckle must exempt combat potion discarding.");
+        Assert(PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext
+        {
+            Scene = PotionDiscardScene.Map,
+            BeltFull = false,
+            OwnedRelicIds = new[] { "DELICATE_FROND" },
+            DiscardActions = twoDiscards,
+        }).Count == 0, "Delicate Frond must exempt non-combat potion discarding.");
+        Assert(PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext
+        {
+            Scene = PotionDiscardScene.Map,
+            BeltFull = false,
+            OwnedRelicIds = new[] { "PETRIFIED_TOAD" },
+            DiscardActions = twoDiscards,
+        }).Count == 2, "Petrified Toad must NOT exempt non-combat discarding when belt is not full.");
+        var entropicBans = PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext
+        {
+            Scene = PotionDiscardScene.Combat,
+            BeltFull = false,
+            DiscardActions = new[]
+            {
+                new PotionSlotAction(1, 0, "ENTROPIC_BREW"),
+                new PotionSlotAction(2, 1, "FOUL_POTION"),
+            },
+            UseActions = new[]
+            {
+                new PotionSlotAction(3, 0, "ENTROPIC_BREW"),
+            },
+        });
+        Assert(entropicBans.Count == 1 && entropicBans[0] == 1,
+            "Usable lone Entropic Brew must allow discarding other potions while banning discarding itself.");
+    }
+
+    private static void UxGuardRulesTest()
+    {
+        // 1. BOWLER_HAT / DRAGON_FRUIT must ban GoldReward until relic is claimed (unless ECTOPLASM is owned).
+        RewardActionInfo[] rewardsWithBowlerHat =
+        {
+            new(0, RewardActionKind.Gold),
+            new(1, RewardActionKind.Relic, "BOWLER_HAT"),
+            new(2, RewardActionKind.Card),
+            new(3, RewardActionKind.SpecialCard),
+        };
+        List<int> bansNoEcto = UxGuardRules.GetRewardOrderingBans(rewardsWithBowlerHat, Array.Empty<string>(), prioritizeFreeRewards: true);
+        Assert(bansNoEcto.Contains(0) && bansNoEcto.Contains(2) && bansNoEcto.Contains(3) && !bansNoEcto.Contains(1),
+            "Reward screen with Bowler Hat must ban Gold, Card, and SpecialCard rewards until Bowler Hat is claimed.");
+
+        List<int> bansWithEcto = UxGuardRules.GetRewardOrderingBans(rewardsWithBowlerHat, new[] { "ECTOPLASM" }, prioritizeFreeRewards: true);
+        Assert(!bansWithEcto.Contains(0) && bansWithEcto.Contains(2) && bansWithEcto.Contains(3),
+            "Owning Ectoplasm must not ban GoldReward while still prioritizing free rewards over cards.");
+
+        // 2. Unsafe event option (Trial.DoubleDown) banned when alternatives exist, never banned if sole option.
+        List<int> evBans = UxGuardRules.GetUnsafeEventOptionBans(new[]
+        {
+            new EventOptionActionInfo(0, "TRIAL.pages.REJECT.options.DOUBLE_DOWN"),
+            new EventOptionActionInfo(1, "TRIAL.pages.REJECT.options.ACCEPT"),
+        });
+        Assert(evBans.Count == 1 && evBans[0] == 0, "Trial.DoubleDown must be banned when another option exists.");
+        Assert(UxGuardRules.GetUnsafeEventOptionBans(new[] { new EventOptionActionInfo(0, "TRIAL.pages.REJECT.options.DOUBLE_DOWN") }).Count == 0,
+            "Unsafe event guard must never ban the sole remaining option.");
+
+        // 3. Dolly's Mirror anti-Curse duplication ban.
+        List<int> mirrorBans = UxGuardRules.GetDollysMirrorCurseBans(
+            UxGuardRules.DollysMirrorPromptKey,
+            new[]
+            {
+                new CardSelectCandidateInfo(0, IsCurse: true),
+                new CardSelectCandidateInfo(1, IsCurse: false),
+            });
+        Assert(mirrorBans.Count == 1 && mirrorBans[0] == 0, "Dolly's Mirror must ban duplicating a Curse when a non-Curse exists.");
+        List<int> allCurseBans = UxGuardRules.GetDollysMirrorCurseBans(
+            UxGuardRules.DollysMirrorPromptKey,
+            new[]
+            {
+                new CardSelectCandidateInfo(0, IsCurse: true),
+                new CardSelectCandidateInfo(1, IsCurse: true),
+            });
+        Assert(allCurseBans.Count == 0, "Dolly's Mirror must not ban all options if every candidate is a Curse.");
+
+        // 4. Fiddle x Gambling Chip 0-discard protection.
+        FiddleChipCandidateInfo[] plainHand =
+        {
+            new(0, "STRIKE_SILENT", HasSly: false),
+            new(1, "DEFEND_SILENT", HasSly: false),
+        };
+        List<int> fiddleBans = UxGuardRules.GetFiddleGamblingChipBans(
+            UxGuardRules.GamblingChipPromptKey, new[] { "FIDDLE" }, hasConfirmAction: true, plainHand);
+        Assert(fiddleBans.Count == 2, "Fiddle + Gambling Chip without discard synergy must ban selecting cards.");
+        Assert(UxGuardRules.GetFiddleGamblingChipBans(
+            UxGuardRules.GamblingChipPromptKey, new[] { "FIDDLE", "TINGSHA" }, hasConfirmAction: true, plainHand).Count == 0,
+            "Tingsha must exempt Fiddle + Gambling Chip.");
+        Assert(UxGuardRules.GetFiddleGamblingChipBans(
+            UxGuardRules.GamblingChipPromptKey, new[] { "FIDDLE" }, hasConfirmAction: true,
+            new[] { new FiddleChipCandidateInfo(0, "REFLEX", HasSly: false), new FiddleChipCandidateInfo(1, "STRIKE_SILENT", HasSly: false) }).Count == 0,
+            "Reflex in hand must exempt Fiddle + Gambling Chip.");
+        Assert(UxGuardRules.GetFiddleGamblingChipBans(
+            UxGuardRules.GamblingChipPromptKey, new[] { "FIDDLE" }, hasConfirmAction: true,
+            new[] { new FiddleChipCandidateInfo(0, "SOME_SLY_CARD", HasSly: true) }).Count == 0,
+            "Sly card in hand must exempt Fiddle + Gambling Chip.");
+
+        // 5. Safe Poison Lethal instant EndTurn + hazard blocks.
+        var safePoison = new PoisonLethalContext
+        {
+            EndTurnActionIndex = 2,
+            Enemies = new[] { new EnemyPoisonSnapshot(Alive: true, Hp: 15, PoisonNextTurn: 18) },
+        };
+        Assert(UxGuardRules.IsSafePoisonLethal(safePoison), "Clean lethal poison must trigger safe poison lethal.");
+        Assert(!UxGuardRules.IsSafePoisonLethal(new PoisonLethalContext
+        {
+            EndTurnActionIndex = 2,
+            Enemies = new[] { new EnemyPoisonSnapshot(Alive: true, Hp: 15, PoisonNextTurn: 18) },
+            AllEnemyPowerIds = new[] { "REVIVE_POWER" },
+        }), "Enemy revive/hazard power must block poison lethal shortcut.");
+        Assert(!UxGuardRules.IsSafePoisonLethal(new PoisonLethalContext
+        {
+            EndTurnActionIndex = 2,
+            Enemies = new[] { new EnemyPoisonSnapshot(Alive: true, Hp: 15, PoisonNextTurn: 18) },
+            AlivePlayerPowerIds = new[] { "THE_GAMBIT_POWER" },
+        }), "Player hazard power (The Gambit) must block poison lethal shortcut.");
+        Assert(!UxGuardRules.IsSafePoisonLethal(new PoisonLethalContext
+        {
+            EndTurnActionIndex = 2,
+            Enemies = new[] { new EnemyPoisonSnapshot(Alive: true, Hp: 15, PoisonNextTurn: 18) },
+            PlayerRelicIds = new[] { "PEN_NIB" },
+        }), "Cross-combat counter relic (Pen Nib) must block poison lethal shortcut.");
+        Assert(!UxGuardRules.IsSafePoisonLethal(new PoisonLethalContext
+        {
+            EndTurnActionIndex = 2,
+            Enemies = new[] { new EnemyPoisonSnapshot(Alive: true, Hp: 15, PoisonNextTurn: 18) },
+            DrawCardIds = new[] { "HAND_OF_GREED" },
+        }), "Meta-scaling card in draw pile (Hand of Greed) must block poison lethal shortcut.");
+        var basePred = new SpireNetPrediction
+        {
+            Logits = new[] { 3f, 1f, 0.5f },
+            Probabilities = new[] { 0.8f, 0.12f, 0.08f },
+            BestAction = 0,
+            Value = 1.2f,
+            WinProbability = 0.9f,
+            PredictedRemainingFloors = 20f,
+            PredictedPostHpRatio = 0.85f,
+        };
+        SpireNetPrediction overridden = UxGuardRules.ApplyPoisonLethalOverride(basePred, endTurnIndex: 2);
+        Assert(overridden.BestAction == 2 && overridden.Probabilities[2] == 1f && overridden.Probabilities[0] == 0f,
+            "ApplyPoisonLethalOverride must promote EndTurn to best action.");
+
+        // 6. Card-reward mutating relic change detection.
+        var beforeMut = UxGuardRules.CountMutatingRelics(new[] { "LANTERN" });
+        var afterSame = UxGuardRules.CountMutatingRelics(new[] { "LANTERN", "VAJRA" });
+        var afterEgg = UxGuardRules.CountMutatingRelics(new[] { "LANTERN", "MOLTEN_EGG" });
+        Assert(!UxGuardRules.HasNewMutatingRelic(beforeMut, afterSame), "Non-mutating relic must not invalidate cached CardReward offers.");
+        Assert(UxGuardRules.HasNewMutatingRelic(beforeMut, afterEgg), "Acquiring Molten Egg must invalidate cached CardReward offers.");
+    }
 }
