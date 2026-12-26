@@ -70,18 +70,19 @@ def _load(checkpoint: Path, device: str, out_dir: Path) -> tuple[Any, Any, int, 
     return net, tok, version, extra
 
 
-def _jobs(games_per_party: int, rng_seed: int, vocab: Any) -> list[Any]:
-    """A deterministic job list that alternates 2P / 3P / 4P, so partial data stays balanced."""
+def _jobs(games_per_party: int, rng_seed: int, vocab: Any, parties: tuple[int, ...] = (2, 3, 4),
+          ascension: int | None = None, first_id: int = 0) -> list[Any]:
+    """A deterministic job list that alternates the party sizes, so partial data stays balanced."""
     import numpy as np
     from spire.actor import EpisodeJob, parse_lineup, random_seed
 
     rng = random.Random(rng_seed)
     seed_rng = np.random.default_rng(rng_seed)
     jobs = []
-    for i in range(games_per_party * 3):
-        lineup = "+".join(sorted(rng.choices(ALL_ROLES, k=2 + i % 3)))
-        ascension = rng.choices(ASCENSIONS, ASCENSION_WEIGHTS)[0]
-        jobs.append(EpisodeJob(parse_lineup(lineup, vocab), lineup, ascension, random_seed(seed_rng), str(i)))
+    for i in range(games_per_party * len(parties)):
+        lineup = "+".join(sorted(rng.choices(ALL_ROLES, k=parties[i % len(parties)])))
+        level = rng.choices(ASCENSIONS, ASCENSION_WEIGHTS)[0] if ascension is None else ascension
+        jobs.append(EpisodeJob(parse_lineup(lineup, vocab), lineup, level, random_seed(seed_rng), str(first_id + i)))
     return jobs
 
 
@@ -118,9 +119,11 @@ def collect(args: argparse.Namespace) -> None:
     out_dir: Path = args.out / args.split
     out_dir.mkdir(parents=True, exist_ok=True)
     done = _done_game_ids(out_dir)
-    # Evaluation-domain seeds only for the held-out report, never for fitting.
-    rng_seed = EVAL_SEED_BASE + 77 if args.split == "eval" else 20261226
-    jobs = [j for j in _jobs(args.games_per_party, rng_seed, tok.vocab) if j.seed_id not in done]
+    # Evaluation-domain seeds only for the held-out report, never for fitting. Each extra batch has its own
+    # seed stream and game ids.
+    rng_seed = (EVAL_SEED_BASE + 77 if args.split == "eval" else 20261226) + args.extra_batch
+    jobs = [j for j in _jobs(args.games_per_party, rng_seed, tok.vocab, tuple(args.parties), args.ascension,
+                             args.extra_batch * 1_000_000) if j.seed_id not in done]
     if not jobs:
         print("all games are already collected")
         return
@@ -373,14 +376,18 @@ def fit(args: argparse.Namespace) -> None:
             report[name][f"refit{suffix}"] = _metrics(out[mask, 0], out[mask, 1], part, scale)
             report[name][f"original{suffix}"] = _metrics(part["orig"][:, 0], part["orig"][:, 1], part, scale)
 
+    head_keys = []
     for name, tensor in best_state.items():
         key = f"aux_head.{name}"
+        head_keys.append(key)
         for bucket in ("ema", "model"):
             if isinstance(checkpoint.get(bucket), dict) and key in checkpoint[bucket]:
                 checkpoint[bucket][key] = tensor.cpu().to(checkpoint[bucket][key].dtype)
     checkpoint.setdefault("extra", {})["multiseat_outcome_heads_refit"] = True
     target_path = args.out / f"{args.checkpoint.stem}-outcome.pt"
     torch.save(checkpoint, target_path)
+    # The head alone is what gets committed and applied to the pinned weights at export time.
+    torch.save({key: checkpoint["ema"][key] for key in head_keys}, args.out / "outcome_head.pt")
     (args.out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=1))
     print(f"wrote {target_path}")
@@ -398,6 +405,9 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--sample-rate", type=float, default=0.04)
     c.add_argument("--batch", type=int, default=256)
     c.add_argument("--max-graphs", type=int, default=64)
+    c.add_argument("--parties", type=int, nargs="+", default=[2, 3, 4], choices=(2, 3, 4))
+    c.add_argument("--ascension", type=int, help="Play every game at this ascension instead of the mix.")
+    c.add_argument("--extra-batch", type=int, default=0, help="Number of a top-up batch: new seeds and game ids.")
     f = commands.add_parser("fit")
     f.add_argument("--epochs", type=int, default=60)
     args = parser.parse_args(argv)

@@ -187,7 +187,7 @@ pre{margin:0;font-size:11px;color:var(--muted);white-space:pre-wrap}svg{width:10
 </main>
 <script>
 const $=id=>document.getElementById(id);
-const EVAL_GAMES=1500;
+const EVAL_GAMES=1000;
 const PHASE={train:['采集训练集','var(--accent)'],eval:['采集评估集','var(--accent)'],fit:['训练输出头','var(--warn)'],
   done:['已完成','var(--ok)'],failed:['失败','var(--bad)'],stopped:['进程已停止','var(--muted)']};
 const pct=v=>v==null?'-':(v*100).toFixed(1)+'%';
@@ -248,8 +248,8 @@ async function refresh(){
   if(d.phase==='train'&&t)left=t.eta_min+(t.done?EVAL_GAMES*t.elapsed_min/t.done:0)+5;
   if(d.phase==='eval'&&e)left=e.eta_min+5;
   const prog=(p,split,total)=>{const live=d.phase===split&&p,saved=d.splits[split].saved;
-    // Outside its own phase a split shows what is on disk: collection may have been stopped early.
-    const done=live?p.done:saved,all=live?p.total:split==='train'&&saved&&d.phase!=='train'?saved:total;
+    // Outside its own phase a split shows what is on disk: collection may have been stopped early or topped up.
+    const done=live?p.done:saved,all=live?p.total:saved||total;
     return card(split==='train'?'训练集进度':'评估集进度',`${done} / ${all}`,live?`胜 ${p.wins} · 中断 ${p.dropped} · 本阶段剩余 ${hm(p.eta_min)}`:saved?'已保存':'尚未开始',done/all);};
   const s=d.system;
   $('kpis').innerHTML=prog(t,'train',6000)+prog(e,'eval',EVAL_GAMES)
