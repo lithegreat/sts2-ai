@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace Sts2Rl.Inference;
 
@@ -24,6 +26,34 @@ public sealed class WinRateDelta
         Points = float.IsFinite(_lastPercent) && percent != _lastPercent ? percent - _lastPercent : float.NaN;
         _lastPercent = percent;
         _lastState = state;
+    }
+
+    /// <summary>
+    /// Expected best of <paramref name="draws"/> independent picks from values with the given odds, where declining
+    /// is worth <paramref name="floor"/>. NaN values are left out.
+    /// </summary>
+    public static float ExpectedBest(IReadOnlyList<float> values, IReadOnlyList<float> odds, int draws,
+        float floor = float.NegativeInfinity)
+    {
+        (float Value, float Odds)[] picks = values.Zip(odds)
+            .Where(p => float.IsFinite(p.First) && p.Second > 0f)
+            .Select(p => (MathF.Max(p.First, floor), p.Second))
+            .OrderBy(p => p.Item1)
+            .ToArray();
+        if (picks.Length == 0 || draws <= 0)
+        {
+            return float.NaN;
+        }
+        double total = picks.Sum(p => (double)p.Odds);
+        double cumulative = 0, below = 0, expected = 0;
+        foreach ((float value, float weight) in picks)
+        {
+            cumulative += weight / total;
+            double atMost = Math.Pow(cumulative, draws);
+            expected += value * (atMost - below);
+            below = atMost;
+        }
+        return (float)expected;
     }
 
     /// <summary><see cref="Points"/> when it reaches the threshold, otherwise NaN.</summary>

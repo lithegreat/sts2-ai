@@ -15,14 +15,14 @@ Un assistant IA capable de suggérer des coups ou de jouer automatiquement à vo
   — [b]CMBT[/b] : combats automatiques uniquement
   — [b]FULL[/b] : partie complète automatique (combats, récompenses, carte, boutiques, feux de camp et événements)
 [*] [b]Clair et intuitif[/b] : taux de victoire estimé, PV après combat, pourcentages sur cartes/boutons et [b]clic pour jouer immédiatement[/b].
-[*] [b]Comparer avant de choisir[/b] : récompenses de cartes, boutique, amélioration et retrait affichent près de chaque option (~) la variation estimée du taux de victoire si vous la prenez.
+[*] [b]Comparer avant de choisir[/b] : récompenses, boutique, coffres, reliques des Anciens, feux de camp, amélioration et retrait affichent près de chaque option (cartes, reliques, potions, retrait, soin, relance, passer) un nombre en % (+/−) : la variation estimée du taux de victoire si vous la prenez.
   — Hors combat, le taux n'inclut pas les choix pas encore faits : taux actuel plus cette valeur donne en général le taux affiché ensuite
   — Les deux peuvent différer si autre chose change en même temps (reliques, soins, autres récompenses)
 [/list]
 
 [h2]Fonctionnalités — Coop / Multijoueur[/h2]
 [list]
-[*] [b]Sélection auto du modèle coop[/b] : charge automatiquement le modèle coopératif SpireNet-Universal en multijoueur (2 à 4 joueurs). En coop, le taux de victoire, les étages restants et les valeurs ~ ne sont pas affichés.
+[*] [b]Sélection auto du modèle coop[/b] : charge automatiquement le modèle coopératif SpireNet-Universal en multijoueur (2 à 4 joueurs). En coop, le taux de victoire, les étages restants et les variations de victoire ne sont pas affichés.
 [*] [b]Siège local uniquement & vision d'équipe[/b] : lit les mains visibles, statuts et votes (carte / événement / trésor) des alliés, tout en ne contrôlant que votre siège et en filtrant les badges sur vos propres cartes/boutons.
 [*] [b]Attente de soutien & feux de camp[/b] : gère les soins au feu de camp et attend les cartes de soutien des alliés (délai de 6,5 s ou F7 pour passer).
 [*] [b]Résilience Save & Load[/b] : reprend proprement après une sauvegarde/rechargement en solo comme en multijoueur.
@@ -53,8 +53,10 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 [b]v0.2.3[/b]
 [list]
 [*] Modèle coopératif nettement plus fort.
-[*] En coop, le taux de victoire, les étages restants et les valeurs ~ ne sont plus affichés (le nouveau modèle ne les estime pas correctement).
-[*] Des valeurs ~ aident à comparer les options avant de choisir.
+[*] En coop, le taux de victoire, les étages restants et les variations de victoire ne sont plus affichés (le nouveau modèle ne les estime pas correctement).
+[*] Les variations de victoire couvrent désormais reliques, potions, soin, retrait, relance et passer ; « max » et « moy. » signalent les valeurs qui dépendent du choix suivant.
+[*] Boutons séparés pour victoire et probabilité ; les boutons cliquables ont leur propre couleur.
+[*] Chaque exemplaire d'une carte est étiqueté ; les étiquettes ne sautent plus au survol ni ne s'empilent au défilement.
 [*] Hors combat, le taux de victoire n'inclut plus les choix pas encore faits.
 [*] Le taux de victoire indique l'écart causé par la dernière action.
 [*] Signale et nomme les cartes que le modèle ne connaît pas.

@@ -143,6 +143,9 @@ internal static partial class Program
             placement: BadgePlacement.LeftCenter, margin: 4f);
         Assert(MathF.Abs(fx - (10f + 500f - 54f - 8f)) < 0.01f && MathF.Abs(fy - 520f) < 0.01f,
             "LeftCenter badge without room on the left must fall back inside the right edge, vertically centered.");
+        (float ux, float uy) = HudGeometry.ClampBadgePosition(
+            560f, 255f, 250f, 200f, 90f, 40f, 1920f, 1080f, BadgePlacement.Below);
+        Assert(MathF.Abs(ux - 640f) < 0.01f && MathF.Abs(uy - 457f) < 0.01f, "Below badge must be centered under the anchor.");
 
         // 3. Pure JSON preferences round-trip & corruption resilience (ModStorage compatible).
         var saved = new HudPreferences
@@ -177,6 +180,8 @@ internal static partial class Program
             && fallback.OpacityLevel == 0
             && fallback.DelayPresetIndex == HudPreferences.DefaultDelayPresetIndex,
             "Corrupted HUD preferences JSON must fall back safely to defaults.");
+        Assert(HudPreferencesCodec.Deserialize("{\"ShowFloatingBadges\":false}").ShowWinRateBadges == false,
+            "Tags switched off before the switch was split must stay off.");
     }
 
     private static void HudLocalizationTest()
@@ -329,6 +334,14 @@ internal static partial class Program
         delta.Reset();
         delta.Observe(0.10f, state: 5);
         Assert(float.IsNaN(delta.Points), "Reset must forget the baseline.");
+
+        // Reroll forecast: best of two draws from {-1 (p=0.5), +3 (p=0.5)}, skipping allowed.
+        Assert(MathF.Abs(WinRateDelta.ExpectedBest([-1f, 3f], [1f, 1f], 2, floor: 0f) - 2.25f) < 1e-4f,
+            "Skipping bounds each draw at no change.");
+        Assert(MathF.Abs(WinRateDelta.ExpectedBest([-1f, 3f, float.NaN], [1f, 1f, 1f], 2) - 2f) < 1e-4f,
+            "Without skipping the losses count, and unevaluated cards are left out.");
+        Assert(MathF.Abs(WinRateDelta.ExpectedBest([1f, 5f], [3f, 1f], 1) - 2f) < 1e-4f,
+            "Draws follow the odds.");
     }
 
     private static void PredictionCacheTest()

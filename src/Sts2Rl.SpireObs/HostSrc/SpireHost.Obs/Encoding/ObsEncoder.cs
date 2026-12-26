@@ -17,8 +17,9 @@ using SpireHost.Obs.Vocab;
 
 namespace SpireHost.Obs.Encoding;
 
-/// <summary>A player's deck and gold as they would be after a choice the UI offers (HUD what-if).</summary>
-public sealed record HypotheticalDeck(Player Player, IReadOnlyList<CardModel> Cards, int Gold);
+/// <summary>A player's deck, gold, HP, relics and potion belt as they would be after a choice the UI offers (HUD what-if).</summary>
+public sealed record HypotheticalPlayer(Player Player, IReadOnlyList<CardModel> Cards, int Gold, int Hp,
+    IReadOnlyList<RelicModel> Relics, IReadOnlyList<PotionModel?> PotionSlots);
 
 /// <summary>
 /// obs-schema-v1 encoder: <see cref="Decision"/> (+ <c>decision.Episode</c>) -> frame bytes.
@@ -55,7 +56,7 @@ public sealed partial class ObsEncoder
 
     public EncoderOptions Options = new EncoderOptions();
     /// <summary>Set only while encoding a what-if frame; null for real frames.</summary>
-    public HypotheticalDeck? WhatIf;
+    public HypotheticalPlayer? WhatIf;
     public readonly EncoderStats Stats = new EncoderStats();
 
     /// <summary>Frames encoded by all encoders of this process (module counter obs.frames_encoded).</summary>
@@ -496,9 +497,9 @@ public sealed partial class ObsEncoder
             row[SeatC.CreatureRow] = -1; // filled by EncodeCreatures
             row[SeatC.PrivateVisible] = priv ? 1 : 0;
             row[SeatC.Alive] = c.IsAlive ? 1 : 0;
-            row[SeatC.Hp] = c.CurrentHp;
+            HypotheticalPlayer? whatIf = WhatIf?.Player == p ? WhatIf : null;
+            row[SeatC.Hp] = whatIf?.Hp ?? c.CurrentHp;
             row[SeatC.MaxHp] = c.MaxHp;
-            HypotheticalDeck? whatIf = WhatIf?.Player == p ? WhatIf : null;
             row[SeatC.Gold] = whatIf?.Gold ?? p.Gold;
             row[SeatC.PotionSlots] = p.MaxPotionCount;
             row[SeatC.DeckCount] = DeckOf(p).Count;

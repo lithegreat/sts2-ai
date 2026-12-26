@@ -23,7 +23,7 @@ public sealed partial class ObsEncoder
         IReadOnlyList<Player> players = _run.Players;
         for (int s = 0; s < _nSeats; s++)
         {
-            IReadOnlyList<RelicModel> relics = players[s].Relics;
+            IReadOnlyList<RelicModel> relics = WhatIf?.Player == players[s] ? WhatIf.Relics : players[s].Relics;
             for (int i = 0; i < relics.Count; i++)
             {
                 AddRelicRow(relics[i], s, ItemZone.Owned, i);
@@ -32,7 +32,7 @@ public sealed partial class ObsEncoder
         for (int s = 0; s < _nSeats; s++)
         {
             Player p = players[s];
-            IReadOnlyList<PotionModel?> slots = p.PotionSlots;
+            IReadOnlyList<PotionModel?> slots = WhatIf?.Player == p ? WhatIf.PotionSlots : p.PotionSlots;
             for (int i = 0; i < slots.Count; i++)
             {
                 PotionModel? pm = slots[i];

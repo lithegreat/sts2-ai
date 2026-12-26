@@ -15,14 +15,14 @@ Un asistente de IA que puede sugerir jugadas o jugar automáticamente por ti. Su
   — [b]CMBT[/b]: juego automático solo en combate
   — [b]FULL[/b]: partida completa automática (combates, recompensas, mapa, tiendas, fogatas y eventos)
 [*] [b]Claro e intuitivo[/b]: tasa de victoria estimada, PV tras el combate, porcentajes y [b]clic para ejecutar al instante[/b].
-[*] [b]Compara antes de elegir[/b]: en recompensas de cartas, tienda, mejora y eliminación, el número con ~ junto a cada opción es el cambio estimado de victoria si la eliges.
+[*] [b]Compara antes de elegir[/b]: en recompensas, tienda, cofres, reliquias de los Antiguos, hogueras, mejora y eliminación, el número con % (+/−) junto a cada opción (cartas, reliquias, pociones, eliminación, curación, volver a tirar, saltar) es el cambio estimado de victoria si la eliges.
   — Fuera del combate la victoria no incluye elecciones aún no hechas, así que la actual más el número suele ser la que verás después
   — Pueden diferir si algo más cambia a la vez (reliquias, curación, otras recompensas)
 [/list]
 
 [h2]Características — Cooperativo / Multijugador[/h2]
 [list]
-[*] [b]Cambio automático a modelo coop[/b]: en multijugador (2 a 4 jugadores) carga automáticamente el modelo cooperativo SpireNet-Universal. En cooperativo no se muestran la tasa de victorias, los pisos restantes ni los valores ~.
+[*] [b]Cambio automático a modelo coop[/b]: en multijugador (2 a 4 jugadores) carga automáticamente el modelo cooperativo SpireNet-Universal. En cooperativo no se muestran la tasa de victorias, los pisos restantes ni los cambios de victoria.
 [*] [b]Solo tu asiento y visión de equipo[/b]: lee manos visibles, estados y votaciones (mapa / evento / tesoro) de aliados, controlando únicamente tu asiento y mostrando insignias solo en tus cartas y botones.
 [*] [b]Espera de apoyo y fogatas[/b]: coopera con curaciones en fogata y espera cartas de apoyo aliadas (límite de 6,5 s o F7 para omitir).
 [*] [b]Tolerancia a Save & Load[/b]: se recupera limpiamente tras guardar/cargar en solo y multijugador.
@@ -53,8 +53,10 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 [b]v0.2.3[/b]
 [list]
 [*] Modelo cooperativo mucho más fuerte.
-[*] En cooperativo ya no se muestran la tasa de victorias, los pisos restantes ni los valores ~ (el nuevo modelo no los estima bien).
-[*] Números con ~ para comparar las opciones antes de elegir.
+[*] En cooperativo ya no se muestran la tasa de victorias, los pisos restantes ni los cambios de victoria (el nuevo modelo no los estima bien).
+[*] Los cambios de victoria ahora incluyen reliquias, pociones, curación, eliminación, volver a tirar y saltar; «máx.» y «med.» marcan los valores que dependen de la siguiente elección.
+[*] Botones separados para victoria y probabilidad; los botones pulsables tienen color propio.
+[*] Cada copia de una carta lleva etiqueta; ya no saltan al pasar el ratón ni se acumulan al desplazarse.
 [*] Fuera del combate la victoria ya no cuenta elecciones aún no hechas.
 [*] La tasa de victoria muestra cuánto la cambió la última acción.
 [*] Avisa y nombra las cartas que el modelo no conoce.

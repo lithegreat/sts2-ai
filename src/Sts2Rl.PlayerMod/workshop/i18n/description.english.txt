@@ -15,14 +15,14 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
   — [b]CMBT[/b]: Auto-play fights only; handle rewards, shops, and map yourself
   — [b]FULL[/b]: Auto-play the whole run (combat, card rewards, map, shops, rest sites, and events)
 [*] [b]Clear & Clickable[/b]: Shows estimated win rate, post-fight HP, and percentage tags over cards and buttons. [b]Click any suggestion[/b] in the list to play it right away.
-[*] [b]Compare Before You Choose[/b]: On card rewards, shop cards, upgrades and removal, the ~ number next to an option is the estimated win rate change if you take it.
+[*] [b]Compare Before You Choose[/b]: On rewards, shop, treasure, ancient relics, rest sites and card removal or upgrades, the number with a % sign (+/−) next to an option (cards, relics, potions, removal, heal, reroll, skip) is the estimated win rate change if you take it.
   — Outside combat the win rate leaves out choices you have not made yet, so current win rate plus the number is usually what you see afterwards
   — The two can differ when something else changes too (relic effects, healing, other rewards)
 [/list]
 
 [h2]Key Features — Co-op / Multiplayer[/h2]
 [list]
-[*] [b]Automatic Co-op Model Routing[/b]: Switches to the co-op model SpireNet-Universal automatically in multiplayer (2–4 players). Co-op shows no win rate, remaining floors, or ~ numbers.
+[*] [b]Automatic Co-op Model Routing[/b]: Switches to the co-op model SpireNet-Universal automatically in multiplayer (2–4 players). Co-op shows no win rate, remaining floors, or win rate changes.
 [*] [b]Local Seat Only & Team Awareness[/b]: Reads teammate visible hands, statuses, and map/event/treasure votes while controlling only your own seat and rendering floating badges solely on your cards and buttons.
 [*] [b]Co-op Yield & Campfire Support[/b]: Cooperates on campfire heals and waits briefly when teammates have high-priority support cards to play (6.5s timeout, or press F7 to skip).
 [*] [b]Save & Load Resilience[/b]: Recovers cleanly after solo or multiplayer Save & Load without getting stuck.
@@ -51,8 +51,10 @@ If you like it, please give it a thumbs up.
 [b]v0.2.3[/b]
 [list]
 [*] Much stronger co-op model.
-[*] Co-op no longer shows the win rate, remaining floors, or ~ numbers (the new model cannot estimate them there).
-[*] Options show ~ numbers so you can compare them before choosing.
+[*] Co-op no longer shows the win rate, remaining floors, or win rate changes (the new model cannot estimate them there).
+[*] Win rate changes now cover relics, potions, healing, removal, reroll and skip, not just cards; "best" and "avg" mark values that depend on the next pick.
+[*] Separate switches for win rate and probability tags; clickable buttons have their own color.
+[*] Every copy of a card gets a tag, and tags no longer jump on hover or pile up when scrolling.
 [*] Outside combat the win rate no longer counts choices you have not made yet.
 [*] The win rate shows how much the latest step changed it.
 [*] Warns you and lists the names when it sees cards the model does not know.

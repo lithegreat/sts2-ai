@@ -6,6 +6,7 @@ using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
@@ -18,14 +19,17 @@ using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
+using SpireAdvisor.Advisor;
 using SpireAdvisor.Decisions;
 using SpireAdvisor.Game;
 using SpireHost.Driver;
 
 namespace Sts2Rl.SpireObs;
 
+/// <summary><paramref name="Card"/> is the card <paramref name="Control"/> showed when collected (grids reuse their holders).</summary>
 public readonly record struct SpireUiAnchor(
-    Control Control, float Probability, bool IsTop, bool PreferLeft = false, float Forecast = float.NaN);
+    Control Control, float Probability, bool IsTop, bool PreferLeft = false, WinForecast? Forecast = null,
+    CardModel? Card = null, bool Below = false);
 
 /// <summary>
 /// Resolves on-screen Godot UI Controls for SpireNet Decision actions so the HUD can project
@@ -34,9 +38,9 @@ public readonly record struct SpireUiAnchor(
 public static class SpireUiAnchors
 {
     public static List<SpireUiAnchor> Collect(Decision d, float[] probabilities, int bestAction, int localSeat = -1,
-        IReadOnlyDictionary<int, float>? forecast = null)
+        IReadOnlyDictionary<int, WinForecast>? forecast = null)
     {
-        var byControl = new Dictionary<Control, (float Prob, bool IsTop, bool PreferLeft, float Forecast)>();
+        var byControl = new Dictionary<Control, (float Prob, bool IsTop, bool PreferLeft, WinForecast? Forecast)>();
         // Scene-tree searches shared by all actions of this decision.
         var searches = new Dictionary<(Node, Type), object>();
         int n = Math.Min(d.Actions.Count, probabilities.Length);
@@ -45,48 +49,153 @@ public static class SpireUiAnchors
             float p = probabilities[i];
             LegalAction act = d.Actions[i];
             if (localSeat >= 0 && act.Seat != localSeat) continue;
-            float predicted = forecast != null && forecast.TryGetValue(i, out float delta) ? delta : float.NaN;
+            WinForecast? predicted = forecast != null && forecast.TryGetValue(i, out WinForecast found) ? found : null;
             bool alwaysShow = i == bestAction
-                || float.IsFinite(predicted)
+                || predicted != null
                 || act.Verb is Verb.EndTurn or Verb.Proceed or Verb.Skip or Verb.ConfirmSelection
                 || act.Source.Kind == RefKind.CardRewardAlt;
             if (p < 0.01f && !alwaysShow) continue;
 
-            Control? ctrl;
+            IReadOnlyList<Control?> controls;
             try
             {
-                ctrl = FindControlForAction(d, act, searches);
+                controls = d.Kind == DecisionKind.CardSelect && act.Verb == Verb.SelectCard
+                    ? FindSelectionCards(d, act, searches)
+                    : new[] { FindControlForAction(d, act, searches) };
             }
             catch
-            {
-                continue;
-            }
-            if (ctrl == null || !GodotObject.IsInstanceValid(ctrl) || !ctrl.IsVisibleInTree())
             {
                 continue;
             }
 
             bool isTop = i == bestAction;
             bool preferLeft = ShouldPlaceBadgeLeft(d.Kind, act);
-            if (byControl.TryGetValue(ctrl, out var existing))
+            foreach (Control? ctrl in controls)
             {
-                // Actions sharing one control (e.g. a closed shop's merchant) only show a forecast they agree on.
-                byControl[ctrl] = (existing.Prob + p, existing.IsTop || isTop, existing.PreferLeft || preferLeft,
-                    existing.Forecast.Equals(predicted) ? predicted : float.NaN);
-            }
-            else
-            {
-                byControl[ctrl] = (p, isTop, preferLeft, predicted);
+                if (ctrl == null || !GodotObject.IsInstanceValid(ctrl) || !ctrl.IsVisibleInTree())
+                {
+                    continue;
+                }
+                if (byControl.TryGetValue(ctrl, out var existing))
+                {
+                    // Actions sharing one control (e.g. a closed shop's merchant) only show a forecast they agree on.
+                    byControl[ctrl] = (existing.Prob + p, existing.IsTop || isTop, existing.PreferLeft || preferLeft,
+                        existing.Forecast.Equals(predicted) ? predicted : null);
+                }
+                else
+                {
+                    byControl[ctrl] = (p, isTop, preferLeft, predicted);
+                }
             }
         }
 
         var result = new List<SpireUiAnchor>(byControl.Count);
         foreach (var kv in byControl)
         {
-            result.Add(new SpireUiAnchor(kv.Key, kv.Value.Prob, kv.Value.IsTop, kv.Value.PreferLeft, kv.Value.Forecast));
+            // Rest site buttons have the player's figures above them, so their badge goes underneath.
+            result.Add(new SpireUiAnchor(kv.Key, kv.Value.Prob, kv.Value.IsTop, kv.Value.PreferLeft, kv.Value.Forecast,
+                HolderOf(kv.Key)?.CardModel, Below: kv.Key is NRestSiteButton));
         }
         return result;
     }
+
+    /// <summary>
+    /// The anchor's current rectangle and the top of the area it is seen in. False once its control is gone,
+    /// hidden, scrolled out of view, or reused for another card.
+    /// </summary>
+    public static bool TryLocate(in SpireUiAnchor anchor, Rect2 viewport, out Rect2 rect, out float areaTop)
+    {
+        rect = default;
+        areaTop = viewport.Position.Y;
+        Control control = anchor.Control;
+        if (!GodotObject.IsInstanceValid(control) || !control.IsVisibleInTree()
+            || (anchor.Card != null && HolderOf(control)?.CardModel != anchor.Card))
+        {
+            return false;
+        }
+
+        rect = control.GetGlobalRect();
+        // The option's name hangs below a rest site button; the badge must clear it too.
+        if (control is NRestSiteButton && control.GetNodeOrNull<Control>("%Label") is { } name)
+        {
+            rect = rect.Merge(new Rect2(name.GlobalPosition, name.GetMinimumSize()));
+        }
+        Rect2 area = viewport;
+        bool scrolls = false;
+        for (Node? node = control.GetParent(); node != null; node = node.GetParent())
+        {
+            // The card grid scrolls its rows without clipping them; other lists clip.
+            if (node is Control parent && (parent is NCardGrid || parent.ClipContents))
+            {
+                area = area.Intersection(parent.GetGlobalRect());
+                scrolls = true;
+            }
+        }
+        areaTop = area.Position.Y;
+        // Inside a list half a card may be cut off, so require its middle; elsewhere any part on screen will do.
+        return scrolls ? area.HasPoint(rect.GetCenter()) : area.Intersects(rect);
+    }
+
+    private static NCardHolder? HolderOf(Node control)
+    {
+        for (Node? node = control; node != null; node = node.GetParent())
+        {
+            if (node is NCardHolder holder)
+            {
+                return holder;
+            }
+        }
+        return null;
+    }
+
+    // Copies of a card share one action, so every copy gets the badge.
+    private static List<Control?> FindSelectionCards(Decision d, LegalAction a, Dictionary<(Node, Type), object> searches)
+    {
+        var controls = new List<Control?>();
+        CardSelectContext? sel = d.Context as CardSelectContext;
+        var instances = new List<CardModel>();
+        CardSelectBuilder? builder = Assist.CurrentSelection;
+        if (builder != null && sel != null)
+        {
+            foreach (CardModel c in builder.Raw)
+            {
+                if (builder.OrdinalOf(c) == a.Source.Index && !sel.Picked.Contains(c))
+                {
+                    instances.Add(c);
+                }
+            }
+        }
+        else if (a.Source.Object is CardModel directCard)
+        {
+            instances.Add(directCard);
+        }
+        if (instances.Count == 0)
+        {
+            return controls;
+        }
+
+        if (sel != null && IsHandSelection(sel.Kind))
+        {
+            NPlayerHand? hand = NPlayerHand.Instance;
+            if (hand != null && GodotObject.IsInstanceValid(hand))
+            {
+                controls.AddRange(hand.ActiveHolders
+                    .Where(h => GodotObject.IsInstanceValid(h) && h.CardNode?.Model is CardModel cm && instances.Contains(cm))
+                    .Select(h => h.Hitbox));
+            }
+        }
+        else if (NOverlayStack.Instance?.Peek() is Node screen && GodotObject.IsInstanceValid(screen))
+        {
+            controls.AddRange(Find<NCardHolder>(screen, searches)
+                .Where(h => GodotObject.IsInstanceValid(h) && h.CardModel != null && instances.Contains(h.CardModel)
+                    && h.IsVisibleInTree())
+                .Select(h => h.Hitbox));
+        }
+        return controls;
+    }
+
+    private static bool IsHandSelection(CardSelectKind kind) =>
+        kind is CardSelectKind.Hand or CardSelectKind.HandDiscard or CardSelectKind.HandUpgrade;
 
     private static bool ShouldPlaceBadgeLeft(DecisionKind kind, LegalAction action)
     {
@@ -194,60 +303,9 @@ public static class SpireUiAnchors
             }
             case DecisionKind.CardSelect:
             {
-                CardSelectContext? sel = d.Context as CardSelectContext;
-                bool handMode = sel != null && sel.Kind is CardSelectKind.Hand or CardSelectKind.HandDiscard or CardSelectKind.HandUpgrade;
-                if (a.Verb == Verb.SelectCard)
+                if (a.Verb is Verb.ConfirmSelection or Verb.Skip)
                 {
-                    var instances = new List<CardModel>();
-                    CardSelectBuilder? b = Assist.CurrentSelection;
-                    if (b != null && sel != null)
-                    {
-                        foreach (CardModel c in b.Raw)
-                        {
-                            if (b.OrdinalOf(c) == a.Source.Index && !sel.Picked.Contains(c))
-                            {
-                                instances.Add(c);
-                            }
-                        }
-                    }
-                    else if (a.Source.Object is CardModel directCard)
-                    {
-                        instances.Add(directCard);
-                    }
-
-                    if (instances.Count == 0)
-                    {
-                        break;
-                    }
-
-                    if (handMode)
-                    {
-                        NPlayerHand? hand = NPlayerHand.Instance;
-                        if (hand != null && GodotObject.IsInstanceValid(hand))
-                        {
-                            return hand.ActiveHolders
-                                .FirstOrDefault(h => GodotObject.IsInstanceValid(h)
-                                    && h.CardNode?.Model is CardModel cm
-                                    && instances.Contains(cm))
-                                ?.Hitbox;
-                        }
-                        break;
-                    }
-
-                    IOverlayScreen? top = NOverlayStack.Instance?.Peek();
-                    if (top is Node screen && GodotObject.IsInstanceValid(screen))
-                    {
-                        return Find<NCardHolder>(screen, searches)
-                            .FirstOrDefault(h => GodotObject.IsInstanceValid(h)
-                                && h.CardModel != null
-                                && instances.Contains(h.CardModel)
-                                && h.IsVisibleInTree())
-                            ?.Hitbox;
-                    }
-                }
-                else if (a.Verb is Verb.ConfirmSelection or Verb.Skip)
-                {
-                    if (handMode)
+                    if (d.Context is CardSelectContext sel && IsHandSelection(sel.Kind))
                     {
                         NPlayerHand? hand = NPlayerHand.Instance;
                         if (hand != null && GodotObject.IsInstanceValid(hand))

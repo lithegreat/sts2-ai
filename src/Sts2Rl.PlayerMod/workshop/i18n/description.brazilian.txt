@@ -15,14 +15,14 @@ Um assistente de IA que pode sugerir jogadas ou jogar automaticamente por você.
   — [b]CMBT[/b]: jogo automático apenas no combate
   — [b]FULL[/b]: partida inteira automática (combates, recompensas, mapa, lojas, fogueiras e eventos)
 [*] [b]Claro e intuitivo[/b]: taxa de vitória estimada, PV após combate, porcentagens e [b]clique para jogar na hora[/b].
-[*] [b]Compare antes de escolher[/b]: em recompensas de cartas, loja, melhoria e remoção, o número com ~ ao lado de cada opção é a mudança estimada de vitória se você a escolher.
+[*] [b]Compare antes de escolher[/b]: em recompensas, loja, baú, relíquias dos Ancestrais, fogueira, melhoria e remoção, o número com % (+/−) ao lado de cada opção (cartas, relíquias, poções, remoção, cura, rolar de novo, pular) é a mudança estimada de vitória se você a escolher.
   — Fora de combate a vitória não inclui escolhas ainda não feitas, então a atual mais o número costuma ser a exibida depois
   — Podem diferir se algo mais mudar ao mesmo tempo (relíquias, cura, outras recompensas)
 [/list]
 
 [h2]Recursos — Cooperativo / Multijogador[/h2]
 [list]
-[*] [b]Troca automática para modelo coop[/b]: no multijogador (2 a 4 jogadores) carrega automaticamente o modelo cooperativo SpireNet-Universal. No coop não são exibidos a taxa de vitória, os andares restantes nem os valores ~.
+[*] [b]Troca automática para modelo coop[/b]: no multijogador (2 a 4 jogadores) carrega automaticamente o modelo cooperativo SpireNet-Universal. No coop não são exibidos a taxa de vitória, os andares restantes nem as mudanças de vitória.
 [*] [b]Apenas seu lugar e visão de equipe[/b]: lê mãos visíveis, status e votações (mapa / evento / tesouro) dos aliados, controlando somente o seu lugar e exibindo emblemas apenas nas suas cartas e botões.
 [*] [b]Espera de suporte e fogueiras[/b]: coopera com curas na fogueira e aguarda cartas de suporte aliadas (limite de 6,5 s ou F7 para pular).
 [*] [b]Tolerância a Save & Load[/b]: se recupera normalmente após salvar/carregar no solo e no multijogador.
@@ -53,8 +53,10 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 [b]v0.2.3[/b]
 [list]
 [*] Modelo cooperativo muito mais forte.
-[*] No coop, a taxa de vitória, os andares restantes e os valores ~ deixam de ser exibidos (o novo modelo não os estima bem).
-[*] Números com ~ para comparar as opções antes de escolher.
+[*] No coop, a taxa de vitória, os andares restantes e as mudanças de vitória deixam de ser exibidos (o novo modelo não os estima bem).
+[*] As mudanças de vitória agora incluem relíquias, poções, cura, remoção, rolar de novo e pular; “máx.” e “méd.” marcam valores que dependem da próxima escolha.
+[*] Botões separados para vitória e probabilidade; botões clicáveis têm cor própria.
+[*] Todas as cópias de uma carta recebem marca; as marcas não pulam mais ao passar o mouse nem se acumulam ao rolar.
 [*] Fora de combate a vitória não conta mais escolhas ainda não feitas.
 [*] A taxa de vitória mostra quanto a última ação a alterou.
 [*] Avisa e lista as cartas que o modelo não conhece.

@@ -8,6 +8,7 @@ using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Runs;
 using SpireAdvisor.Advisor;
 using SpireHost.Driver;
+using Sts2Rl.Inference;
 using Sts2Rl.Inference.SpireNet;
 
 namespace Sts2AiAutoPlay;
@@ -15,19 +16,22 @@ namespace Sts2AiAutoPlay;
 /// <summary>
 /// Figures for non-combat screens, evaluated on the map decision, which has no pending choice. The win rate
 /// therefore leaves out choices still to be made, and adding an option's "~" number to it gives the win rate shown
-/// after taking it, unless something else changes too. Runs in the background, one evaluation of each kind at a time.
+/// after taking it, unless something else changes too. Runs in the background; options are evaluated a few at a time.
 /// </summary>
 internal sealed class NeutralEvaluation
 {
     /// <summary><paramref name="Current"/> is null until the run as it is now has been evaluated.</summary>
-    public readonly record struct View(SpireNetPrediction? Current, ulong State, Dictionary<int, float>? Forecast);
+    public readonly record struct View(SpireNetPrediction? Current, ulong State, Dictionary<int, WinForecast>? Forecast);
+
+    // Encoding happens on the main thread; a reroll or a removal needs dozens of frames.
+    private const int BatchSize = 4;
 
     private SpireNetModel? _model;
     private (ulong State, SpireNetPrediction? Pred)? _current;
     private (ulong State, Task<SpireNetPrediction> Task)? _currentJob;
     private ulong _optionState;
     private readonly Dictionary<string, float> _wins = new(StringComparer.Ordinal);
-    private (string Key, Task<float> Task)? _optionJob;
+    private (string[] Keys, Task<float[]> Task)? _optionJob;
     private string _lastError = string.Empty;
 
     /// <summary>Null in combat, where the screen's own evaluation applies, or if the evaluation failed.</summary>
@@ -82,7 +86,10 @@ internal sealed class NeutralEvaluation
                 {
                     LogFailure(option.Task.Exception?.GetBaseException() ?? new TaskCanceledException(option.Task));
                 }
-                _wins[option.Key] = option.Task.IsCompletedSuccessfully ? option.Task.Result : float.NaN;
+                for (int i = 0; i < option.Keys.Length; i++)
+                {
+                    _wins[option.Keys[i]] = option.Task.IsCompletedSuccessfully ? option.Task.Result[i] : float.NaN;
+                }
             }
 
             // No win probability (see SpireNetModel.MultiSeatOutcomeHeads): nothing to compare choices by.
@@ -91,20 +98,46 @@ internal sealed class NeutralEvaluation
                 return new View(current, state, null);
             }
 
-            List<DeckChange> changes = DeckWhatIf.Collect(screen, localSeat);
-            if (_optionJob == null && changes.FirstOrDefault(c => !_wins.ContainsKey(c.Key)) is DeckChange next)
+            List<ActionForecast> forecasts = DeckWhatIf.Collect(screen, run, player, localSeat);
+            if (_optionJob == null)
             {
-                byte[]? with = DeckWhatIf.Encode(source, neutral, next, player, episodeId, stepId);
-                if (with == null)
+                var keys = new List<string>(BatchSize);
+                var frames = new List<byte[]>(BatchSize);
+                // Offered items first: a reroll's whole card pool takes a few seconds.
+                foreach (WhatIfChange change in forecasts.OrderBy(f => f.Odds != null).SelectMany(f => f.Outcomes))
                 {
-                    _wins[next.Key] = float.NaN;
+                    if (_wins.ContainsKey(change.Key) || keys.Contains(change.Key))
+                    {
+                        continue;
+                    }
+                    byte[]? with = null;
+                    try
+                    {
+                        with = DeckWhatIf.Encode(source, neutral, change, player, episodeId, stepId);
+                    }
+                    catch (Exception ex)
+                    {
+                        LogFailure(ex);
+                    }
+                    if (with == null)
+                    {
+                        _wins[change.Key] = float.NaN;
+                        continue;
+                    }
+                    keys.Add(change.Key);
+                    frames.Add(with);
+                    if (keys.Count == BatchSize)
+                    {
+                        break;
+                    }
                 }
-                else
+                if (keys.Count > 0)
                 {
-                    _optionJob = (next.Key, Task.Run(() => model.Predict(SpireNetFrame.Parse(with)).WinProbability));
+                    _optionJob = (keys.ToArray(), Task.Run(() =>
+                        frames.Select(f => model.Predict(SpireNetFrame.Parse(f)).WinProbability).ToArray()));
                 }
             }
-            return new View(current, state, Deltas(changes, current));
+            return new View(current, state, Deltas(forecasts, current));
         }
         catch (Exception ex)
         {
@@ -133,19 +166,36 @@ internal sealed class NeutralEvaluation
     }
 
     // Rounded win rates on both sides, so the number on screen plus the delta is the one shown afterwards.
-    private Dictionary<int, float>? Deltas(List<DeckChange> changes, SpireNetPrediction? current)
+    private Dictionary<int, WinForecast>? Deltas(List<ActionForecast> forecasts, SpireNetPrediction? current)
     {
         if (current == null)
         {
             return null;
         }
-        Dictionary<int, float>? deltas = null;
-        foreach (DeckChange change in changes)
+        float now = MathF.Round(current.WinProbability * 100f, 1);
+        Dictionary<int, WinForecast>? deltas = null;
+        foreach (ActionForecast forecast in forecasts)
         {
-            if (_wins.TryGetValue(change.Key, out float win) && float.IsFinite(win))
+            // Waits for every outcome, so that a best or average is not shown half done.
+            if (forecast.Outcomes.Count == 0 || !forecast.Outcomes.All(c => _wins.ContainsKey(c.Key)))
             {
-                (deltas ??= new())[change.ActionId] =
-                    MathF.Round(win * 100f, 1) - MathF.Round(current.WinProbability * 100f, 1);
+                continue;
+            }
+            float[] points = forecast.Outcomes.Select(c => MathF.Round(_wins[c.Key] * 100f, 1) - now).ToArray();
+            float delta = forecast.Odds != null
+                ? WinRateDelta.ExpectedBest(points, forecast.Odds, forecast.Draws,
+                    forecast.CanSkip ? 0f : float.NegativeInfinity)
+                : points.Where(float.IsFinite).DefaultIfEmpty(float.NaN).Max();
+            if (float.IsFinite(delta))
+            {
+                (deltas ??= new())[forecast.ActionId] = new WinForecast(delta, forecast.Kind);
+            }
+        }
+        if (deltas != null)
+        {
+            foreach (ActionForecast skip in forecasts.Where(f => f.Outcomes.Count == 0))
+            {
+                deltas[skip.ActionId] = new WinForecast(0f, ForecastKind.Exact);
             }
         }
         return deltas;

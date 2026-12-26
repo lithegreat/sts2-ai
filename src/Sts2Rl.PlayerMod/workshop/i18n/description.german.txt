@@ -15,14 +15,14 @@ Ein KI-Assistent, der Züge vorschlägt oder automatisch für dich spielt. Einfa
   — [b]CMBT[/b]: Nur Kämpfe automatisch spielen
   — [b]FULL[/b]: Kompletter Lauf automatisch (Kämpfe, Belohnungen, Karte, Läden, Lagerfeuer und Ereignisse)
 [*] [b]Klar & einfach[/b]: Geschätzte Siegquote, LP nach dem Kampf, Prozent-Badges und [b]Klick zum sofortigen Ausführen[/b].
-[*] [b]Vergleich vor der Wahl[/b]: Bei Kartenbelohnungen, Shop, Verbessern und Entfernen zeigt die ~-Zahl an einer Option die geschätzte Änderung der Siegquote, wenn du sie nimmst.
+[*] [b]Vergleich vor der Wahl[/b]: Bei Belohnungen, Shop, Truhen, Relikten der Uralten, Rastplätzen, Verbessern und Entfernen zeigt die %-Zahl (+/−) an einer Option (Karten, Relikte, Tränke, Entfernen, Heilen, Neuwürfeln, Überspringen) die geschätzte Änderung der Siegquote, wenn du sie nimmst.
   — Außerhalb des Kampfes zählt die Siegquote noch offene Entscheidungen nicht mit; aktuelle Quote plus Zahl ergibt daher meist die Quote danach
   — Ändert sich gleichzeitig anderes (Reliktwirkung, Heilung, weitere Belohnungen), können beide abweichen
 [/list]
 
 [h2]Funktionen — Koop / Mehrspieler[/h2]
 [list]
-[*] [b]Automatische Koop-Modellwahl[/b]: Wechselt im Mehrspielermodus (2–4 Spieler) automatisch zum Koop-Modell SpireNet-Universal. Im Koop werden Siegrate, verbleibende Etagen und ~-Werte nicht angezeigt.
+[*] [b]Automatische Koop-Modellwahl[/b]: Wechselt im Mehrspielermodus (2–4 Spieler) automatisch zum Koop-Modell SpireNet-Universal. Im Koop werden Siegrate, verbleibende Etagen und Siegquoten-Änderungen nicht angezeigt.
 [*] [b]Nur eigener Platz & Team-Übersicht[/b]: Liest sichtbare Handkarten, Status und Abstimmungen (Karte / Ereignis / Schatz) der Mitspieler, steuert aber nur deinen Platz und zeigt Badges nur auf deinen Karten und Buttons.
 [*] [b]Koop-Warten & Lagerfeuer[/b]: Unterstützt gegenseitiges Heilen am Lagerfeuer und wartet kurz auf Support-Karten von Teammitgliedern (6,5 s Timeout oder F7 zum Überspringen).
 [*] [b]Save-&-Load-Schutz[/b]: Erholt sich sauber nach Speichern & Laden im Solo- und Koop-Modus.
@@ -53,8 +53,10 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 [b]v0.2.3[/b]
 [list]
 [*] Deutlich stärkeres Koop-Modell.
-[*] Im Koop werden Siegrate, verbleibende Etagen und ~-Werte nicht mehr angezeigt (das neue Modell kann sie nicht verlässlich schätzen).
-[*] Zahlen mit ~ helfen, Optionen vor der Wahl zu vergleichen.
+[*] Im Koop werden Siegrate, verbleibende Etagen und Siegquoten-Änderungen nicht mehr angezeigt (das neue Modell kann sie nicht verlässlich schätzen).
+[*] Siegquoten-Änderungen gibt es jetzt auch für Relikte, Tränke, Heilen, Entfernen, Neuwürfeln und Überspringen; „max.“ und „Ø“ kennzeichnen Werte, die von der nächsten Wahl abhängen.
+[*] Getrennte Schalter für Sieg- und Wahrscheinlichkeitsmarken; anklickbare Knöpfe haben eine eigene Farbe.
+[*] Jede Kopie einer Karte wird markiert; Marken springen beim Überfahren nicht mehr und stapeln sich nicht beim Scrollen.
 [*] Außerhalb des Kampfes zählt die Siegquote noch offene Entscheidungen nicht mehr mit.
 [*] Die Siegquote zeigt, wie stark der letzte Zug sie verändert hat.
 [*] Warnt und nennt Karten, die das Modell nicht kennt.

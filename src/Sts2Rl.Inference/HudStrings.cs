@@ -67,10 +67,14 @@ public sealed class HudStrings
     public string StepButton => Text();
     public string StepTooltip => Text();
     public string SpeedTooltip => Text();
-    public string BadgesButton(bool enabled) => Text(enabled ? "BadgesButtonOn" : "BadgesButtonOff");
-    public string BadgesTooltip => Text();
+    public string WinBadgesButton(bool enabled) => Text(enabled ? "WinBadgesButtonOn" : "WinBadgesButtonOff");
+    public string WinBadgesTooltip => Text();
+    public string ProbBadgesButton(bool enabled) => Text(enabled ? "ProbBadgesButtonOn" : "ProbBadgesButtonOff");
+    public string ProbBadgesTooltip => Text();
     public string DeltaThresholdTooltip => Text();
     public string ForecastTooltip => Text();
+    public string FormatForecastBest(string change) => Format(nameof(FormatForecastBest), change);
+    public string FormatForecastExpected(string change) => Format(nameof(FormatForecastExpected), change);
 
     // KPI & section titles.
     public string KpiWin => Text();

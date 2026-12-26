@@ -1,10 +1,18 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
+using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.RestSite;
+using MegaCrit.Sts2.Core.Events;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Odds;
+using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 using SpireAdvisor.Decisions;
@@ -14,45 +22,83 @@ using SpireHost.Obs.Encoding;
 
 namespace SpireAdvisor.Advisor;
 
-public enum DeckChangeKind
+/// <summary>One way the run could look after a choice. Changes with equal keys produce the same frame.</summary>
+public sealed record WhatIfChange(string Key)
 {
-    Add,
-    Remove,
-    Upgrade,
+    public IReadOnlyList<CardModel> Add { get; init; } = Array.Empty<CardModel>();
+    public CardModel? Remove { get; init; }
+    public CardModel? Upgrade { get; init; }
+    public RelicModel? Relic { get; init; }
+    public PotionModel? Potion { get; init; }
+    public int Heal { get; init; }
+    public int Cost { get; init; }
 }
 
-/// <summary>What one offered action would do to the local deck.</summary>
-public sealed record DeckChange(int ActionId, DeckChangeKind Kind, CardModel Card, int Cost)
+/// <summary>Whether the shown change is what taking the option gives, or depends on what is then picked or drawn.</summary>
+public enum ForecastKind
 {
-    public string CardKey { get; } = DeckWhatIf.KeyOf(Card);
+    Exact,
+    /// <summary>With the best card picked (smithing, removal).</summary>
+    Best,
+    /// <summary>Average over the cards a reroll may draw.</summary>
+    Expected,
+}
 
-    /// <summary>Changes with equal keys produce the same frame, so one evaluation covers them.</summary>
-    public string Key => $"{Kind}:{Cost}:{CardKey}";
+/// <summary>Win rate change of an option, in percentage points.</summary>
+public readonly record struct WinForecast(float Points, ForecastKind Kind);
+
+/// <summary>
+/// What an offered action leads to. No outcomes: nothing changes (skip). Otherwise the player gets the best of the
+/// outcomes, or, when <see cref="Odds"/> is set (reroll), the best of <see cref="Draws"/> random ones.
+/// </summary>
+public sealed record ActionForecast(int ActionId, IReadOnlyList<WhatIfChange> Outcomes)
+{
+    public IReadOnlyList<float>? Odds { get; init; }
+    public int Draws { get; init; }
+    public bool CanSkip { get; init; }
+
+    public ForecastKind Kind =>
+        Odds != null ? ForecastKind.Expected : Outcomes.Count > 1 ? ForecastKind.Best : ForecastKind.Exact;
 }
 
 /// <summary>
-/// Frames for "what if I take this" on card rewards, shop cards, card removal and upgrades, where the resulting
-/// deck is already visible on screen. Only the deck and gold differ from the real frame; game state is untouched.
+/// Frames for "what if I take this" on rewards, the shop, treasure, ancient relics, rest sites, card removal and
+/// upgrades. Only what the screen shows (or, for rerolls, the public card pool) is added to the frame; game state is
+/// left as it was.
 /// </summary>
 public static class DeckWhatIf
 {
-    public static List<DeckChange> Collect(Decision d, int localSeat)
+    public static List<ActionForecast> Collect(Decision d, RunState run, Player player, int localSeat)
     {
-        var changes = new List<DeckChange>();
+        var forecasts = new List<ActionForecast>();
         // The deck is not part of combat observations.
         if (CombatManager.Instance?.IsInProgress == true)
         {
-            return changes;
+            return forecasts;
         }
+        var declines = new List<int>();
         for (int i = 0; i < d.Actions.Count; i++)
         {
             LegalAction action = d.Actions[i];
-            if (action.Seat == localSeat && Describe(d, action, i) is DeckChange change)
+            if (action.Seat != localSeat)
             {
-                changes.Add(change);
+                continue;
+            }
+            if (Declines(d, action))
+            {
+                declines.Add(i);
+            }
+            else if (Describe(d, i, player, run) is ActionForecast forecast)
+            {
+                forecasts.Add(forecast);
             }
         }
-        return changes;
+        // "Leaving it" is only worth showing next to something to compare it with.
+        if (forecasts.Count > 0)
+        {
+            forecasts.AddRange(declines.Select(i => new ActionForecast(i, Array.Empty<WhatIfChange>())));
+        }
+        return forecasts;
     }
 
     /// <summary>
@@ -83,42 +129,70 @@ public static class DeckWhatIf
         $"{c.Id.Entry}+{c.CurrentUpgradeLevel}:{c.Enchantment?.Id.Entry}{c.Enchantment?.Amount}:{c.Affliction?.Id.Entry}";
 
     /// <summary>Encodes the current decision as if <paramref name="change"/> had happened; null if it no longer applies.</summary>
-    public static byte[]? Encode(FrameSource source, Decision d, DeckChange change, Player player, int episodeId, int stepId)
+    public static byte[]? Encode(FrameSource source, Decision d, WhatIfChange change, Player player, int episodeId, int stepId)
     {
         List<CardModel> deck = player.Deck.Cards.ToList();
-        CardModel? upgraded = null;
-        ICardScope? scope = change.Card.CardScope;
+        List<RelicModel> relics = player.Relics.ToList();
+        List<PotionModel?> potions = player.PotionSlots.ToList();
+        var temporary = new List<(ICardScope Scope, CardModel Card)>();
         using (PreviewCloneGuard.Enter(d))
         {
             try
             {
-                switch (change.Kind)
+                foreach (CardModel card in change.Add)
                 {
-                    case DeckChangeKind.Add:
-                        deck.Add(change.Card);
-                        break;
-                    case DeckChangeKind.Remove:
-                        if (!deck.Remove(change.Card))
-                        {
-                            return null;
-                        }
-                        break;
-                    case DeckChangeKind.Upgrade:
-                        int index = deck.IndexOf(change.Card);
-                        if (index < 0 || scope == null)
-                        {
-                            return null;
-                        }
-                        upgraded = scope.CloneCard(change.Card);
-                        upgraded.UpgradeInternal();
-                        // Without this the clone still counts as "just upgraded", unlike the card after smithing.
-                        upgraded.FinalizeUpgradeInternal();
-                        deck[index] = upgraded;
-                        break;
+                    if (card.IsMutable)
+                    {
+                        deck.Add(card);
+                    }
+                    else
+                    {
+                        // A card from the pool (reroll) needs an owned instance.
+                        CardModel created = player.RunState.CreateCard(card, player);
+                        temporary.Add((player.RunState, created));
+                        deck.Add(created);
+                    }
+                }
+                if (change.Remove != null && !deck.Remove(change.Remove))
+                {
+                    return null;
+                }
+                if (change.Upgrade != null)
+                {
+                    int index = deck.IndexOf(change.Upgrade);
+                    ICardScope? scope = change.Upgrade.CardScope;
+                    if (index < 0 || scope == null)
+                    {
+                        return null;
+                    }
+                    CardModel upgraded = scope.CloneCard(change.Upgrade);
+                    temporary.Add((scope, upgraded));
+                    upgraded.UpgradeInternal();
+                    // Without this the clone still counts as "just upgraded", unlike the card after smithing.
+                    upgraded.FinalizeUpgradeInternal();
+                    deck[index] = upgraded;
+                }
+                if (change.Relic != null)
+                {
+                    RelicModel relic = change.Relic.IsMutable ? (RelicModel)change.Relic.MutableClone() : change.Relic.ToMutable();
+                    relic.Owner = player;
+                    relics.Add(relic);
+                }
+                if (change.Potion != null)
+                {
+                    int slot = potions.IndexOf(null);
+                    if (slot < 0)
+                    {
+                        return null;
+                    }
+                    PotionModel potion = change.Potion.IsMutable ? (PotionModel)change.Potion.MutableClone() : change.Potion.ToMutable();
+                    potion.Owner = player;
+                    potions[slot] = potion;
                 }
                 // A shop removal also counts towards the next removal price.
-                int removals = change.Kind == DeckChangeKind.Remove && change.Cost > 0 ? 1 : 0;
-                source.Encoder.WhatIf = new HypotheticalDeck(player, deck, player.Gold - change.Cost);
+                int removals = change.Remove != null && change.Cost > 0 ? 1 : 0;
+                int hp = Math.Min(player.Creature.MaxHp, player.Creature.CurrentHp + change.Heal);
+                source.Encoder.WhatIf = new HypotheticalPlayer(player, deck, player.Gold - change.Cost, hp, relics, potions);
                 player.ExtraFields.CardShopRemovalsUsed += removals;
                 try
                 {
@@ -132,39 +206,128 @@ public static class DeckWhatIf
             finally
             {
                 source.Encoder.WhatIf = null;
-                if (upgraded != null)
+                foreach ((ICardScope scope, CardModel card) in temporary)
                 {
-                    scope!.RemoveCard(upgraded);
+                    scope.RemoveCard(card);
                 }
             }
         }
     }
 
-    private static DeckChange? Describe(Decision d, LegalAction action, int actionId)
+    private static bool Declines(Decision d, LegalAction action) =>
+        action.Verb == Verb.Skip
+        || (action.Verb == Verb.Proceed && d.Kind is DecisionKind.Shop or DecisionKind.Reward or DecisionKind.Treasure)
+        || (action.Source.Object is CardRewardAlternative alt && alt.OptionId.Equals("Skip", StringComparison.OrdinalIgnoreCase));
+
+    private static ActionForecast? Describe(Decision d, int actionId, Player player, RunState run)
     {
-        switch (d.Kind)
+        LegalAction action = d.Actions[actionId];
+        object? source = action.Source.Object;
+        if (source is CardRewardAlternative { OptionId: "REROLL" } && d.Context is CardRewardContext reward)
         {
-            case DecisionKind.CardReward when action.Source.Object is CardModel card:
-                return new DeckChange(actionId, DeckChangeKind.Add, card, 0);
-            case DecisionKind.Shop when action.Source.Object is MerchantCardEntry { CreationResult: not null } entry:
-                return new DeckChange(actionId, DeckChangeKind.Add, entry.CreationResult.Card, entry.Cost);
-            case DecisionKind.CardSelect when action.Verb == Verb.SelectCard && d.Context is CardSelectContext sel:
-                DeckChangeKind? kind = sel.Kind switch
-                {
-                    CardSelectKind.DeckRemoval => DeckChangeKind.Remove,
-                    CardSelectKind.DeckUpgrade => DeckChangeKind.Upgrade,
-                    _ => null,
-                };
-                int option = action.Source.Index;
-                // Only the shop's removal service costs gold.
-                int cost = kind == DeckChangeKind.Remove && sel.Player.RunState.CurrentRoom is MerchantRoom
-                    ? new MerchantCardRemovalEntry(sel.Player).Cost
-                    : 0;
-                return kind != null && option >= 0 && option < sel.Options.Count
-                    ? new DeckChange(actionId, kind.Value, sel.Options[option], cost)
-                    : null;
-            default:
-                return null;
+            return Reroll(actionId, reward, player, run);
         }
+        IReadOnlyList<WhatIfChange>? outcomes = (d.Kind, source) switch
+        {
+            (DecisionKind.CardReward, CardModel card) => [AddCard(card, 0)],
+            (DecisionKind.Reward, RelicReward { Relic: { } relic }) => GainRelic(relic, 0),
+            (DecisionKind.Reward, PotionReward { Potion: { } potion }) => [GainPotion(potion, 0)],
+            (DecisionKind.Reward, SpecialCardReward { _card: { } card }) => [AddCard(card, 0)],
+            (DecisionKind.Reward, CardRemovalReward) => Removals(player, 0),
+            (DecisionKind.Reward, CardUpgradeReward) => Upgrades(player),
+            (DecisionKind.Shop, MerchantCardEntry { CreationResult: { } result } entry) => [AddCard(result.Card, entry.Cost)],
+            (DecisionKind.Shop, MerchantRelicEntry { Model: { } relic } entry) => GainRelic(relic, entry.Cost),
+            (DecisionKind.Shop, MerchantPotionEntry { Model: { } potion } entry) => [GainPotion(potion, entry.Cost)],
+            (DecisionKind.Shop, MerchantCardRemovalEntry entry) => Removals(player, entry.Cost),
+            (DecisionKind.Treasure, RelicModel relic) => GainRelic(relic, 0),
+            // Ancient options hand out their relic; other events may show a relic they take away.
+            (DecisionKind.Event, EventOption { Relic: { } relic }) when d.Context is EventContext { IsAncient: true } =>
+                GainRelic(relic, 0),
+            (DecisionKind.Rest, SmithRestSiteOption) => Upgrades(player),
+            (DecisionKind.Rest, HealRestSiteOption) => [Heal(player)],
+            (DecisionKind.Bundle, IReadOnlyList<CardModel> cards) =>
+                [new WhatIfChange("Bundle:" + string.Join(",", cards.Select(KeyOf))) { Add = cards }],
+            (DecisionKind.CardSelect, _) => SelectionChange(d, action) is WhatIfChange change ? [change] : null,
+            _ => null,
+        };
+        return outcomes is { Count: > 0 } ? new ActionForecast(actionId, outcomes) : null;
     }
+
+    private static WhatIfChange? SelectionChange(Decision d, LegalAction action)
+    {
+        if (action.Verb != Verb.SelectCard || d.Context is not CardSelectContext sel)
+        {
+            return null;
+        }
+        int option = action.Source.Index;
+        if (option < 0 || option >= sel.Options.Count)
+        {
+            return null;
+        }
+        return sel.Kind switch
+        {
+            // Only the shop's removal service costs gold.
+            CardSelectKind.DeckRemoval => RemoveCard(sel.Options[option],
+                sel.Player.RunState.CurrentRoom is MerchantRoom ? new MerchantCardRemovalEntry(sel.Player).Cost : 0),
+            CardSelectKind.DeckUpgrade => UpgradeCard(sel.Options[option]),
+            _ => null,
+        };
+    }
+
+    // The reroll's cards are not known yet, so they are drawn from the public card pool with the base rarity odds;
+    // the current rarity offset is hidden and left out.
+    private static ActionForecast? Reroll(int actionId, CardRewardContext context, Player player, RunState run)
+    {
+        var options = context.Reward.RerollOptions;
+        bool uniform = options.RarityOdds == CardRarityOddsType.Uniform;
+        List<CardModel> pool = options.GetPossibleCards(player)
+            .Where(c => c.IsAllowedInRun(run) && (uniform
+                ? c.Rarity is not (CardRarity.Basic or CardRarity.Ancient)
+                : c.Rarity is CardRarity.Common or CardRarity.Uncommon or CardRarity.Rare))
+            .ToList();
+        if (pool.Count == 0)
+        {
+            return null;
+        }
+        Dictionary<CardRarity, int> counts = pool.GroupBy(c => c.Rarity).ToDictionary(g => g.Key, g => g.Count());
+        float[] odds = pool
+            .Select(c => uniform ? 1f : CardRarityOdds.GetBaseOdds(options.RarityOdds, c.Rarity) / counts[c.Rarity])
+            .ToArray();
+        return new ActionForecast(actionId, pool.Select(c => AddCard(c, 0)).ToList())
+        {
+            Odds = odds,
+            Draws = context.Options.Count,
+            CanSkip = context.Reward.CanSkip,
+        };
+    }
+
+    private static WhatIfChange AddCard(CardModel card, int cost) =>
+        new($"Add:{cost}:{KeyOf(card)}") { Add = [card], Cost = cost };
+
+    private static WhatIfChange RemoveCard(CardModel card, int cost) =>
+        new($"Remove:{cost}:{KeyOf(card)}") { Remove = card, Cost = cost };
+
+    private static WhatIfChange UpgradeCard(CardModel card) => new($"Upgrade:{KeyOf(card)}") { Upgrade = card };
+
+    // Offered relics stay the same instances while their screen is open, and may carry per-instance state. What a
+    // relic does when picked up (add or upgrade cards, max HP, gold, ...) cannot be previewed, so those get none.
+    private static WhatIfChange[] GainRelic(RelicModel relic, int cost) =>
+        relic.GetType().GetMethod(nameof(RelicModel.AfterObtained), Type.EmptyTypes)!.DeclaringType != typeof(RelicModel)
+            ? []
+            : [new($"Relic:{cost}:{relic.Id.Entry}:{RuntimeHelpers.GetHashCode(relic)}") { Relic = relic, Cost = cost }];
+
+    private static WhatIfChange GainPotion(PotionModel potion, int cost) =>
+        new($"Potion:{cost}:{potion.Id.Entry}") { Potion = potion, Cost = cost };
+
+    private static WhatIfChange Heal(Player player)
+    {
+        int amount = (int)HealRestSiteOption.GetHealAmount(player);
+        return new($"Heal:{amount}") { Heal = amount };
+    }
+
+    private static List<WhatIfChange> Removals(Player player, int cost) =>
+        player.Deck.Cards.Where(c => c.IsRemovable).DistinctBy(KeyOf).Select(c => RemoveCard(c, cost)).ToList();
+
+    private static List<WhatIfChange> Upgrades(Player player) =>
+        player.Deck.Cards.Where(c => c.IsUpgradable).DistinctBy(KeyOf).Select(UpgradeCard).ToList();
 }

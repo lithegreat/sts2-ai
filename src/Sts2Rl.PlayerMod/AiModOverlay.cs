@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Modding;
+using SpireAdvisor.Advisor;
 using SpireAdvisor.Decisions;
 using SpireHost.Driver;
 using Sts2Rl.Inference;
@@ -49,8 +51,9 @@ public sealed class AiModOverlay
     private readonly Button[] _modeButtons = new Button[4];
     private readonly Button _stepBtn;
     private readonly Button _speedBtn;
-    private readonly Button _badgesBtn;
     private readonly Button _deltaBtn;
+    private readonly Button _winBadgesBtn;
+    private readonly Button _probBadgesBtn;
 
     private readonly PanelContainer _alertBannerPanel;
     private readonly Label _alertBannerLabel;
@@ -72,6 +75,8 @@ public sealed class AiModOverlay
     private readonly ActionRowView[] _actionRows = new ActionRowView[MaxRecommendations];
 
     private readonly List<PanelContainer> _badgePool = new();
+    // What the badges are attached to; they follow these every frame (lists scroll, cards move on hover).
+    private readonly List<SpireUiAnchor> _badgeAnchors = new();
     // Look last applied to each pooled badge (-1 = none): theme overrides re-shape text even when unchanged.
     private readonly List<int> _badgeTiers = new();
     private readonly StyleBoxFlat _badgeStyleTop;
@@ -221,9 +226,9 @@ public sealed class AiModOverlay
         };
         HudTheme.ApplyButtonTheme(
             _opacityBtn,
-            bg: new Color(0.14f, 0.17f, 0.25f, 0.80f),
-            border: new Color(0.28f, 0.34f, 0.48f, 0.55f),
-            fontColor: HudTheme.TextSecondary,
+            bg: HudTheme.ClickableBg,
+            border: HudTheme.ClickableBorder,
+            fontColor: HudTheme.TextPrimary,
             fontSize: 10,
             radius: 5,
             padX: 5,
@@ -239,9 +244,9 @@ public sealed class AiModOverlay
         };
         HudTheme.ApplyButtonTheme(
             _compactBtn,
-            bg: new Color(0.14f, 0.17f, 0.25f, 0.80f),
-            border: new Color(0.28f, 0.34f, 0.48f, 0.55f),
-            fontColor: HudTheme.TextSecondary,
+            bg: HudTheme.ClickableBg,
+            border: HudTheme.ClickableBorder,
+            fontColor: HudTheme.TextPrimary,
             fontSize: 10,
             radius: 5,
             padX: 5,
@@ -257,8 +262,8 @@ public sealed class AiModOverlay
         };
         HudTheme.ApplyButtonTheme(
             _collapseBtn,
-            bg: new Color(0.14f, 0.17f, 0.25f, 0.80f),
-            border: new Color(0.28f, 0.34f, 0.48f, 0.55f),
+            bg: HudTheme.ClickableBg,
+            border: HudTheme.ClickableBorder,
             fontColor: HudTheme.TextPrimary,
             fontSize: 12,
             radius: 5,
@@ -352,8 +357,8 @@ public sealed class AiModOverlay
         };
         HudTheme.ApplyButtonTheme(
             _speedBtn,
-            bg: new Color(0.11f, 0.14f, 0.21f, 0.88f),
-            border: new Color(0.26f, 0.33f, 0.46f, 0.60f),
+            bg: HudTheme.ClickableBg,
+            border: HudTheme.ClickableBorder,
             fontColor: HudTheme.TextPrimary,
             fontSize: 11,
             radius: 7,
@@ -373,15 +378,6 @@ public sealed class AiModOverlay
         _speedBtn.GuiInput += OnSpeedButtonGuiInput;
         _toolRow.AddChild(_speedBtn);
 
-        _badgesBtn = new Button
-        {
-            Text = s.BadgesButton(_prefs.ShowFloatingBadges),
-            CustomMinimumSize = new Vector2(54, 0),
-            TooltipText = s.BadgesTooltip
-        };
-        _badgesBtn.Pressed += ToggleFloatingBadges;
-        _toolRow.AddChild(_badgesBtn);
-
         _deltaBtn = new Button
         {
             CustomMinimumSize = new Vector2(48, 0),
@@ -389,8 +385,8 @@ public sealed class AiModOverlay
         };
         HudTheme.ApplyButtonTheme(
             _deltaBtn,
-            bg: new Color(0.11f, 0.14f, 0.21f, 0.88f),
-            border: new Color(0.26f, 0.33f, 0.46f, 0.60f),
+            bg: HudTheme.ClickableBg,
+            border: HudTheme.ClickableBorder,
             fontColor: HudTheme.TextPrimary,
             fontSize: 11,
             radius: 7,
@@ -400,6 +396,14 @@ public sealed class AiModOverlay
         _deltaBtn.GuiInput += OnDeltaButtonGuiInput;
         RefreshDeltaButtonText();
         _toolRow.AddChild(_deltaBtn);
+
+        _winBadgesBtn = new Button { CustomMinimumSize = new Vector2(48, 0) };
+        _winBadgesBtn.Pressed += () => ToggleBadges(winRate: true);
+        _toolRow.AddChild(_winBadgesBtn);
+
+        _probBadgesBtn = new Button { CustomMinimumSize = new Vector2(48, 0) };
+        _probBadgesBtn.Pressed += () => ToggleBadges(winRate: false);
+        _toolRow.AddChild(_probBadgesBtn);
 
         bodyBox.AddChild(_toolRow);
 
@@ -418,7 +422,7 @@ public sealed class AiModOverlay
 
         // 2d. Idle / Waiting / Error Status Card.
         _idleCard = new PanelContainer();
-        _idleCard.AddThemeStyleboxOverride("panel", HudTheme.CreateCardStyle(radius: 8, padX: 10, padY: 8));
+        _idleCard.AddThemeStyleboxOverride("panel", HudTheme.CreateInfoStyle(radius: 8, padX: 10, padY: 8));
         _idleStatusLabel = new Label
         {
             Text = s.StatusWaiting,
@@ -507,7 +511,7 @@ public sealed class AiModOverlay
         _layer.AddChild(_panel);
         parent.AddChild(_layer);
 
-        ApplyBadgesButtonStyle();
+        ApplyBadgesButtonStyles();
         ApplyLayoutMode();
         ApplyPanelOpacity();
         UpdateHeader(AiModMode.Advisor, 0.45f, s.StatusWaiting);
@@ -531,7 +535,7 @@ public sealed class AiModOverlay
 
     public bool IsValid => GodotObject.IsInstanceValid(_layer);
 
-    public bool ShowFloatingBadges => _prefs.ShowFloatingBadges;
+    private bool ShowWinRateBadges => _prefs.ShowWinRateBadges ?? _prefs.ShowFloatingBadges;
 
     public int SavedDelayPresetIndex => _prefs.DelayPresetIndex;
 
@@ -584,6 +588,11 @@ public sealed class AiModOverlay
         if (_isDragging && !Input.IsMouseButtonPressed(MouseButton.Left))
         {
             FinishDrag();
+        }
+
+        if (_badgeAnchors.Count > 0)
+        {
+            PlaceBadges();
         }
 
         Rect2 panelRect = _panel.GetGlobalRect();
@@ -722,7 +731,7 @@ public sealed class AiModOverlay
         bool alertIsError = true,
         int localSeat = -1,
         ulong stateKey = 0,
-        IReadOnlyDictionary<int, float>? forecast = null)
+        IReadOnlyDictionary<int, WinForecast>? forecast = null)
     {
         if (!IsValid) return;
 
@@ -798,7 +807,7 @@ public sealed class AiModOverlay
                 (int actionId, float prob) = top[i];
                 string label = Labels.Of(decision, actionId);
                 bool isBest = actionId == pred.BestAction || (i == 0 && pred.BestAction < 0);
-                float predicted = forecast != null && forecast.TryGetValue(actionId, out float d) ? d : float.NaN;
+                WinForecast? predicted = forecast != null && forecast.TryGetValue(actionId, out WinForecast d) ? d : null;
                 _actionRows[i].Bind(actionId, label, prob, isBest, s, predicted, _activeLang);
             }
             else
@@ -812,7 +821,7 @@ public sealed class AiModOverlay
             Callable.From(ResetAndClampLayout).CallDeferred();
         }
 
-        if (!showFloatingBadges || !_prefs.ShowFloatingBadges)
+        if (!showFloatingBadges || (!_prefs.ShowFloatingBadges && !ShowWinRateBadges))
         {
             ClearBadges();
             return;
@@ -826,21 +835,16 @@ public sealed class AiModOverlay
 
     private void RenderFloatingBadges(List<SpireUiAnchor> anchors)
     {
-        EnsureBadgePool(anchors.Count);
+        bool probability = _prefs.ShowFloatingBadges;
+        bool winRate = ShowWinRateBadges;
+        _badgeAnchors.Clear();
+        _badgeAnchors.AddRange(anchors.Where(a => probability || (winRate && a.Forecast != null)));
+        EnsureBadgePool(_badgeAnchors.Count);
 
-        Vector2 viewportSize = GetViewportSize();
-        for (int i = 0; i < _badgePool.Count; i++)
+        for (int i = 0; i < _badgeAnchors.Count; i++)
         {
             PanelContainer badge = _badgePool[i];
-            if (i >= anchors.Count)
-            {
-                badge.Visible = false;
-                continue;
-            }
-
-            SpireUiAnchor rec = anchors[i];
-            Rect2 rect = rec.Control.GetGlobalRect();
-
+            SpireUiAnchor rec = _badgeAnchors[i];
             StyleBoxFlat badgeStyle = rec.IsTop
                 ? _badgeStyleTop
                 : (rec.Probability >= 0.10f ? _badgeStyleSecondary : _badgeStyleLow);
@@ -848,7 +852,8 @@ public sealed class AiModOverlay
             lbl.Text = rec.IsTop
                 ? $"★ {rec.Probability * 100f:0}%"
                 : $"{rec.Probability * 100f:0}%";
-            SetForecast((Label)badge.GetChild(0).GetChild(1), rec.Forecast, _activeLang);
+            lbl.Visible = probability;
+            SetForecast((Label)badge.GetChild(0).GetChild(1), winRate ? rec.Forecast : null, _activeLang);
             int tier = rec.IsTop ? 2 : (rec.Probability >= 0.10f ? 1 : 0);
             if (_badgeTiers[i] != tier)
             {
@@ -861,11 +866,33 @@ public sealed class AiModOverlay
                         ? new Color(1.00f, 0.93f, 0.42f)
                         : (rec.Probability >= 0.10f ? new Color(0.70f, 0.92f, 1.00f) : HudTheme.TextSecondary));
             }
+        }
+        PlaceBadges();
+    }
 
+    private void PlaceBadges()
+    {
+        Vector2 viewportSize = GetViewportSize();
+        var viewport = new Rect2(Vector2.Zero, viewportSize);
+        for (int i = 0; i < _badgePool.Count; i++)
+        {
+            PanelContainer badge = _badgePool[i];
+            if (i >= _badgeAnchors.Count
+                || !SpireUiAnchors.TryLocate(_badgeAnchors[i], viewport, out Rect2 rect, out float areaTop))
+            {
+                badge.Visible = false;
+                continue;
+            }
+
+            SpireUiAnchor rec = _badgeAnchors[i];
+            // Pooled controls keep their largest size unless told to shrink back to the current content.
+            badge.ResetSize();
             Vector2 badgeSize = badge.GetCombinedMinimumSize();
             float bw = MathF.Max(46f, badgeSize.X);
             float bh = MathF.Max(22f, badgeSize.Y);
-            BadgePlacement placement = rec.PreferLeft ? BadgePlacement.LeftCenter : BadgePlacement.AboveLeft;
+            BadgePlacement placement = rec.Below ? BadgePlacement.Below
+                : rec.PreferLeft ? BadgePlacement.LeftCenter
+                : BadgePlacement.AboveLeft;
             (float bx, float by) = HudGeometry.ClampBadgePosition(
                 rect.Position.X,
                 rect.Position.Y,
@@ -876,7 +903,8 @@ public sealed class AiModOverlay
                 viewportSize.X,
                 viewportSize.Y,
                 placement);
-            badge.Position = new Vector2(bx, by);
+            // A card partly scrolled out keeps its badge inside the list, not over the screen's header.
+            badge.Position = new Vector2(bx, MathF.Max(by, areaTop));
             badge.Visible = true;
         }
     }
@@ -939,6 +967,7 @@ public sealed class AiModOverlay
     public void ClearBadges()
     {
         if (!IsValid) return;
+        _badgeAnchors.Clear();
         foreach (PanelContainer badge in _badgePool)
         {
             badge.Visible = false;
@@ -1021,11 +1050,10 @@ public sealed class AiModOverlay
         _stepBtn.Text = s.StepButton;
         _stepBtn.TooltipText = s.StepTooltip;
         _speedBtn.TooltipText = s.SpeedTooltip;
-        _badgesBtn.TooltipText = s.BadgesTooltip;
         _deltaBtn.TooltipText = s.DeltaThresholdTooltip;
         _compactBtn.Text = s.CompactButton(_prefs.Compact);
         _compactBtn.TooltipText = s.CompactTooltip;
-        ApplyBadgesButtonStyle();
+        ApplyBadgesButtonStyles();
 
         _recHeadingLabel.Text = s.RecHeading;
         _recHintLabel.Text = s.RecHint;
@@ -1200,45 +1228,33 @@ public sealed class AiModOverlay
         SavePreferences();
     }
 
-    private void ToggleFloatingBadges()
+    private void ToggleBadges(bool winRate)
     {
-        _prefs.ShowFloatingBadges = !_prefs.ShowFloatingBadges;
-        ApplyBadgesButtonStyle();
-        if (!_prefs.ShowFloatingBadges)
+        // Settles the win rate switch first, so that it stops following the probability one.
+        _prefs.ShowWinRateBadges = ShowWinRateBadges;
+        if (winRate)
         {
-            ClearBadges();
-        }
-        SavePreferences();
-    }
-
-    private void ApplyBadgesButtonStyle()
-    {
-        HudStrings s = HudLocalization.For(_activeLang);
-        _badgesBtn.Text = s.BadgesButton(_prefs.ShowFloatingBadges);
-        if (_prefs.ShowFloatingBadges)
-        {
-            HudTheme.ApplyButtonTheme(
-                _badgesBtn,
-                bg: new Color(0.10f, 0.22f, 0.34f, 0.88f),
-                border: new Color(0.26f, 0.72f, 0.96f, 0.78f),
-                fontColor: new Color(0.78f, 0.94f, 1.00f),
-                fontSize: 11,
-                radius: 7,
-                padX: 6,
-                padY: 5);
+            _prefs.ShowWinRateBadges = !_prefs.ShowWinRateBadges;
         }
         else
         {
-            HudTheme.ApplyButtonTheme(
-                _badgesBtn,
-                bg: new Color(0.12f, 0.14f, 0.20f, 0.80f),
-                border: new Color(0.32f, 0.36f, 0.45f, 0.50f),
-                fontColor: HudTheme.TextMuted,
-                fontSize: 11,
-                radius: 7,
-                padX: 6,
-                padY: 5);
+            _prefs.ShowFloatingBadges = !_prefs.ShowFloatingBadges;
         }
+        ApplyBadgesButtonStyles();
+        // Redrawn with the new content on the next evaluation.
+        ClearBadges();
+        SavePreferences();
+    }
+
+    private void ApplyBadgesButtonStyles()
+    {
+        HudStrings s = HudLocalization.For(_activeLang);
+        _winBadgesBtn.TooltipText = s.WinBadgesTooltip;
+        _winBadgesBtn.Text = s.WinBadgesButton(ShowWinRateBadges);
+        HudTheme.ApplyToggleStyle(_winBadgesBtn, ShowWinRateBadges);
+        _probBadgesBtn.TooltipText = s.ProbBadgesTooltip;
+        _probBadgesBtn.Text = s.ProbBadgesButton(_prefs.ShowFloatingBadges);
+        HudTheme.ApplyToggleStyle(_probBadgesBtn, _prefs.ShowFloatingBadges);
     }
 
     private float ShownWinDelta => _winDelta.PointsAtLeast(HudPreferences.GetDeltaThreshold(_prefs.DeltaThresholdIndex));
@@ -1331,24 +1347,28 @@ public sealed class AiModOverlay
             };
             badge.AddThemeStyleboxOverride("panel", _badgeStyleSecondary);
 
-            var line = new HBoxContainer
+            // Probability over win rate change: side by side they are wider than a shop item.
+            var lines = new VBoxContainer
             {
                 MouseFilter = Control.MouseFilterEnum.Ignore
             };
+            lines.AddThemeConstantOverride("separation", 0);
             var lbl = new Label
             {
+                HorizontalAlignment = HorizontalAlignment.Center,
                 MouseFilter = Control.MouseFilterEnum.Ignore
             };
             lbl.AddThemeFontSizeOverride("font_size", 12);
             var forecast = new Label
             {
                 Visible = false,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 MouseFilter = Control.MouseFilterEnum.Ignore
             };
             forecast.AddThemeFontSizeOverride("font_size", 12);
-            line.AddChild(lbl);
-            line.AddChild(forecast);
-            badge.AddChild(line);
+            lines.AddChild(lbl);
+            lines.AddChild(forecast);
+            badge.AddChild(lines);
 
             _badgeRoot.AddChild(badge);
             _badgePool.Add(badge);
@@ -1358,16 +1378,22 @@ public sealed class AiModOverlay
 
     private static string FormatDelta(float points) => $"{points:+0.0;-0.0}%";
 
-    /// <summary>Shows a predicted win rate change, marked "~" as an estimate; hidden when there is none.</summary>
-    private static void SetForecast(Label label, float points, string language)
+    /// <summary>Shows a predicted win rate change; hidden when there is none.</summary>
+    private static void SetForecast(Label label, WinForecast? forecast, string language)
     {
-        label.Visible = float.IsFinite(points);
-        if (!label.Visible)
+        label.Visible = forecast != null;
+        if (forecast is not { Points: float points, Kind: ForecastKind kind })
         {
             return;
         }
 
-        label.Text = $"~{points:+0.0;-0.0;0.0}%";
+        string text = $"{points:+0.0;-0.0;0.0}%";
+        label.Text = kind switch
+        {
+            ForecastKind.Best => HudLocalization.For(language).FormatForecastBest(text),
+            ForecastKind.Expected => HudLocalization.For(language).FormatForecastExpected(text),
+            _ => text,
+        };
         // Re-applying an unchanged theme color would re-shape the text every tick.
         Color color = MathF.Abs(points) < 0.05f ? HudTheme.TextMuted : HudTheme.GetChangeColor(points, language);
         if (!label.HasThemeColorOverride("font_color") || label.GetThemeColor("font_color") != color)
@@ -1391,7 +1417,7 @@ public sealed class AiModOverlay
             {
                 SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
             };
-            Root.AddThemeStyleboxOverride("panel", HudTheme.CreateCardStyle(radius: 7, padX: 6, padY: 5));
+            Root.AddThemeStyleboxOverride("panel", HudTheme.CreateInfoStyle(radius: 7, padX: 6, padY: 5));
 
             var box = new VBoxContainer();
             box.AddThemeConstantOverride("separation", 1);
@@ -1567,7 +1593,7 @@ public sealed class AiModOverlay
         }
 
         public void Bind(int actionId, string label, float probability, bool isTop, HudStrings strings,
-            float forecast, string language)
+            WinForecast? forecast, string language)
         {
             _actionId = actionId;
             _interactive = true;

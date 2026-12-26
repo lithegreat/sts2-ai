@@ -17,6 +17,17 @@ internal static class HudTheme
     public static readonly Color SurfaceBorder = new(0.22f, 0.28f, 0.40f, 0.52f);
     public static readonly Color DividerColor = new(0.25f, 0.32f, 0.45f, 0.35f);
 
+    // Clickable things are blue with a bright border, read-only information is flat grey without one, and
+    // unavailable buttons are plain grey.
+    public static readonly Color ClickableBg = new(0.12f, 0.25f, 0.44f, 0.95f);
+    public static readonly Color ClickableBorder = new(0.40f, 0.70f, 0.98f, 0.95f);
+    // Switches that are off and modes not selected.
+    public static readonly Color ClickableOffBg = new(0.07f, 0.11f, 0.19f, 0.88f);
+    public static readonly Color ClickableOffBorder = new(0.40f, 0.70f, 0.98f, 0.48f);
+    public static readonly Color InfoBg = new(0.13f, 0.14f, 0.16f, 0.62f);
+    private static readonly Color DisabledBg = new(0.19f, 0.20f, 0.22f, 0.75f);
+    private static readonly Color DisabledBorder = new(0.36f, 0.38f, 0.42f, 0.55f);
+
     // Typography hierarchy.
     public static readonly Color TextPrimary = new(0.95f, 0.97f, 1.00f, 1.0f);
     public static readonly Color TextSecondary = new(0.71f, 0.78f, 0.88f, 1.0f);
@@ -166,6 +177,19 @@ internal static class HudTheme
         return style;
     }
 
+    public static StyleBoxFlat CreateInfoStyle(int radius, int padX, int padY) =>
+        CreateCardStyle(InfoBg, Colors.Transparent, radius, padX, padY);
+
+    public static void ApplyToggleStyle(Button button, bool on) => ApplyButtonTheme(
+        button,
+        bg: on ? ClickableBg : ClickableOffBg,
+        border: on ? ClickableBorder : ClickableOffBorder,
+        fontColor: on ? TextPrimary : TextSecondary,
+        fontSize: 11,
+        radius: 7,
+        padX: 6,
+        padY: 5);
+
     public static StyleBoxFlat CreateButtonBox(
         Color bg,
         Color border,
@@ -207,16 +231,13 @@ internal static class HudTheme
         Color pressedBg = bg.Darkened(0.12f);
         pressedBg.A = Mathf.Min(1f, bg.A + 0.12f);
 
-        Color disabledBg = new(bg.R, bg.G, bg.B, bg.A * 0.45f);
-        Color disabledBorder = new(border.R, border.G, border.B, border.A * 0.35f);
-
         button.FocusMode = Control.FocusModeEnum.None;
         button.MouseDefaultCursorShape = Control.CursorShape.PointingHand;
 
         button.AddThemeStyleboxOverride("normal", CreateButtonBox(bg, border, radius, padX, padY));
         button.AddThemeStyleboxOverride("hover", CreateButtonBox(hoverBg, hoverBorder, radius, padX, padY));
         button.AddThemeStyleboxOverride("pressed", CreateButtonBox(pressedBg, border, radius, padX, padY));
-        button.AddThemeStyleboxOverride("disabled", CreateButtonBox(disabledBg, disabledBorder, radius, padX, padY));
+        button.AddThemeStyleboxOverride("disabled", CreateButtonBox(DisabledBg, DisabledBorder, radius, padX, padY));
         button.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
 
         button.AddThemeFontSizeOverride("font_size", fontSize);
@@ -245,8 +266,8 @@ internal static class HudTheme
         {
             ApplyButtonTheme(
                 button,
-                bg: new Color(0.08f, 0.10f, 0.15f, 0.70f),
-                border: new Color(0.22f, 0.27f, 0.38f, 0.35f),
+                bg: ClickableOffBg,
+                border: ClickableOffBorder,
                 fontColor: TextSecondary,
                 fontSize: 11,
                 radius: 6,
@@ -270,12 +291,8 @@ internal static class HudTheme
         }
         else
         {
-            bg = isHovered
-                ? new Color(0.14f, 0.19f, 0.28f, 0.92f)
-                : new Color(0.085f, 0.110f, 0.168f, 0.82f);
-            border = isHovered
-                ? new Color(0.36f, 0.68f, 0.96f, 0.72f)
-                : new Color(0.22f, 0.28f, 0.40f, 0.45f);
+            bg = isHovered ? ClickableBg : ClickableOffBg;
+            border = isHovered ? ClickableBorder : ClickableOffBorder;
         }
 
         row.AddThemeStyleboxOverride("panel", CreateCardStyle(bg, border, radius: 7, padX: 8, padY: 5));

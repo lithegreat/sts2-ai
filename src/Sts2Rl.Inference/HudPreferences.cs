@@ -18,7 +18,10 @@ public sealed class HudPreferences
     public bool Collapsed { get; set; }
     public bool Compact { get; set; }
     public int OpacityLevel { get; set; }
+    /// <summary>Tags with the recommendation probability.</summary>
     public bool ShowFloatingBadges { get; set; } = true;
+    /// <summary>Tags with the win rate change; null in settings saved when one switch covered both.</summary>
+    public bool? ShowWinRateBadges { get; set; }
     public int DelayPresetIndex { get; set; } = DefaultDelayPresetIndex;
     public int DeltaThresholdIndex { get; set; } = DefaultDeltaThresholdIndex;
 
@@ -76,6 +79,7 @@ public sealed class HudPreferences
             Compact = Compact,
             OpacityLevel = NormalizeOpacityLevel(OpacityLevel),
             ShowFloatingBadges = ShowFloatingBadges,
+            ShowWinRateBadges = ShowWinRateBadges ?? ShowFloatingBadges,
             DelayPresetIndex = NormalizeDelayPresetIndex(DelayPresetIndex),
             DeltaThresholdIndex = NormalizeDeltaThresholdIndex(DeltaThresholdIndex)
         };
@@ -164,6 +168,10 @@ public static class HudGeometry
                     desiredX = anchorX + MathF.Max(4f, anchorWidth - badgeWidth - 8f);
                 }
                 break;
+            case BadgePlacement.Below:
+                desiredX = anchorX + (anchorWidth - badgeWidth) * 0.5f;
+                desiredY = anchorY + anchorHeight + 2f;
+                break;
             default:
                 desiredX = anchorX + 4f;
                 desiredY = anchorY - badgeHeight - 4f;
@@ -180,7 +188,8 @@ public static class HudGeometry
 public enum BadgePlacement
 {
     AboveLeft = 0,
-    LeftCenter = 1
+    LeftCenter = 1,
+    Below = 2
 }
 
 /// <summary>
