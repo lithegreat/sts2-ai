@@ -854,5 +854,60 @@ def test_mixed_focus_2p_curriculum_and_3p_4p_dip_guard() -> None:
     assert b3_dip > by_n[3] + 0.05
 
 
+def test_coop_monitor_tracks_1p_distillation_random_ban_and_guardrails(tmp_path: Path) -> None:
+    from sts2_rl.coop_monitor import build_dashboard_snapshot
+
+    run_dir = tmp_path / "spirenet_coop_universal_test"
+    run_dir.mkdir()
+    (run_dir / "autopilot_state.json").write_text(json.dumps({
+        "stage": "hard_lineup_mining_100pct",
+        "profile": "full_universal_wsl",
+        "last_eval_updates": 0,
+        "latest_updates": 27,
+    }), encoding="utf-8")
+    (run_dir / "config.json").write_text(json.dumps({
+        "model": {"coop_control_v1": True, "coop_control_v2": True},
+        "ppo": {"lr": 2e-5, "warmup_updates": 100, "seat_distil_dir": "/tmp/v22",
+                "seat_distil_coef": 0.5, "seat_distil_v_coef": 0.5, "seat_distil_solo_only": True,
+                "seat_distil_rows": 512, "seat_distil_every": 2},
+        "random_ban": {"p_episode": 0.15, "ban_frac": 0.30, "seed": 1},
+        "hosts": {"envs_per_actor": 64, "transport": "pipe"},
+        "learner": {"acting_weights": "online"},
+    }), encoding="utf-8")
+    (run_dir / "sampling.json").write_text(json.dumps({
+        "lineups": [["FOOL", 0.15], ["FOOL+SILENT", 0.60], ["DEFECT+IRONCLAD+REGENT", 0.125], ["DEFECT+IRONCLAD+REGENT+SILENT", 0.125]],
+    }), encoding="utf-8")
+    (run_dir / "episodes.jsonl").write_text("\n".join(json.dumps(e) for e in [
+        {"t": 10.0, "ep_source": "normal", "ascension": 10, "lineup": "FOOL", "result": "win", "floor": 48},
+        {"t": 11.0, "ep_source": "normal", "ascension": 10, "lineup": "FOOL+SILENT", "result": "loss", "floor": 34},
+        {"t": 12.0, "ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT", "result": "win", "floor": 48},
+        {"t": 13.0, "ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT+SILENT", "result": "win", "floor": 48},
+    ]) + "\n", encoding="utf-8")
+    (run_dir / "metrics.jsonl").write_text(
+        json.dumps({"kind": "learner", "t": 12.0, "updates": 27, "samples_seen": 880_000, "lr": 5.4e-6,
+                    "approx_kl": 0.0019, "explained_variance": 0.856, "time_train": 25.0, "wait_s": 10.0,
+                    "seat_distil": {"rows": 512, "solo_only": True, "kl": 0.229, "v_mse": 0.295, "agree": 0.744,
+                                    "lr_scale": 1.0, "ms": 5700, "kl_by_character": {"FOOL": 0.31, "IRONCLAD": 0.10}}}) + "\n"
+        + json.dumps({"kind": "train", "t": 13.0, "decisions_per_s": 1150.0, "host_latency_ms_p99": 45.0,
+                      "random_ban": {"totals": {"ban_episode_share": 0.143, "ban_win_rate": 0.26, "free_win_rate": 0.50,
+                                                "ban_wins": 21, "ban_losses": 59, "free_wins": 255, "free_losses": 254}}}) + "\n",
+        encoding="utf-8",
+    )
+
+    snap = build_dashboard_snapshot(run_dir, run_root=tmp_path, party_filter="all")
+    assert set(snap["window_summary"]["by_party"]) == {"1p", "2p", "3p", "4p"}
+    assert snap["window_summary"]["by_party"]["1p"]["target_weight"] == pytest.approx(0.15)
+    assert snap["progress"]["next_eval_updates"] == 240
+    assert snap["guardrails"] == {"min_3p_wr": pytest.approx(0.88), "min_4p_wr": pytest.approx(0.92)}
+    assert snap["distillation"]["enabled"] is True and snap["distillation"]["solo_only"] is True
+    assert snap["distillation"]["kl"] == pytest.approx(0.229)
+    assert snap["distillation"]["agree"] == pytest.approx(0.744)
+    assert snap["random_ban"]["enabled"] is True and snap["random_ban"]["free_win_rate"] == pytest.approx(0.50)
+
+    snap_1p = build_dashboard_snapshot(run_dir, run_root=tmp_path, party_filter="1p")
+    assert snap_1p["window_summary"]["games"] == 1 and snap_1p["window_summary"]["wins"] == 1
+
+
+
 
 
