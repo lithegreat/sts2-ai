@@ -34,7 +34,7 @@
   "DeltaThresholdTooltip": "Show win rate changes of at least this many points: left-click next · right-click previous",
   "FormatForecastBest": "best {0}",
   "FormatForecastExpected": "avg {0}",
-  "ForecastTooltip": "Estimate: win rate change if you take this option. Current win rate plus this is usually what you see afterwards, unless something else changes too. \"best\" (removal, smithing) holds only if you pick the best card; \"avg\" (reroll) is the average over new offers. \"base\" (skip/leave) keeps things as they are; other changes are measured against it",
+  "ForecastTooltip": "Estimated win rate change. best: with the best card; avg: average of random results; base: no change",
   "ForecastBaseline": "base",
   "KpiWin": "WIN %",
   "KpiValue": "VALUE",

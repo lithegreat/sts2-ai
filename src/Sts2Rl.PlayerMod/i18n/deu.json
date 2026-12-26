@@ -34,7 +34,7 @@
   "DeltaThresholdTooltip": "Siegquoten-Änderungen ab so vielen Punkten anzeigen: Linksklick weiter · Rechtsklick zurück",
   "FormatForecastBest": "max. {0}",
   "FormatForecastExpected": "Ø {0}",
-  "ForecastTooltip": "Schätzung: Änderung der Siegquote, wenn du diese Option nimmst. Aktuelle Quote plus Wert ergibt meist die Quote danach, außer es ändert sich noch anderes. „max.“ (Entfernen, Schmieden) gilt nur mit der besten Karte; „Ø“ (Neuwürfeln) ist der Durchschnitt neuer Angebote. „Basis“ (Überspringen/Verlassen) lässt alles wie es ist; andere Werte beziehen sich darauf",
+  "ForecastTooltip": "Geschätzte Änderung der Siegquote. max.: mit der besten Karte; Ø: Zufallsmittel; Basis: unverändert",
   "ForecastBaseline": "Basis",
   "KpiWin": "SIEG %",
   "KpiValue": "WERT",
