@@ -10,6 +10,36 @@
 
 ## [Unreleased]
 
+## [0.3.3-rc.2] - 2026-12-27
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 进一步加固多人联机（尤其是 4 人房）稳定性：
+  - 修复本地刚选完牌时队友恰好结束战斗导致选牌状态永久残留、整局不再响应的问题；
+  - 修复队友在宝箱房拿到带选牌效果的遗物时阻塞本地继续前进的问题；
+  - 联机地图、共享事件与宝箱选遗物投票后等待队友期间，只要本地席位已投出票（无论由 AI 自动投出还是玩家手动选择），自动模式即静默等待，不再每 0.5–1.5 秒重复点击/刷屏地图 Ping、在多个节点间反复重选，或覆盖玩家手动选好的路线；
+  - 共享事件分票动画与 4 人宝箱猜拳动画期间不再空点按钮导致误触发 5 次失败自动暂停；
+  - 队友在战斗中打开选牌界面（如 *Survivor* 弃牌）期间正常显示灰色预览与“队友操作中，别急”，选完或战斗结束立刻恢复；队友由遗物/能力触发选牌时不再误触发 6.5 秒联机让先等待。
+- 本预发布包为调试日志构建（`--debug`），会将等待原因与主线程耗时写入 `godot.log`，方便联机问题复现与排查。
+
+**English**
+- Further hardened multiplayer co-op stability (especially in 4-player runs):
+  - Fixed a softlock where ending combat via a teammate right after finishing a local card selection could leave an orphaned selection prompt stuck for the rest of the run;
+  - Fixed a teammate obtaining a card-selecting relic in a treasure room blocking the local player's Proceed button;
+  - On co-op shared vote screens (map, shared events, treasure relic picking), once the local seat has cast a vote (whether by AI or manually by the player), auto-play now waits quietly for teammates instead of re-clicking / spamming map pings, oscillating between nodes, or overriding the player's manual pick;
+  - Avoided clicking disabled buttons during shared-event split-vote animations and 4-player treasure rock-paper-scissors animations so they never trip the 5-failure auto-pause circuit breaker;
+  - Kept the greyed "Teammate is acting, hold on." preview while a teammate is actively choosing cards in combat (e.g. *Survivor* discard), clearing immediately once the choice finishes or combat ends, and excluded teammates paused on relic/power card selection from triggering 6.5s Co-op Yield waits.
+- This pre-release is built with diagnostic logging (`--debug`), writing wait reasons and tick timings to `godot.log` to aid co-op troubleshooting.
+
+### 开发者变更
+- `ActionQueueActivityClassifier`：战斗中队友队列队首处于 `GatheringPlayerChoice` 时仍保持 `TeammateBusy`（显示“队友操作中，别急”预览直至选完或战斗结束），同时忽略 `ActionExecutor.IsRunning == false` 时的陈旧 `CurrentlyRunningAction` 与非战斗阶段的残留战斗动作。
+- `upstream_patches.xml`（`Game/Capture.cs`）：`SelectionPrompt` 记录创建时的 `CombatState`，`SelectionCapture.TopFor` 通过 `ActionQueueActivityClassifier.IsPromptAlive` 自动清理远端队友 prompt、所属战斗已结束/切换的战斗 prompt，以及 `ChoiceContext` 关联 `GameAction` 已为 `Canceled`/`Finished` 的孤儿本地 prompt；`AsyncActivityTracker.AfterRelicObtain` 仅追踪本地玩家的 `RelicCmd.Obtain` 任务。
+- `PlayerAiMod.SpireNet.cs` + `ActionQueueActivityClassifier.ShouldWaitAfterLocalCoopVote`：在 `Auto` 与 `Ask` 路径消费 `SeatVotes`，只要本地席位已在联机共享投票（地图、共享事件、宝箱遗物）投出票即静默等待队友（彻底消除地图 Ping 刷屏、本地投票标志进入观测导致的 A↔B 反复重选、以及覆盖玩家手动改票），同时保留地图非战斗用药与 `F7`/手动改票，并跳过 `SpireNetCycleGuard` 对联机共享投票帧的菜单循环追踪。
+- `Scanner.cs`：事件房与宝箱房（选遗物及 Proceed 阶段）新增 `Assist.Clickable` 控件就绪校验；新增 `IsSeatGatheringChoice` 供 `Rooms.cs` 在构造 `CoopYield` `activeTeammates` 时跳过正在选牌的队友。
+- `scripts/launch_local_coop.py`：新增跨平台本地 2P–4P ENet 联机启动脚本（默认 `--fastmp host_standard` + Steam 存档，自动轮询 `UDP :33771` 就绪后再启动客户端）。
+- `tests/Sts2Rl.Tests/PlayerUxTests.cs` & `python/tests/test_release_scripts.py`：补充 `IsPromptAlive`、`ShouldWaitAfterLocalCoopVote` 与 `launch_local_coop.py` 单元测试。
+
 ## [0.3.3-rc.1] - 2026-12-27
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）

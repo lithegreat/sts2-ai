@@ -105,7 +105,10 @@ public static class CombatDecision
                 {
                     mySeat = slot;
                 }
-                else if (activeTeammates != null && seatWhy == NotReady.Ready && p.Creature.IsAlive)
+                else if (activeTeammates != null
+                    && seatWhy == NotReady.Ready
+                    && p.Creature.IsAlive
+                    && !Scanner.IsSeatGatheringChoice(rm, p.NetId))
                 {
                     activeTeammates.Add(slot);
                 }

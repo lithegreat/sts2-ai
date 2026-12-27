@@ -732,7 +732,8 @@ internal static partial class Program
                 executorIsRunning: false, currentAction: staleLocalCanceled, queueFronts: emptyQueues) == CoopActionActivity.Quiet,
             "Stale canceled local CurrentlyRunningAction with idle executor must classify as Quiet.");
 
-        // 2. Teammate paused on GatheringPlayerChoice (plus stale CurrentlyRunningAction) must allow local player to act.
+        // 2. Teammate actively paused on GatheringPlayerChoice in combat (e.g. Survivor) must report TeammateBusy (preview),
+        //    whereas once combat ends (inCombat=false, queue emptied or stale combat action), it must immediately clear to Quiet.
         var staleAllyChoice = new TrackedActionSnapshot(ally1, TrackedActionState.GatheringPlayerChoice, TrackedActionType.CombatPlayPhaseOnly);
         TrackedQueueFront[] allyChoosing =
         {
@@ -742,8 +743,16 @@ internal static partial class Program
         };
         Assert(ActionQueueActivityClassifier.Classify(
                 isMultiplayer: true, localNetId: me, inCombat: true, isHoldingHookActions: false,
+                executorIsRunning: false, currentAction: staleAllyChoice, queueFronts: allyChoosing) == CoopActionActivity.TeammateBusy,
+            "Remote teammate actively choosing cards in combat (e.g. Survivor) must show TeammateBusy preview.");
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: true, localNetId: me, inCombat: false, isHoldingHookActions: false,
                 executorIsRunning: false, currentAction: staleAllyChoice, queueFronts: allyChoosing) == CoopActionActivity.Quiet,
-            "Remote teammate paused in GatheringPlayerChoice must not block local player.");
+            "Stale combat GatheringPlayerChoice after combat ends (inCombat=false) must classify as Quiet.");
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: true, localNetId: me, inCombat: false, isHoldingHookActions: false,
+                executorIsRunning: false, currentAction: staleAllyChoice, queueFronts: emptyQueues) == CoopActionActivity.Quiet,
+            "Stale CurrentlyRunningAction after CombatEnded clears queues must classify as Quiet.");
 
         // 3. Local player paused on GatheringPlayerChoice MUST still report LocalBusy.
         TrackedQueueFront[] localChoosing =
@@ -809,5 +818,49 @@ internal static partial class Program
                 isMultiplayer: true, localNetId: me, inCombat: true, isHoldingHookActions: true,
                 executorIsRunning: false, currentAction: null, queueFronts: allyHeldHook) == CoopActionActivity.Quiet,
             "Held teammate hook action must not trigger TeammateBusy.");
+
+        // 8. SelectionPrompt liveness: prune remote prompts, ended/swapped combat prompts, and canceled/finished context actions.
+        Assert(ActionQueueActivityClassifier.IsPromptAlive(
+                isTaskOpen: true, isLocalPlayer: true, sameCombatState: true,
+                contextActionState: TrackedActionState.GatheringPlayerChoice),
+            "Live local prompt in active combat must stay alive.");
+        Assert(ActionQueueActivityClassifier.IsPromptAlive(
+                isTaskOpen: true, isLocalPlayer: true, sameCombatState: true,
+                contextActionState: null),
+            "Live out-of-combat local prompt without action context must stay alive.");
+        Assert(!ActionQueueActivityClassifier.IsPromptAlive(
+                isTaskOpen: true, isLocalPlayer: false, sameCombatState: true,
+                contextActionState: TrackedActionState.GatheringPlayerChoice),
+            "Remote teammate prompt must be pruned.");
+        Assert(!ActionQueueActivityClassifier.IsPromptAlive(
+                isTaskOpen: true, isLocalPlayer: true, sameCombatState: false,
+                contextActionState: TrackedActionState.GatheringPlayerChoice),
+            "Local prompt from an ended/reloaded combat must be pruned.");
+        Assert(!ActionQueueActivityClassifier.IsPromptAlive(
+                isTaskOpen: true, isLocalPlayer: true, sameCombatState: true,
+                contextActionState: TrackedActionState.Canceled),
+            "Local prompt whose GameAction was Canceled (e.g. CombatEnded mid-SignalPlayerChoiceEnded) must be pruned.");
+        Assert(!ActionQueueActivityClassifier.IsPromptAlive(
+                isTaskOpen: true, isLocalPlayer: true, sameCombatState: true,
+                contextActionState: TrackedActionState.Finished),
+            "Local prompt whose GameAction already Finished must be pruned.");
+
+        // 9. Co-op shared vote wait guard: once local seat has voted, suppress auto vote clicks (no map ping spam or A/B reselection),
+        //    while still allowing unvoted initial vote, non-vote actions (e.g. potions on map), singleplayer, and manual step.
+        Assert(ActionQueueActivityClassifier.ShouldWaitAfterLocalCoopVote(
+                isMultiplayer: true, isVoteAction: true, localSeatHasVoted: true, manualStepRequested: false),
+            "Auto-play must wait quietly once the local seat has voted on a co-op map/event/treasure screen.");
+        Assert(!ActionQueueActivityClassifier.ShouldWaitAfterLocalCoopVote(
+                isMultiplayer: true, isVoteAction: true, localSeatHasVoted: false, manualStepRequested: false),
+            "Auto-play must cast the initial co-op vote when the local seat has not voted yet.");
+        Assert(!ActionQueueActivityClassifier.ShouldWaitAfterLocalCoopVote(
+                isMultiplayer: true, isVoteAction: false, localSeatHasVoted: true, manualStepRequested: false),
+            "Non-vote actions (e.g. out-of-combat potion use on map) must remain allowed after voting.");
+        Assert(!ActionQueueActivityClassifier.ShouldWaitAfterLocalCoopVote(
+                isMultiplayer: true, isVoteAction: true, localSeatHasVoted: true, manualStepRequested: true),
+            "Manual step (F7 / HUD click) must still allow changing or repeating a vote.");
+        Assert(!ActionQueueActivityClassifier.ShouldWaitAfterLocalCoopVote(
+                isMultiplayer: false, isVoteAction: true, localSeatHasVoted: true, manualStepRequested: false),
+            "Singleplayer must never be suppressed by co-op vote wait guard.");
     }
 }

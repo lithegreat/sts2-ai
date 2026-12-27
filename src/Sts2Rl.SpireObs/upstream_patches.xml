@@ -273,7 +273,31 @@ using System.Security.Cryptography;
   </Patch>
 
   <Patch Source="src/Game/Capture.cs" Link="Game/Capture.cs">
-    <Edit Reason="Support co-op concurrent card selection prompts without letting a teammate's prompt shadow or leak onto the local player">
+    <Edit Reason="Record originating CombatState on SelectionPrompt so prompts orphaned by CombatEnded are pruned">
+      <Find><![CDATA[
+    public int ExpectMin;
+    public int ExpectMax;
+    public Task? Task;]]></Find>
+      <Replace><![CDATA[
+    public int ExpectMin;
+    public int ExpectMax;
+    public Task? Task;
+    public CombatState? CombatState;]]></Replace>
+    </Edit>
+    <Edit Reason="Capture active CombatState when creating a new SelectionPrompt">
+      <Find><![CDATA[
+            prompt = new SelectionPrompt { Serial = ++_serial, Entry = entry };]]></Find>
+      <Replace><![CDATA[
+            prompt = new SelectionPrompt
+            {
+                Serial = ++_serial,
+                Entry = entry,
+                CombatState = CombatManager.Instance?.IsInProgress == true
+                    ? CombatManager.Instance.DebugOnlyGetState()
+                    : null,
+            };]]></Replace>
+    </Edit>
+    <Edit Reason="Support co-op concurrent card selection prompts and prune remote or canceled/ended-combat orphan prompts">
       <Find><![CDATA[
     /// <summary>The newest prompt whose Task is not complete; completed prompts are dropped.</summary>
     public static SelectionPrompt? Top()
@@ -301,18 +325,63 @@ using System.Security.Cryptography;
         return _open.Count == 0 ? null : _open[_open.Count - 1];
     }
 
+    private static Sts2Rl.Inference.TrackedActionState? ContextActionStateOf(PlayerChoiceContext? ctx)
+    {
+        for (int depth = 0; depth < 8 && ctx != null; depth++)
+        {
+            MegaCrit.Sts2.Core.GameActions.GameAction? action;
+            switch (ctx)
+            {
+                case GameActionPlayerChoiceContext ga:
+                    action = ga.Action;
+                    break;
+                case HookPlayerChoiceContext hk:
+                    action = hk.GameAction;
+                    break;
+                case BranchingPlayerChoiceContext br:
+                    ctx = br._createdContext ?? br._originalContext;
+                    continue;
+                default:
+                    return null;
+            }
+            if (action == null)
+            {
+                return null;
+            }
+            return action.State switch
+            {
+                MegaCrit.Sts2.Core.Entities.Actions.GameActionState.WaitingForExecution => Sts2Rl.Inference.TrackedActionState.WaitingForExecution,
+                MegaCrit.Sts2.Core.Entities.Actions.GameActionState.Executing => Sts2Rl.Inference.TrackedActionState.Executing,
+                MegaCrit.Sts2.Core.Entities.Actions.GameActionState.GatheringPlayerChoice => Sts2Rl.Inference.TrackedActionState.GatheringPlayerChoice,
+                MegaCrit.Sts2.Core.Entities.Actions.GameActionState.ReadyToResumeExecuting => Sts2Rl.Inference.TrackedActionState.ReadyToResumeExecuting,
+                MegaCrit.Sts2.Core.Entities.Actions.GameActionState.Finished => Sts2Rl.Inference.TrackedActionState.Finished,
+                MegaCrit.Sts2.Core.Entities.Actions.GameActionState.Canceled => Sts2Rl.Inference.TrackedActionState.Canceled,
+                _ => Sts2Rl.Inference.TrackedActionState.None,
+            };
+        }
+        return null;
+    }
+
     /// <summary>
-    /// Co-op: newest open prompt for <paramref name="player"/>.
-    /// Non-local prompts are dropped immediately because remote WaitForRemoteChoice tasks never
-    /// complete if combat or a room ends while a teammate's selection screen is open.
+    /// Co-op: newest live prompt for <paramref name="player"/>.
+    /// Drops remote teammate prompts and local prompts orphaned by CombatEnded / GameAction.Cancel().
     /// </summary>
     public static SelectionPrompt? TopFor(Player player)
     {
+        CombatState? activeCombat = CombatManager.Instance?.IsInProgress == true
+            ? CombatManager.Instance.DebugOnlyGetState()
+            : null;
         SelectionPrompt? mine = null;
         for (int i = _open.Count - 1; i >= 0; i--)
         {
             SelectionPrompt p = _open[i];
-            if (!p.IsOpen || !ReferenceEquals(p.Player, player))
+            bool sameCombat = p.CombatState == null || ReferenceEquals(p.CombatState, activeCombat);
+            bool alive = Sts2Rl.Inference.ActionQueueActivityClassifier.IsPromptAlive(
+                p.IsOpen,
+                ReferenceEquals(p.Player, player),
+                sameCombat,
+                ContextActionStateOf(p.ChoiceContext));
+            if (!alive)
             {
                 _open.RemoveAt(i);
                 continue;
@@ -320,6 +389,25 @@ using System.Security.Cryptography;
             mine ??= p;
         }
         return mine;
+    }]]></Replace>
+    </Edit>
+    <Edit Reason="Co-op: track only local player RelicCmd.Obtain tasks so a teammate's relic card-select does not block local Treasure Proceed">
+      <Find><![CDATA[
+    private static void AfterRelicObtain(Task<RelicModel>? __result)
+    {
+        if (__result != null && !__result.IsCompleted)
+        {
+            _relicObtains.Add(__result);
+        }
+    }]]></Find>
+      <Replace><![CDATA[
+    private static void AfterRelicObtain(Player player, Task<RelicModel>? __result)
+    {
+        if (__result != null && !__result.IsCompleted
+            && (player?.RunState?.Players.Count <= 1 || MegaCrit.Sts2.Core.Context.LocalContext.IsMe(player)))
+        {
+            _relicObtains.Add(__result);
+        }
     }]]></Replace>
     </Edit>
   </Patch>

@@ -478,6 +478,29 @@ public sealed class Scanner
         return true;
     }
 
+    internal static bool IsSeatGatheringChoice(RunManager rm, ulong ownerId)
+    {
+        var queues = rm.ActionQueueSet._actionQueues;
+        for (int i = 0; i < queues.Count; i++)
+        {
+            var q = queues[i];
+            if (q.ownerId != ownerId)
+            {
+                continue;
+            }
+            for (int j = 0; j < q.actions.Count; j++)
+            {
+                GameAction a = q.actions[j];
+                if (a.State != GameActionState.Canceled && a.State != GameActionState.Finished)
+                {
+                    return a.State == GameActionState.GatheringPlayerChoice;
+                }
+            }
+            return false;
+        }
+        return false;
+    }
+
     private static bool IsLocalEventOptionRunning(EventSynchronizer sync, EventModel localModel)
     {
         var states = sync._playerEvents;
@@ -678,7 +701,47 @@ public sealed class Scanner
                 r.Note = "event loading";
                 return false;
             }
-            return RoomDecisions.Event(model, me, _event, _d, localSeat);
+            if (!RoomDecisions.Event(model, me, _event, _d, localSeat))
+            {
+                r.Note = "event";
+                return false;
+            }
+            if (top is not NCrystalSphereScreen && ev.CustomEventNode == null && ev.Layout != null)
+            {
+                bool dialogueClickable = ev.Layout is MegaCrit.Sts2.Core.Nodes.Events.NAncientEventLayout anc
+                    && anc._dialogueHitbox is MegaCrit.Sts2.Core.Nodes.GodotExtensions.NClickableControl hit
+                    && hit.Visible && hit.IsEnabled;
+                if (!dialogueClickable)
+                {
+                    bool anyClickable = false;
+                    foreach (var btn in ev.Layout.OptionButtons)
+                    {
+                        if (btn.Option == null || btn.IsQueuedForDeletion() || !Assist.Clickable(btn))
+                        {
+                            continue;
+                        }
+                        for (int i = 0; i < _d.Actions.Count; i++)
+                        {
+                            LegalAction act = _d.Actions[i];
+                            if (act.Verb == Verb.Proceed || ReferenceEquals(btn.Option, act.Source.EventOption))
+                            {
+                                anyClickable = true;
+                                break;
+                            }
+                        }
+                        if (anyClickable)
+                        {
+                            break;
+                        }
+                    }
+                    if (!anyClickable)
+                    {
+                        r.Note = "event animating";
+                        return false;
+                    }
+                }
+            }
+            return true;
         }
         NRestSiteRoom? rest = nrun.RestSiteRoom;
         if (rest != null && run.CurrentRoom is RestSiteRoom)
@@ -790,6 +853,26 @@ public sealed class Scanner
                 r.Note = "relic picking";
                 return false;
             }
+            var holders = node._relicCollection?.HoldersInUse;
+            if (holders == null || holders.Count < relics.Count)
+            {
+                r.Note = "relic animating";
+                return false;
+            }
+            bool anyClickable = false;
+            for (int i = 0; i < relics.Count; i++)
+            {
+                if (Assist.Clickable(holders[i]))
+                {
+                    anyClickable = true;
+                    break;
+                }
+            }
+            if (!anyClickable)
+            {
+                r.Note = "relic animating";
+                return false;
+            }
             RoomDecisions.Treasure(room, TreasurePhase.Relic, relics, false, _treasure, _d, localSeat);
             return true;
         }
@@ -798,6 +881,11 @@ public sealed class Scanner
             if (AsyncActivityTracker.HasPendingRelicObtain())
             {
                 r.Note = "relic obtain";
+                return false;
+            }
+            if (!Assist.Clickable(node.ProceedButton))
+            {
+                r.Note = "treasure proceed";
                 return false;
             }
             RoomDecisions.Treasure(room, TreasurePhase.Relic, Array.Empty<RelicModel>(), true, _treasure, _d, localSeat);

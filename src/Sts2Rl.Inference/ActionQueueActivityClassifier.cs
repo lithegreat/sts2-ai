@@ -47,12 +47,13 @@ public readonly record struct TrackedQueueFront(
 
 /// <summary>
 /// Pure-.NET classifier for STS2's ActionExecutor and ActionQueueSet state in singleplayer and co-op.
-/// Guards against two engine quirks observed in multiplayer:
+/// Guards against engine quirks observed in multiplayer:
 /// 1) ActionExecutor.CurrentlyRunningAction is not cleared when an action pauses for player choice
 ///    (GatheringPlayerChoice) or is later canceled on CombatEnded(), leaving a stale non-null reference
 ///    even after ActionExecutor.IsRunning becomes false.
-/// 2) ActionQueueSet.GetReadyAction() skips queues whose front action is GatheringPlayerChoice so other
-///    players can keep acting freely while a human teammate thinks on a card selection screen.
+/// 2) While a teammate's live queued action is paused in GatheringPlayerChoice (e.g. Survivor discard in combat),
+///    the local player sees a provisional "Teammate is acting" preview until the choice finishes or combat ends
+///    (which cancels/removes the queued combat action and flips inCombat to false).
 /// </summary>
 public static class ActionQueueActivityClassifier
 {
@@ -125,6 +126,10 @@ public static class ActionQueueActivityClassifier
                 {
                     return CoopActionActivity.LocalBusy;
                 }
+                if (IsRunnableNow(q.FrontActionType, inCombat, q.IsPaused, isHoldingHookActions, q.FrontIsHookAction))
+                {
+                    teammateBusy = true;
+                }
                 continue;
             }
 
@@ -149,5 +154,49 @@ public static class ActionQueueActivityClassifier
         }
 
         return teammateBusy ? CoopActionActivity.TeammateBusy : CoopActionActivity.Quiet;
+    }
+
+    /// <summary>
+    /// Determines whether a captured CardSelectCmd SelectionPrompt is still live for the local player.
+    /// Guards against STS2's engine quirks in co-op where:
+    /// - remote WaitForRemoteChoice tasks never complete if combat/room ends while a teammate's screen is open;
+    /// - local GameAction.Cancel() on CombatEnded does not cancel WaitForActionToResumeExecutingAfterPlayerChoice(),
+    ///   leaving the local CardSelectCmd Task permanently incomplete after the UI has already closed.
+    /// </summary>
+    public static bool IsPromptAlive(
+        bool isTaskOpen,
+        bool isLocalPlayer,
+        bool sameCombatState,
+        TrackedActionState? contextActionState)
+    {
+        if (!isTaskOpen || !isLocalPlayer || !sameCombatState)
+        {
+            return false;
+        }
+        if (contextActionState is TrackedActionState.Canceled or TrackedActionState.Finished)
+        {
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Returns true when auto-play should wait quietly on a multiplayer shared vote screen (Map, Shared Event,
+    /// or Treasure Relic picking) because the local player has already cast a vote and the upcoming action is
+    /// a vote click. Prevents both map-ping spam on the same node and A/B vote oscillation (reselecting) caused
+    /// by the local seat's own vote flag entering the observation, while never overriding a human player's
+    /// manual vote. Always returns false for singleplayer, non-vote actions (e.g. out-of-combat potions),
+    /// unvoted seats, or explicit manual step requests.
+    /// </summary>
+    public static bool ShouldWaitAfterLocalCoopVote(
+        bool isMultiplayer,
+        bool isVoteAction,
+        bool localSeatHasVoted,
+        bool manualStepRequested)
+    {
+        return isMultiplayer
+            && isVoteAction
+            && localSeatHasVoted
+            && !manualStepRequested;
     }
 }

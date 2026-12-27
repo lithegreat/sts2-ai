@@ -1025,6 +1025,8 @@ public static partial class PlayerAiMod
             (_mode == AiModMode.AutoFullRun ||
             (_mode == AiModMode.AutoCombat && isInCombatDecision));
 
+        bool isSharedCoopVote = IsCoopSharedVoteDecision(scan.Decision, isMultiplayer);
+
         // Auto-advance unambiguous host-auto steps (e.g., single choice, confirm selection, or free gold reward).
         // When not auto-acting (e.g., Advisor mode), still refresh the HUD with the single 100% action so the
         // overlay never freezes on stale buttons from the previous screen.
@@ -1061,7 +1063,13 @@ public static partial class PlayerAiMod
                 preview: scan.Preview);
 
             long autoNowMs = clock.ElapsedMilliseconds;
+            bool waitAfterAutoVote = ActionQueueActivityClassifier.ShouldWaitAfterLocalCoopVote(
+                isMultiplayer,
+                IsCoopVoteAction(scan.Decision, scan.AutoIndex),
+                HasLocalSeatVoted(scan.Decision, scan.LocalSeat),
+                manualStepRequested: _stepOnceRequested);
             bool allowAutoStep = shouldAutoAct
+                && !waitAfterAutoVote
                 && !SaveLoadTracker.IsInSettleGrace(autoNowMs)
                 && actionTimer.Elapsed.TotalSeconds >= delaySec;
             if (!scan.Preview && (allowAutoStep || _stepOnceRequested))
@@ -1111,7 +1119,9 @@ public static partial class PlayerAiMod
         SpireNetFrame parsedFrame = SpireNetFrame.Parse(frameBytes);
         SpireNetRoomKey roomKey = SpireNetCycleGuard.ExtractRoomKey(parsedFrame, _spireScanner.Episode);
         List<int> extraBans = BuildSpireNetExtraBans(scan.Decision, run, localPlayer, scan.LocalSeat);
-        int[] bannedActions = scan.Preview
+        // Co-op shared vote screens (Map, Shared Event, Treasure Relic) legitimately revisit hashes as
+        // teammates change votes while waiting, so never record or ban them in the menu cycle guard.
+        int[] bannedActions = (scan.Preview || isSharedCoopVote)
             ? SpireNetCycleGuard.FilterExtraBans(extraBans, parsedFrame.NActions)
             : SpireCycleGuard.Observe(
                 frameHash,
@@ -1277,8 +1287,15 @@ public static partial class PlayerAiMod
         bool isDup = frameHash == _lastSpireDispatchedHash
             && chosen == _lastSpireDispatchedAction
             && (nowMs - _lastSpireDispatchedAtMs) < 1500;
+        bool waitAfterVote = chosen >= 0 && chosen < scan.Decision.Actions.Count
+            && ActionQueueActivityClassifier.ShouldWaitAfterLocalCoopVote(
+                isMultiplayer,
+                IsCoopVoteAction(scan.Decision, chosen),
+                HasLocalSeatVoted(scan.Decision, scan.LocalSeat),
+                manualStepRequested: stepNow);
         bool allowAutoDispatch = shouldAutoAct
             && !shouldYieldToTeammate
+            && !waitAfterVote
             && !SaveLoadTracker.IsInSettleGrace(nowMs)
             && actionTimer.Elapsed.TotalSeconds >= delaySec
             && !isDup;
@@ -1295,7 +1312,10 @@ public static partial class PlayerAiMod
             _lastSpireDispatchedHash = frameHash;
             _lastSpireDispatchedAction = chosen;
             _lastSpireDispatchedAtMs = nowMs;
-            SpireCycleGuard.RecordDispatched(frameHash, chosen, parsedFrame.InCombat, parsedFrame.Kind);
+            if (!isSharedCoopVote)
+            {
+                SpireCycleGuard.RecordDispatched(frameHash, chosen, parsedFrame.InCombat, parsedFrame.Kind);
+            }
             if (scan.Decision.Kind == DecisionKind.Shop
                 && scan.Decision.Actions[chosen].Verb == Verb.ChooseOption
                 && scan.Decision.Actions[chosen].Source.Kind == RefKind.ShopEntry
@@ -1314,6 +1334,62 @@ public static partial class PlayerAiMod
         }
 
         return true;
+    }
+
+    private static bool IsCoopSharedVoteDecision(Decision decision, bool isMultiplayer)
+    {
+        if (!isMultiplayer)
+        {
+            return false;
+        }
+        return decision.Kind switch
+        {
+            DecisionKind.Map => true,
+            DecisionKind.Event => decision.Context is EventContext { IsShared: true, Finished: false },
+            DecisionKind.Treasure => decision.Context is TreasureContext { Finished: false, Relics.Count: > 0 },
+            _ => false,
+        };
+    }
+
+    private static bool IsCoopVoteAction(Decision decision, int actionIndex)
+    {
+        if (actionIndex < 0 || actionIndex >= decision.Actions.Count)
+        {
+            return false;
+        }
+        LegalAction a = decision.Actions[actionIndex];
+        return decision.Kind switch
+        {
+            DecisionKind.Map => a.Verb == Verb.Travel && a.Source.Kind == RefKind.MapPoint,
+            DecisionKind.Event => a.Verb == Verb.ChooseOption
+                && a.Source.Kind == RefKind.EventOption
+                && decision.Context is EventContext { IsShared: true, Finished: false },
+            DecisionKind.Treasure => a.Verb == Verb.ChooseOption
+                && a.Source.Kind == RefKind.TreasureRelic
+                && decision.Context is TreasureContext { Finished: false, Relics.Count: > 0 },
+            _ => false,
+        };
+    }
+
+    private static bool HasLocalSeatVoted(Decision decision, int localSeat)
+    {
+        if (localSeat < 0)
+        {
+            return false;
+        }
+        return decision.Kind switch
+        {
+            DecisionKind.Map => decision.Context is MapContext mc
+                && localSeat < mc.SeatVotes.Count
+                && mc.SeatVotes[localSeat] != null,
+            DecisionKind.Event => decision.Context is EventContext { IsShared: true, Finished: false } ec
+                && localSeat < ec.SeatVotes.Count
+                && ec.SeatVotes[localSeat] >= 0,
+            DecisionKind.Treasure => decision.Context is TreasureContext { Finished: false, Relics.Count: > 0 } tc
+                && localSeat < tc.SeatVotes.Count
+                && tc.SeatVotes[localSeat] >= 0,
+            _ => false,
+        };
     }
 
     private static string FormatTeammateName(RunState run, int seat)
