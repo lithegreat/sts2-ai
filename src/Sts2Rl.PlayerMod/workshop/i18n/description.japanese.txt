@@ -74,6 +74,6 @@
 [hr][/hr]
 [h2]クレジット[/h2]
 [list]
-[*] 同梱のモデル重みと観測コードは YuuLuo 氏の [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] および [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url]（MIT License, Copyright (c) 2026 YuuLuo）に基づいています。全文は Mod フォルダ内の [code]THIRD_PARTY_NOTICES.md[/code] を参照してください。
-[*] 協力プレイ用モデルは plebrother 氏の [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url]（MIT License）です。
+[*] 同梱のモデル重みと観測コードは YuuLuo 氏の [b]SpireNet[/b]（YuuLuo/spirenet）および [b]spire-advisor[/b]（YuuLuo/spire-advisor）（MIT License, Copyright (c) 2026 YuuLuo）に基づいています。
+[*] 協力プレイ用モデルは plebrother 氏の [b]SpireNet-Universal[/b]（plebrother/spirenet-universal）（MIT License）です。
 [/list]

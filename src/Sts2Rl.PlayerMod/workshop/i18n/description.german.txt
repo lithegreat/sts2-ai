@@ -83,6 +83,6 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 [hr][/hr]
 [h2]Danksagung[/h2]
 [list]
-[*] Die integrierten Modellgewichte und der Beobachtungscode basieren auf [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] und [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] von YuuLuo (MIT License, Copyright (c) 2026 YuuLuo). Den vollständigen Lizenztext findest du in [code]THIRD_PARTY_NOTICES.md[/code] im Mod-Ordner.
-[*] Das Koop-Modell ist [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] von plebrother (MIT License).
+[*] Die integrierten Modellgewichte und der Beobachtungscode basieren auf [b]SpireNet[/b] (YuuLuo/spirenet) und [b]spire-advisor[/b] (YuuLuo/spire-advisor) von YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
+[*] Das Koop-Modell ist [b]SpireNet-Universal[/b] (plebrother/spirenet-universal) von plebrother (MIT License).
 [/list]

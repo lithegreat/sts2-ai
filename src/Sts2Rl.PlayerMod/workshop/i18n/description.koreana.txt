@@ -83,6 +83,6 @@
 [hr][/hr]
 [h2]크레딧[/h2]
 [list]
-[*] 내장 모델 가중치와 관측 코드는 YuuLuo의 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 및 [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url](MIT License, Copyright (c) 2026 YuuLuo)를 기반으로 합니다. 전체 라이선스는 모드 폴더 내 [code]THIRD_PARTY_NOTICES.md[/code]를 참고하세요.
-[*] 협동 모델은 plebrother의 [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url](MIT License)입니다.
+[*] 내장 모델 가중치와 관측 코드는 YuuLuo의 [b]SpireNet[/b](YuuLuo/spirenet) 및 [b]spire-advisor[/b](YuuLuo/spire-advisor)(MIT License, Copyright (c) 2026 YuuLuo)를 기반으로 합니다.
+[*] 협동 모델은 plebrother의 [b]SpireNet-Universal[/b](plebrother/spirenet-universal)(MIT License)입니다.
 [/list]

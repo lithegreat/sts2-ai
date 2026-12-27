@@ -67,6 +67,6 @@
 [hr][/hr]
 [h2]Благодарности[/h2]
 [list]
-[*] Встроенные веса моделей и код наблюдений основаны на [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] и [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] от YuuLuo (MIT License, Copyright (c) 2026 YuuLuo). Полный текст лицензии находится в файле [code]THIRD_PARTY_NOTICES.md[/code] в папке мода.
-[*] Кооперативная модель — [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] от plebrother (MIT License).
+[*] Встроенные веса моделей и код наблюдений основаны на [b]SpireNet[/b] (YuuLuo/spirenet) и [b]spire-advisor[/b] (YuuLuo/spire-advisor) от YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
+[*] Кооперативная модель — [b]SpireNet-Universal[/b] (plebrother/spirenet-universal) от plebrother (MIT License).
 [/list]

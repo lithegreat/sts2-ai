@@ -83,6 +83,6 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 [hr][/hr]
 [h2]Créditos[/h2]
 [list]
-[*] Os pesos de modelo e o código de observação incluídos são derivados de [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] e [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] por YuuLuo (Licença MIT, Copyright (c) 2026 YuuLuo). Veja [code]THIRD_PARTY_NOTICES.md[/code] na pasta do mod para o texto completo da licença.
-[*] O modelo cooperativo é o [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] de plebrother (Licença MIT).
+[*] Os pesos de modelo e o código de observação incluídos são derivados de [b]SpireNet[/b] (YuuLuo/spirenet) e [b]spire-advisor[/b] (YuuLuo/spire-advisor) por YuuLuo (Licença MIT, Copyright (c) 2026 YuuLuo).
+[*] O modelo cooperativo é o [b]SpireNet-Universal[/b] (plebrother/spirenet-universal) de plebrother (Licença MIT).
 [/list]
