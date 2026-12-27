@@ -91,8 +91,8 @@ public static class SpireUiAnchors
             }
 
             bool isTop = i == bestAction;
-            // Left of the potion's use button, as the discard button is right under it.
-            bool preferLeft = act.Verb == Verb.UsePotion || ShouldPlaceBadgeLeft(d.Kind, act);
+            // Left of the potion popup's buttons: they are stacked, so a badge underneath would cover the other one.
+            bool preferLeft = act.Verb is Verb.UsePotion or Verb.DiscardPotion || ShouldPlaceBadgeLeft(d.Kind, act);
             foreach (Control? ctrl in controls)
             {
                 if (ctrl == null || !GodotObject.IsInstanceValid(ctrl) || !ctrl.IsVisibleInTree())
@@ -121,10 +121,10 @@ public static class SpireUiAnchors
         var result = new List<SpireUiAnchor>(byControl.Count);
         foreach (var kv in byControl)
         {
-            // Rest site buttons have the player's figures above them, the potion popup's discard button has its use
-            // button above it and potion icons have each other beside them, so these badges go underneath.
+            // Rest site buttons have the player's figures above them and potion icons have each other beside them,
+            // so these badges go underneath.
             result.Add(new SpireUiAnchor(kv.Key, kv.Value.Prob, kv.Value.IsTop, kv.Value.PreferLeft, kv.Value.Forecast,
-                HolderOf(kv.Key)?.CardModel, Below: kv.Key is NRestSiteButton or NPotionPopupButton or NPotionHolder,
+                HolderOf(kv.Key)?.CardModel, Below: kv.Key is NRestSiteButton or NPotionHolder,
                 Discard: discards.Contains(kv.Key)));
         }
         return result;
@@ -531,7 +531,8 @@ public static class SpireUiAnchors
                         var holders = tr._relicCollection?.HoldersInUse;
                         if (holders != null && a.Source.Index >= 0 && a.Source.Index < holders.Count)
                         {
-                            return holders[a.Source.Index];
+                            // The relic drawn is a scaled child offset from its holder's own rectangle.
+                            return holders[a.Source.Index]?.Relic?.Icon;
                         }
                     }
                 }

@@ -4,6 +4,8 @@ using System.Linq;
 using Godot;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Modding;
+using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.Potions;
 using SpireAdvisor.Advisor;
 using SpireAdvisor.Decisions;
 using SpireHost.Driver;
@@ -83,12 +85,8 @@ public sealed class AiModOverlay
     private object? _heldModel;
     // Pulsing frames around the recommended controls, drawn under the badges.
     private readonly Control _frameRoot;
-    private readonly List<Panel> _framePool = new();
-    private readonly List<StyleBoxFlat> _frameStyles = new();
-    private readonly StyleBoxFlat _frameStyle;
-    private readonly StyleBoxFlat _discardFrameStyle;
+    private readonly List<InkFrame> _framePool = new();
     // Greyed looks for previews computed while a teammate's action is still resolving.
-    private readonly StyleBoxFlat _previewFrameStyle;
     private readonly StyleBoxFlat _badgeStylePreview;
     private bool _preview;
     // Look last applied to each pooled badge (-1 = none): theme overrides re-shape text even when unchanged.
@@ -148,9 +146,6 @@ public sealed class AiModOverlay
         };
         _badgeRoot.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         _layer.AddChild(_badgeRoot);
-        _frameStyle = HudTheme.CreateHighlightFrameStyle(HudTheme.GoldAccent);
-        _discardFrameStyle = HudTheme.CreateHighlightFrameStyle(HudTheme.AccentDanger);
-        _previewFrameStyle = HudTheme.CreateHighlightFrameStyle(HudTheme.TextMuted);
         _badgeStylePreview = HudTheme.CreatePreviewBadgeStyle();
         _frameRoot = new Control
         {
@@ -431,7 +426,6 @@ public sealed class AiModOverlay
 
         bodyBox.AddChild(_toolRow);
 
-        // 2c. Dynamic Alert / Guard Banner (collapsed unless active).
         _alertBannerPanel = new PanelContainer
         {
             Visible = false
@@ -442,7 +436,6 @@ public sealed class AiModOverlay
         };
         _alertBannerLabel.AddThemeFontSizeOverride("font_size", 11);
         _alertBannerPanel.AddChild(_alertBannerLabel);
-        bodyBox.AddChild(_alertBannerPanel);
 
         // 2d. Idle / Waiting / Error Status Card.
         _idleCard = new PanelContainer();
@@ -516,6 +509,8 @@ public sealed class AiModOverlay
         recListBox.AddChild(_extraRowsBox);
         _activeSection.AddChild(recListBox);
         bodyBox.AddChild(_activeSection);
+        // Below the recommendations, so that a banner coming and going never moves the row to click.
+        bodyBox.AddChild(_alertBannerPanel);
 
         // 2f. Subtle hotkey footer.
         _footerLabel = new Label
@@ -623,6 +618,14 @@ public sealed class AiModOverlay
         else if (_badgeAnchors.Count > 0)
         {
             PlaceBadges();
+        }
+
+        // The panel does not shrink by itself once something in it is hidden, and wrapped banner text can
+        // first be measured far too tall.
+        Vector2 excess = _panel.Size - _panel.GetCombinedMinimumSize();
+        if (excess.X > 0.5f || excess.Y > 0.5f)
+        {
+            _panel.ResetSize();
         }
 
         Rect2 panelRect = _panel.GetGlobalRect();
@@ -905,7 +908,7 @@ public sealed class AiModOverlay
                 : (rec.Probability >= 0.10f ? _badgeStyleSecondary : _badgeStyleLow);
             var lbl = (Label)badge.GetChild(0).GetChild(0);
             string percent = $"{rec.Probability * 100f:0}%";
-            if (rec.Discard)
+            if (rec.Discard && rec.Control is NPotionHolder)
             {
                 // The potion's icon also stands for using it, so the action has to be named.
                 percent = HudLocalization.For(_activeLang).FormatForecastDiscard(percent);
@@ -999,25 +1002,44 @@ public sealed class AiModOverlay
     {
         if (index == _framePool.Count)
         {
-            var created = new Panel { MouseFilter = Control.MouseFilterEnum.Ignore };
-            created.AddThemeStyleboxOverride("panel", _frameStyle);
-            _frameRoot.AddChild(created);
-            _framePool.Add(created);
-            _frameStyles.Add(_frameStyle);
+            _framePool.Add(new InkFrame());
         }
-        Panel frame = _framePool[index];
-        StyleBoxFlat style = _preview ? _previewFrameStyle : rec.Discard ? _discardFrameStyle : _frameStyle;
-        if (_frameStyles[index] != style)
+        else if (!GodotObject.IsInstanceValid(_framePool[index].Root))
         {
-            _frameStyles[index] = style;
-            frame.AddThemeStyleboxOverride("panel", style);
+            // It was freed along with the hand card it was attached to.
+            _framePool[index] = new InkFrame();
         }
-        // The global rect starts at the control's rotated corner but keeps the unrotated size (fanned hand cards).
-        float rotation = rec.Control.GetGlobalTransform().Rotation;
+        InkFrame ink = _framePool[index];
+        Control frame = ink.Root;
+
+        // Hand cards overlap, so their frame joins the card's own node and the cards on top cover it too.
+        var holder = rec.Control.GetParent() as NHandCardHolder;
+        Node parent = holder ?? (Node)_frameRoot;
+        if (frame.GetParent() != parent)
+        {
+            frame.GetParent()?.RemoveChild(frame);
+            parent.AddChild(frame);
+        }
+        else if (holder != null && frame.GetIndex() != holder.GetChildCount() - 1)
+        {
+            holder.MoveChild(frame, -1);
+        }
+
         var padding = new Vector2(6f, 6f);
-        frame.Rotation = rotation;
-        frame.Position = rect.Position - padding.Rotated(rotation);
-        frame.Size = rect.Size + padding * 2f;
+        if (holder != null)
+        {
+            frame.Rotation = 0f;
+            frame.Position = rec.Control.Position - padding;
+        }
+        else
+        {
+            // The global rect starts at the control's rotated corner but keeps the unrotated size.
+            float rotation = rec.Control.GetGlobalTransform().Rotation;
+            frame.Rotation = rotation;
+            frame.Position = rect.Position - padding.Rotated(rotation);
+        }
+        Color color = _preview ? HudTheme.TextMuted : rec.Discard ? HudTheme.AccentDanger : HudTheme.GoldAccent;
+        ink.Draw((holder != null ? rec.Control.Size : rect.Size) + padding * 2f, color);
         frame.Modulate = new Color(1f, 1f, 1f, _preview ? 0.8f : pulse);
         frame.Visible = true;
     }
@@ -1026,7 +1048,17 @@ public sealed class AiModOverlay
     {
         for (int i = from; i < _framePool.Count; i++)
         {
-            _framePool[i].Visible = false;
+            Control root = _framePool[i].Root;
+            if (!GodotObject.IsInstanceValid(root))
+            {
+                continue;
+            }
+            root.Visible = false;
+            if (GodotObject.IsInstanceValid(_frameRoot) && root.GetParent() != _frameRoot)
+            {
+                root.GetParent()?.RemoveChild(root);
+                _frameRoot.AddChild(root);
+            }
         }
     }
 
@@ -1726,8 +1758,11 @@ public sealed class AiModOverlay
             _interactive = true;
             Root.MouseDefaultCursorShape = Control.CursorShape.PointingHand;
             Root.Modulate = Colors.White;
-            bool styleDirty = !Root.Visible || _isTop != isTop;
+            // A row going interactive again under a resting cursor gets no MouseEntered, so look.
+            bool hovered = Root.IsVisibleInTree() && Root.GetGlobalRect().HasPoint(Root.GetGlobalMousePosition());
+            bool styleDirty = !Root.Visible || _isTop != isTop || _isHovered != hovered;
             _isTop = isTop;
+            _isHovered = hovered;
 
             float pct = Math.Clamp(probability * 100f, 0f, 100f);
             _nameLabel.Text = label;
