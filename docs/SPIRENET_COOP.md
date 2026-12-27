@@ -150,6 +150,7 @@ python -m sts2_rl.spirenet_coop_autopilot --eval-only --party-mode mixed --check
    - 盲测胜率达到 `>= 83%` 时（仅当周期局数不足 30）升级至 30 局评估，达到 `>= 93%` 时自动升级为 50 局认证测试（使用面板外的新种子）；达成 50/50（100%）后写入 `GOAL_ACHIEVED.json` 并优雅停止训练。
    - 课程加权、健康快照与回归回滚只统计已完成（`result in ("win", "loss")`）的 `ep_source == "normal"` 对局（排除种子重放、中途分叉及重启导致的 `shutdown`/`lost` 中断局），覆盖全部 A10 合作对局（2P/3P/4P）。健康快照超过 240 次更新未刷新时放宽胜率要求，避免回滚点停留过旧。首次启用该口径时，旧快照另存为 `ckpt/healthy_best.pre_v2.pt`。
    - `--target-win-rate 0.5`：固定面板胜率达到目标后，再用面板外的新种子跑一次同样局数的确认评估；两次都达标才写入 `GOAL_ACHIEVED.json`、保存 `ckpt/achieved_target_<mode>_a10.pt` 并停止训练，否则继续训练。
+   - 磁盘占用：训练器每 25 次更新写一个约 312MB 的 `ckpt/u<updates>.pt`，autopilot 只保留最近 `--keep-milestones` 个（默认 `8`，`0` 为全部保留）；`latest.pt`、`healthy_best.pt`、`best_coop_*.pt`、`crash-u*.pt` 不受影响。要长期保留某个快照请改名或复制到别处。在 WSL2 中，虚拟磁盘 `ext4.vhdx` 只增不减，删除文件后 Windows 盘空间不会归还，需 `wsl --shutdown` 后手动压缩。
 3. **合作模型门控部署（`COOP.snm` / `COOP_2P.snm`）**：
    - `mixed` / `4p` 模式：每次刷新最佳模型保存 `best_coop_4p_a10.pt` 并导出 `best_COOP.snm` 至运行目录；仅当盲测胜率达到门槛（默认 `MIN_MOD_DEPLOY_WR = 0.50`，若存在 `specialist_4p_a10_baseline.json` 则为 `max(0.30, baseline_wr + 0.05)`）时，才同步部署到 `dist/Sts2AiAutoPlay/models/COOP.snm`。
    - `2p` 模式：每次刷新最佳模型保存 `best_coop_2p_a10.pt` 并导出 `best_COOP_2P.snm`；达到 `0.45` 门槛后同步部署到 `dist/Sts2AiAutoPlay/models/COOP_2P.snm`。

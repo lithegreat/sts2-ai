@@ -31,6 +31,7 @@ from sts2_rl.spirenet_coop_autopilot import (
     assess_training_health,
     compute_curriculum_stage_and_sampling,
     eval_is_due,
+    prune_milestone_checkpoints,
 )
 from sts2_rl.spirenet_coop_finetune import (
     COOP_2P_4P_ALL6_LINEUPS,
@@ -954,6 +955,15 @@ def test_coop_monitor_tracks_1p_distillation_random_ban_and_guardrails(tmp_path:
 
     snap_1p = build_dashboard_snapshot(run_dir, run_root=tmp_path, party_filter="1p")
     assert snap_1p["window_summary"]["games"] == 1 and snap_1p["window_summary"]["wins"] == 1
+
+
+def test_prune_milestone_checkpoints_keeps_newest_and_named_files(tmp_path: Path) -> None:
+    named = {"latest.pt", "healthy_best.pt", "crash-u000001.pt", "UNIVERSAL-distill-u3734.pt"}
+    for name in named | {"u000025.pt", "u000050.pt", "u999999.pt", "u1000000.pt"}:
+        (tmp_path / name).touch()
+    assert prune_milestone_checkpoints(tmp_path, 0) == []
+    prune_milestone_checkpoints(tmp_path, 2)
+    assert {p.name for p in tmp_path.iterdir()} == named | {"u999999.pt", "u1000000.pt"}
 
 
 

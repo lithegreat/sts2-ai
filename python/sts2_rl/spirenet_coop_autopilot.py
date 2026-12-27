@@ -282,6 +282,19 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def prune_milestone_checkpoints(ckpt_dir: Path, keep: int) -> list[Path]:
+    """Delete all but the newest ``keep`` periodic ``u<updates>.pt`` snapshots (``keep <= 0`` keeps everything)."""
+    if keep <= 0:
+        return []
+    milestones = sorted(
+        (p for p in ckpt_dir.glob("u*.pt") if p.stem[1:].isdigit()), key=lambda p: int(p.stem[1:])
+    )
+    removed = milestones[:-keep]
+    for path in removed:
+        path.unlink(missing_ok=True)
+    return removed
+
+
 def _read_jsonl(path: Path, max_tail: int | None = None) -> list[dict[str, Any]]:
     if not path.exists():
         return []
@@ -1100,6 +1113,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
             state["last_launch_time"] = time.time()
             time.sleep(20)
         _ensure_tb_bridge(args.run_name, run_dir)
+        prune_milestone_checkpoints(run_dir / "ckpt", args.keep_milestones)
 
         # 2. Check if machine became idle overnight -> auto-upgrade lite -> full (3x faster).
         if args.auto_upgrade_full and state["profile"] == "lite":
@@ -1532,6 +1546,7 @@ def main() -> int:
     ap.add_argument("--profile", choices=tuple(PROFILE_PRESET_MAP.keys()), default="lite")
     ap.add_argument("--party-mode", choices=("mixed", "2p", "4p"), default="mixed")
     ap.add_argument("--poll-s", type=float, default=30.0)
+    ap.add_argument("--keep-milestones", type=int, default=8, help="Periodic ckpt/u<updates>.pt snapshots to retain (0 = keep all).")
     ap.add_argument("--stall-timeout-s", type=float, default=900.0)
     ap.add_argument("--eval-every-updates", type=int, default=240)
     ap.add_argument("--eval-interval-s", type=float, default=14400.0)
