@@ -45,7 +45,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Checkout SpireNet & SpireAdvisor submodules
-        run: git submodule update --init --depth 1 third_party/spirenet third_party/spire-advisor
+        run: |
+          git submodule update --init --depth 1 third_party/spirenet third_party/spire-advisor
+          git -C third_party/spirenet apply ../../patches/spirenet-seat-distil-local.patch
 
       - name: Setup Python 3.12
         uses: actions/setup-python@v5
