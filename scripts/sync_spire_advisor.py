@@ -24,9 +24,9 @@ from pathlib import Path
 from release_common import REPO_ROOT, ScriptError, capture, read_json, run, run_script, write_json
 
 sys.path.insert(0, str(REPO_ROOT / "python"))
-from sts2_rl.codegen_ux_guard import DEFAULT_OUTPUT as UX_TABLES_OUTPUT  # noqa: E402
-from sts2_rl.codegen_ux_guard import DEFAULT_SOURCE as UX_GUARD_SOURCE  # noqa: E402
-from sts2_rl.codegen_ux_guard import generate_cs as generate_ux_tables_cs  # noqa: E402
+from sts2_export.codegen_ux_guard import DEFAULT_OUTPUT as UX_TABLES_OUTPUT  # noqa: E402
+from sts2_export.codegen_ux_guard import DEFAULT_SOURCE as UX_GUARD_SOURCE  # noqa: E402
+from sts2_export.codegen_ux_guard import generate_cs as generate_ux_tables_cs  # noqa: E402
 
 ADVISOR_DIR = REPO_ROOT / "third_party" / "spire-advisor"
 ADVISOR_MOD = ADVISOR_DIR / "mod"
@@ -160,7 +160,7 @@ def check_ux_guard_tables() -> list[str]:
     if actual != expected:
         return [
             "src/Sts2Rl.Inference/UxGuardTables.g.cs drifted from third_party/spire-advisor/server/ux_guard.py. "
-            "Run: python -m sts2_rl.codegen_ux_guard"
+            "Run: python -m sts2_export.codegen_ux_guard"
         ]
     return []
 

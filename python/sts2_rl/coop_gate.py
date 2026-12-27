@@ -1,18 +1,22 @@
 """Pick the co-op checkpoints worth shipping, ranked by their recorded blind-eval results.
 
-Used by ``scripts/package_player_mod.py`` and ``scripts/check_spirenet_and_release.py``; prints JSON.
+``python -m sts2_rl.coop_gate`` (also run by the autopilot on every new best) writes the selection to
+the release manifest read by the mod's packaging scripts, see ``sts2_export.model_release``.
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any, Callable
 
-# Third-party universal co-op checkpoint that competes for the "coop" slot, pinned with its blind eval.
-UNIVERSAL_MANIFEST = Path(__file__).resolve().parents[2] / "schemas" / "spirenet" / "universal_release.json"
+from sts2_export.model_release import (
+    RELEASE_MANIFEST_NAME, UNIVERSAL_MANIFEST, file_sha256, pinned_universal,
+)
+
+from .spirenet_common import DEFAULT_RUN_ROOT, DEFAULT_UNIVERSAL_CKPT
 
 # Slot -> (run directories, best checkpoint file name)
 SLOTS: dict[str, tuple[tuple[str, ...], str]] = {
@@ -56,29 +60,6 @@ def _wilson_lower(wins: int, games: int, z: float = 1.96) -> float:
     p = wins / games
     spread = z * math.sqrt(p * (1 - p) / games + z * z / (4 * games * games))
     return (p + z * z / (2 * games) - spread) / (1 + z * z / games)
-
-
-def pinned_universal(weights_dir: Path, manifest: Path = UNIVERSAL_MANIFEST) -> tuple[Path, dict[str, Any]]:
-    """The pinned universal checkpoint and its eval record. A missing or altered file is an error,
-    so that packaging cannot silently fall back to weaker models. When the manifest pins a refitted
-    outcome head (a file next to it), the record carries its path as ``outcome_head``."""
-    pinned = json.loads(manifest.read_text(encoding="utf-8"))
-    checkpoint = weights_dir / pinned["file"]
-    if not checkpoint.is_file():
-        raise FileNotFoundError(
-            f"Missing pinned universal co-op weights {checkpoint}: "
-            "run `git submodule update --init third_party/spirenet-universal`"
-        )
-    record = dict(pinned["eval"])
-    files = [(checkpoint, pinned["sha256"])]
-    if head := pinned.get("outcome_head"):
-        record["outcome_head"] = str(manifest.parent / head["file"])
-        files.append((manifest.parent / head["file"], head["sha256"]))
-    for path, sha256 in files:
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        if digest != sha256:
-            raise ValueError(f"{path}: sha256 {digest} does not match {manifest.name} ({sha256})")
-    return checkpoint, record
 
 
 def select_coop_models(
@@ -142,16 +123,39 @@ def select_coop_models(
     return selected
 
 
+def publish_release(
+    run_root: Path,
+    weights_dir: Path = DEFAULT_UNIVERSAL_CKPT.parent,
+    out: Path | None = None,
+    read_updates: Callable[[Path], int] = _checkpoint_updates,
+    manifest: Path = UNIVERSAL_MANIFEST,
+) -> dict[str, Any]:
+    """Select the models and write the release manifest, by default next to ``run_root``."""
+    release = select_coop_models(run_root, read_updates, weights_dir, manifest)
+    for slot in SLOTS:
+        if release[slot]:
+            release[slot]["sha256"] = file_sha256(release[slot]["checkpoint"])
+    release["universal_sha256"] = json.loads(manifest.read_text(encoding="utf-8"))["sha256"]
+    out = out or run_root.parent / RELEASE_MANIFEST_NAME
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text(json.dumps(release, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, out)
+    return release
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Select co-op checkpoints to package, as JSON.")
-    ap.add_argument("--run-root", type=Path, required=True)
-    ap.add_argument("--weights-dir", type=Path, help="Folder holding the pinned universal checkpoint.")
+    ap = argparse.ArgumentParser(description="Select the co-op checkpoints to package and write the release manifest.")
+    ap.add_argument("--run-root", type=Path, default=DEFAULT_RUN_ROOT)
+    ap.add_argument("--weights-dir", type=Path, default=DEFAULT_UNIVERSAL_CKPT.parent,
+                    help="Folder holding the pinned universal checkpoint.")
+    ap.add_argument("--out", type=Path, help=f"Default: <run-root>/../{RELEASE_MANIFEST_NAME}")
     args = ap.parse_args()
     try:
-        result = select_coop_models(args.run_root, weights_dir=args.weights_dir)
+        release = publish_release(args.run_root.resolve(), args.weights_dir.resolve(), args.out)
     except (FileNotFoundError, ValueError) as exc:
-        result = {"error": str(exc)}
-    print(json.dumps(result))
+        raise SystemExit(f"ERROR: {exc}") from None
+    print(json.dumps(release, indent=2))
     return 0
 
 

@@ -5,6 +5,8 @@ import itertools
 import sys
 from pathlib import Path
 
+from sts2_export import DEFAULT_LOC_JSON
+
 from .seeds import DOMAIN_BIT
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -37,11 +39,7 @@ DEFAULT_UNIVERSAL_CKPT = (
 )
 DEFAULT_UNIVERSAL_OUTCOME_HEAD = REPO_ROOT / "schemas" / "spirenet" / "universal_outcome_head.pt"
 DEFAULT_COOP_4P_BEST = DEFAULT_RUN_ROOT / "spirenet_coop_a10_all6" / "ckpt" / "best_coop_4p_a10.pt"
-DEFAULT_LOC_JSON = REPO_ROOT / "schemas" / "spirenet" / "fair-localization-eng.json"
 DEFAULT_REMOVAL_RATINGS = SPIRENET_PY / "configs" / "removal-ratings.json"
-
-MOD_COOP_SNM = REPO_ROOT / "dist" / "Sts2AiAutoPlay" / "models" / "COOP.snm"
-MOD_COOP_2P_SNM = REPO_ROOT / "dist" / "Sts2AiAutoPlay" / "models" / "COOP_2P.snm"
 
 ALL_ROLES: tuple[str, ...] = ("IRONCLAD", "SILENT", "DEFECT", "REGENT", "NECROBINDER", "FOOL")
 ALL_15_DISTINCT_2P: tuple[str, ...] = tuple("+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 2))

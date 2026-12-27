@@ -7,7 +7,7 @@ import numpy as np
 
 from sts2_rl.coop_outcome_heads import _completed_shards, _done_game_ids, _metrics, _next_shard_index
 from sts2_rl.coop_outcome_monitor import low_verdict, parse_log, verdict
-from sts2_rl.export_spirenet import has_multiseat_outcome_heads
+from sts2_export.export_spirenet import has_multiseat_outcome_heads
 
 
 def _games(n: int = 200) -> dict[str, np.ndarray]:

@@ -5,11 +5,15 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import sys
 from pathlib import Path
 
 from release_common import (
-    REPO_ROOT, ScriptError, capture, data_path, python_env, run, run_script, venv_python,
+    REPO_ROOT, ScriptError, data_path, python_env, run, run_script, venv_python,
 )
+
+sys.path.insert(0, str(REPO_ROOT / "python"))
+from sts2_export.model_release import RELEASE_MANIFEST_NAME, load_release  # noqa: E402
 
 MOD_PROJECT = REPO_ROOT / "src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.csproj"
 AUDIT_PROJECT = REPO_ROOT / "src/Sts2Rl.PeAudit/Sts2Rl.PeAudit.csproj"
@@ -171,7 +175,7 @@ def build_mod(out_dir: Path, debug: bool = False) -> None:
 def export_snm(checkpoint: Path, models_dir: Path, name: str, dtype: str, outcome_head: str | None = None) -> None:
     models_dir.mkdir(parents=True, exist_ok=True)
     run(
-        [venv_python(), "-m", "sts2_rl.export_spirenet", "--checkpoint", checkpoint,
+        [venv_python(), "-m", "sts2_export.export_spirenet", "--checkpoint", checkpoint,
          "--output", models_dir / f"{name}.snm", "--dtype", dtype, "--character", name,
          *(["--outcome-head", outcome_head] if outcome_head else [])],
         env=python_env(),
@@ -195,27 +199,31 @@ def export_solo_models(args: argparse.Namespace, models_dir: Path) -> None:
         export_snm(WEIGHTS_DIR / "ironclad-4m-ema.pt", models_dir, "IRONCLAD", args.dtype)
 
 
-def export_coop_models(args: argparse.Namespace, models_dir: Path) -> None:
-    """COOP.snm (3P/4P) and COOP_2P.snm; without explicit paths coop_gate picks the best evaluated ones."""
-    chosen = {"coop": args.coop_checkpoint, "coop_2p": args.coop_2p_checkpoint}
-    heads: dict[str, str] = {}  # only for checkpoints the gate picked, not explicitly given ones
-    if None in chosen.values():
-        output = capture(
-            [venv_python(), "-m", "sts2_rl.coop_gate", "--run-root", data_path("artifacts/runs"),
-             "--weights-dir", data_path("third_party/spirenet-universal/weights")],
-            env=python_env(),
+def released_coop_models(manifest: Path | None = None) -> dict:
+    """What ``sts2_rl.coop_gate`` released, else the pinned universal weights."""
+    if manifest is not None and not manifest.is_file():
+        raise ScriptError(f"Release manifest not found: {manifest}")
+    try:
+        return load_release(
+            manifest or data_path(f"artifacts/{RELEASE_MANIFEST_NAME}"),
+            data_path("third_party/spirenet-universal/weights"),
         )
-        if output is None:
-            raise ScriptError("sts2_rl.coop_gate failed (run it by hand to see why)")
-        gate = json.loads(output)
-        if "error" in gate:
-            raise ScriptError(gate["error"])
-        for note in gate["notes"]:
+    except (OSError, ValueError) as exc:
+        raise ScriptError(str(exc)) from None
+
+
+def export_coop_models(args: argparse.Namespace, models_dir: Path) -> None:
+    """COOP.snm (3P/4P) and COOP_2P.snm; without explicit paths the released models are used."""
+    chosen = {"coop": args.coop_checkpoint, "coop_2p": args.coop_2p_checkpoint}
+    heads: dict[str, str] = {}  # only for released checkpoints, not explicitly given ones
+    if None in chosen.values():
+        release = released_coop_models(args.coop_manifest)
+        for note in release["notes"]:
             print(f"  [WARN] {note}")
         for slot, path in chosen.items():
-            if path is None and gate.get(slot):
-                chosen[slot] = Path(gate[slot]["checkpoint"])
-                if head := gate[slot].get("outcome_head"):
+            if path is None and release.get(slot):
+                chosen[slot] = Path(release[slot]["checkpoint"])
+                if head := release[slot].get("outcome_head"):
                     heads[slot] = head
     for slot, name in (("coop", "COOP"), ("coop_2p", "COOP_2P")):
         checkpoint = chosen[slot]
@@ -273,6 +281,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--spirenet-character", default="IRONCLAD")
     parser.add_argument("--coop-checkpoint", type=Path)
     parser.add_argument("--coop-2p-checkpoint", type=Path)
+    parser.add_argument("--coop-manifest", type=Path,
+                        help=f"Release manifest written by training (default: artifacts/{RELEASE_MANIFEST_NAME}).")
     parser.add_argument("--skip-coop-model", action="store_true")
     parser.add_argument("--dtype", choices=("int8", "fp16", "fp32"), default="int8")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)

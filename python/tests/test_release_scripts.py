@@ -35,6 +35,12 @@ def test_repository_has_no_machine_specific_paths() -> None:
     assert not found, "\n".join(found)
 
 
+def test_mod_side_does_not_depend_on_the_training_package() -> None:
+    importing = re.compile(r"^\s*(?:from|import)\s+sts2_rl\b|[\"']sts2_rl\.", re.MULTILINE)
+    files = [*(REPO_ROOT / "scripts").glob("*.py"), *(REPO_ROOT / "python" / "sts2_export").glob("*.py")]
+    assert not [path.name for path in files if importing.search(path.read_text(encoding="utf-8"))]
+
+
 def test_upstream_check_opens_one_issue_per_new_release(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import check_spirenet_and_release as check
 

@@ -24,7 +24,8 @@ from sts2_rl.spirenet_common import (
     SPIRENET_PY,
 )
 from sts2_rl.eval_coop_vs_specialists import paired_summary
-from sts2_rl.coop_gate import select_coop_models
+from sts2_export.model_release import load_release
+from sts2_rl.coop_gate import publish_release, select_coop_models
 from sts2_rl.spirenet_coop_autopilot import (
     _linux_alive,
     _terminate_run_processes,
@@ -187,6 +188,44 @@ def test_coop_gate_ranks_checkpoints_by_their_own_eval(tmp_path: Path) -> None:
     (weights / "u.pt").write_bytes(b"altered")
     with pytest.raises(ValueError, match="sha256"):
         select_coop_models(tmp_path, updates, weights, manifest)
+
+
+def test_release_manifest_hands_the_selected_models_to_packaging(tmp_path: Path) -> None:
+    weights = tmp_path / "weights"
+    weights.mkdir()
+    (weights / "u.pt").write_bytes(b"pinned")
+    pin = tmp_path / "universal.json"
+    pinned = {
+        "file": "u.pt", "sha256": hashlib.sha256(b"pinned").hexdigest(),
+        "eval": {"updates": 1, "games": 80, "wins": 40, "win_rate": 0.5, "mean_floor": 40.0},
+    }
+    pin.write_text(json.dumps(pinned))
+    run_root = tmp_path / "artifacts" / "runs"
+    release_path = tmp_path / "artifacts" / "coop_release.json"
+
+    fallback = load_release(release_path, weights, pin)
+    assert fallback["coop"]["checkpoint"] == str(weights / "u.pt")
+    assert "no training release manifest" in fallback["notes"][0]
+
+    run_dir = run_root / "spirenet_coop_a10_all6"
+    (run_dir / "ckpt").mkdir(parents=True)
+    best = run_dir / "ckpt" / "best_coop_4p_a10.pt"
+    best.write_bytes(b"trained")
+    record = {"updates": 7, "games": 80, "wins": 72, "win_rate": 0.9, "mean_floor": 45.0}
+    (run_dir / "autopilot_eval.jsonl").write_text(json.dumps(record) + "\n")
+    publish_release(run_root, weights, read_updates=lambda _ckpt: 7, manifest=pin)
+    released = load_release(release_path, weights, pin)
+    assert released["coop"]["checkpoint"] == str(best)
+    assert released["coop"]["sha256"] == hashlib.sha256(b"trained").hexdigest()
+
+    best.write_bytes(b"overwritten by a later best")
+    with pytest.raises(ValueError, match="has changed"):
+        load_release(release_path, weights, pin)
+
+    best.write_bytes(b"trained")
+    pin.write_text(json.dumps({**pinned, "sha256": "0" * 64}))
+    with pytest.raises(ValueError, match="another universal.json"):
+        load_release(release_path, weights, pin)
 
 
 def test_2p_curriculum_ramps_a5_a10_before_graduating() -> None:
@@ -490,7 +529,7 @@ def test_v22_graft_prepare_and_export_snm(tmp_path: Path) -> None:
     src = Path(__file__).resolve().parents[2] / "artifacts/runs/spirenet_coop_2p_a10_all6/ckpt/best_coop_2p_a10.pt"
     if not src.exists():
         pytest.skip("best_coop_2p_a10.pt not present")
-    from sts2_rl.export_spirenet import export_spirenet_checkpoint
+    from sts2_export.export_spirenet import export_spirenet_checkpoint
 
     cfg_path, seed_ckpt = prepare_seed_checkpoint_and_config(
         init_checkpoint=src,
@@ -638,6 +677,7 @@ def test_target_win_rate_needs_confirmation_on_fresh_seeds(
     monkeypatch.setattr(ap, "_spire_train_pids", lambda *_: [1])
     monkeypatch.setattr(ap, "_terminate_run_processes", lambda *_: stops.append(1) or True)
     monkeypatch.setattr(ap, "_export_best_snm", lambda *_: None)
+    monkeypatch.setattr(ap, "publish_release", lambda *_: {"coop": None, "coop_2p": None})
     monkeypatch.setattr(ap, "_ensure_tb_bridge", lambda *_: None)
     monkeypatch.setattr("sys.argv", [
         "autopilot", "--run-name", "run", "--run-root", str(tmp_path), "--profile", "full_2p_wsl", "--party-mode", "2p",
@@ -732,6 +772,7 @@ def test_mixed_party_eval_skips_unstratified_stage1_early_stop(
     monkeypatch.setattr(ap, "_spire_train_pids", lambda *_: [1])
     monkeypatch.setattr(ap, "_terminate_run_processes", lambda *_: True)
     monkeypatch.setattr(ap, "_export_best_snm", lambda *_: None)
+    monkeypatch.setattr(ap, "publish_release", lambda *_: {"coop": None, "coop_2p": None})
     monkeypatch.setattr(ap, "_ensure_tb_bridge", lambda *_: None)
     monkeypatch.setattr("sys.argv", [
         "autopilot", "--run-name", "run", "--run-root", str(tmp_path), "--profile", "full_universal_wsl",

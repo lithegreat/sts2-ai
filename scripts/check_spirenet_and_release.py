@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import hashlib
 import json
 
 import package_player_mod
 from release_common import (
-    REPO_ROOT, ScriptError, capture, data_path, make_zip, python_env, read_json, run, run_script, venv_python,
-    write_json,
+    REPO_ROOT, ScriptError, capture, make_zip, read_json, run, run_script, write_json,
 )
 
 UPSTREAM_FILE = REPO_ROOT / "schemas/spirenet/upstream_release.json"
@@ -146,11 +144,6 @@ def report_advisor_upstream(advisor: dict, *, dry_run: bool) -> None:
         run(["gh", "issue", "create", "--title", title, "--body", body])
 
 
-def sha256(path: str) -> str:
-    with open(path, "rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
-
-
 def summary(record: dict) -> str:
     return (f"{record['win_rate']:.1%} ({record['wins']}/{record['games']}, avg F{record['mean_floor']:.1f}, "
             f"u={record['updates']})")
@@ -180,17 +173,8 @@ def main(argv: list[str] | None = None) -> None:
         check_advisor_upstream(advisor)
 
     # The co-op checkpoints packaging will ship, with their own blind-eval records.
-    output = capture(
-        [venv_python(), "-m", "sts2_rl.coop_gate", "--run-root", data_path("artifacts/runs"),
-         "--weights-dir", data_path("third_party/spirenet-universal/weights")],
-        env=python_env(),
-    )
-    if output is None:
-        raise ScriptError("sts2_rl.coop_gate failed (run it by hand to see why)")
-    gate = json.loads(output)
-    if "error" in gate:
-        raise ScriptError(gate["error"])
-    for note in gate["notes"]:
+    release = package_player_mod.released_coop_models()
+    for note in release["notes"]:
         log(f"[WARN] {note}")
     hashes: dict[str, str] = {}
     ready: dict[str, bool] = {}
@@ -199,8 +183,8 @@ def main(argv: list[str] | None = None) -> None:
         ("coop", "coop_4p_sha256", args.min_coop_4p_wr, "Co-op 4P/mixed best"),
         ("coop_2p", "coop_2p_sha256", args.min_coop_2p_wr, "Co-op 2P best"),
     ):
-        record = gate.get(slot)
-        hashes[key] = sha256(record["checkpoint"]) if record else ""
+        record = release.get(slot)
+        hashes[key] = record["sha256"] if record else ""
         ready[slot] = bool(record) and hashes[key] != previous.get(key, "") and record["win_rate"] >= minimum
         if record:
             log(f"{label}: {summary(record)}, hash={hashes[key][:12]}")
@@ -226,8 +210,8 @@ def main(argv: list[str] | None = None) -> None:
         notes = [f"Co-op model release ({stamp}).", "", "### Model Summary",
                  f"- Upstream SpireNet integrated: **{integrated}** {status}"]
         for slot, label in (("coop", "COOP.snm (3P/4P A10 blind best)"), ("coop_2p", "COOP_2P.snm (2P A10 blind best)")):
-            if gate.get(slot):
-                notes.append(f"- **{label}**: {summary(gate[slot])}")
+            if release.get(slot):
+                notes.append(f"- **{label}**: {summary(release[slot])}")
         notes_file = LOG_DIR / f"release_notes_{tag}.md"
         notes_file.write_text("\n".join(notes) + "\n", encoding="utf-8")
         run(["gh", "release", "create", tag, archive, "--title", f"Sts2AiAutoPlay Co-op Models ({stamp})",

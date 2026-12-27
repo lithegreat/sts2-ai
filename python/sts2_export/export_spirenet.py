@@ -40,7 +40,7 @@ from typing import Any, Mapping
 import numpy as np
 import torch
 
-from .spirenet_common import DEFAULT_LOC_JSON
+from . import DEFAULT_LOC_JSON
 
 
 SNM_MAGIC = 0x314D4E53  # "SNM1"

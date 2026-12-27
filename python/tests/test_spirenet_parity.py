@@ -12,8 +12,8 @@ import numpy as np
 import pytest
 import torch
 
-from sts2_rl.coop_gate import UNIVERSAL_MANIFEST
-from sts2_rl.export_spirenet import INT8_TENSORS, export_spirenet_checkpoint, quantize_int8_rows
+from sts2_export.export_spirenet import INT8_TENSORS, export_spirenet_checkpoint, quantize_int8_rows
+from sts2_export.model_release import UNIVERSAL_MANIFEST
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _ADVISOR_SUBMODULE = REPO_ROOT / "third_party" / "spire-advisor"
@@ -478,7 +478,7 @@ def test_export_does_not_depend_on_caller_localization_env(tmp_path: Path) -> No
     outputs = []
     for name, env in (("clean", clean), ("loc", loc)):
         out = tmp_path / f"{name}.snm"
-        cmd = [sys.executable, "-m", "sts2_rl.export_spirenet", "--checkpoint", str(V22_DIR / V22_MODELS[0][1]),
+        cmd = [sys.executable, "-m", "sts2_export.export_spirenet", "--checkpoint", str(V22_DIR / V22_MODELS[0][1]),
                "--output", str(out), "--character", V22_MODELS[0][0]]
         subprocess.run(cmd, check=True, env=env)
         outputs.append(out.read_bytes())

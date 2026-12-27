@@ -8,7 +8,8 @@ Manages the full overnight self-improving loop around ``spire.train`` without re
    - Stage 4 (hard_lineup_mining_100pct): dynamic inverse-win-rate weighting on weak 4P A10 squads
 2. Periodic strict blind evaluation (disjoint eval seed domain >= 0x80000000, greedy EMA, random 4P A10)
    in a short-lived child process so VRAM is returned immediately after eval:
-   - Auto-exports ``best_COOP.snm`` + updates ``dist/Sts2AiAutoPlay/models/COOP.snm`` on every new best
+   - Auto-exports ``best_COOP.snm`` to the run directory and refreshes the release manifest
+     (``artifacts/coop_release.json``) on every new best; the player mod folder is never written
    - Escalates to a 50-game certification blind eval once 20-game eval reaches >= 90%
    - Stops cleanly and writes ``GOAL_ACHIEVED.json`` when 50/50 (100.0%) A10 4P random-role is certified
 3. Watchdog & idle-machine auto-upgrade:
@@ -33,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from .coop_config import PROFILE_PRESET_MAP, resolve_preset_triad
-from .coop_gate import select_coop_models
+from .coop_gate import publish_release
 from .runtime_overrides import (
     RUNTIME_OVERRIDES_FILENAME,
     compute_closed_loop_overrides,
@@ -53,8 +54,6 @@ from .spirenet_common import (
     EVAL_SEED_BASE,
     HOST_EXE,
     HOST_VOCAB_DIR,
-    MOD_COOP_2P_SNM,
-    MOD_COOP_SNM,
     REPO_ROOT,
     SPIRENET_PY,
     SPIRENET_ROOT,
@@ -62,9 +61,6 @@ from .spirenet_common import (
 )
 
 PAIRS_2P = ALL_15_DISTINCT_2P
-
-# Only auto-deploy COOP.snm into the player mod folder once mixed 2P/3P/4P A10 blind eval beats threshold.
-MIN_MOD_DEPLOY_WR = 0.50
 
 # Periodic evals replay one fixed seed/lineup panel so checkpoints are compared on identical games.
 EVAL_PANEL_SEED_OFFSET = 1
@@ -963,39 +959,24 @@ def _run_blind_eval_subprocess(
     return json.loads(out_json.read_text(encoding="utf-8"))
 
 
-def _packaging_would_ship(run_root: Path, checkpoint: Path) -> bool:
-    """Whether ``coop_gate`` would package ``checkpoint``, e.g. over the pinned universal weights."""
-    try:
-        picked = select_coop_models(run_root, weights_dir=REPO_ROOT / "third_party" / "spirenet-universal" / "weights")
-    except (OSError, ValueError):
-        return False
-    return any(m and Path(m["checkpoint"]) == checkpoint for m in (picked["coop"], picked["coop_2p"]))
-
-
-def _export_best_snm(checkpoint_path: Path, dst_paths: list[Path]) -> None:
+def _export_best_snm(checkpoint_path: Path, dst_path: Path) -> None:
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONPATH"] = str(REPO_ROOT / "python")
-    first = dst_paths[0]
-    first.parent.mkdir(parents=True, exist_ok=True)
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
         sys.executable,
         "-m",
-        "sts2_rl.export_spirenet",
+        "sts2_export.export_spirenet",
         "--checkpoint",
         str(checkpoint_path),
         "--output",
-        str(first),
+        str(dst_path),
         "--dtype",
         "fp16",
     ]
     subprocess.run(cmd, env=env, check=True, **_subproc_quiet_kwargs())
-    for other in dst_paths[1:]:
-        other.parent.mkdir(parents=True, exist_ok=True)
-        tmp = other.with_suffix(".snm.tmp")
-        shutil.copy2(first, tmp)
-        os.replace(tmp, other)
 
 
 def _log_eval_tb(tb_dir: Path, summary: dict[str, Any], best_wr: float) -> None:
@@ -1467,22 +1448,17 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                     state["best_eval_floor"] = fl
                     shutil.copy2(latest_ckpt, best_pt)
                     _write_checkpoint_eval(best_pt, panel_summary)
-                    baseline_file = run_dir / "specialist_4p_a10_baseline.json"
-                    deploy_threshold = 0.45 if is_2p_mode else MIN_MOD_DEPLOY_WR
-                    if not is_2p_mode and baseline_file.exists():
-                        try:
-                            base_wr = float(json.loads(baseline_file.read_text(encoding="utf-8")).get("win_rate", 0.0))
-                            deploy_threshold = max(0.30, base_wr + 0.05)
-                        except Exception:
-                            pass
-                    mod_dst = MOD_COOP_2P_SNM if is_2p_mode else MOD_COOP_SNM
-                    export_targets = [run_dir / ("best_COOP_2P.snm" if is_2p_mode else "best_COOP.snm")]
-                    deploy = wr >= deploy_threshold and _packaging_would_ship(args.run_root, best_pt)
-                    if deploy:
-                        export_targets.append(mod_dst)
-                    _export_best_snm(best_pt, export_targets)
-                    deployed = f" -> updated {mod_dst}" if deploy else f" (kept in run dir: below {deploy_threshold*100:.1f}% or weaker than the packaged model)"
-                    log(f"NEW BEST {mode_label} A10 MODEL! Saved {best_pt.name}{deployed} (WR={wr*100:.1f}%, floor={fl:.1f})")
+                    _export_best_snm(best_pt, run_dir / ("best_COOP_2P.snm" if is_2p_mode else "best_COOP.snm"))
+                    try:
+                        release = publish_release(args.run_root)
+                        selected = any(
+                            entry and Path(entry["checkpoint"]) == best_pt
+                            for entry in (release["coop"], release["coop_2p"])
+                        )
+                        published = "selected for packaging" if selected else "not selected: weaker than the packaged model"
+                    except (OSError, ValueError) as exc:
+                        published = f"release manifest not updated: {exc}"
+                    log(f"NEW BEST {mode_label} A10 MODEL! Saved {best_pt.name}, {published} (WR={wr*100:.1f}%, floor={fl:.1f})")
 
                 _log_eval_tb(run_dir / "tb", summary, float(state["best_eval_wr"]))
                 state["last_eval_updates"] = latest_updates
@@ -1514,7 +1490,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 if summary["games"] >= 50 and summary["wins"] == summary["games"]:
                     achieved_pt = run_dir / "ckpt" / "achieved_100pct_4p_a10.pt"
                     shutil.copy2(latest_ckpt, achieved_pt)
-                    _export_best_snm(achieved_pt, [run_dir / "achieved_100pct_COOP.snm", MOD_COOP_SNM])
+                    _export_best_snm(achieved_pt, run_dir / "achieved_100pct_COOP.snm")
                     _atomic_write_json(run_dir / "GOAL_ACHIEVED.json", summary)
                     state["goal_achieved"] = True
                     _atomic_write_json(state_path, state)

@@ -13,7 +13,7 @@
   SpireNet v2.2 6 角色权重 (.pt) ──► export_spirenet.py ──► models/<CHARACTER>.snm
                                                                 │
 多人合作（微调 + 盲测选模）                                       ▼
-  SpireNet 19M ──► spirenet_coop_finetune / autopilot ──► models/COOP[_2P].snm ──► Sts2AiAutoPlay (.NET 9 SIMD)
+  SpireNet 19M ──► spirenet_coop_finetune / autopilot ──► coop_release.json ──► 打包脚本 ──► models/COOP[_2P].snm ──► Sts2AiAutoPlay (.NET 9 SIMD)
 ```
 
 ---
@@ -33,7 +33,8 @@
 ├── configs/
 │   └── coop/                  # 三层声明式多人训练配置（hardware / rewards / policy / hosts）
 ├── python/
-│   ├── sts2_rl/               # .snm 导出、多人微调/自动驾驶、实时 Web 作战大屏、6 专精配对盲测、训练 A/B、TB 桥接与种子隔离
+│   ├── sts2_rl/               # 训练端：多人微调/自动驾驶、实时 Web 作战大屏、6 专精配对盲测、训练 A/B、TB 桥接、选模与种子隔离
+│   ├── sts2_export/           # 模组端工具：.snm 导出、C# 代码生成与合作模型发布清单（不依赖 sts2_rl）
 │   └── tests/                 # Python 单元测试（种子隔离、配置校验、PyTorch ↔ 纯 .NET 9 数值对齐 parity 测试）
 ├── tests/
 │   └── Sts2Rl.Tests/          # C# 单元测试与 --infer-snm 跨端对齐执行器
@@ -62,7 +63,7 @@
 1. **严格 POMDP（公平观测）**
    - `Sts2Rl.SpireObs` 仅读取玩家 UI 可见的白名单字段（手牌、血量、敌人意图、公开牌堆多重集、地图以及联机队友可见状态与投票）；严禁读取随机数种子、抽牌顺序、未揭示事件或未来掉落。
 2. **PyTorch 与纯 .NET 9（`.snm`）数值对齐**
-   - `python/sts2_rl/export_spirenet.py` 导出的 int8 / FP16 `.snm` 文件由 `src/Sts2Rl.Inference/SpireNet/` 加载执行，涵盖全 6 角色 v2.2 与多人 `coop_control_v1/v2` 控制模块，通过 `python/tests/test_spirenet_parity.py` 验证跨端数值一致。
+   - `python/sts2_export/export_spirenet.py` 导出的 int8 / FP16 `.snm` 文件由 `src/Sts2Rl.Inference/SpireNet/` 加载执行，涵盖全 6 角色 v2.2 与多人 `coop_control_v1/v2` 控制模块，通过 `python/tests/test_spirenet_parity.py` 验证跨端数值一致。
 3. **训练 / 评估种子域物理隔离**
    - 训练种子 `[0, 0x7FFFFFFF]` 与评估种子 `[0x80000000, 0xFFFFFFFF]` 按最高位互斥（见 `schemas/seed_domains_v1.json` 与 `python/sts2_rl/seeds.py`）。
 4. **玩家端纯托管安全边界**

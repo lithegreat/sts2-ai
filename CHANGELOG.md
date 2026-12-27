@@ -10,6 +10,11 @@
 
 ## [Unreleased]
 
+### 开发者变更
+- 训练与模组解耦：`.snm` 导出器与代码生成器移到新包 `python/sts2_export`（命令改为 `python -m sts2_export.<模块>`），模组端不再引用训练包 `sts2_rl`。
+- `coop_gate` 把选中的合作模型写入发布清单 `artifacts/coop_release.json`，打包与发版脚本只读清单（没有清单时使用固定的 Universal 权重；清单过期则报错），新增 `--coop-manifest`。
+- 自动驾驶不再写入 `dist/`，试玩新模型需运行 `package_player_mod.py`。
+
 ## [0.3.3-rc.3] - 2026-12-27
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）

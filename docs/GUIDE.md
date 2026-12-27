@@ -31,7 +31,7 @@
         │  ① 复用 third_party/spirenet 高速无头宿主 + 异步 PPO（Named Pipe + 双 CUDA Graphs）
         │  ② 4 阶段课程自动调节 2P / 3P / 4P 阵容权重，在独立评估种子域（>= 0x80000000）执行盲测
         ▼
-  达标 checkpoint ──► export_spirenet.py ──► models/COOP.snm / models/COOP_2P.snm
+  达标 checkpoint ──► coop_gate（artifacts/coop_release.json）──► export_spirenet.py ──► models/COOP.snm / models/COOP_2P.snm
         └──► 玩家进联机时按人数自动切换，仅操作本地席位并支持队友让先（CoopYieldGuard）
 ```
 
@@ -146,10 +146,10 @@ dotnet run --project tests/Sts2Rl.Tests/Sts2Rl.Tests.csproj --configuration Rele
 # 激活 .venv 后在 python/ 目录运行
 cd python
 
-# 混合 2P / 3P / 4P A10 无人值守自动驾驶（达标后自动导出 COOP.snm）
+# 混合 2P / 3P / 4P A10 无人值守自动驾驶（刷新最佳时导出 best_COOP.snm 到运行目录并更新发布清单）
 python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_a10_all6 --profile full
 
-# 纯 2P A10 专用自动驾驶（达标后自动导出 COOP_2P.snm）
+# 纯 2P A10 专用自动驾驶（导出 best_COOP_2P.snm）
 python -m sts2_rl.spirenet_coop_autopilot --run-name spirenet_coop_2p_a10_all6 --profile full_2p --party-mode 2p
 ```
 

@@ -4,7 +4,7 @@ import json
 import struct
 from pathlib import Path
 
-from sts2_rl.codegen_snm_loader import (
+from sts2_export.codegen_snm_loader import (
     build_spec_from_snm,
     render_cs_module_loader,
     snake_to_pascal,
