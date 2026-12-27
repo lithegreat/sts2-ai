@@ -31,10 +31,33 @@ class ScriptError(RuntimeError):
     """A failure with a message meant for the person running the script."""
 
 
-def run(command: list[Any], *, cwd: Path = REPO_ROOT, env: dict[str, str] | None = None) -> None:
+def _wsl_interop_env() -> dict[str, str]:
+    """Ensure WSL_INTEROP points to a live socket when running Windows executables from WSL."""
+    if not IS_WSL or os.environ.get("WSL_INTEROP"):
+        return {}
+    sockets = sorted(
+        (p for p in Path("/run/WSL").glob("*_interop") if not p.is_symlink()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    ) if Path("/run/WSL").is_dir() else []
+    return {"WSL_INTEROP": str(sockets[0])} if sockets else {}
+
+
+def _prepare_command(command: list[Any], env: dict[str, str] | None) -> tuple[list[str], dict[str, str]]:
     args = [str(part) for part in command]
+    merged_env = {**os.environ, **DOTNET_ENV, **(env or {})}
+    if IS_WSL and args and args[0].lower().endswith(".exe"):
+        merged_env = {**_wsl_interop_env(), **merged_env}
+        # Fall back to /init when systemd-binfmt clears the WSLInterop binfmt registration.
+        if not any(Path("/proc/sys/fs/binfmt_misc").glob("WSLInterop*")) and Path("/init").is_file():
+            args = ["/init", *args]
+    return args, merged_env
+
+
+def run(command: list[Any], *, cwd: Path = REPO_ROOT, env: dict[str, str] | None = None) -> None:
+    args, merged_env = _prepare_command(command, env)
     try:
-        code = subprocess.run(args, cwd=cwd, env={**os.environ, **DOTNET_ENV, **(env or {})}).returncode
+        code = subprocess.run(args, cwd=cwd, env=merged_env).returncode
     except FileNotFoundError as exc:
         raise ScriptError(f"Command not found: {args[0]}") from exc
     if code != 0:
@@ -43,9 +66,10 @@ def run(command: list[Any], *, cwd: Path = REPO_ROOT, env: dict[str, str] | None
 
 def capture(command: list[Any], *, cwd: Path = REPO_ROOT, env: dict[str, str] | None = None) -> str | None:
     """Stdout of a command, or None when it is missing or fails."""
+    args, merged_env = _prepare_command(command, env)
     try:
         done = subprocess.run(
-            [str(part) for part in command], cwd=cwd, env={**os.environ, **(env or {})},
+            args, cwd=cwd, env=merged_env,
             capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
     except FileNotFoundError:
