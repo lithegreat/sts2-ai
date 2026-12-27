@@ -1,6 +1,9 @@
 {
   "Title": "KI-Helfer",
   "HeaderDragTooltip": "Ziehen zum Verschieben · Doppelklick: zurück nach oben rechts",
+  "StyleButton.Spire": "Turm",
+  "StyleButton.Classic": "Klass.",
+  "StyleTooltip": "HUD-Stil wechseln: Turm (Spielstil) / Klassisch (Original)",
   "OpacityTooltip": "Deckkraft wechseln (beim Überfahren voll sichtbar)",
   "CollapseTooltip": "Panel ein-/ausklappen [F10]",
   "CompactButtonOn": "Mehr",

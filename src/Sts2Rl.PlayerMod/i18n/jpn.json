@@ -1,6 +1,9 @@
 {
   "Title": "AI アシスト",
   "HeaderDragTooltip": "ドラッグで移動 · ダブルクリックで右上に戻す",
+  "StyleButton.Spire": "尖塔",
+  "StyleButton.Classic": "標準",
+  "StyleTooltip": "HUDスタイル切替：尖塔（ゲーム調）/ 標準（従来UI）",
   "OpacityTooltip": "透明度を切り替え（マウスを重ねると不透明）",
   "CollapseTooltip": "パネルの折りたたみ／展開 [F10]",
   "CompactButtonOn": "詳細",

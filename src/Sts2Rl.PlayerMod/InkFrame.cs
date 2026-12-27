@@ -9,6 +9,8 @@ internal sealed class InkFrame
     private static readonly Color Ink = new(0.10f, 0.065f, 0.035f, 0.95f);
     // Brush pressure along the stroke, as fractions of the full width.
     private static readonly Curve Pressure = CreatePressure();
+    // Shared alpha-feathered 1D brush cross-section for true sub-pixel GPU antialiasing without viewport MSAA.
+    private static ImageTexture? _strokeTexture;
 
     private readonly Line2D _edge = CreateLine();
     private readonly Line2D _paint = CreateLine();
@@ -46,12 +48,13 @@ internal sealed class InkFrame
         _size = size;
         Root.Size = size;
         float width = Math.Clamp(MathF.Min(size.X, size.Y) * 0.05f, 4f, 8f);
+        // Widths are scaled slightly to compensate for the soft alpha-feathered edges of the stroke texture.
         _paint.Points = Trace(size, phase: 0f, turns: 1.14f);
-        _paint.Width = width * 1.15f;
+        _paint.Width = width * 1.15f * 1.32f;
         _edge.Points = _paint.Points;
-        _edge.Width = (width + 4f) * 1.15f;
+        _edge.Width = (width + 4f) * 1.15f * 1.28f;
         _sketch.Points = Trace(size, phase: 2.4f, turns: 0.62f);
-        _sketch.Width = width * 0.45f;
+        _sketch.Width = width * 0.45f * 1.35f;
     }
 
     // Walks a rounded rectangle from its top-left corner, a little more than once, drifting outwards and wobbling.
@@ -61,7 +64,7 @@ internal sealed class InkFrame
         float radius = MathF.Min(26f, shortSide * 0.3f);
         float wobble = Math.Clamp(shortSide * 0.028f, 1.8f, 6f);
         float total = 2f * (size.X - 2f * radius) + 2f * (size.Y - 2f * radius) + MathF.Tau * radius;
-        int count = Math.Max(48, (int)(total * turns / 8f));
+        int count = Math.Max(96, (int)(total * turns / 3.5f));
         var points = new Vector2[count + 1];
         for (int i = 0; i <= count; i++)
         {
@@ -118,17 +121,58 @@ internal sealed class InkFrame
         JointMode = Line2D.LineJointMode.Round,
         BeginCapMode = Line2D.LineCapMode.Round,
         EndCapMode = Line2D.LineCapMode.Round,
-        Antialiased = true
+        RoundPrecision = 12,
+        Texture = GetStrokeTexture(),
+        TextureMode = Line2D.LineTextureMode.Stretch,
+        TextureFilter = CanvasItem.TextureFilterEnum.LinearWithMipmaps,
+        // Disable Godot's wireframe-based Line2D AA, which leaves jagged edges on Vulkan/D3D12 without 2D MSAA.
+        Antialiased = false
     };
+
+    private static ImageTexture GetStrokeTexture()
+    {
+        if (_strokeTexture != null)
+        {
+            return _strokeTexture;
+        }
+
+        const int w = 4;
+        const int h = 64;
+        var img = Image.CreateEmpty(w, h, useMipmaps: true, Image.Format.Rgba8);
+        for (int y = 0; y < h; y++)
+        {
+            float alpha;
+            if (y == 0 || y == h - 1)
+            {
+                alpha = 0f;
+            }
+            else
+            {
+                float v = (y + 0.5f) / h;
+                float dist = MathF.Abs(v - 0.5f) * 2f;
+                float t = Math.Clamp((0.98f - dist) / (0.98f - 0.62f), 0f, 1f);
+                alpha = t * t * (3f - 2f * t);
+            }
+
+            var pixel = new Color(1f, 1f, 1f, alpha);
+            for (int x = 0; x < w; x++)
+            {
+                img.SetPixel(x, y, pixel);
+            }
+        }
+        img.GenerateMipmaps();
+        _strokeTexture = ImageTexture.CreateFromImage(img);
+        return _strokeTexture;
+    }
 
     private static Curve CreatePressure()
     {
         var curve = new Curve();
-        curve.AddPoint(new Vector2(0f, 0.22f));
+        curve.AddPoint(new Vector2(0f, 0.15f));
         curve.AddPoint(new Vector2(0.14f, 1f));
         curve.AddPoint(new Vector2(0.5f, 0.7f));
         curve.AddPoint(new Vector2(0.75f, 0.92f));
-        curve.AddPoint(new Vector2(1f, 0.13f));
+        curve.AddPoint(new Vector2(1f, 0.08f));
         return curve;
     }
 }

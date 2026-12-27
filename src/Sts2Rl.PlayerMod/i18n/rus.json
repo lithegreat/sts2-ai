@@ -1,6 +1,9 @@
 {
   "Title": "ИИ-помощник",
   "HeaderDragTooltip": "Перетащите панель · Двойной щелчок — вернуть вправо вверх",
+  "StyleButton.Spire": "Шпиль",
+  "StyleButton.Classic": "Класс.",
+  "StyleTooltip": "Переключить стиль HUD: Шпиль (стиль игры) / Классический (исходный)",
   "OpacityTooltip": "Прозрачность (при наведении панель чёткая)",
   "CollapseTooltip": "Свернуть / развернуть панель [F10]",
   "CompactButtonOn": "Всё",

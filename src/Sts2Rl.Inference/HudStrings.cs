@@ -52,6 +52,8 @@ public sealed class HudStrings
     // Header & chrome.
     public string Title => Text();
     public string HeaderDragTooltip => Text();
+    public string StyleButton(HudStyle style) => Text($"StyleButton.{style}");
+    public string StyleTooltip => Text();
     public string OpacityTooltip => Text();
     public string CollapseTooltip => Text();
     public string CompactButton(bool compact) => Text(compact ? "CompactButtonOn" : "CompactButtonOff");

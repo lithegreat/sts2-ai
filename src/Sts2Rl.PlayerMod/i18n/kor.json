@@ -1,6 +1,9 @@
 {
   "Title": "AI 도우미",
   "HeaderDragTooltip": "드래그하여 이동 · 더블클릭하면 오른쪽 위로 복귀",
+  "StyleButton.Spire": "첨탑",
+  "StyleButton.Classic": "기본",
+  "StyleTooltip": "HUD 스타일 전환: 첨탑 (게임 화풍) / 기본 (기존 UI)",
   "OpacityTooltip": "투명도 전환 (마우스를 올리면 선명해짐)",
   "CollapseTooltip": "패널 접기 / 펼치기 [F10]",
   "CompactButtonOn": "전체",

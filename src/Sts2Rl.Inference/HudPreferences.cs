@@ -3,6 +3,14 @@ using System.Text.Json;
 
 namespace Sts2Rl.Inference;
 
+public enum HudStyle
+{
+    /// <summary>Slay the Spire 2 native slate-stone, bevel and antique-gold style.</summary>
+    Spire = 0,
+    /// <summary>Original dark glassmorphic HUD style.</summary>
+    Classic = 1
+}
+
 public sealed class HudPreferences
 {
     public static readonly float[] DelayPresets = { 0.10f, 0.25f, 0.45f, 0.80f, 1.50f, 2.50f };
@@ -17,6 +25,8 @@ public sealed class HudPreferences
     public float PosY { get; set; }
     public bool Collapsed { get; set; }
     public bool Compact { get; set; }
+    /// <summary>HUD visual theme; null in settings saved before dual styles existed (migrates to Classic).</summary>
+    public HudStyle? Style { get; set; }
     public int OpacityLevel { get; set; }
     /// <summary>Tags with the recommendation probability.</summary>
     public bool ShowFloatingBadges { get; set; } = true;
@@ -24,6 +34,9 @@ public sealed class HudPreferences
     public bool? ShowWinRateBadges { get; set; }
     public int DelayPresetIndex { get; set; } = DefaultDelayPresetIndex;
     public int DeltaThresholdIndex { get; set; } = DefaultDeltaThresholdIndex;
+
+    public static HudStyle NormalizeStyle(HudStyle style) =>
+        style == HudStyle.Classic ? HudStyle.Classic : HudStyle.Spire;
 
     public static float GetOpacityAlpha(int level) => NormalizeOpacityLevel(level) switch
     {
@@ -65,7 +78,7 @@ public sealed class HudPreferences
 
     public static float GetDeltaThreshold(int index) => DeltaThresholdPresets[NormalizeDeltaThresholdIndex(index)];
 
-    public HudPreferences Sanitize()
+    public HudPreferences Sanitize(HudStyle missingStyleDefault = HudStyle.Spire)
     {
         bool validPos = HasCustomPosition
             && float.IsFinite(PosX)
@@ -77,6 +90,7 @@ public sealed class HudPreferences
             PosY = validPos ? PosY : 0f,
             Collapsed = Collapsed,
             Compact = Compact,
+            Style = Style.HasValue ? NormalizeStyle(Style.Value) : NormalizeStyle(missingStyleDefault),
             OpacityLevel = NormalizeOpacityLevel(OpacityLevel),
             ShowFloatingBadges = ShowFloatingBadges,
             ShowWinRateBadges = ShowWinRateBadges ?? ShowFloatingBadges,
@@ -206,16 +220,18 @@ public static class HudPreferencesCodec
     {
         if (string.IsNullOrWhiteSpace(json))
         {
-            return new HudPreferences();
+            // Fresh install (no saved settings yet): default to the game-art Spire style.
+            return new HudPreferences().Sanitize(HudStyle.Spire);
         }
         try
         {
             HudPreferences? parsed = JsonSerializer.Deserialize<HudPreferences>(json, JsonOptions);
-            return parsed?.Sanitize() ?? new HudPreferences();
+            // Existing settings saved before Style existed keep the familiar Classic UI.
+            return parsed?.Sanitize(HudStyle.Classic) ?? new HudPreferences().Sanitize(HudStyle.Spire);
         }
         catch
         {
-            return new HudPreferences();
+            return new HudPreferences().Sanitize(HudStyle.Spire);
         }
     }
 

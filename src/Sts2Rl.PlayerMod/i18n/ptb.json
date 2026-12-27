@@ -1,6 +1,9 @@
 {
   "Title": "Assistente IA",
   "HeaderDragTooltip": "Arraste para mover · Clique duplo volta ao canto superior direito",
+  "StyleButton.Spire": "Torre",
+  "StyleButton.Classic": "Cláss.",
+  "StyleTooltip": "Alternar estilo do HUD: Torre (estilo do jogo) / Clássico (original)",
   "OpacityTooltip": "Alternar opacidade (fica nítido ao passar o mouse)",
   "CollapseTooltip": "Recolher / expandir o painel [F10]",
   "CompactButtonOn": "Mais",

@@ -1,6 +1,9 @@
 {
   "Title": "AI Copilot",
   "HeaderDragTooltip": "Drag to move panel · Double-click to reset to top-right",
+  "StyleButton.Spire": "Spire",
+  "StyleButton.Classic": "Classic",
+  "StyleTooltip": "Switch HUD style: Spire (game art) / Classic (original)",
   "OpacityTooltip": "Cycle opacity (brightens automatically on hover)",
   "CollapseTooltip": "Collapse / Expand HUD [F10]",
   "CompactButtonOn": "More",

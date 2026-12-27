@@ -158,6 +158,7 @@ internal static partial class Program
             PosY = 96.25f,
             Collapsed = true,
             Compact = true,
+            Style = HudStyle.Classic,
             OpacityLevel = 7, // normalizes mod 4 -> 3
             ShowFloatingBadges = false,
             DelayPresetIndex = -1 // normalizes wrap-around -> last preset (2.50s)
@@ -169,22 +170,35 @@ internal static partial class Program
             && MathF.Abs(loaded.PosY - 96.25f) < 0.01f
             && loaded.Collapsed
             && loaded.Compact
+            && loaded.Style == HudStyle.Classic
             && loaded.OpacityLevel == 3
             && !loaded.ShowFloatingBadges
             && loaded.DelayPresetIndex == HudPreferences.DelayPresets.Length - 1
             && MathF.Abs(HudPreferences.GetDelaySeconds(loaded.DelayPresetIndex) - 2.50f) < 0.001f,
-            "Loaded HUD preferences must round-trip accurately with normalized opacity & delay preset.");
+            "Loaded HUD preferences must round-trip accurately with style, normalized opacity & delay preset.");
+
+        HudPreferences fresh = HudPreferencesCodec.Deserialize(null);
+        Assert(fresh.Style == HudStyle.Spire,
+            "Fresh users with no saved settings must default to Spire HUD style.");
 
         HudPreferences fallback = HudPreferencesCodec.Deserialize("{ invalid json");
         Assert(!fallback.HasCustomPosition
             && !fallback.Collapsed
             && !fallback.Compact
+            && fallback.Style == HudStyle.Spire
             && fallback.ShowFloatingBadges
             && fallback.OpacityLevel == 0
             && fallback.DelayPresetIndex == HudPreferences.DefaultDelayPresetIndex,
             "Corrupted HUD preferences JSON must fall back safely to defaults.");
         Assert(HudPreferencesCodec.Deserialize("{\"ShowFloatingBadges\":false}").ShowWinRateBadges == false,
             "Tags switched off before the switch was split must stay off.");
+        Assert(HudPreferencesCodec.Deserialize("{\"HasCustomPosition\":true,\"PosX\":120}").Style == HudStyle.Classic
+            && HudPreferencesCodec.Deserialize("{}").Style == HudStyle.Classic,
+            "Existing users with pre-style settings files must stay on Classic HUD style after updating.");
+        Assert(HudPreferencesCodec.Deserialize("{\"Style\":0}").Style == HudStyle.Spire
+            && HudPreferencesCodec.Deserialize("{\"Style\":99}").Style == HudStyle.Spire
+            && HudPreferencesCodec.Deserialize("{\"Style\":-3}").Style == HudStyle.Spire,
+            "Explicit Spire or out-of-range HUD style values must sanitize to Spire.");
     }
 
     private static void HudLocalizationTest()

@@ -1,6 +1,9 @@
 {
   "Title": "Assistant IA",
   "HeaderDragTooltip": "Glisser pour déplacer · Double-clic : retour en haut à droite",
+  "StyleButton.Spire": "Tour",
+  "StyleButton.Classic": "Class.",
+  "StyleTooltip": "Changer le style du HUD : Tour (style jeu) / Classique (original)",
   "OpacityTooltip": "Changer l'opacité (net au survol)",
   "CollapseTooltip": "Replier / déplier le panneau [F10]",
   "CompactButtonOn": "Plus",

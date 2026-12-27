@@ -1,6 +1,9 @@
 {
   "Title": "AI 助手",
   "HeaderDragTooltip": "按住拖动面板 · 双击回到右上角",
+  "StyleButton.Spire": "尖塔",
+  "StyleButton.Classic": "经典",
+  "StyleTooltip": "切换界面风格：尖塔（游戏画风）/ 经典（原版 UI）",
   "OpacityTooltip": "切换透明度（鼠标悬停时自动变清晰）",
   "CollapseTooltip": "折叠 / 展开面板 [F10]",
   "CompactButtonOn": "完整",

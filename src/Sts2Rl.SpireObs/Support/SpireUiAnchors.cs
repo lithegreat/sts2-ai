@@ -375,9 +375,15 @@ public static class SpireUiAnchors
                     NPlayerHand? hand = NPlayerHand.Instance;
                     if (hand != null && GodotObject.IsInstanceValid(hand))
                     {
-                        return hand.ActiveHolders
+                        // Dragging reparents a card out of CardHolderContainer into _holdersAwaitingQueue,
+                        // so ActiveHolders omits it; GetCardHolder covers both resting and dragged cards.
+                        NCardHolder? holder = (NCardHolder?)hand.ActiveHolders
                             .FirstOrDefault(h => GodotObject.IsInstanceValid(h) && h.CardNode?.Model == card)
-                            ?.Hitbox;
+                            ?? hand.GetCardHolder(card);
+                        if (holder != null && GodotObject.IsInstanceValid(holder) && !holder.IsQueuedForDeletion())
+                        {
+                            return holder.Hitbox;
+                        }
                     }
                 }
                 else if (a.Verb == Verb.EndTurn)

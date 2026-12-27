@@ -12,7 +12,7 @@ An in-game **AI advisor & auto-play mod (`Sts2AiAutoPlay`)** and open-source **m
 
 - **Ready for All 6 Solo Characters**: Ships built-in SpireNet `v2.2` models (~92% overall Ascension 10 win rate across Defect, Silent, Regent, Necrobinder, Ironclad, and Fool).
 - **Multiplayer Co-op Support (2P / 3P / 4P)**: Automatically switches to co-op models in multiplayer, reads visible teammate hands, status, and votes, controls only your own seat, and briefly yields when a teammate has a better setup move.
-- **Zero Setup for Players**: Runs locally inside the game—no Python, GPU, or external tools needed. Includes a draggable 10-language HUD, compact mode, floating card/button badges, and save/load safety guards.
+- **Zero Setup for Players**: Runs locally inside the game—no Python, GPU, or external tools needed. Includes a draggable 10-language HUD with live-switchable Spire (game-art) and Classic UI themes, compact mode, floating card/button badges, and save/load safety guards.
 - **Fair Play Only**: Uses only information visible on screen. Never reads RNG, draw-pile order, unrevealed events, or future drops.
 - **Open-Source Co-op Training & Live Dashboard**: Includes an automated co-op training loop, strict blind evaluation, and a live browser dashboard for 2P / 3P / 4P runs.
 
