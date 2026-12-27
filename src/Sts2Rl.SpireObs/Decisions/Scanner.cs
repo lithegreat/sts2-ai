@@ -1,15 +1,20 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Godot;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Entities.Actions;
 using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
 using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Events;
+using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Events;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
@@ -27,6 +32,7 @@ using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 using SpireAdvisor.Game;
 using SpireHost.Driver;
+using Sts2Rl.Inference;
 
 namespace SpireAdvisor.Decisions;
 
@@ -390,53 +396,100 @@ public sealed class Scanner
         return r;
     }
 
-    private static bool Quiet(RunManager rm)
+    private static TrackedActionState MapActionState(GameActionState state) => state switch
     {
-        return !rm.ActionExecutor.IsRunning && rm.ActionExecutor.CurrentlyRunningAction == null && rm.ActionQueueSet.IsEmpty;
+        GameActionState.WaitingForExecution => TrackedActionState.WaitingForExecution,
+        GameActionState.Executing => TrackedActionState.Executing,
+        GameActionState.GatheringPlayerChoice => TrackedActionState.GatheringPlayerChoice,
+        GameActionState.ReadyToResumeExecuting => TrackedActionState.ReadyToResumeExecuting,
+        GameActionState.Finished => TrackedActionState.Finished,
+        GameActionState.Canceled => TrackedActionState.Canceled,
+        _ => TrackedActionState.None,
+    };
+
+    private static TrackedActionType MapActionType(GameActionType type) => type switch
+    {
+        GameActionType.Combat => TrackedActionType.Combat,
+        GameActionType.CombatPlayPhaseOnly => TrackedActionType.CombatPlayPhaseOnly,
+        GameActionType.NonCombat => TrackedActionType.NonCombat,
+        GameActionType.Any => TrackedActionType.Any,
+        _ => TrackedActionType.None,
+    };
+
+    /// <summary>
+    /// Classifies ActionExecutor + ActionQueueSet activity for singleplayer and co-op, ignoring stale
+    /// CurrentlyRunningAction references when the executor is idle and letting the local player act
+    /// freely while remote teammates are paused in GatheringPlayerChoice.
+    /// </summary>
+    internal static CoopActionActivity ClassifyActionActivity(RunManager rm, RunState run, Player me)
+    {
+        var executor = rm.ActionExecutor;
+        var queueSet = rm.ActionQueueSet;
+        GameAction? cur = executor.CurrentlyRunningAction;
+        TrackedActionSnapshot? curSnap = cur != null
+            ? new TrackedActionSnapshot(cur.OwnerId, MapActionState(cur.State), MapActionType(cur.ActionType), cur is GenericHookGameAction)
+            : null;
+
+        var queues = queueSet._actionQueues;
+        int n = queues.Count;
+        Span<TrackedQueueFront> fronts = n <= 8
+            ? stackalloc TrackedQueueFront[n]
+            : new TrackedQueueFront[n];
+        for (int i = 0; i < n; i++)
+        {
+            var q = queues[i];
+            GameAction? front = null;
+            for (int j = 0; j < q.actions.Count; j++)
+            {
+                GameAction a = q.actions[j];
+                if (a.State != GameActionState.Canceled && a.State != GameActionState.Finished)
+                {
+                    front = a;
+                    break;
+                }
+            }
+            fronts[i] = front != null
+                ? new TrackedQueueFront(q.ownerId, q.isPaused, MapActionState(front.State), MapActionType(front.ActionType), front is GenericHookGameAction)
+                : new TrackedQueueFront(q.ownerId, q.isPaused, TrackedActionState.None, TrackedActionType.None, false);
+        }
+
+        return ActionQueueActivityClassifier.Classify(
+            isMultiplayer: run.Players.Count >= 2,
+            localNetId: me.NetId,
+            inCombat: queueSet._isInCombat,
+            isHoldingHookActions: queueSet._isHoldingHookActions,
+            executorIsRunning: executor.IsRunning,
+            currentAction: curSnap,
+            queueFronts: fronts);
     }
 
-    // Quiet, or busy only because of teammates, in which case the decision is a preview.
+    // Quiet, or busy only because a teammate's action is actively executing / runnable right now (preview).
     private static bool QuietForLocal(RunManager rm, RunState run, Player me, ScanResult r)
     {
-        if (Quiet(rm))
-        {
-            return true;
-        }
-        if (!OnlyTeammatesBusy(rm, run, me))
+        CoopActionActivity activity = ClassifyActionActivity(rm, run, me);
+        if (activity == CoopActionActivity.LocalBusy)
         {
             return false;
         }
-        r.Preview = true;
+        if (activity == CoopActionActivity.TeammateBusy)
+        {
+            r.Preview = true;
+        }
         return true;
     }
 
-    /// <summary>Co-op: actions are running or queued and none of them is the local player's.</summary>
-    internal static bool OnlyTeammatesBusy(RunManager rm, RunState run, Player me)
+    private static bool IsLocalEventOptionRunning(EventSynchronizer sync, EventModel localModel)
     {
-        if (run.Players.Count < 2)
+        var states = sync._playerEvents;
+        for (int i = 0; i < states.Count; i++)
         {
-            return false;
-        }
-        var current = rm.ActionExecutor.CurrentlyRunningAction;
-        if (current?.OwnerId == me.NetId)
-        {
-            return false;
-        }
-        bool teammate = current != null;
-        // A teammate choosing cards keeps their action queued for as long as they take.
-        foreach (var queue in rm.ActionQueueSet._actionQueues)
-        {
-            if (queue.actions.Count == 0)
+            if (ReferenceEquals(states[i].eventModel, localModel))
             {
-                continue;
+                Task? t = states[i].lastOptionTask;
+                return t != null && !t.IsCompleted;
             }
-            if (queue.ownerId == me.NetId)
-            {
-                return false;
-            }
-            teammate = true;
         }
-        return teammate;
+        return false;
     }
 
     private static bool TryResolveLocalSeat(RunState run, out Player me, out int localSeat)
@@ -471,12 +524,7 @@ public sealed class Scanner
         IOverlayScreen? top = NOverlayStack.Instance?.Peek();
 
         // P1: a selection prompt the game is waiting for (CARD_SELECT), or a nested selection screen.
-        SelectionPrompt? prompt = SelectionCapture.TopFor(me, out bool allyPromptOpen);
-        if (prompt == null && allyPromptOpen)
-        {
-            // A teammate is choosing while we have no prompt of our own: show local decisions as a preview meanwhile.
-            r.Preview = true;
-        }
+        SelectionPrompt? prompt = SelectionCapture.TopFor(me);
         if (prompt != null)
         {
             IReadOnlyCollection<CardModel>? selected = OpenSelection(prompt, top);
@@ -610,15 +658,10 @@ public sealed class Scanner
         if (ev != null && run.CurrentRoom is EventRoom)
         {
             EventModel model = rm.EventSynchronizer.GetEventForPlayer(me);
-            if (rm.EventSynchronizer._pendingOptionTasks.Exists(t => !t.IsCompleted))
+            if (IsLocalEventOptionRunning(rm.EventSynchronizer, model))
             {
-                if (run.Players.Count < 2)
-                {
-                    r.Note = "event option running";
-                    return false;
-                }
-                // The tasks do not say whose option is running, so co-op treats it as a teammate's.
-                r.Preview = true;
+                r.Note = "event option running";
+                return false;
             }
             if (model is FakeMerchant fm && !fm.StartedFight)
             {

@@ -708,4 +708,106 @@ internal static partial class Program
         Assert(!UxGuardRules.HasNewMutatingRelic(beforeMut, afterSame), "Non-mutating relic must not invalidate cached CardReward offers.");
         Assert(UxGuardRules.HasNewMutatingRelic(beforeMut, afterEgg), "Acquiring Molten Egg must invalidate cached CardReward offers.");
     }
+
+    private static void ActionQueueActivityClassifierTest()
+    {
+        const ulong me = 100UL;
+        const ulong ally1 = 200UL;
+        const ulong ally2 = 300UL;
+        ReadOnlySpan<TrackedQueueFront> emptyQueues = ReadOnlySpan<TrackedQueueFront>.Empty;
+
+        // 1. Stale CurrentlyRunningAction left behind after PauseForPlayerChoice / CombatEnded Cancel must NOT lock in/out of combat.
+        var staleAllyCanceled = new TrackedActionSnapshot(ally1, TrackedActionState.Canceled, TrackedActionType.CombatPlayPhaseOnly);
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: true, localNetId: me, inCombat: false, isHoldingHookActions: false,
+                executorIsRunning: false, currentAction: staleAllyCanceled, queueFronts: emptyQueues) == CoopActionActivity.Quiet,
+            "Stale canceled teammate CurrentlyRunningAction with idle executor must classify as Quiet out of combat.");
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: true, localNetId: me, inCombat: true, isHoldingHookActions: false,
+                executorIsRunning: false, currentAction: staleAllyCanceled, queueFronts: emptyQueues) == CoopActionActivity.Quiet,
+            "Stale canceled teammate CurrentlyRunningAction with idle executor must classify as Quiet in combat.");
+        var staleLocalCanceled = new TrackedActionSnapshot(me, TrackedActionState.Canceled, TrackedActionType.CombatPlayPhaseOnly);
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: false, localNetId: me, inCombat: false, isHoldingHookActions: false,
+                executorIsRunning: false, currentAction: staleLocalCanceled, queueFronts: emptyQueues) == CoopActionActivity.Quiet,
+            "Stale canceled local CurrentlyRunningAction with idle executor must classify as Quiet.");
+
+        // 2. Teammate paused on GatheringPlayerChoice (plus stale CurrentlyRunningAction) must allow local player to act.
+        var staleAllyChoice = new TrackedActionSnapshot(ally1, TrackedActionState.GatheringPlayerChoice, TrackedActionType.CombatPlayPhaseOnly);
+        TrackedQueueFront[] allyChoosing =
+        {
+            new(me, false, TrackedActionState.None, TrackedActionType.None),
+            new(ally1, false, TrackedActionState.GatheringPlayerChoice, TrackedActionType.CombatPlayPhaseOnly),
+            new(ally2, false, TrackedActionState.None, TrackedActionType.None),
+        };
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: true, localNetId: me, inCombat: true, isHoldingHookActions: false,
+                executorIsRunning: false, currentAction: staleAllyChoice, queueFronts: allyChoosing) == CoopActionActivity.Quiet,
+            "Remote teammate paused in GatheringPlayerChoice must not block local player.");
+
+        // 3. Local player paused on GatheringPlayerChoice MUST still report LocalBusy.
+        TrackedQueueFront[] localChoosing =
+        {
+            new(me, false, TrackedActionState.GatheringPlayerChoice, TrackedActionType.CombatPlayPhaseOnly),
+            new(ally1, false, TrackedActionState.None, TrackedActionType.None),
+        };
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: true, localNetId: me, inCombat: true, isHoldingHookActions: false,
+                executorIsRunning: false, currentAction: null, queueFronts: localChoosing) == CoopActionActivity.LocalBusy,
+            "Local player paused in GatheringPlayerChoice must remain LocalBusy.");
+
+        // 4. Actively executing or immediately runnable teammate action must report TeammateBusy (preview).
+        var allyExec = new TrackedActionSnapshot(ally1, TrackedActionState.Executing, TrackedActionType.CombatPlayPhaseOnly);
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: true, localNetId: me, inCombat: true, isHoldingHookActions: false,
+                executorIsRunning: true, currentAction: allyExec, queueFronts: emptyQueues) == CoopActionActivity.TeammateBusy,
+            "Actively executing teammate action must report TeammateBusy.");
+
+        TrackedQueueFront[] allyQueuedRunnable =
+        {
+            new(me, false, TrackedActionState.None, TrackedActionType.None),
+            new(ally2, false, TrackedActionState.ReadyToResumeExecuting, TrackedActionType.CombatPlayPhaseOnly),
+        };
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: true, localNetId: me, inCombat: true, isHoldingHookActions: false,
+                executorIsRunning: false, currentAction: null, queueFronts: allyQueuedRunnable) == CoopActionActivity.TeammateBusy,
+            "Runnable teammate action at front of queue must report TeammateBusy.");
+
+        // 5. LocalBusy takes priority over TeammateBusy when local player also has a queued action.
+        TrackedQueueFront[] bothQueued =
+        {
+            new(me, false, TrackedActionState.WaitingForExecution, TrackedActionType.CombatPlayPhaseOnly),
+            new(ally1, false, TrackedActionState.Executing, TrackedActionType.CombatPlayPhaseOnly),
+        };
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: true, localNetId: me, inCombat: true, isHoldingHookActions: false,
+                executorIsRunning: true, currentAction: allyExec, queueFronts: bothQueued) == CoopActionActivity.LocalBusy,
+            "Local queued action must take priority over TeammateBusy.");
+
+        // 6. Executor mid-transition (IsRunning == true, current == null or non-Executing) reports LocalBusy.
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: true, localNetId: me, inCombat: true, isHoldingHookActions: false,
+                executorIsRunning: true, currentAction: null, queueFronts: emptyQueues) == CoopActionActivity.LocalBusy,
+            "Running executor between actions must report LocalBusy.");
+
+        // 7. Non-runnable teammate actions (mismatched combat mode, paused queue, held hook) must not cause TeammateBusy.
+        TrackedQueueFront[] allyNonRunnable =
+        {
+            new(ally1, false, TrackedActionState.WaitingForExecution, TrackedActionType.NonCombat),
+            new(ally2, true, TrackedActionState.WaitingForExecution, TrackedActionType.CombatPlayPhaseOnly),
+        };
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: true, localNetId: me, inCombat: true, isHoldingHookActions: false,
+                executorIsRunning: false, currentAction: null, queueFronts: allyNonRunnable) == CoopActionActivity.Quiet,
+            "Non-runnable teammate actions in combat must not trigger TeammateBusy.");
+
+        TrackedQueueFront[] allyHeldHook =
+        {
+            new(ally1, false, TrackedActionState.WaitingForExecution, TrackedActionType.Combat, FrontIsHookAction: true),
+        };
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: true, localNetId: me, inCombat: true, isHoldingHookActions: true,
+                executorIsRunning: false, currentAction: null, queueFronts: allyHeldHook) == CoopActionActivity.Quiet,
+            "Held teammate hook action must not trigger TeammateBusy.");
+    }
 }

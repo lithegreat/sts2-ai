@@ -57,6 +57,10 @@
   <Import Project="UpstreamPatch.targets" />
 
   <ItemGroup>
+    <ProjectReference Include="..\Sts2Rl.Inference\Sts2Rl.Inference.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Reference Include="sts2">
       <HintPath>$(SpirePublicizedDir)sts2.dll</HintPath>
       <Private>false</Private>

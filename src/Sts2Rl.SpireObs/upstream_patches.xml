@@ -273,7 +273,7 @@ using System.Security.Cryptography;
   </Patch>
 
   <Patch Source="src/Game/Capture.cs" Link="Game/Capture.cs">
-    <Edit Reason="Support co-op concurrent card selection prompts without letting a teammate's prompt shadow the local player's">
+    <Edit Reason="Support co-op concurrent card selection prompts without letting a teammate's prompt shadow or leak onto the local player">
       <Find><![CDATA[
     /// <summary>The newest prompt whose Task is not complete; completed prompts are dropped.</summary>
     public static SelectionPrompt? Top()
@@ -301,27 +301,23 @@ using System.Security.Cryptography;
         return _open.Count == 0 ? null : _open[_open.Count - 1];
     }
 
-    /// <summary>Co-op: newest open prompt for <paramref name="player"/>, plus whether any teammate also has an open prompt.</summary>
-    public static SelectionPrompt? TopFor(Player player, out bool otherPlayerOpen)
+    /// <summary>
+    /// Co-op: newest open prompt for <paramref name="player"/>.
+    /// Non-local prompts are dropped immediately because remote WaitForRemoteChoice tasks never
+    /// complete if combat or a room ends while a teammate's selection screen is open.
+    /// </summary>
+    public static SelectionPrompt? TopFor(Player player)
     {
-        otherPlayerOpen = false;
         SelectionPrompt? mine = null;
         for (int i = _open.Count - 1; i >= 0; i--)
         {
             SelectionPrompt p = _open[i];
-            if (!p.IsOpen)
+            if (!p.IsOpen || !ReferenceEquals(p.Player, player))
             {
                 _open.RemoveAt(i);
                 continue;
             }
-            if (ReferenceEquals(p.Player, player))
-            {
-                mine ??= p;
-            }
-            else
-            {
-                otherPlayerOpen = true;
-            }
+            mine ??= p;
         }
         return mine;
     }]]></Replace>

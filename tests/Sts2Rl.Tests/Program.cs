@@ -30,6 +30,7 @@ internal static partial class Program
             ("coop_yield_guard", CoopYieldGuardTest),
             ("potion_discard_guard", PotionDiscardGuardTest),
             ("ux_guard_rules", UxGuardRulesTest),
+            ("action_queue_activity_classifier", ActionQueueActivityClassifierTest),
             ("prediction_cache", PredictionCacheTest),
             ("win_rate_delta", WinRateDeltaTest)
         };

@@ -21,6 +21,7 @@ using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 using SpireHost.Driver;
 using SpireHost.Driver.Combat;
+using Sts2Rl.Inference;
 
 namespace SpireAdvisor.Decisions;
 
@@ -49,11 +50,16 @@ public static class CombatDecision
         hasTeammateActions = false;
         teammatesBusy = false;
         NotReady engine = CombatReadiness.Engine(cm, rm, out CombatState? state);
-        // Teammates' cards resolving do not stop the local player from playing; the result is a preview.
-        if (engine is NotReady.ExecutorRunning or NotReady.QueueNotEmpty
-            && Scanner.OnlyTeammatesBusy(rm, run, localPlayer))
+        // Teammates' cards actively resolving do not stop the local player from playing (shown as a preview),
+        // while stale CurrentlyRunningAction references or teammates paused on card selection do not block at all.
+        if (engine is NotReady.ExecutorRunning or NotReady.QueueNotEmpty)
         {
-            teammatesBusy = true;
+            CoopActionActivity activity = Scanner.ClassifyActionActivity(rm, run, localPlayer);
+            if (activity == CoopActionActivity.LocalBusy)
+            {
+                return engine;
+            }
+            teammatesBusy = activity == CoopActionActivity.TeammateBusy;
         }
         else if (engine != NotReady.Ready)
         {

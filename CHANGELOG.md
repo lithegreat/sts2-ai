@@ -10,6 +10,23 @@
 
 ## [Unreleased]
 
+## [0.3.3-rc.1] - 2026-12-27
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 修复多人联机（尤其是 4 人房）中偶发卡在“队友操作中，别急”状态、导致战斗内外都不再自动或手动执行操作的问题（例如队友正在选牌时战斗结束或房间切换，导致残留的远端选牌/动作状态一直被误判为队友仍在操作）；队友停在选牌界面思考或各自处理独立事件选项时也不再阻塞本地操作。
+- 本预发布包为调试日志构建（`--debug`），会将等待原因与主线程耗时写入 `godot.log`，方便联机问题复现与排查。
+
+**English**
+- Fixed a co-op issue (especially in 4-player runs) where the mod could get stuck in "Teammate is acting, hold on." and stop acting both in and out of combat (for example when combat ended while a teammate still had a card-selection prompt open, leaving stale remote choice/action state); teammates thinking on card-selection screens or resolving independent out-of-combat event choices no longer block local actions.
+- This pre-release is built with diagnostic logging (`--debug`), writing wait reasons and tick timings to `godot.log` to aid co-op troubleshooting.
+
+### 开发者变更
+- 新增纯托管 `ActionQueueActivityClassifier`（`src/Sts2Rl.Inference/ActionQueueActivityClassifier.cs`），并在 `Scanner.cs` / `Rooms.cs` 中替换原 `Quiet` / `OnlyTeammatesBusy`：仅在 `ActionExecutor.IsRunning && CurrentlyRunningAction.State == Executing` 时信任 `CurrentlyRunningAction`（规避游戏 `PauseForPlayerChoice` / `CombatEnded` 取消动作后未清空该字段的缺陷），按 `ActionQueueSet.GetReadyAction()` 同等语义跳过队友队首 `GatheringPlayerChoice` 与非当前阶段可运行动作，并补充 `ActionQueueActivityClassifierTest`。
+- 更新 `upstream_patches.xml` 对 `Game/Capture.cs` 的补丁：`SelectionCapture.TopFor(Player)` 仅保留并返回本地玩家的未完成 `SelectionPrompt`，不再保留或以远端队友 prompt 触发 `Preview`（彻底根治 `PlayerChoiceSynchronizer.WaitForRemoteChoice` 在战斗结束/断线时永不完成导致的整局锁死）。
+- `Scanner.cs` 事件房选项检查改为仅核对本地玩家的 `EventSynchronizer._playerEvents[slot].lastOptionTask`，不再因队友事件选项未完成而锁入 `Preview`。
+
 ## [0.3.2] - 2026-12-27
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
