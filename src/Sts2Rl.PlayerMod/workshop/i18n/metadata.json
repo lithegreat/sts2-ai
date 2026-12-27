@@ -2,51 +2,51 @@
   "english": {
     "title": "AI Helper & Auto-Play",
     "descriptionFile": "description.english.txt",
-    "changeNote": "- Hand-drawn gold ink circle around the top recommended move (occluded by overlapping hand cards); recommended potion discards highlight the potion bar icon in red\n- Target probabilities on enemies and co-op teammates when aiming a card, potion, or co-op campfire Mend\n- Updated co-op model (82.0% across 400 A10 games): 2P 60.6% (no Fool 67.9%, with Fool 45.1%), 3P 91.0% (no Fool 96.0%, with Fool 86.0%), 4P 100.0%\n- Greyed preview mode while co-op teammates act; concurrent co-op card selection no longer shadows local prompts; banners moved below recommendations\n- Full-belt reward potion swapping with swap forecasts, tighter potion-discard filtering, and UX guards (safe poison lethal, Fiddle + Gambling Chip, Dolly's Mirror, post-relic card reward pre-inference)\n- Fixed treasure relic tag/frame offset and potion popup tag overlap"
+    "changeNote": "- Added a Slay the Spire 2 Card Reward-styled Spire HUD theme (curved parchment ribbon banner with right-ear collapse clasp, two-layer torn-edge reward frame & dark backing, teal/gold reward rows, pointed hexagonal buttons, and localized game fonts) while preserving the Classic UI; fresh installs default to Spire, existing users stay on Classic, switch anytime from the header\n- Improved hand-drawn highlight frame antialiasing and curve density to remove jagged edges on rotated cards and corners\n- Fixed the highlight frame and probability tag disappearing while dragging a hand card"
   },
   "schinese": {
     "title": "AI 辅助与自动打牌",
     "descriptionFile": "description.schinese.txt",
-    "changeNote": "- 最推荐的操作用手绘墨线金圈高亮（手牌金圈随牌遮挡）；推荐丢弃药水时药水栏图标标红提示\n- 拿起指向牌、药水或联机营火愈合选目标时，在敌人和队友身上显示推荐概率并高亮最优目标\n- 联机合作模型升级（400 局 A10 盲测 82.0%）：2P 60.6%（不含愚者 67.9%，含愚者 45.1%）、3P 91.0%（不含愚者 96.0%，含愚者 86.0%）、4P 100.0%\n- 联机队友操作期间保留灰色预览提示，支持双方并发选牌；告警和队友提示移至推荐行下方避免移位\n- 修复满栏奖励换药与换药胜率估算，完善丢药过滤，补齐毒杀直结、提琴×赌博筹码、多莉之镜与奖励页跳过重评护栏\n- 修复宝箱遗物高亮偏移与药水弹窗角标重叠"
+    "changeNote": "- 新增贴合游戏原版卡牌奖励界面画风的“尖塔”HUD 主题（羊皮卷弧线丝带标题栏与右耳折叠扣、双层破边外框与深色内底、碧青/鎏金奖励条、尖头六边形按钮及原版分语言字体），同时保留原版“经典”UI；新用户默认尖塔风格，已有旧版设置的老用户自动保持经典风格，可在标题栏一键切换\n- 优化手绘墨线高亮框抗锯齿与采样精度，消除旋转手牌与圆角处的锯齿感\n- 修复拖拽手牌时高亮框与角标消失的问题"
   },
   "tchinese": {
     "title": "AI 輔助與自動打牌",
     "descriptionFile": "description.tchinese.txt",
-    "changeNote": "- 最推薦的操作以手繪墨線金圈高亮（手牌金圈隨牌遮擋）；推薦丟棄藥水時藥水欄圖示標紅提示\n- 拿起指向牌、藥水或連線營火癒合選目標時，在敵人與隊友身上顯示推薦機率並高亮最優目標\n- 連線合作模型升級（400 局 A10 盲測 82.0%）：2P 60.6%（不含愚者 67.9%，含愚者 45.1%）、3P 91.0%（不含愚者 96.0%，含愚者 86.0%）、4P 100.0%\n- 連線隊友操作期間保留灰色預覽提示，支援雙方並發選牌；告警與隊友提示移至推薦列下方避免移位\n- 修復滿欄獎勵換藥與換藥勝率估算，完善丟藥過濾，補齊毒殺直結、提琴×賭博籌碼、多莉之鏡與獎勵頁跳過重評護欄\n- 修復寶箱遺物高亮偏移與藥水彈窗角標重疊"
+    "changeNote": "- 新增貼合遊戲原版卡牌獎勵介面畫風的「尖塔」HUD 主題（羊皮卷弧線絲帶標題列與右耳折疊扣、雙層破邊外框與深色內底、碧青/鎏金獎勵條、尖頭六邊形按鈕及原版分語言字體），同時保留原版「經典」UI；新使用者預設尖塔風格，已有舊版設定的老使用者自動維持經典風格，可於標題列一鍵切換\n- 優化手繪墨線高亮框抗鋸齒與取樣精度，消除旋轉手牌與圓角處的鋸齒感\n- 修復拖曳手牌時高亮框與角標消失的問題"
   },
   "japanese": {
     "title": "AI アシスト＆自動プレイ",
     "descriptionFile": "description.japanese.txt",
-    "changeNote": "- 最有力行動を手描き金枠で強調（手札の重なりに合わせて隠れます）。ポーション破棄推奨時はアイコンを赤枠表示\n- カード・ポーション・協力休憩所の Mend 対象選択時に各敵・味方へ推奨確率と最有力枠を表示\n- 協力モデル更新（A10 400 戦・全体 82.0%）：2P 60.6%（フールなし 67.9%・あり 45.1%）、3P 91.0%（フールなし 96.0%・あり 86.0%）、4P 100.0%\n- 味方行動中もグレーのプレビューを維持し、同時のカード選択に対応。通知をおすすめ行の下へ移動\n- 満杯時の報酬ポーション入れ替え提案と予測、無意味な破棄フィルタ強化、毒致死即終了や各種安全ガードを追加\n- 宝箱レリックの位置ずれとポーションポップアップの重なりを修正"
+    "changeNote": "- ゲーム本来のカード報酬画面に合わせた「尖塔」HUDテーマを追加（湾曲した羊皮紙リボン＆右耳折りたたみボタン、二層破れ縁パネル、青緑/金色の報酬バー、六角形ボタン、各言語の公式フォント）。従来の「標準」UIも残し、新規は尖塔・既存ユーザーは標準を維持（タイトルバーでいつでも切替可）\n- 手描き強調枠のアンチエイリアスと曲線密度を改善し、回転した手札や角のギザギザを解消\n- 手札をドラッグ中に強調枠と確率バッジが消える不具合を修正"
   },
   "koreana": {
     "title": "AI 도우미 & 자동 플레이",
     "descriptionFile": "description.koreana.txt",
-    "changeNote": "- 최우선 행동을 손그림 금색 원으로 강조(손패 겹침에 맞춰 가려짐)하며 포션 버리기 추천 시 아이콘을 빨간색 표시\n- 카드·포션·협동 휴식처 Mend 대상 선택 시 적과 동료 위에 추천 확률과 최우선 강조 표시\n- 협동 모델 업데이트(A10 400판, 82.0%): 2P 60.6%(풀 제외 67.9%, 포함 45.1%), 3P 91.0%(풀 제외 96.0%, 포함 86.0%), 4P 100.0%\n- 동료 행동 중 회색 미리보기 유지, 동시 카드 선택 지원, 안내 배너를 추천 목록 아래로 이동\n- 가득 찬 보상 포션 교체 추천·예측, 무의미한 버리기 필터 강화, 독 치사 즉시 종료 및 안전 가드 추가\n- 보물 상자 유물 위치 어긋남 및 포션 팝업 배지 겹침 수정"
+    "changeNote": "- 게임 카드 보상 화면 화풍의 '첨탑' HUD 테마 추가(곡선 양피지 리본과 오른쪽 끝 접기 버튼, 이중 테두리 보상 패널, 청록/금색 보상 바, 육각형 버튼, 언어별 게임 폰트). 기존 '기본' UI도 유지하며 신규 사용자는 첨탑, 기존 사용자는 기본을 유지(상단에서 즉시 전환 가능)\n- 손그림 강조 테두리의 안티앨리어싱과 곡선 밀도를 개선해 회전된 카드와 모서리의 계단 현상 제거\n- 손패 카드를 드래그할 때 강조 테두리와 배지가 사라지던 문제 수정"
   },
   "russian": {
     "title": "ИИ-помощник и автоигра",
     "descriptionFile": "description.russian.txt",
-    "changeNote": "- Золотая обводка от руки вокруг лучшего хода (перекрывается верхними картами в руке); совет выбросить зелье подсвечивает иконку красным\n- Вероятности на врагах и союзниках при выборе цели для карты, зелья или лечения Mend у костра\n- Обновлена кооперативная модель (400 игр A10, 82.0%): 2P 60.6% (без Fool 67.9%, с Fool 45.1%), 3P 91.0% (без Fool 96.0%, с Fool 86.0%), 4P 100.0%\n- Серый предпросмотр во время хода союзника, поддержка одновременного выбора карт, уведомления перенесены под рекомендации\n- Замена зелий в наградах при полном поясе, строгий фильтр выброса зелий и защитные правила (летальный яд, Скрипка + Фишка, Зеркало Долли)\n- Исправлены смещение у реликвий из сундуков и перекрытие в меню зелий"
+    "changeNote": "- Добавлена тема HUD «Шпиль» в стиле экрана наград игры (изогнутая пергаментная лента с кнопкой сворачивания на правом крае, двойная рамка панели наград, бирюзовые/золотые строки, шестиугольные кнопки и шрифты игры) с сохранением классического UI; у новых пользователей включён «Шпиль», у прежних сохраняется классика, переключение в заголовке\n- Улучшено сглаживание и плотность кривой рукописной рамки подсветки (убраны лесенки на повёрнутых картах)\n- Исчезновение подсветки и метки при перетаскивании карты из руки исправлено"
   },
   "german": {
     "title": "KI-Helfer & Auto-Play",
     "descriptionFile": "description.german.txt",
-    "changeNote": "- Handgezeichneter Gold-Tintenkreis um den besten Zug (wird von Handkarten darüber verdeckt); empfohlene Trank-Abwürfe markieren das Symbol rot\n- Ziel-Wahrscheinlichkeiten auf Gegnern und Koop-Mitspielern beim Anvisieren von Karten, Tränken und Mend\n- Aktualisiertes Koop-Modell (400 A10-Spiele, 82.0%): 2P 60.6% (ohne Fool 67.9%, mit Fool 45.1%), 3P 91.0% (ohne Fool 96.0%, mit Fool 86.0%), 4P 100.0%\n- Graue Vorschau während Mitspieler-Zügen, parallele Koop-Kartenauswahl, Hinweise unter den Empfehlungen\n- Trank-Tausch bei vollem Gürtel inkl. Prognose, strengerer Abwurf-Filter und Schutzregeln (tödliches Gift, Fiddle + Gambling Chip, Dollys Spiegel)\n- Versatz bei Schatztruhen-Relikten und Überlappung im Trank-Popup behoben"
+    "changeNote": "- Neues HUD-Design „Turm“ im Stil des Kartenbelohnungs-Bildschirms (geschwungenes Pergamentband mit Klapp-Button am rechten Zipfel, zweischichtiger Belohnungsrahmen, türkise/goldene Zeilen, sechseckige Buttons und Spielschriftarten) neben dem klassischen UI; Neuinstallationen nutzen „Turm“, bestehende Nutzer bleiben bei „Klassisch“, jederzeit umschaltbar\n- Kantenglättung und Kurvendichte des handgezeichneten Rahmens verbessert (keine Treppeneffekte mehr an gedrehten Karten)\n- Fehler behoben, durch den Rahmen und Marke beim Ziehen einer Handkarte verschwanden"
   },
   "french": {
     "title": "Assistant IA & Auto-Play",
     "descriptionFile": "description.french.txt",
-    "changeNote": "- Cercle doré fait main autour du meilleur coup (recouvert par les cartes de main au-dessus) ; l'abandon conseillé d'une potion encadre son icône en rouge\n- Probabilités par cible sur ennemis et alliés en visant une carte, une potion ou Mend au feu de camp\n- Modèle coop mis à jour (400 parties A10, 82.0%) : 2P 60.6% (sans Fool 67.9%, avec Fool 45.1%), 3P 91.0% (sans Fool 96.0%, avec Fool 86.0%), 4P 100.0%\n- Aperçu grisé pendant le tour d'un allié, sélections simultanées en coop et bandeaux déplacés sous les recommandations\n- Échange de potions ceinture pleine avec estimation, filtrage renforcé des abandons et garde-fous (poison létal, Violon + Jeton, Miroir de Dolly)\n- Décalage des reliques de coffre et chevauchement du menu de potion corrigés"
+    "changeNote": "- Ajout du thème HUD « Tour » inspiré de l'écran de récompenses de cartes (ruban parchemin courbé avec bouton de repli sur l'extrémité droite, double cadre de récompense, barres turquoise/or, boutons hexagonaux et polices du jeu) tout en conservant l'UI classique ; « Tour » par défaut pour les nouveaux utilisateurs, classique conservé pour les anciens, bascule depuis l'en-tête\n- Anticrénelage et finesse du tracé améliorés pour le cadre doré fait main sur les cartes inclinées et les coins\n- Correction de la disparition du cadre et du badge lors du glisser-déposer d'une carte en main"
   },
   "spanish": {
     "title": "Asistente IA y Juego Automático",
     "descriptionFile": "description.spanish.txt",
-    "changeNote": "- Trazo dorado a mano en la mejor jugada (ocultado por cartas de mano encima); desechar una poción recomendada marca su icono en rojo\n- Probabilidades por objetivo en enemigos y aliados al apuntar cartas, pociones o Mend en la hoguera\n- Modelo cooperativo actualizado (400 partidas A10, 82.0%): 2P 60.6% (sin Fool 67.9%, con Fool 45.1%), 3P 91.0% (sin Fool 96.0%, con Fool 86.0%), 4P 100.0%\n- Vista previa gris mientras actúa un aliado, selecciones simultáneas en cooperativo y avisos movidos bajo las recomendaciones\n- Cambio de poción con cinturón lleno con estimación, filtro más estricto de descartes y protecciones (veneno letal, Violín + Ficha, Espejo de Dolly)\n- Corregidos el desfase en reliquias de cofres y el solapamiento en el menú de pociones"
+    "changeNote": "- Añadido el tema de HUD «Torre» al estilo de la pantalla de recompensas de cartas (cinta de pergamino curva con botón de plegado en el extremo derecho, marco doble de recompensa, filas turquesa/doradas, botones hexagonales y fuentes del juego) manteniendo la UI clásica; nuevos usuarios empiezan en «Torre», usuarios existentes conservan «Clásico», cambio instantáneo en la cabecera\n- Mejorado el antialiasing y la suavidad del marco dorado dibujado a mano en cartas giradas y esquinas\n- Corregido que el marco y la etiqueta desaparecieran al arrastrar una carta de la mano"
   },
   "brazilian": {
     "title": "Assistente IA e Jogo Automático",
     "descriptionFile": "description.brazilian.txt",
-    "changeNote": "- Traço dourado feito à mão na melhor jogada (ocultado por cartas de mão por cima); descartar uma poção recomendada marca o ícone em vermelho\n- Probabilidades por alvo em inimigos e aliados ao mirar cartas, poções ou Mend na fogueira\n- Modelo cooperativo atualizado (400 partidas A10, 82.0%): 2P 60.6% (sem Fool 67.9%, com Fool 45.1%), 3P 91.0% (sem Fool 96.0%, com Fool 86.0%), 4P 100.0%\n- Prévia cinza enquanto um aliado age, seleções simultâneas no coop e avisos movidos para baixo das recomendações\n- Troca de poções com cinto cheio com previsão, filtro mais rígido de descartes e proteções (veneno letal, Violino + Ficha, Espelho de Dolly)\n- Corrigidos o deslocamento em relíquias de baú e a sobreposição no menu de poções"
+    "changeNote": "- Adicionado o tema de HUD «Torre» no estilo da tela de recompensas de cartas (faixa de pergaminho curva com botão de recolher na ponta direita, moldura dupla de recompensa, linhas turquesa/douradas, botões hexagonais e fontes do jogo) mantendo a UI clássica; novos usuários usam «Torre», usuários existentes mantêm «Clássico», troca direta no cabeçalho\n- Melhorados o antialiasing e a suavidade da moldura dourada feita à mão em cartas inclinadas e cantos\n- Corrigido o desaparecimento da moldura e do selo ao arrastar uma carta da mão"
   }
 }

@@ -10,6 +10,23 @@
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-27
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- HUD 新增贴合《杀戮尖塔 2》原版卡牌奖励/战利品界面画风的**尖塔**主题（复用游戏内建羊皮卷丝带横幅与弧线按钮排布、右飘耳折叠扣、双层手绘破边奖励边框与深色内底、碧青/鎏金奖励条目按钮、尖头六边形按钮与分语言原版字体），并完整保留原版**经典**主题；新用户默认尖塔风格，已有旧版设置的老用户更新后自动保持经典风格，在面板标题栏点击 `尖塔` / `经典` 即可一键实时切换并自动保存。
+- 优化手绘墨线高亮框的抗锯齿与曲线采样精度，消除斜边与圆角处的锯齿感，并修复拖拽手牌时高亮框与角标消失的问题。
+
+**English**
+- Added a native *Slay the Spire 2* Card Reward / Rewards-styled **Spire** HUD theme (using the game's curved parchment ribbon banner with right-ear collapse clasp, two-layer torn-edge reward frame & darkened backing, teal/gold reward rows, pointed hexagonal buttons, and localized game fonts) while preserving the original **Classic** theme; fresh installs default to Spire while existing users with saved settings stay on Classic after updating, and you can switch live anytime from the HUD header (`Spire` / `Classic`, saved automatically).
+- Improved hand-drawn highlight frame antialiasing and curve sampling density to eliminate jagged edges on rotated cards and rounded corners, and fixed the highlight frame and badge disappearing while dragging a hand card.
+
+### 开发者变更
+- `HudPreferences` 新增可空 `HudStyle? Style`（`Spire` / `Classic`）：无配置文件（新用户）默认 `Spire`，已有不含 `Style` 字段的旧版 `hud_settings.json`（老用户）自动迁移保留 `Classic`，越界枚举值清洗回落 `Spire`；`HudStrings` 与全部 10 国语言 `i18n/*.json` 补齐 `StyleButton.*` 与 `StyleTooltip`。
+- `HudTheme` 与 `AiModOverlay` 支持双主题全组件热切换（双层 `reward_panel.png` 外框+翻转压暗内底、按实测 `reward_banner.png` 弧线与切线排布丝带控件、折叠扣挂至右飘耳覆盖层、`Lanczos` 缩放九宫格 `reward_item_button.png` / `reward_skip_button.png`，折叠态仅保留羊皮丝带横幅，分语言私有 `FontVariation` 回退链，资源缺失时自动退化为程序化样式）。
+- `InkFrame` 改用共享 Mipmap 柔边透明渐变 `ImageTexture`（`LinearWithMipmaps`）替代 `Line2D.Antialiased`，并加密曲线顶点采样（步长 `3.5px`、最少 96 点、`RoundPrecision = 12`）；`SpireUiAnchors.FindControlForAction` 在战斗出牌锚点查询中回退调用 `NPlayerHand.GetCardHolder(card)` 覆盖 `_holdersAwaitingQueue` 中正在拖拽的手牌，`AiModOverlay` 同步补齐 `IsQueuedForDeletion()` 防护。
+
 ## [0.3.1] - 2026-12-27
 
 相关反馈：#2（本版包含满栏换药、商店/事件丢药限制、联机营火治疗队友；取回手牌的推荐尚未改变，内置 v2.2 权重未启用 `draw_top_select_v1`）。

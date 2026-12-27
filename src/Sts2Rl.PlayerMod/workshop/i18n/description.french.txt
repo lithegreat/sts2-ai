@@ -14,7 +14,7 @@ Un assistant IA capable de suggérer des coups ou de jouer automatiquement à vo
   — [b]ADV[/b] : suggestions et probabilités uniquement
   — [b]CMBT[/b] : combats automatiques uniquement
   — [b]FULL[/b] : partie complète automatique (combats, récompenses, carte, boutiques, feux de camp et événements)
-[*] [b]Clair et intuitif[/b] : taux de victoire estimé, PV après combat, pourcentages sur cartes/boutons, cercle doré tracé à la main autour du meilleur coup, probabilités par cible en visant une carte ou potion et [b]clic pour jouer immédiatement[/b].
+[*] [b]Clair et intuitif[/b] : taux de victoire estimé, PV après combat, pourcentages sur cartes/boutons, cercle doré tracé à la main autour du meilleur coup, probabilités par cible, bascule en direct entre le thème style jeu ([b]Tour[/b]) et l'interface [b]Classique[/b], et [b]clic pour jouer immédiatement[/b].
 [*] [b]Comparer avant de choisir[/b] : récompenses, boutique, coffres, reliques des Anciens, feux de camp, amélioration et retrait affichent près de chaque option (cartes, reliques, potions, retrait, soin, relance, passer) un nombre en % (+/−) : la variation estimée du taux de victoire si vous la prenez.
   — Hors combat, le taux n'inclut pas les choix pas encore faits : taux actuel plus cette valeur donne en général le taux affiché ensuite
   — Les deux peuvent différer si autre chose change en même temps (reliques, soins, autres récompenses)
@@ -53,6 +53,12 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 
 [hr][/hr]
 [h2]Mises à jour récentes[/h2]
+[b]v0.3.2[/b]
+[list]
+[*] Ajout du thème HUD [b]Tour[/b] inspiré de l'écran de récompenses de cartes (ruban parchemin courbé avec bouton de repli sur l'extrémité droite, double cadre de récompense avec fond sombre, barres turquoise/or, boutons hexagonaux et polices du jeu) tout en conservant l'interface [b]Classique[/b]. Les nouvelles installations démarrent en « Tour » tandis que les utilisateurs existants conservent « Classique » ; bascule en direct depuis l'en-tête.
+[*] Anticrénelage et finesse du tracé améliorés pour le cadre doré fait main sur les cartes inclinées et les coins.
+[*] Correction de la disparition du cadre doré et du badge de probabilité lors du glisser-déposer d'une carte en main.
+[/list]
 [b]v0.3.1[/b]
 [list]
 [*] Le meilleur coup est entouré d'un trait doré à l'encre fait main (naturellement recouvert par les cartes de main au-dessus) ; l'abandon conseillé d'une potion encadre son icône en rouge.
@@ -64,25 +70,10 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 [*] Correction du décalage sur les reliques de coffre et du chevauchement dans le menu de potion.
 [*] Ajout de la fin de tour instantanée sur poison létal sûr, protection Violon + Jeton de pari, blocage de copie de malédiction sur Miroir de Dolly et réévaluation silencieuse des récompenses de cartes passées après une relique.
 [/list]
-[b]v0.3.0[/b]
-[list]
-[*] Modèle coopératif nettement plus fort.
-[*] Taux de victoire et étages restants en coop réentraînés pour le nouveau modèle ; variations par option désormais aussi en coop.
-[*] Les variations de victoire couvrent désormais reliques, potions (et leur abandon), soin, retrait, enchantement, transformation, relance, passer et actions au feu de camp ; « max » et « moy. » signalent les valeurs qui dépendent d'un choix ultérieur ou du hasard.
-[*] Boutons séparés pour victoire et probabilité ; les boutons cliquables ont leur propre couleur.
-[*] Chaque exemplaire d'une carte est étiqueté ; les étiquettes ne sautent plus au survol ni ne s'empilent au défilement.
-[*] Hors combat, le taux de victoire n'inclut plus les choix pas encore faits.
-[*] Le taux de victoire indique l'écart causé par la dernière action.
-[*] Signale et nomme les cartes que le modèle ne connaît pas.
-[*] Affiche « Personnage actuel non pris en charge » pour les personnages de mods non gérés.
-[*] Moins de saccades : le panneau et les badges ne sont redessinés qu'en cas de changement, et les modèles se chargent en arrière-plan.
-[*] Correction d'erreurs au chargement d'une partie avec « Continuer ».
-[*] Le panneau ne se vide plus pendant l'attente du coup suivant.
-[/list]
 
 [hr][/hr]
 [h2]Crédits[/h2]
 [list]
-[*] Les poids de modèles et le code d'observation inclus sont dérivés de [b]SpireNet[/b] (YuuLuo/spirenet) et [b]spire-advisor[/b] (YuuLuo/spire-advisor) par YuuLuo (licence MIT, Copyright (c) 2026 YuuLuo).
-[*] Le modèle coopératif est [b]SpireNet-Universal[/b] (plebrother/spirenet-universal) de plebrother (licence MIT).
+[*] Les poids de modèles et le code d'observation inclus sont dérivés de [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] et [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] par YuuLuo (licence MIT, Copyright (c) 2026 YuuLuo).
+[*] Le modèle coopératif est [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] de plebrother (licence MIT).
 [/list]

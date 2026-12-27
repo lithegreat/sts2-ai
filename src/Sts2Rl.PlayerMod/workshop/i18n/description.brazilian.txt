@@ -14,7 +14,7 @@ Um assistente de IA que pode sugerir jogadas ou jogar automaticamente por você.
   — [b]ADV[/b]: apenas sugestões e probabilidades
   — [b]CMBT[/b]: jogo automático apenas no combate
   — [b]FULL[/b]: partida inteira automática (combates, recompensas, mapa, lojas, fogueiras e eventos)
-[*] [b]Claro e intuitivo[/b]: taxa de vitória estimada, PV após combate, porcentagens, círculo dourado feito à mão na melhor jogada, probabilidades por alvo ao mirar cartas ou poções e [b]clique para jogar na hora[/b].
+[*] [b]Claro e intuitivo[/b]: taxa de vitória estimada, PV após combate, porcentagens, círculo dourado feito à mão na melhor jogada, probabilidades por alvo, alternância ao vivo entre o estilo do jogo ([b]Torre[/b]) e o [b]Clássico[/b], e [b]clique para jogar na hora[/b].
 [*] [b]Compare antes de escolher[/b]: em recompensas, loja, baú, relíquias dos Ancestrais, fogueira, melhoria e remoção, o número com % (+/−) ao lado de cada opção (cartas, relíquias, poções, remoção, cura, rolar de novo, pular) é a mudança estimada de vitória se você a escolher.
   — Fora de combate a vitória não inclui escolhas ainda não feitas, então a atual mais o número costuma ser a exibida depois
   — Podem diferir se algo mais mudar ao mesmo tempo (relíquias, cura, outras recompensas)
@@ -53,6 +53,12 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 
 [hr][/hr]
 [h2]Atualizações recentes[/h2]
+[b]v0.3.2[/b]
+[list]
+[*] Adicionado o tema de HUD [b]Torre[/b] no estilo da tela de recompensas de cartas (faixa de pergaminho curva com botão de recolher na ponta direita, moldura dupla de recompensa com fundo escuro, linhas turquesa/douradas, botões hexagonais e fontes do jogo) mantendo a interface [b]Clássica[/b]. Instalações novas começam em «Torre» enquanto usuários existentes com ajustes salvos mantêm «Clássico»; alterne ao vivo pelo cabeçalho.
+[*] Melhorados o antialiasing e a suavidade da moldura dourada feita à mão em cartas inclinadas e cantos.
+[*] Corrigido o desaparecimento da moldura e do selo de probabilidade ao arrastar uma carta da mão.
+[/list]
 [b]v0.3.1[/b]
 [list]
 [*] A melhor jogada é circulada com um traço dourado feito à mão (ocultado naturalmente pelas cartas de mão por cima); descartar uma poção recomendada marca o ícone dela em vermelho.
@@ -64,25 +70,10 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 [*] Corrigidos o deslocamento nas relíquias de baú e a sobreposição no menu de poções.
 [*] Adicionados fim de turno imediato em veneno letal seguro, proteção Violino + Ficha de aposta, bloqueio de Maldições no Espelho de Dolly e reavaliação silenciosa de recompensas de cartas puladas após obter uma relíquia.
 [/list]
-[b]v0.3.0[/b]
-[list]
-[*] Modelo cooperativo muito mais forte.
-[*] Vitória e andares restantes no coop retreinados para o novo modelo; mudanças por opção agora também no coop.
-[*] As mudanças de vitória agora incluem relíquias, poções (e descartá-las), cura, remoção, encantamento, transformação, rolar de novo, pular e ações da fogueira; “máx.” e “méd.” marcam valores que dependem de uma escolha posterior ou do acaso.
-[*] Botões separados para vitória e probabilidade; botões clicáveis têm cor própria.
-[*] Todas as cópias de uma carta recebem marca; as marcas não pulam mais ao passar o mouse nem se acumulam ao rolar.
-[*] Fora de combate a vitória não conta mais escolhas ainda não feitas.
-[*] A taxa de vitória mostra quanto a última ação a alterou.
-[*] Avisa e lista as cartas que o modelo não conhece.
-[*] Mostra "Personagem atual não suportado" para personagens de mods sem suporte.
-[*] Menos travadas: o painel e os selos só são redesenhados quando há mudanças, e os modelos carregam em segundo plano.
-[*] Corrigidos erros ao carregar um jogo salvo com "Continuar".
-[*] O painel não fica mais vazio enquanto espera a próxima jogada.
-[/list]
 
 [hr][/hr]
 [h2]Créditos[/h2]
 [list]
-[*] Os pesos de modelo e o código de observação incluídos são derivados de [b]SpireNet[/b] (YuuLuo/spirenet) e [b]spire-advisor[/b] (YuuLuo/spire-advisor) por YuuLuo (Licença MIT, Copyright (c) 2026 YuuLuo).
-[*] O modelo cooperativo é o [b]SpireNet-Universal[/b] (plebrother/spirenet-universal) de plebrother (Licença MIT).
+[*] Os pesos de modelo e o código de observação incluídos são derivados de [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] e [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] por YuuLuo (Licença MIT, Copyright (c) 2026 YuuLuo).
+[*] O modelo cooperativo é o [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] de plebrother (Licença MIT).
 [/list]

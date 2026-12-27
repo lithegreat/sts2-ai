@@ -14,7 +14,7 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
   — [b]ADV[/b]: Suggestions and probability tags only
   — [b]CMBT[/b]: Auto-play fights only; handle rewards, shops, and map yourself
   — [b]FULL[/b]: Auto-play the whole run (combat, card rewards, map, shops, rest sites, and events)
-[*] [b]Clear & Clickable[/b]: Shows estimated win rate, post-fight HP, percentage tags over cards and buttons, a hand-drawn gold circle around the top move, and per-target probabilities when aiming a card or potion. [b]Click any suggestion[/b] in the list to play it right away.
+[*] [b]Clear & Clickable[/b]: Shows estimated win rate, post-fight HP, percentage tags over cards and buttons, a hand-drawn gold circle around the top move, and per-target probabilities when aiming a card or potion. Supports live switching between the native game-art [b]Spire[/b] theme and the [b]Classic[/b] theme. [b]Click any suggestion[/b] in the list to play it right away.
 [*] [b]Compare Before You Choose[/b]: On rewards, shop, treasure, ancient relics, rest sites and card removal or upgrades, the number with a % sign (+/−) next to an option (cards, relics, potions, removal, heal, reroll, skip) is the estimated win rate change if you take it.
   — Outside combat the win rate leaves out choices you have not made yet, so current win rate plus the number is usually what you see afterwards
   — The two can differ when something else changes too (relic effects, healing, other rewards)
@@ -51,6 +51,12 @@ If you like it, please give it a thumbs up.
 
 [hr][/hr]
 [h2]Recent Updates[/h2]
+[b]v0.3.2[/b]
+[list]
+[*] Added a native Card Reward-styled [b]Spire[/b] HUD theme (curved parchment ribbon banner with right-ear collapse clasp, two-layer torn-edge reward frame & darkened backing, teal/gold reward rows, pointed hexagonal buttons, and localized game fonts) while preserving the original [b]Classic[/b] UI. Fresh installs default to Spire while existing users with saved settings stay on Classic; switch live anytime from the HUD header.
+[*] Improved hand-drawn highlight frame antialiasing and curve sampling density to eliminate jagged edges on rotated hand cards and rounded corners.
+[*] Fixed the highlight frame and probability tag disappearing while dragging a hand card.
+[/list]
 [b]v0.3.1[/b]
 [list]
 [*] Hand-drawn gold ink circle around the top recommended move (occluded naturally by overlapping hand cards); recommended potion discards highlight the potion bar icon in red.
@@ -62,25 +68,10 @@ If you like it, please give it a thumbs up.
 [*] Fixed treasure relic highlight/tag offset and potion popup drink tag overlapping the discard button.
 [*] Added safe poison-lethal instant EndTurn, Fiddle + Gambling Chip 0-discard guard, Dolly's Mirror anti-Curse ban, and post-relic pre-inference for skipped card rewards.
 [/list]
-[b]v0.3.0[/b]
-[list]
-[*] Much stronger co-op model.
-[*] Co-op win rate and remaining floors are retrained for the new model; per-option win rate changes now show in co-op too.
-[*] Win rate changes now cover relics, potions (and discarding them), healing, removal, enchanting, transforming, reroll, skip and rest site actions, not just cards; "best" and "avg" mark values that depend on a later pick or chance.
-[*] Separate switches for win rate and probability tags; clickable buttons have their own color.
-[*] Every copy of a card gets a tag, and tags no longer jump on hover or pile up when scrolling.
-[*] Outside combat the win rate no longer counts choices you have not made yet.
-[*] The win rate shows how much the latest step changed it.
-[*] Warns you and lists the names when it sees cards the model does not know.
-[*] Shows "Current character is not supported" for unsupported custom characters.
-[*] Less stutter: the panel and badges redraw only on changes, and models load in the background.
-[*] Fixed errors when loading a saved run with "Continue".
-[*] The panel no longer empties while waiting for the next step.
-[/list]
 
 [hr][/hr]
 [h2]Credits[/h2]
 [list]
-[*] Bundled character weights and observation code are derived from [b]SpireNet[/b] (YuuLuo/spirenet) and [b]spire-advisor[/b] (YuuLuo/spire-advisor) by YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
-[*] The co-op model is [b]SpireNet-Universal[/b] (plebrother/spirenet-universal) by plebrother (MIT License).
+[*] Bundled character weights and observation code are derived from [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] and [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] by YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
+[*] The co-op model is [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] by plebrother (MIT License).
 [/list]

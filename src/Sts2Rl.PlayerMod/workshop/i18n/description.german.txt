@@ -14,7 +14,7 @@ Ein KI-Assistent, der Züge vorschlägt oder automatisch für dich spielt. Einfa
   — [b]ADV[/b]: Nur Empfehlungen und Wahrscheinlichkeiten
   — [b]CMBT[/b]: Nur Kämpfe automatisch spielen
   — [b]FULL[/b]: Kompletter Lauf automatisch (Kämpfe, Belohnungen, Karte, Läden, Lagerfeuer und Ereignisse)
-[*] [b]Klar & einfach[/b]: Geschätzte Siegquote, LP nach dem Kampf, Prozent-Badges, handgezeichneter Goldkreis um den Top-Zug, Ziel-Wahrscheinlichkeiten beim Anvisieren von Karten/Tränken und [b]Klick zum sofortigen Ausführen[/b].
+[*] [b]Klar & einfach[/b]: Geschätzte Siegquote, LP nach dem Kampf, Prozent-Badges, handgezeichneter Goldkreis um den Top-Zug, Ziel-Wahrscheinlichkeiten beim Anvisieren, Live-Wechsel zwischen Spielstil-Design ([b]Turm[/b]) und [b]Klassisch[/b] sowie [b]Klick zum sofortigen Ausführen[/b].
 [*] [b]Vergleich vor der Wahl[/b]: Bei Belohnungen, Shop, Truhen, Relikten der Uralten, Rastplätzen, Verbessern und Entfernen zeigt die %-Zahl (+/−) an einer Option (Karten, Relikte, Tränke, Entfernen, Heilen, Neuwürfeln, Überspringen) die geschätzte Änderung der Siegquote, wenn du sie nimmst.
   — Außerhalb des Kampfes zählt die Siegquote noch offene Entscheidungen nicht mit; aktuelle Quote plus Zahl ergibt daher meist die Quote danach
   — Ändert sich gleichzeitig anderes (Reliktwirkung, Heilung, weitere Belohnungen), können beide abweichen
@@ -53,6 +53,12 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 
 [hr][/hr]
 [h2]Neueste Updates[/h2]
+[b]v0.3.2[/b]
+[list]
+[*] Neues HUD-Design [b]Turm[/b] im Stil des Kartenbelohnungs-Bildschirms hinzugefügt (geschwungenes Pergamentband mit Klapp-Button am rechten Zipfel, zweischichtiger Belohnungsrahmen mit dunklem Innenfeld, türkise/goldene Zeilen, sechseckige Buttons und lokalisierte Spielschriftarten) neben dem originalen [b]Klassisch[/b]-UI. Neuinstallationen starten mit „Turm“, bestehende Nutzer mit gespeicherten Einstellungen bleiben bei „Klassisch“; jederzeit in der Titelleiste umschaltbar.
+[*] Kantenglättung und Kurvendichte des handgezeichneten Hervorhebungsrahmens verbessert, um Treppeneffekte an gedrehten Handkarten und Ecken zu beseitigen.
+[*] Fehler behoben, durch den Rahmen und Prozentmarke beim Ziehen einer Handkarte verschwanden.
+[/list]
 [b]v0.3.1[/b]
 [list]
 [*] Der beste Zug wird mit einem handgezeichneten Gold-Tintenkreis markiert (bei Handkarten natürlich von darüberliegenden Karten verdeckt); empfohlene Trank-Abwürfe markieren das Symbol rot.
@@ -64,25 +70,10 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 [*] Versatz von Rahmen/Marke bei Schatztruhen-Relikten sowie Überlappung im Trank-Popup behoben.
 [*] Sicheres sofortiges Zugende bei tödlichem Gift, Fiddle + Gambling-Chip-Schutz, Dollys-Spiegel-Fluchverbot und Vorab-Neubewertung übersprungener Kartenbelohnungen nach Reliktfund ergänzt.
 [/list]
-[b]v0.3.0[/b]
-[list]
-[*] Deutlich stärkeres Koop-Modell.
-[*] Koop-Siegrate und verbleibende Etagen für das neue Modell neu trainiert; Änderungen je Option jetzt auch im Koop.
-[*] Siegquoten-Änderungen gibt es jetzt auch für Relikte, Tränke (auch Wegwerfen), Heilen, Entfernen, Verzaubern, Verwandeln, Neuwürfeln, Überspringen und Rastplatzaktionen; „max.“ und „Ø“ kennzeichnen Werte, die von einer späteren Wahl oder dem Zufall abhängen.
-[*] Getrennte Schalter für Sieg- und Wahrscheinlichkeitsmarken; anklickbare Knöpfe haben eine eigene Farbe.
-[*] Jede Kopie einer Karte wird markiert; Marken springen beim Überfahren nicht mehr und stapeln sich nicht beim Scrollen.
-[*] Außerhalb des Kampfes zählt die Siegquote noch offene Entscheidungen nicht mehr mit.
-[*] Die Siegquote zeigt, wie stark der letzte Zug sie verändert hat.
-[*] Warnt und nennt Karten, die das Modell nicht kennt.
-[*] Zeigt bei nicht unterstützten Mod-Charakteren „Aktueller Charakter wird nicht unterstützt“.
-[*] Weniger Ruckeln: Panel und Badges werden nur bei Änderungen neu gezeichnet, Modelle laden im Hintergrund.
-[*] Fehler beim Laden eines Spielstands über „Fortsetzen“ behoben.
-[*] Das Panel wird beim Warten auf den nächsten Zug nicht mehr geleert.
-[/list]
 
 [hr][/hr]
 [h2]Danksagung[/h2]
 [list]
-[*] Die integrierten Modellgewichte und der Beobachtungscode basieren auf [b]SpireNet[/b] (YuuLuo/spirenet) und [b]spire-advisor[/b] (YuuLuo/spire-advisor) von YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
-[*] Das Koop-Modell ist [b]SpireNet-Universal[/b] (plebrother/spirenet-universal) von plebrother (MIT License).
+[*] Die integrierten Modellgewichte und der Beobachtungscode basieren auf [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] und [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] von YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
+[*] Das Koop-Modell ist [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] von plebrother (MIT License).
 [/list]
