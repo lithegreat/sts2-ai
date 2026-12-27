@@ -271,4 +271,60 @@ using System.Security.Cryptography;
                 CardSelectBuilder? b = CurrentSelection;]]></Replace>
     </Edit>
   </Patch>
+
+  <Patch Source="src/Game/Capture.cs" Link="Game/Capture.cs">
+    <Edit Reason="Support co-op concurrent card selection prompts without letting a teammate's prompt shadow the local player's">
+      <Find><![CDATA[
+    /// <summary>The newest prompt whose Task is not complete; completed prompts are dropped.</summary>
+    public static SelectionPrompt? Top()
+    {
+        for (int i = _open.Count - 1; i >= 0; i--)
+        {
+            if (!_open[i].IsOpen)
+            {
+                _open.RemoveAt(i);
+            }
+        }
+        return _open.Count == 0 ? null : _open[_open.Count - 1];
+    }]]></Find>
+      <Replace><![CDATA[
+    /// <summary>The newest prompt whose Task is not complete; completed prompts are dropped.</summary>
+    public static SelectionPrompt? Top()
+    {
+        for (int i = _open.Count - 1; i >= 0; i--)
+        {
+            if (!_open[i].IsOpen)
+            {
+                _open.RemoveAt(i);
+            }
+        }
+        return _open.Count == 0 ? null : _open[_open.Count - 1];
+    }
+
+    /// <summary>Co-op: newest open prompt for <paramref name="player"/>, plus whether any teammate also has an open prompt.</summary>
+    public static SelectionPrompt? TopFor(Player player, out bool otherPlayerOpen)
+    {
+        otherPlayerOpen = false;
+        SelectionPrompt? mine = null;
+        for (int i = _open.Count - 1; i >= 0; i--)
+        {
+            SelectionPrompt p = _open[i];
+            if (!p.IsOpen)
+            {
+                _open.RemoveAt(i);
+                continue;
+            }
+            if (ReferenceEquals(p.Player, player))
+            {
+                mine ??= p;
+            }
+            else
+            {
+                otherPlayerOpen = true;
+            }
+        }
+        return mine;
+    }]]></Replace>
+    </Edit>
+  </Patch>
 </UpstreamPatches>

@@ -15,5 +15,5 @@
     "mod/Shim/RunContext.cs": "a54ccee038c2fe2d6b795d7145c0c61ae26e95429dbb54a6f41c3e187b13dd90",
     "server/ux_guard.py": "567d08ee7e3fbcc8998a98b85fbf57d1b95230fb1bfc8b3137d59a771c7e6dec"
   },
-  "notes": "Tracks the reviewed third_party/spire-advisor baseline. HostSrc (24 linked + 10 compile-time patched + 3 ignored = 37) and Game (3 linked + Assist.cs patched) auto-sync directly from the submodule; the 6 tracked files above are verified by LF-normalized SHA-256 so upstream edits never go unnoticed."
+  "notes": "Tracks the reviewed third_party/spire-advisor baseline. HostSrc (24 linked + 10 compile-time patched + 3 ignored = 37) and Game (2 linked + Assist.cs & Capture.cs patched) auto-sync directly from the submodule; the 6 tracked files above are verified by LF-normalized SHA-256 so upstream edits never go unnoticed."
 }

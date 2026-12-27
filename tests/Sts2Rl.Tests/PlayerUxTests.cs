@@ -32,6 +32,9 @@ internal static partial class Program
         int[] safeBans = spireGuard.Observe(hReward, room, false, 4, 2, new[] { 0, 1 });
         Assert(safeBans.Length == 1 && safeBans[0] == 0,
             "SpireNetCycleGuard must never ban all legal actions.");
+        int[] previewSafeBans = SpireNetCycleGuard.FilterExtraBans(new[] { 0, 1 }, 2);
+        Assert(previewSafeBans.Length == 1 && previewSafeBans[0] == 0,
+            "FilterExtraBans must keep at least 1 legal action for preview frames.");
     }
 
     private static void PlayerFailureCircuitBreakerTest()
@@ -492,6 +495,15 @@ internal static partial class Program
             "Shop must allow discarding old slot 0 to swap while banning freshly bought slot 1.");
         tracker.Sync(PotionDiscardScene.Map, totalFloor: 8, gold: 150, new Dictionary<int, string> { [0] = "FIRE_POTION", [1] = "BLOCK_POTION" });
         Assert(tracker.BoughtSlots.Count == 0, "Leaving shop to Map must clear shop-bought slot tracking.");
+
+        // 6b. Failed AI purchase must not leave _hasPendingBuy stuck and block later manual purchase detection.
+        tracker.Sync(PotionDiscardScene.Shop, totalFloor: 9, gold: 200, new Dictionary<int, string> { [0] = "FIRE_POTION" });
+        tracker.RecordPendingPurchase(new Dictionary<int, string> { [0] = "FIRE_POTION" }, "BLOCK_POTION");
+        tracker.Sync(PotionDiscardScene.Shop, totalFloor: 9, gold: 200, new Dictionary<int, string> { [0] = "FIRE_POTION" });
+        tracker.Sync(PotionDiscardScene.Shop, totalFloor: 9, gold: 200, new Dictionary<int, string>());
+        tracker.Sync(PotionDiscardScene.Shop, totalFloor: 9, gold: 150, new Dictionary<int, string> { [0] = "SWIFT_POTION" });
+        Assert(tracker.BoughtSlots.Contains(0),
+            "Failed pending purchase must clear on quiet shop sync so subsequent manual purchase into slot 0 is tracked.");
 
         // 7. Event: full belt + no potion option -> ban; full belt + potion option -> allow; THE_ARCHITECT -> always ban.
         var evNoPot = PotionDiscardGuard.GetBannedActionIndices(new PotionDiscardContext

@@ -50,7 +50,6 @@
     <Compile Include="$(SpireAdvisorModDir)HostSrc/SpireHost.Obs/Vocab/Templates.cs" Link="HostSrc/SpireHost.Obs/Vocab/Templates.cs" />
     <Compile Include="$(SpireAdvisorModDir)Shim/IgnoresAccessChecksTo.cs" Link="Shim/IgnoresAccessChecksTo.cs" />
     <Compile Include="$(SpireAdvisorModDir)src/Decisions/CardSelect.cs" Link="Decisions/CardSelect.cs" />
-    <Compile Include="$(SpireAdvisorModDir)src/Game/Capture.cs" Link="Game/Capture.cs" />
     <Compile Include="$(SpireAdvisorModDir)src/Game/DrawKnowledgeTracker.cs" Link="Game/DrawKnowledgeTracker.cs" />
     <Compile Include="$(SpireAdvisorModDir)src/Game/WinHistory.cs" Link="Game/WinHistory.cs" />
   </ItemGroup>

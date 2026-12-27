@@ -471,12 +471,11 @@ public sealed class Scanner
         IOverlayScreen? top = NOverlayStack.Instance?.Peek();
 
         // P1: a selection prompt the game is waiting for (CARD_SELECT), or a nested selection screen.
-        SelectionPrompt? prompt = SelectionCapture.Top();
-        if (prompt != null && !ReferenceEquals(prompt.Player, me))
+        SelectionPrompt? prompt = SelectionCapture.TopFor(me, out bool allyPromptOpen);
+        if (prompt == null && allyPromptOpen)
         {
-            // A teammate is choosing: the local player can keep playing meanwhile.
+            // A teammate is choosing while we have no prompt of our own: show local decisions as a preview meanwhile.
             r.Preview = true;
-            prompt = null;
         }
         if (prompt != null)
         {
@@ -581,7 +580,7 @@ public sealed class Scanner
                 localSeat,
                 _combat,
                 _d.Reset(DecisionKind.Combat, null, actingSeat: localSeat, context: _combat),
-                includeTeammateActions,
+                includeTeammateActions && !r.Preview,
                 out bool hasTeammateActions,
                 out bool teammatesBusy);
             if (why != NotReady.Ready)

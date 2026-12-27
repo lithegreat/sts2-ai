@@ -168,8 +168,8 @@ def check_ux_guard_tables() -> list[str]:
 def check_linked_files() -> list[str]:
     issues: list[str] = []
     linked = parse_linked_upstream_files()
-    if len(linked) < 29:
-        issues.append(f"Expected at least 29 linked upstream files in Sts2Rl.SpireObs.csproj, found {len(linked)}")
+    if len(linked) < 28:
+        issues.append(f"Expected at least 28 linked upstream files in Sts2Rl.SpireObs.csproj, found {len(linked)}")
     for rel_up, link_rel in linked:
         up_path = ADVISOR_MOD / rel_up
         if not up_path.is_file():

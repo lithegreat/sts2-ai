@@ -121,15 +121,28 @@ public sealed class ShopPotionPurchaseTracker
                         _boughtSlots[newSlots[i].Slot] = newSlots[i].Pid;
                     }
                 }
-                ClearPendingBuy();
             }
+            else if (_inShop && gold < _lastShopGold)
+            {
+                foreach (var kv in ownedBySlot)
+                {
+                    if (!_lastShopOwned.TryGetValue(kv.Key, out string? prev)
+                        || !string.Equals(prev, kv.Value, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _boughtSlots[kv.Key] = kv.Value;
+                    }
+                }
+            }
+            // By the time Sync runs on a quiet shop decision, the pending purchase has either settled or failed.
+            ClearPendingBuy();
         }
         else if (_inShop && gold < _lastShopGold)
         {
             // Also detect manual potion purchases made by the player in Advisor mode on the same shop visit.
             foreach (var kv in ownedBySlot)
             {
-                if (!_lastShopOwned.ContainsKey(kv.Key))
+                if (!_lastShopOwned.TryGetValue(kv.Key, out string? prev)
+                    || !string.Equals(prev, kv.Value, StringComparison.OrdinalIgnoreCase))
                 {
                     _boughtSlots[kv.Key] = kv.Value;
                 }

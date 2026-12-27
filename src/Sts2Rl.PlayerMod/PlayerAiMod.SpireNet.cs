@@ -789,8 +789,8 @@ public static partial class PlayerAiMod
         var enemies = new List<EnemyPoisonSnapshot>(nCre);
         for (int r = 0; r < nCre; r++)
         {
-            int seat = parsedFrame.GetCell(SpireNetSchema.TCreatures, r, CreatureC.Seat);
-            if (seat < 0)
+            int kind = parsedFrame.GetCell(SpireNetSchema.TCreatures, r, CreatureC.Kind);
+            if (kind == SpireNetSchema.CreatureKindEnemy)
             {
                 bool alive = parsedFrame.GetCell(SpireNetSchema.TCreatures, r, CreatureC.Alive) != 0;
                 int hp = parsedFrame.GetCell(SpireNetSchema.TCreatures, r, CreatureC.Hp);
@@ -1112,7 +1112,7 @@ public static partial class PlayerAiMod
         SpireNetRoomKey roomKey = SpireNetCycleGuard.ExtractRoomKey(parsedFrame, _spireScanner.Episode);
         List<int> extraBans = BuildSpireNetExtraBans(scan.Decision, run, localPlayer, scan.LocalSeat);
         int[] bannedActions = scan.Preview
-            ? extraBans.ToArray()
+            ? SpireNetCycleGuard.FilterExtraBans(extraBans, parsedFrame.NActions)
             : SpireCycleGuard.Observe(
                 frameHash,
                 roomKey,
@@ -1163,7 +1163,7 @@ public static partial class PlayerAiMod
         string bannerText = _pauseBanner;
         bool bannerIsError = true;
 
-        if (scan.HasTeammateActions && scan.Decision.Kind == DecisionKind.Combat)
+        if (!scan.Preview && scan.HasTeammateActions && scan.Decision.Kind == DecisionKind.Combat)
         {
             int nAct = scan.Decision.Actions.Count;
             int[] seats = new int[nAct];
@@ -1216,7 +1216,7 @@ public static partial class PlayerAiMod
                 }
             }
         }
-        else if (scan.Decision.Kind != DecisionKind.Combat)
+        else if (!scan.Preview && scan.Decision.Kind != DecisionKind.Combat)
         {
             CoopYield.Reset();
         }

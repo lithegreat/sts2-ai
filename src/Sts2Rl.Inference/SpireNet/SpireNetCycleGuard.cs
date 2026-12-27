@@ -135,6 +135,13 @@ public sealed class SpireNetCycleGuard
     }
 
     /// <summary>
+    /// Filters UX extra bans without mutating cycle-guard state (e.g. for co-op preview frames),
+    /// always leaving at least one legal action unmasked.
+    /// </summary>
+    public static int[] FilterExtraBans(IReadOnlyList<int>? extraBans, int nActions) =>
+        FilterBans(null, extraBans, nActions);
+
+    /// <summary>
     /// Merges cycle bans (higher priority) and UX extra bans (lower priority) while ensuring
     /// at least one legal action always remains unmasked.
     /// </summary>
