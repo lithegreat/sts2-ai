@@ -228,7 +228,7 @@ python -m sts2_rl.spirenet_tb_bridge --run-dir ../artifacts/runs/spirenet_coop_a
   - `RunContext.SeatScreen` / `SeatStatusBits` 通过公开 UI 可见同步器（`PeerInputSynchronizer`、`CombatManager`、`MapSelectionSynchronizer`、`EventSynchronizer`、`TreasureRoomRelicSynchronizer`、`RestSiteChoices`）补全多人各席位状态，消除原单人桩抛出的异常。
   - `RoomDecisions` 填充多人地图、共享事件与宝箱遗物的 `SeatVotes`（并在联机宝箱房跳过 `Skip` 动作）。
   - `SpireUiAnchors.Collect(..., localSeat)` 过滤为仅渲染本地席位动作的悬浮概率角标，确保联机同时保留队友动作用于 Co-op Yield 判断时界面角标依然准确。
-- **Co-op Yield（`CoopYieldGuard.cs`）**：默认触发阈值为队友动作概率 `>= 0.20`（结束回合让先 `>= 0.25`）、领先比例 `>= 1.15`、超时上限 `6500ms`（避免 AFK 或分歧队友导致死锁）。
+- **Co-op Yield（`CoopYieldGuard.cs`）**：默认触发阈值为队友动作概率 `>= 0.20`（结束回合让先 `>= 0.25`）、领先比例 `>= 1.15`（或队友正在战斗中选牌），超时上限 `10000ms`（避免 AFK 或分歧队友导致死锁，支持 `F7` 跳过）。
 - **Save & Load 韧性（`SaveLoadGuard.cs`）**：整局重载默认宽限期 `1200ms`，战斗重载默认宽限期 `800ms`，防止半同步帧期间误操作。
 - **发布策略**：Steam Workshop 可见性由 `scripts/release.py` 按版本号决定（正式版 `public`，预发布版 `friends_only`），打包产物随包分发 6 个 SpireNet 专精 `.snm` 权重与按上述规则选出的合作模型。上游 SpireNet 新版本由 GitHub Actions（`.github/workflows/upstream-check.yml`，对照 `schemas/spirenet/upstream_release.json`）每周检查；多人模型在本机运行 `scripts/check_spirenet_and_release.py` 发布，选中的合作权重有变化且达到 `--min-coop-4p-wr`（默认 `0.50`）或 `--min-coop-2p-wr`（默认 `0.45`）时才打包发布。
 
