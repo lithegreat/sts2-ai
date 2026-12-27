@@ -1,4 +1,4 @@
-[h1]AI Helper & Auto-Play[/h1]
+[h1]AI Helper & Auto-Play (Solo & Co-op)[/h1]
 
 An AI helper that can suggest moves or auto-play for you. Subscribe and play — no extra software needed.
 
@@ -51,22 +51,18 @@ If you like it, please give it a thumbs up.
 
 [hr][/hr]
 [h2]Recent Updates[/h2]
+[b]v0.3.3[/b]
+[list]
+[*] Fixed several co-op hangs (especially with 4 players), including getting stuck on "Teammate is acting, hold on." and no longer responding after a teammate ended combat right after your card selection.
+[*] While a teammate chooses cards in combat or the AI suggests letting them go first, a greyed preview waits up to 10s; press [b]F7[/b] or click a suggestion to skip.
+[*] After voting on the map, a shared event or a treasure relic, auto-play waits quietly instead of re-clicking, spamming map pings or overriding your manual pick; it no longer pauses itself during vote animations.
+[*] Faster AI with much lower memory use.
+[/list]
 [b]v0.3.2[/b]
 [list]
 [*] Added a native Card Reward-styled [b]Spire[/b] HUD theme (curved parchment ribbon banner with right-ear collapse clasp, two-layer torn-edge reward frame & darkened backing, teal/gold reward rows, pointed hexagonal buttons, and localized game fonts) while preserving the original [b]Classic[/b] UI. Fresh installs default to Spire while existing users with saved settings stay on Classic; switch live anytime from the HUD header.
 [*] Improved hand-drawn highlight frame antialiasing and curve sampling density to eliminate jagged edges on rotated hand cards and rounded corners.
 [*] Fixed the highlight frame and probability tag disappearing while dragging a hand card.
-[/list]
-[b]v0.3.1[/b]
-[list]
-[*] Hand-drawn gold ink circle around the top recommended move (occluded naturally by overlapping hand cards); recommended potion discards highlight the potion bar icon in red.
-[*] Aiming a targeted card or potion shows AI probabilities on each enemy or co-op teammate with the best target highlighted; co-op rest sites support Mend with target selection.
-[*] Updated co-op model (82.0% across 400 A10 games): 2P 60.6% (without Fool 67.9%, with Fool 45.1%), 3P 91.0% (without Fool 96.0%, with Fool 86.0%), 4P 100.0%.
-[*] Panel and tags stay visible in greyed preview mode while co-op teammates act; concurrent co-op card selection prompts no longer shadow each other.
-[*] Teammate notes and alerts moved below recommendations so click targets stay put; fixed panel not shrinking after a note disappears.
-[*] Full-belt potion swapping on reward screens with swap win rate forecasts, plus tighter pointless potion-discard filtering on rewards, shops, and events.
-[*] Fixed treasure relic highlight/tag offset and potion popup drink tag overlapping the discard button.
-[*] Added safe poison-lethal instant EndTurn, Fiddle + Gambling Chip 0-discard guard, Dolly's Mirror anti-Curse ban, and post-relic pre-inference for skipped card rewards.
 [/list]
 
 [hr][/hr]

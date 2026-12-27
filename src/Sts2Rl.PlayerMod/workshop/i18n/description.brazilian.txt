@@ -1,4 +1,4 @@
-[h1]Assistente IA e Jogo Automático[/h1]
+[h1]Assistente IA e Jogo Automático (Solo e Cooperativo)[/h1]
 
 Um assistente de IA que pode sugerir jogadas ou jogar automaticamente por você. Basta se inscrever e jogar — nenhum software extra é necessário.
 
@@ -53,22 +53,18 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 
 [hr][/hr]
 [h2]Atualizações recentes[/h2]
+[b]v0.3.3[/b]
+[list]
+[*] Corrigidos vários travamentos no cooperativo (principalmente com 4), como ficar preso em «Um aliado está jogando» ou parar de responder se um aliado encerrasse o combate logo após sua escolha de cartas.
+[*] Enquanto um aliado escolhe cartas em combate ou deveria jogar primeiro, uma prévia em cinza espera no máximo 10 s; [b]F7[/b] ou um clique numa sugestão pula a espera.
+[*] Depois de votar no mapa, num evento compartilhado ou numa relíquia de baú, o jogo automático espera sem clicar de novo, lotar o mapa de pings ou trocar sua escolha; as animações de votação não o pausam mais.
+[*] IA mais rápida e com muito menos uso de memória.
+[/list]
 [b]v0.3.2[/b]
 [list]
 [*] Adicionado o tema de HUD [b]Torre[/b] no estilo da tela de recompensas de cartas (faixa de pergaminho curva com botão de recolher na ponta direita, moldura dupla de recompensa com fundo escuro, linhas turquesa/douradas, botões hexagonais e fontes do jogo) mantendo a interface [b]Clássica[/b]. Instalações novas começam em «Torre» enquanto usuários existentes com ajustes salvos mantêm «Clássico»; alterne ao vivo pelo cabeçalho.
 [*] Melhorados o antialiasing e a suavidade da moldura dourada feita à mão em cartas inclinadas e cantos.
 [*] Corrigido o desaparecimento da moldura e do selo de probabilidade ao arrastar uma carta da mão.
-[/list]
-[b]v0.3.1[/b]
-[list]
-[*] A melhor jogada é circulada com um traço dourado feito à mão (ocultado naturalmente pelas cartas de mão por cima); descartar uma poção recomendada marca o ícone dela em vermelho.
-[*] Ao mirar uma carta ou poção, cada inimigo ou aliado mostra a probabilidade da IA com destaque no melhor alvo; a fogueira cooperativa oferece Mend com escolha de aliado.
-[*] Modelo cooperativo atualizado (400 partidas A10, 82.0% geral): 2P 60.6% (sem Fool 67.9%, com Fool 45.1%), 3P 91.0% (sem Fool 96.0%, com Fool 86.0%), 4P 100.0%.
-[*] O painel e os selos continuam visíveis em prévia cinza enquanto um aliado age; seleções simultâneas de cartas no coop não se sobrepõem mais.
-[*] Avisos e alertas movidos para baixo das recomendações para manter a linha clicável parada; corrigido o painel não encolher quando um aviso some.
-[*] Corrigida a troca de poções com cinto cheio nas recompensas (com previsão da troca) e reforçado o filtro de descartes sem sentido em recompensas, loja e eventos.
-[*] Corrigidos o deslocamento nas relíquias de baú e a sobreposição no menu de poções.
-[*] Adicionados fim de turno imediato em veneno letal seguro, proteção Violino + Ficha de aposta, bloqueio de Maldições no Espelho de Dolly e reavaliação silenciosa de recompensas de cartas puladas após obter uma relíquia.
 [/list]
 
 [hr][/hr]

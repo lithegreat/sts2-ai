@@ -1,7 +1,7 @@
 {
-  "title": "AI 辅助与自动打牌 | AI Helper & Auto-Play",
+  "title": "AI 辅助与自动打牌（单人&联机） | AI Helper & Auto-Play (Solo & Co-op)",
   "visibility": "public",
-  "changeNote": "中文：\n- 新增贴合游戏原版卡牌奖励界面画风的“尖塔”HUD 主题（羊皮卷弧线丝带标题栏与右耳折叠扣、双层破边外框与深色内底、碧青/鎏金奖励条、尖头六边形按钮及原版分语言字体），同时保留原版“经典”UI；新用户默认尖塔风格，已有旧版设置的老用户自动保持经典风格，可在标题栏一键切换\n- 优化手绘墨线高亮框抗锯齿与采样精度，消除旋转手牌与圆角处的锯齿感\n- 修复拖拽手牌时高亮框与角标消失的问题\n\nEnglish:\n- Added a Slay the Spire 2 Card Reward-styled Spire HUD theme (curved parchment ribbon banner with right-ear collapse clasp, two-layer torn-edge reward frame & dark backing, teal/gold reward rows, pointed hexagonal buttons, and localized game fonts) while preserving the Classic UI; fresh installs default to Spire, existing users stay on Classic, switch anytime from the header\n- Improved hand-drawn highlight frame antialiasing and curve density to remove jagged edges on rotated cards and corners\n- Fixed the highlight frame and probability tag disappearing while dragging a hand card",
+  "changeNote": "中文：\n- 修复多人联机（尤其 4 人房）多处卡住不再行动的问题\n- 队友选牌或建议让先时灰色预览，最多等 10 秒，按 F7 可跳过\n- 联机投票后静默等待队友，不再重复点击、刷地图 Ping 或覆盖你手动选的路线\n- AI 计算更快、内存占用更低\n\nEnglish:\n- Fixed several co-op hangs, especially with 4 players\n- Greyed preview while a teammate chooses cards or should go first; waits up to 10s, F7 to skip\n- After voting in co-op, auto-play waits quietly: no re-clicking, map ping spam or overriding your manual pick\n- Faster AI with lower memory use",
   "tags": [
     "QoL"
   ],

@@ -1,52 +1,52 @@
 {
   "english": {
-    "title": "AI Helper & Auto-Play",
+    "title": "AI Helper & Auto-Play (Solo & Co-op)",
     "descriptionFile": "description.english.txt",
-    "changeNote": "- Added a Slay the Spire 2 Card Reward-styled Spire HUD theme (curved parchment ribbon banner with right-ear collapse clasp, two-layer torn-edge reward frame & dark backing, teal/gold reward rows, pointed hexagonal buttons, and localized game fonts) while preserving the Classic UI; fresh installs default to Spire, existing users stay on Classic, switch anytime from the header\n- Improved hand-drawn highlight frame antialiasing and curve density to remove jagged edges on rotated cards and corners\n- Fixed the highlight frame and probability tag disappearing while dragging a hand card"
+    "changeNote": "- Fixed several co-op hangs, especially with 4 players\n- Greyed preview while a teammate chooses cards or should go first; waits up to 10s, F7 to skip\n- After voting in co-op, auto-play waits quietly: no re-clicking, map ping spam or overriding your manual pick\n- Faster AI with lower memory use"
   },
   "schinese": {
-    "title": "AI 辅助与自动打牌",
+    "title": "AI 辅助与自动打牌（单人&联机）",
     "descriptionFile": "description.schinese.txt",
-    "changeNote": "- 新增贴合游戏原版卡牌奖励界面画风的“尖塔”HUD 主题（羊皮卷弧线丝带标题栏与右耳折叠扣、双层破边外框与深色内底、碧青/鎏金奖励条、尖头六边形按钮及原版分语言字体），同时保留原版“经典”UI；新用户默认尖塔风格，已有旧版设置的老用户自动保持经典风格，可在标题栏一键切换\n- 优化手绘墨线高亮框抗锯齿与采样精度，消除旋转手牌与圆角处的锯齿感\n- 修复拖拽手牌时高亮框与角标消失的问题"
+    "changeNote": "- 修复多人联机（尤其 4 人房）多处卡住不再行动的问题\n- 队友选牌或建议让先时灰色预览，最多等 10 秒，按 F7 可跳过\n- 联机投票后静默等待队友，不再重复点击、刷地图 Ping 或覆盖你手动选的路线\n- AI 计算更快、内存占用更低"
   },
   "tchinese": {
-    "title": "AI 輔助與自動打牌",
+    "title": "AI 輔助與自動打牌（單人&連線）",
     "descriptionFile": "description.tchinese.txt",
-    "changeNote": "- 新增貼合遊戲原版卡牌獎勵介面畫風的「尖塔」HUD 主題（羊皮卷弧線絲帶標題列與右耳折疊扣、雙層破邊外框與深色內底、碧青/鎏金獎勵條、尖頭六邊形按鈕及原版分語言字體），同時保留原版「經典」UI；新使用者預設尖塔風格，已有舊版設定的老使用者自動維持經典風格，可於標題列一鍵切換\n- 優化手繪墨線高亮框抗鋸齒與取樣精度，消除旋轉手牌與圓角處的鋸齒感\n- 修復拖曳手牌時高亮框與角標消失的問題"
+    "changeNote": "- 修復多人連線（尤其 4 人房）多處卡住不再行動的問題\n- 隊友選牌或建議讓先時灰色預覽，最多等 10 秒，按 F7 可跳過\n- 連線投票後靜默等待隊友，不再重複點擊、狂按地圖 Ping 或覆蓋你手動選的路線\n- AI 運算更快、記憶體佔用更低"
   },
   "japanese": {
-    "title": "AI アシスト＆自動プレイ",
+    "title": "AI アシスト＆自動プレイ（ソロ＆マルチ）",
     "descriptionFile": "description.japanese.txt",
-    "changeNote": "- ゲーム本来のカード報酬画面に合わせた「尖塔」HUDテーマを追加（湾曲した羊皮紙リボン＆右耳折りたたみボタン、二層破れ縁パネル、青緑/金色の報酬バー、六角形ボタン、各言語の公式フォント）。従来の「標準」UIも残し、新規は尖塔・既存ユーザーは標準を維持（タイトルバーでいつでも切替可）\n- 手描き強調枠のアンチエイリアスと曲線密度を改善し、回転した手札や角のギザギザを解消\n- 手札をドラッグ中に強調枠と確率バッジが消える不具合を修正"
+    "changeNote": "- マルチプレイ（特に4人）で進行が止まる複数の不具合を修正\n- 味方のカード選択中や味方を先に行動させる提案時はグレー表示で最大10秒待機（F7でスキップ）\n- マルチの投票後は静かに味方を待機し、連打・マップPing連発・手動で選んだルートの上書きをしないように\n- AIの計算が高速化し、メモリ使用量も削減"
   },
   "koreana": {
-    "title": "AI 도우미 & 자동 플레이",
+    "title": "AI 도우미 & 자동 플레이 (싱글&멀티)",
     "descriptionFile": "description.koreana.txt",
-    "changeNote": "- 게임 카드 보상 화면 화풍의 '첨탑' HUD 테마 추가(곡선 양피지 리본과 오른쪽 끝 접기 버튼, 이중 테두리 보상 패널, 청록/금색 보상 바, 육각형 버튼, 언어별 게임 폰트). 기존 '기본' UI도 유지하며 신규 사용자는 첨탑, 기존 사용자는 기본을 유지(상단에서 즉시 전환 가능)\n- 손그림 강조 테두리의 안티앨리어싱과 곡선 밀도를 개선해 회전된 카드와 모서리의 계단 현상 제거\n- 손패 카드를 드래그할 때 강조 테두리와 배지가 사라지던 문제 수정"
+    "changeNote": "- 멀티플레이(특히 4인)에서 진행이 멈추는 여러 문제 수정\n- 동료가 카드를 고르거나 먼저 행동하길 권할 때 회색 미리보기로 최대 10초 대기(F7로 건너뛰기)\n- 멀티 투표 후에는 조용히 동료를 기다리며, 반복 클릭·지도 핑 도배·직접 고른 경로 덮어쓰기를 하지 않음\n- AI 계산이 더 빨라지고 메모리 사용량 감소"
   },
   "russian": {
-    "title": "ИИ-помощник и автоигра",
+    "title": "ИИ-помощник и автоигра (соло и кооп)",
     "descriptionFile": "description.russian.txt",
-    "changeNote": "- Добавлена тема HUD «Шпиль» в стиле экрана наград игры (изогнутая пергаментная лента с кнопкой сворачивания на правом крае, двойная рамка панели наград, бирюзовые/золотые строки, шестиугольные кнопки и шрифты игры) с сохранением классического UI; у новых пользователей включён «Шпиль», у прежних сохраняется классика, переключение в заголовке\n- Улучшено сглаживание и плотность кривой рукописной рамки подсветки (убраны лесенки на повёрнутых картах)\n- Исчезновение подсветки и метки при перетаскивании карты из руки исправлено"
+    "changeNote": "- Исправлено несколько зависаний в кооперативе, особенно вчетвером\n- Пока союзник выбирает карты или должен ходить первым, показывается серый предпросмотр; ожидание до 10 с, F7 — пропустить\n- После голосования в кооперативе автоигра спокойно ждёт: без повторных кликов, спама пингами и смены вашего выбора\n- ИИ работает быстрее и занимает меньше памяти"
   },
   "german": {
-    "title": "KI-Helfer & Auto-Play",
+    "title": "KI-Helfer & Auto-Play (Solo & Koop)",
     "descriptionFile": "description.german.txt",
-    "changeNote": "- Neues HUD-Design „Turm“ im Stil des Kartenbelohnungs-Bildschirms (geschwungenes Pergamentband mit Klapp-Button am rechten Zipfel, zweischichtiger Belohnungsrahmen, türkise/goldene Zeilen, sechseckige Buttons und Spielschriftarten) neben dem klassischen UI; Neuinstallationen nutzen „Turm“, bestehende Nutzer bleiben bei „Klassisch“, jederzeit umschaltbar\n- Kantenglättung und Kurvendichte des handgezeichneten Rahmens verbessert (keine Treppeneffekte mehr an gedrehten Karten)\n- Fehler behoben, durch den Rahmen und Marke beim Ziehen einer Handkarte verschwanden"
+    "changeNote": "- Mehrere Hänger im Koop behoben, besonders zu viert\n- Graue Vorschau, während ein Mitspieler Karten wählt oder zuerst spielen sollte; maximal 10 s Wartezeit, F7 überspringt\n- Nach einer Abstimmung im Koop wartet das Auto-Play still: kein erneutes Klicken, kein Ping-Spam, deine manuelle Wahl bleibt\n- Schnellere KI mit weniger Speicherverbrauch"
   },
   "french": {
-    "title": "Assistant IA & Auto-Play",
+    "title": "Assistant IA & Auto-Play (Solo & Coop)",
     "descriptionFile": "description.french.txt",
-    "changeNote": "- Ajout du thème HUD « Tour » inspiré de l'écran de récompenses de cartes (ruban parchemin courbé avec bouton de repli sur l'extrémité droite, double cadre de récompense, barres turquoise/or, boutons hexagonaux et polices du jeu) tout en conservant l'UI classique ; « Tour » par défaut pour les nouveaux utilisateurs, classique conservé pour les anciens, bascule depuis l'en-tête\n- Anticrénelage et finesse du tracé améliorés pour le cadre doré fait main sur les cartes inclinées et les coins\n- Correction de la disparition du cadre et du badge lors du glisser-déposer d'une carte en main"
+    "changeNote": "- Correction de plusieurs blocages en coop, surtout à 4 joueurs\n- Aperçu grisé pendant qu'un allié choisit des cartes ou devrait jouer en premier ; attente de 10 s maximum, F7 pour passer\n- Après un vote en coop, le jeu automatique attend sans recliquer, spammer les pings ni écraser votre choix manuel\n- IA plus rapide et moins gourmande en mémoire"
   },
   "spanish": {
-    "title": "Asistente IA y Juego Automático",
+    "title": "Asistente IA y Juego Automático (Solo y Cooperativo)",
     "descriptionFile": "description.spanish.txt",
-    "changeNote": "- Añadido el tema de HUD «Torre» al estilo de la pantalla de recompensas de cartas (cinta de pergamino curva con botón de plegado en el extremo derecho, marco doble de recompensa, filas turquesa/doradas, botones hexagonales y fuentes del juego) manteniendo la UI clásica; nuevos usuarios empiezan en «Torre», usuarios existentes conservan «Clásico», cambio instantáneo en la cabecera\n- Mejorado el antialiasing y la suavidad del marco dorado dibujado a mano en cartas giradas y esquinas\n- Corregido que el marco y la etiqueta desaparecieran al arrastrar una carta de la mano"
+    "changeNote": "- Corregidos varios bloqueos en cooperativo, sobre todo con 4 jugadores\n- Vista previa en gris mientras un aliado elige cartas o debería jugar primero; espera máxima de 10 s, F7 para saltar\n- Tras votar en cooperativo, el juego automático espera sin repetir clics, saturar de pings ni sobrescribir tu elección manual\n- IA más rápida y con menor uso de memoria"
   },
   "brazilian": {
-    "title": "Assistente IA e Jogo Automático",
+    "title": "Assistente IA e Jogo Automático (Solo e Cooperativo)",
     "descriptionFile": "description.brazilian.txt",
-    "changeNote": "- Adicionado o tema de HUD «Torre» no estilo da tela de recompensas de cartas (faixa de pergaminho curva com botão de recolher na ponta direita, moldura dupla de recompensa, linhas turquesa/douradas, botões hexagonais e fontes do jogo) mantendo a UI clássica; novos usuários usam «Torre», usuários existentes mantêm «Clássico», troca direta no cabeçalho\n- Melhorados o antialiasing e a suavidade da moldura dourada feita à mão em cartas inclinadas e cantos\n- Corrigido o desaparecimento da moldura e do selo ao arrastar uma carta da mão"
+    "changeNote": "- Corrigidos vários travamentos no cooperativo, principalmente com 4 jogadores\n- Prévia em cinza enquanto um aliado escolhe cartas ou deveria jogar primeiro; espera de até 10 s, F7 para pular\n- Depois de votar no cooperativo, o jogo automático espera sem clicar de novo, lotar o mapa de pings ou trocar sua escolha manual\n- IA mais rápida e com menor uso de memória"
   }
 }

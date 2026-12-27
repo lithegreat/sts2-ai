@@ -1,4 +1,4 @@
-[h1]KI-Helfer & Auto-Play[/h1]
+[h1]KI-Helfer & Auto-Play (Solo & Koop)[/h1]
 
 Ein KI-Assistent, der Züge vorschlägt oder automatisch für dich spielt. Einfach abonnieren und spielen — keine zusätzliche Software nötig.
 
@@ -53,22 +53,18 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 
 [hr][/hr]
 [h2]Neueste Updates[/h2]
+[b]v0.3.3[/b]
+[list]
+[*] Mehrere Hänger im Koop behoben (besonders zu viert), u. a. Festhängen bei „Mitspieler handelt gerade“ und keine Reaktion mehr, wenn ein Mitspieler direkt nach deiner Kartenwahl den Kampf beendete.
+[*] Während ein Mitspieler im Kampf Karten wählt oder zuerst spielen sollte, wartet eine graue Vorschau maximal 10 s; [b]F7[/b] oder ein Klick auf einen Vorschlag überspringt.
+[*] Nach Abstimmungen auf der Karte, bei gemeinsamen Ereignissen oder Truhen-Relikten wartet das Auto-Play still, ohne erneutes Klicken, Ping-Spam oder Überschreiben deiner Wahl; Abstimmungsanimationen pausieren es nicht mehr.
+[*] Schnellere KI mit deutlich weniger Speicherverbrauch.
+[/list]
 [b]v0.3.2[/b]
 [list]
 [*] Neues HUD-Design [b]Turm[/b] im Stil des Kartenbelohnungs-Bildschirms hinzugefügt (geschwungenes Pergamentband mit Klapp-Button am rechten Zipfel, zweischichtiger Belohnungsrahmen mit dunklem Innenfeld, türkise/goldene Zeilen, sechseckige Buttons und lokalisierte Spielschriftarten) neben dem originalen [b]Klassisch[/b]-UI. Neuinstallationen starten mit „Turm“, bestehende Nutzer mit gespeicherten Einstellungen bleiben bei „Klassisch“; jederzeit in der Titelleiste umschaltbar.
 [*] Kantenglättung und Kurvendichte des handgezeichneten Hervorhebungsrahmens verbessert, um Treppeneffekte an gedrehten Handkarten und Ecken zu beseitigen.
 [*] Fehler behoben, durch den Rahmen und Prozentmarke beim Ziehen einer Handkarte verschwanden.
-[/list]
-[b]v0.3.1[/b]
-[list]
-[*] Der beste Zug wird mit einem handgezeichneten Gold-Tintenkreis markiert (bei Handkarten natürlich von darüberliegenden Karten verdeckt); empfohlene Trank-Abwürfe markieren das Symbol rot.
-[*] Beim Anvisieren einer Karte oder eines Tranks erscheinen Wahrscheinlichkeiten auf jedem Ziel mit Hervorhebung des besten Ziels; Koop-Rastplätze unterstützen Mend-Heilung mit Zielauswahl.
-[*] Aktualisiertes Koop-Modell (400 A10-Spiele, 82.0% gesamt): 2P 60.6% (ohne Fool 67.9%, mit Fool 45.1%), 3P 91.0% (ohne Fool 96.0%, mit Fool 86.0%), 4P 100.0%.
-[*] Panel und Marken bleiben während Zügen von Mitspielern als graue Vorschau sichtbar; gleichzeitige Koop-Kartenauswahlen überdecken sich nicht mehr.
-[*] Hinweise und Warnungen stehen jetzt unter den Empfehlungen, damit Klickziele stabil bleiben; Panel schrumpft nach Ausblenden wieder korrekt.
-[*] Trank-Tausch bei vollem Gürtel in Belohnungen inkl. Tausch-Siegquotenprognose behoben und sinnlose Trank-Abwürfe in Belohnungen, Shop und Ereignissen weiter gefiltert.
-[*] Versatz von Rahmen/Marke bei Schatztruhen-Relikten sowie Überlappung im Trank-Popup behoben.
-[*] Sicheres sofortiges Zugende bei tödlichem Gift, Fiddle + Gambling-Chip-Schutz, Dollys-Spiegel-Fluchverbot und Vorab-Neubewertung übersprungener Kartenbelohnungen nach Reliktfund ergänzt.
 [/list]
 
 [hr][/hr]

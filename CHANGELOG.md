@@ -10,7 +10,31 @@
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-27
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 创意工坊标题标明支持单人与联机。
+- 修复多人联机（尤其是 4 人房）多处卡住的问题：卡在“队友操作中，别急”不再行动；本地刚选完牌时队友结束战斗后整局不再响应；队友在宝箱房拿到带选牌效果的遗物时本地无法继续。
+- 队友在战斗中选牌（打牌、药水、遗物/能力触发）或模型建议让先时，面板灰色预览并最多等待 10 秒，超时自动继续，按 `F7` 或点击推荐行可立即跳过。
+- 地图、共享事件与宝箱遗物投票后静默等待队友，不再反复点击、刷地图 Ping、改投或覆盖你手动选的路线。
+- 事件分票与宝箱猜拳动画期间不再空点按钮导致自动模式暂停。
+- AI 计算更快、更省内存：内置模型加载内存减少一半以上，战斗中单次计算耗时约减少四成。
+
+**English**
+- The Workshop title now states Solo and Co-op support.
+- Fixed several co-op hangs (especially with 4 players): getting stuck on "Teammate is acting, hold on."; no response for the rest of the run after a teammate ended combat right after your card selection; being unable to proceed while a teammate picked cards from a treasure relic.
+- While a teammate chooses cards in combat (from cards, potions, relics or powers) or the AI suggests letting them go first, the panel shows a greyed preview and waits up to 10s, then continues; press `F7` or click a suggestion to skip.
+- After voting on the map, a shared event or a treasure relic, auto-play now waits quietly instead of re-clicking, spamming map pings, switching its vote or overriding your manual pick.
+- Auto-play no longer pauses itself by clicking disabled buttons during split-vote and treasure rock-paper-scissors animations.
+- Faster and lighter AI: the bundled models use less than half the loading memory, and each in-combat prediction is about 40% faster.
+
 ### 开发者变更
+- 推理引擎：Transformer Block 的 int8 权重常驻内存，SIMD 寄存器内即时解包（W8A32），`.snm` 格式不变。i5-14600KF 实测 IRONCLAD v2.2 加载分配 80.7 → 38.2 MB、单帧 12.4 → 6.7 ms。
+- 联机等待与投票逻辑见下方 0.3.3-rc.1 ～ rc.3。
+- 新增 `scripts/launch_local_coop.py` 本地 ENet 联机测试脚本与 Sidecar 控制模块自动化设计文档。
+- `release.py` 上传时把源 `workshop.json` 的标题同步到工坊工作区。
 - 训练与模组解耦：`.snm` 导出器与代码生成器移到新包 `python/sts2_export`（命令改为 `python -m sts2_export.<模块>`），模组端不再引用训练包 `sts2_rl`。
 - `coop_gate` 把选中的合作模型写入发布清单 `artifacts/coop_release.json`，打包与发版脚本只读清单（没有清单时使用固定的 Universal 权重；清单过期则报错），新增 `--coop-manifest`。
 - 自动驾驶不再写入 `dist/`，试玩新模型需运行 `package_player_mod.py`。

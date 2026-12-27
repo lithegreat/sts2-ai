@@ -1,4 +1,4 @@
-[h1]Assistant IA & Auto-Play[/h1]
+[h1]Assistant IA & Auto-Play (Solo & Coop)[/h1]
 
 Un assistant IA capable de suggérer des coups ou de jouer automatiquement à votre place. Abonnez-vous et jouez — aucun logiciel externe requis.
 
@@ -53,22 +53,18 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 
 [hr][/hr]
 [h2]Mises à jour récentes[/h2]
+[b]v0.3.3[/b]
+[list]
+[*] Correction de plusieurs blocages en coop (surtout à 4), dont l'état figé « Un allié joue » et l'absence de réaction quand un allié terminait le combat juste après votre sélection de cartes.
+[*] Pendant qu'un allié choisit des cartes en combat ou devrait jouer en premier, un aperçu grisé attend 10 s maximum ; [b]F7[/b] ou un clic sur une suggestion permet de passer.
+[*] Après un vote sur la carte, un événement partagé ou une relique de coffre, le jeu automatique attend sans recliquer, spammer les pings ni écraser votre choix ; les animations de vote ne le mettent plus en pause.
+[*] IA plus rapide et bien moins gourmande en mémoire.
+[/list]
 [b]v0.3.2[/b]
 [list]
 [*] Ajout du thème HUD [b]Tour[/b] inspiré de l'écran de récompenses de cartes (ruban parchemin courbé avec bouton de repli sur l'extrémité droite, double cadre de récompense avec fond sombre, barres turquoise/or, boutons hexagonaux et polices du jeu) tout en conservant l'interface [b]Classique[/b]. Les nouvelles installations démarrent en « Tour » tandis que les utilisateurs existants conservent « Classique » ; bascule en direct depuis l'en-tête.
 [*] Anticrénelage et finesse du tracé améliorés pour le cadre doré fait main sur les cartes inclinées et les coins.
 [*] Correction de la disparition du cadre doré et du badge de probabilité lors du glisser-déposer d'une carte en main.
-[/list]
-[b]v0.3.1[/b]
-[list]
-[*] Le meilleur coup est entouré d'un trait doré à l'encre fait main (naturellement recouvert par les cartes de main au-dessus) ; l'abandon conseillé d'une potion encadre son icône en rouge.
-[*] Viser une carte ou une potion affiche les probabilités sur chaque ennemi ou allié avec la meilleure cible mise en avant ; le feu de camp coop gère Mend avec choix de cible.
-[*] Modèle coopératif mis à jour (400 parties A10, 82.0% au total) : 2P 60.6% (sans Fool 67.9%, avec Fool 45.1%), 3P 91.0% (sans Fool 96.0%, avec Fool 86.0%), 4P 100.0%.
-[*] Le panneau et les badges restent affichés en aperçu grisé pendant qu'un allié joue ; les sélections de cartes simultanées en coop ne se masquent plus.
-[*] Alertes et avis d'alliés déplacés sous les recommandations pour garder la ligne cliquable fixe ; correction du panneau qui ne se rétrécissait pas ensuite.
-[*] Correction de l'échange de potions ceinture pleine dans les récompenses avec estimation de l'échange, et filtrage renforcé des abandons inutiles (récompenses, boutique, événements).
-[*] Correction du décalage sur les reliques de coffre et du chevauchement dans le menu de potion.
-[*] Ajout de la fin de tour instantanée sur poison létal sûr, protection Violon + Jeton de pari, blocage de copie de malédiction sur Miroir de Dolly et réévaluation silencieuse des récompenses de cartes passées après une relique.
 [/list]
 
 [hr][/hr]
