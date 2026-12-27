@@ -26,7 +26,7 @@
   - `F9`：切换自动出牌速度（`0.10s` – `2.50s`）
   - `F10`：折叠 / 展开面板（按住标题栏拖动，双击复位）
 
-完整安装、面板说明与常见问答见 **[docs/GUIDE.md](./docs/GUIDE.md)**。
+完整安装、面板说明与常见问答见 **[在线玩家教程（GitHub Pages）](https://lithegreat.github.io/sts2-ai/)**（MkDocs 源文档：[`site/docs/`](site/docs/)）或 **[docs/GUIDE.md](./docs/GUIDE.md)**。
 
 ## 开发者与训练快速入口
 

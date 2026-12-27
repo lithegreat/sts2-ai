@@ -1,0 +1,113 @@
+site_name: 《杀戮尖塔 2》AI 助手说明书
+site_description: 《杀戮尖塔 2》AI 辅助与自动打牌（单人 & 联机）玩家使用说明书与入门教程
+site_url: https://lithegreat.github.io/sts2-ai/
+repo_url: https://github.com/lithegreat/sts2-ai
+repo_name: lithegreat/sts2-ai
+edit_uri: edit/main/site/docs/
+
+docs_dir: site/docs
+site_dir: dist/site
+
+theme:
+  name: material
+  language: zh
+  icon:
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: amber
+      accent: teal
+      toggle:
+        icon: material/brightness-4
+        name: 切换到浅色模式
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: amber
+      accent: teal
+      toggle:
+        icon: material/brightness-7
+        name: 切换到深色模式
+  features:
+    - navigation.tracking
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+extra_css:
+  - stylesheets/extra.css
+
+plugins:
+  - search
+  - i18n:
+      docs_structure: suffix
+      fallback_to_default: true
+      reconfigure_material: true
+      reconfigure_search: true
+      languages:
+        - locale: zh
+          default: true
+          name: 简体中文
+          build: true
+          site_name: 《杀戮尖塔 2》AI 助手说明书
+        - locale: en
+          name: English
+          build: true
+          site_name: STS2 AI Helper Manual
+          site_description: Player manual and quickstart guide for Slay the Spire 2 AI Helper & Auto-Play (Solo & Co-op)
+          nav_translations:
+            欢迎使用: Welcome
+            新手入门: Quick Start
+            安装与准备: Install & Setup
+            第一局怎么用（按键与模式）: First Run (Controls & Modes)
+            使用说明书: User Manual
+            看懂面板、角标与金圈: Reading the Panel & Highlights
+            看懂选牌与商店收益: Reading Win-Rate Numbers
+            和朋友联机怎么用: Playing Co-op with Friends
+            参考与帮助: Reference & Help
+            AI 实力参考: AI Strength Guide
+            常见问题与排查: FAQ & Troubleshooting
+            更新记录与致谢: Updates & Credits
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.keys
+  - pymdownx.tabbed:
+      alternate_style: true
+
+nav:
+  - 欢迎使用: index.md
+  - 新手入门:
+      - 安装与准备: install.md
+      - 第一局怎么用（按键与模式）: controls.md
+  - 使用说明书:
+      - 看懂面板、角标与金圈: hud.md
+      - 看懂选牌与商店收益: win-rate-estimates.md
+      - 和朋友联机怎么用: coop.md
+  - 参考与帮助:
+      - AI 实力参考: win-rates.md
+      - 常见问题与排查: faq.md
+      - 更新记录与致谢: changelog.md
+
+extra:
+  social:
+    - icon: fontawesome/brands/steam
+      link: https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880
+      name: Steam Workshop
+    - icon: fontawesome/brands/github
+      link: https://github.com/lithegreat/sts2-ai
+      name: GitHub

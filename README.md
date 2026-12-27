@@ -26,7 +26,7 @@ An in-game **AI advisor & auto-play mod (`Sts2AiAutoPlay`)** and open-source **m
   - `F9`: Change auto-play speed (`0.10s` – `2.50s`)
   - `F10`: Collapse / expand the AI panel (drag header to move, double-click to reset)
 
-Full player walkthrough & FAQ: **[docs/GUIDE.md](./docs/GUIDE.md)**.
+Full player walkthrough & FAQ: **[GitHub Pages Player Guide](https://lithegreat.github.io/sts2-ai/)** (MkDocs source: [`site/docs/`](site/docs/)) · **[docs/GUIDE.md](./docs/GUIDE.md)**.
 
 ## For Developers & Trainers
 
