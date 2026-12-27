@@ -63,7 +63,7 @@
 1. **严格 POMDP（公平观测）**
    - `Sts2Rl.SpireObs` 仅读取玩家 UI 可见的白名单字段（手牌、血量、敌人意图、公开牌堆多重集、地图以及联机队友可见状态与投票）；严禁读取随机数种子、抽牌顺序、未揭示事件或未来掉落。
 2. **PyTorch 与纯 .NET 9（`.snm`）数值对齐**
-   - `python/sts2_export/export_spirenet.py` 导出的 int8 / FP16 `.snm` 文件由 `src/Sts2Rl.Inference/SpireNet/` 加载执行，涵盖全 6 角色 v2.2 与多人 `coop_control_v1/v2` 控制模块，通过 `python/tests/test_spirenet_parity.py` 验证跨端数值一致。
+   - `python/sts2_export/export_spirenet.py` 导出的 int8 / FP16 `.snm` 文件由 `src/Sts2Rl.Inference/SpireNet/` 加载执行（Transformer Block 逐行 int8 权重直接常驻内存并在 SIMD 寄存器内即时解包 W8A32），涵盖全 6 角色 v2.2 与多人 `coop_control_v1/v2` 控制模块，通过 `python/tests/test_spirenet_parity.py` 验证跨端数值一致。
 3. **训练 / 评估种子域物理隔离**
    - 训练种子 `[0, 0x7FFFFFFF]` 与评估种子 `[0x80000000, 0xFFFFFFFF]` 按最高位互斥（见 `schemas/seed_domains_v1.json` 与 `python/sts2_rl/seeds.py`）。
 4. **玩家端纯托管安全边界**

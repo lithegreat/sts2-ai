@@ -154,11 +154,16 @@ public sealed partial class SpireNetModel
 
     private sealed class BlockWeights
     {
-        public required float[] FilmW, FilmB;
-        public required float[] QkvW, QkvB;
-        public required float[] ProjW, ProjB;
-        public required float[] Ff1W, Ff1B;
-        public required float[] Ff2W, Ff2B;
+        public required WeightMatrix FilmW;
+        public required float[] FilmB;
+        public required WeightMatrix QkvW;
+        public required float[] QkvB;
+        public required WeightMatrix ProjW;
+        public required float[] ProjB;
+        public required WeightMatrix Ff1W;
+        public required float[] Ff1B;
+        public required WeightMatrix Ff2W;
+        public required float[] Ff2B;
     }
 
     private readonly float[] _mergedIdTable; // (n_rows, d_id)
@@ -205,7 +210,8 @@ public sealed partial class SpireNetModel
         Dictionary<string, float[]> decF32,
         Dictionary<string, int[]> decI32,
         Dictionary<string, byte[]> decU8,
-        Dictionary<string, (float[] Data, int[] Shape)> tensors)
+        Dictionary<string, (float[] Data, int[] Shape)> tensors,
+        Dictionary<string, WeightMatrix> int8Tensors)
     {
         Character = meta.TryGetProperty("character", out var ch) ? ch.GetString() ?? "" : "";
         RunName = meta.TryGetProperty("run", out var rn) ? rn.GetString() ?? "" : "";
@@ -278,6 +284,9 @@ public sealed partial class SpireNetModel
             ? t.Data
             : throw new InvalidDataException($"Missing tensor '{name}' in .snm file.");
         float[]? Opt(string name) => tensors.TryGetValue(name, out var t) ? t.Data : null;
+        WeightMatrix ReqMat(string name) => int8Tensors.TryGetValue(name, out var wm)
+            ? wm
+            : new WeightMatrix(Req(name));
 
         var idEntry = tensors["merged_id_table"];
         _mergedIdTable = idEntry.Data;
@@ -331,15 +340,15 @@ public sealed partial class SpireNetModel
         {
             _blocks[i] = new BlockWeights
             {
-                FilmW = Req($"blocks.{i}.film.weight"),
+                FilmW = ReqMat($"blocks.{i}.film.weight"),
                 FilmB = Req($"blocks.{i}.film.bias"),
-                QkvW = Req($"blocks.{i}.qkv.weight"),
+                QkvW = ReqMat($"blocks.{i}.qkv.weight"),
                 QkvB = Req($"blocks.{i}.qkv.bias"),
-                ProjW = Req($"blocks.{i}.proj.weight"),
+                ProjW = ReqMat($"blocks.{i}.proj.weight"),
                 ProjB = Req($"blocks.{i}.proj.bias"),
-                Ff1W = Req($"blocks.{i}.ff1.weight"),
+                Ff1W = ReqMat($"blocks.{i}.ff1.weight"),
                 Ff1B = Req($"blocks.{i}.ff1.bias"),
-                Ff2W = Req($"blocks.{i}.ff2.weight"),
+                Ff2W = ReqMat($"blocks.{i}.ff2.weight"),
                 Ff2B = Req($"blocks.{i}.ff2.bias"),
             };
         }
@@ -513,11 +522,24 @@ public sealed partial class SpireNetModel
         }
 
         var decoded = new float[tensorCount][];
+        var decodedInt8 = new WeightMatrix[tensorCount];
         Parallel.For(0, (int)tensorCount, ParallelOpts, i =>
         {
             DeferredTensor entry = entries[i];
-            float[] data = new float[entry.Numel];
             ReadOnlySpan<byte> src = memory.Span;
+            if (entry.Dtype == 2 && KeepResidentInt8(entry.Name))
+            {
+                int rows = entry.Shape[0];
+                ReadOnlySpan<Half> scalesHalf = MemoryMarshal.Cast<byte, Half>(src.Slice(entry.Offset, rows * 2));
+                float[] scales = new float[rows];
+                for (int r = 0; r < rows; r++) scales[r] = (float)scalesHalf[r];
+                sbyte[] q = new sbyte[entry.Numel];
+                MemoryMarshal.Cast<byte, sbyte>(src.Slice(entry.Offset + rows * 2, entry.Numel)).CopyTo(q);
+                decodedInt8[i] = new WeightMatrix(q, scales);
+                return;
+            }
+
+            float[] data = new float[entry.Numel];
             if (entry.Dtype == 0) // fp32
             {
                 MemoryMarshal.Cast<byte, float>(src.Slice(entry.Offset, entry.Numel * 4)).CopyTo(data);
@@ -539,12 +561,30 @@ public sealed partial class SpireNetModel
         });
 
         var tensors = new Dictionary<string, (float[] Data, int[] Shape)>((int)tensorCount, StringComparer.Ordinal);
+        var int8Tensors = new Dictionary<string, WeightMatrix>(StringComparer.Ordinal);
         for (int i = 0; i < entries.Length; i++)
         {
-            tensors[entries[i].Name] = (decoded[i], entries[i].Shape);
+            if (decodedInt8[i].IsInt8)
+            {
+                int8Tensors[entries[i].Name] = decodedInt8[i];
+            }
+            else
+            {
+                tensors[entries[i].Name] = (decoded[i], entries[i].Shape);
+            }
         }
 
-        return new SpireNetModel(meta, layout, decoder, decF32, decInt, decU8, tensors);
+        return new SpireNetModel(meta, layout, decoder, decF32, decInt, decU8, tensors, int8Tensors);
+    }
+
+    private static bool KeepResidentInt8(string name)
+    {
+        if (!name.StartsWith("blocks.", StringComparison.Ordinal)) return false;
+        return name.EndsWith(".film.weight", StringComparison.Ordinal)
+            || name.EndsWith(".qkv.weight", StringComparison.Ordinal)
+            || name.EndsWith(".proj.weight", StringComparison.Ordinal)
+            || name.EndsWith(".ff1.weight", StringComparison.Ordinal)
+            || name.EndsWith(".ff2.weight", StringComparison.Ordinal);
     }
 
     private static void DequantizeInt8Rows(

@@ -7,6 +7,28 @@ using System.Runtime.Intrinsics.X86;
 
 namespace Sts2Rl.Inference;
 
+internal readonly struct WeightMatrix
+{
+    public readonly float[]? FloatData;
+    public readonly sbyte[]? Int8Data;
+    public readonly float[]? RowScales;
+    public bool IsInt8 => Int8Data != null;
+
+    public WeightMatrix(float[] floatData)
+    {
+        FloatData = floatData;
+        Int8Data = null;
+        RowScales = null;
+    }
+
+    public WeightMatrix(sbyte[] int8Data, float[] rowScales)
+    {
+        FloatData = null;
+        Int8Data = int8Data;
+        RowScales = rowScales;
+    }
+}
+
 internal static class TensorOps
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -589,6 +611,440 @@ internal static class TensorOps
             for (int m = 0; m < nTokens; m++)
             {
                 float val = Dot(x.Slice(m * xStride, inDim), wo) + bo;
+                int ym = m * yStride + o;
+                if (addToOutput) y[ym] += val;
+                else y[ym] = val;
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<float> LoadInt8AsFloat256(ref sbyte src, nuint offset)
+    {
+        long bits = Unsafe.ReadUnaligned<long>(ref Unsafe.As<sbyte, byte>(ref Unsafe.Add(ref src, offset)));
+        return Avx.ConvertToVector256Single(
+            Avx2.ConvertToVector256Int32(Vector128.CreateScalarUnsafe(bits).AsSByte()));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
+    public static float DotInt8(ReadOnlySpan<float> a, ReadOnlySpan<sbyte> b)
+    {
+        int len = a.Length, i = 0;
+        float sum = 0f;
+        if (Avx2.IsSupported && Fma.IsSupported && Vector256.IsHardwareAccelerated && len >= 8)
+        {
+            ref float aRef = ref MemoryMarshal.GetReference(a);
+            ref sbyte bRef = ref MemoryMarshal.GetReference(b);
+            Vector256<float> acc0 = Vector256<float>.Zero;
+            Vector256<float> acc1 = Vector256<float>.Zero;
+            int limit16 = len - 16;
+            for (; i <= limit16; i += 16)
+            {
+                acc0 = Fma.MultiplyAdd(Vector256.LoadUnsafe(ref aRef, (nuint)i), LoadInt8AsFloat256(ref bRef, (nuint)i), acc0);
+                acc1 = Fma.MultiplyAdd(Vector256.LoadUnsafe(ref aRef, (nuint)(i + 8)), LoadInt8AsFloat256(ref bRef, (nuint)(i + 8)), acc1);
+            }
+            if (i <= len - 8)
+            {
+                acc0 = Fma.MultiplyAdd(Vector256.LoadUnsafe(ref aRef, (nuint)i), LoadInt8AsFloat256(ref bRef, (nuint)i), acc0);
+                i += 8;
+            }
+            sum = Vector256.Sum(acc0 + acc1);
+        }
+        else
+        {
+            int sbLen = Vector<sbyte>.Count;
+            int fLen = Vector<float>.Count;
+            if (Vector.IsHardwareAccelerated && len >= sbLen)
+            {
+                Vector<float> acc = Vector<float>.Zero;
+                int limit = len - sbLen;
+                for (; i <= limit; i += sbLen)
+                {
+                    var vsb = new Vector<sbyte>(b.Slice(i, sbLen));
+                    Vector.Widen(vsb, out Vector<short> s0, out Vector<short> s1);
+                    Vector.Widen(s0, out Vector<int> i0, out Vector<int> i1);
+                    Vector.Widen(s1, out Vector<int> i2, out Vector<int> i3);
+                    acc += new Vector<float>(a.Slice(i, fLen)) * Vector.ConvertToSingle(i0);
+                    acc += new Vector<float>(a.Slice(i + fLen, fLen)) * Vector.ConvertToSingle(i1);
+                    acc += new Vector<float>(a.Slice(i + 2 * fLen, fLen)) * Vector.ConvertToSingle(i2);
+                    acc += new Vector<float>(a.Slice(i + 3 * fLen, fLen)) * Vector.ConvertToSingle(i3);
+                }
+                sum = Vector.Sum(acc);
+            }
+        }
+        for (; i < len; i++) sum += a[i] * b[i];
+        return sum;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void LinearInto(
+        ReadOnlySpan<float> x, in WeightMatrix weight, float[] bias, Span<float> dst, int inDim, int outDim)
+    {
+        if (!weight.IsInt8)
+        {
+            LinearInto(x, weight.FloatData!, bias, dst, inDim, outDim);
+            return;
+        }
+        LinearIntoInt8(x, weight.Int8Data!, weight.RowScales!, bias, dst, inDim, outDim);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void LinearIntoInt8(
+        ReadOnlySpan<float> x, ReadOnlySpan<sbyte> qWeight, ReadOnlySpan<float> rowScales,
+        ReadOnlySpan<float> bias, Span<float> dst, int inDim, int outDim)
+    {
+        int o = 0;
+        if (Avx2.IsSupported && Fma.IsSupported && Vector256.IsHardwareAccelerated && inDim >= 8)
+        {
+            ref float xRef = ref MemoryMarshal.GetReference(x);
+            ref sbyte wBase = ref MemoryMarshal.GetReference(qWeight);
+            int limitK = inDim - 8;
+            int limitO = outDim - 3;
+            for (; o < limitO; o += 4)
+            {
+                ref sbyte w0 = ref Unsafe.Add(ref wBase, (nuint)(o * inDim));
+                ref sbyte w1 = ref Unsafe.Add(ref wBase, (nuint)((o + 1) * inDim));
+                ref sbyte w2 = ref Unsafe.Add(ref wBase, (nuint)((o + 2) * inDim));
+                ref sbyte w3 = ref Unsafe.Add(ref wBase, (nuint)((o + 3) * inDim));
+                Vector256<float> acc0 = Vector256<float>.Zero, acc1 = Vector256<float>.Zero;
+                Vector256<float> acc2 = Vector256<float>.Zero, acc3 = Vector256<float>.Zero;
+                int k = 0;
+                for (; k <= limitK; k += 8)
+                {
+                    nuint uk = (nuint)k;
+                    Vector256<float> xv = Vector256.LoadUnsafe(ref xRef, uk);
+                    acc0 = Fma.MultiplyAdd(xv, LoadInt8AsFloat256(ref w0, uk), acc0);
+                    acc1 = Fma.MultiplyAdd(xv, LoadInt8AsFloat256(ref w1, uk), acc1);
+                    acc2 = Fma.MultiplyAdd(xv, LoadInt8AsFloat256(ref w2, uk), acc2);
+                    acc3 = Fma.MultiplyAdd(xv, LoadInt8AsFloat256(ref w3, uk), acc3);
+                }
+                float s0 = Vector256.Sum(acc0), s1 = Vector256.Sum(acc1), s2 = Vector256.Sum(acc2), s3 = Vector256.Sum(acc3);
+                for (; k < inDim; k++)
+                {
+                    nuint uk = (nuint)k;
+                    float xk = Unsafe.Add(ref xRef, uk);
+                    s0 += xk * Unsafe.Add(ref w0, uk);
+                    s1 += xk * Unsafe.Add(ref w1, uk);
+                    s2 += xk * Unsafe.Add(ref w2, uk);
+                    s3 += xk * Unsafe.Add(ref w3, uk);
+                }
+                dst[o] = s0 * rowScales[o] + bias[o];
+                dst[o + 1] = s1 * rowScales[o + 1] + bias[o + 1];
+                dst[o + 2] = s2 * rowScales[o + 2] + bias[o + 2];
+                dst[o + 3] = s3 * rowScales[o + 3] + bias[o + 3];
+            }
+        }
+        for (; o < outDim; o++)
+        {
+            dst[o] = DotInt8(x, qWeight.Slice(o * inDim, inDim)) * rowScales[o] + bias[o];
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void LinearBatchRange(
+        ReadOnlySpan<float> x, int xStride,
+        in WeightMatrix weight,
+        ReadOnlySpan<float> bias,
+        Span<float> y, int yStride,
+        int nTokens, int inDim,
+        int oStart, int oEnd,
+        bool addToOutput)
+    {
+        if (!weight.IsInt8)
+        {
+            LinearBatchRange(x, xStride, weight.FloatData!, bias, y, yStride, nTokens, inDim, oStart, oEnd, addToOutput);
+            return;
+        }
+        LinearBatchRangeInt8(x, xStride, weight.Int8Data!, weight.RowScales!, bias, y, yStride, nTokens, inDim, oStart, oEnd, addToOutput);
+    }
+
+    /// <summary>
+    /// W8A32 tiled 3-output x 4-token SIMD GEMM for symmetric per-row int8 weights:
+    /// Y[m, o] = (addToOutput ? Y[m, o] : 0) + rowScales[o] * dot(X[m, 0..inDim], Q[o, 0..inDim]) + bias[o].
+    /// Unpacks each 8-byte int8 weight slice once in registers and reuses it across 4 tokens,
+    /// cutting weight memory traffic by 4x with zero extra quantization error.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void LinearBatchRangeInt8(
+        ReadOnlySpan<float> x, int xStride,
+        ReadOnlySpan<sbyte> qWeight,
+        ReadOnlySpan<float> rowScales,
+        ReadOnlySpan<float> bias,
+        Span<float> y, int yStride,
+        int nTokens, int inDim,
+        int oStart, int oEnd,
+        bool addToOutput)
+    {
+        bool hasBias = !bias.IsEmpty;
+        int o = oStart;
+
+        if (Avx2.IsSupported && Fma.IsSupported && Vector256.IsHardwareAccelerated && inDim >= 8)
+        {
+            ref float xBase = ref MemoryMarshal.GetReference(x);
+            ref sbyte wBase = ref MemoryMarshal.GetReference(qWeight);
+            ref float yBase = ref MemoryMarshal.GetReference(y);
+            int limitO3 = oEnd - 2;
+            int limitM4 = nTokens - 3;
+            int limitK8 = inDim - 8;
+
+            for (; o < limitO3; o += 3)
+            {
+                ref sbyte w0 = ref Unsafe.Add(ref wBase, (nuint)(o * inDim));
+                ref sbyte w1 = ref Unsafe.Add(ref wBase, (nuint)((o + 1) * inDim));
+                ref sbyte w2 = ref Unsafe.Add(ref wBase, (nuint)((o + 2) * inDim));
+                float sc0 = rowScales[o], sc1 = rowScales[o + 1], sc2 = rowScales[o + 2];
+                float b0 = hasBias ? bias[o] : 0f;
+                float b1 = hasBias ? bias[o + 1] : 0f;
+                float b2 = hasBias ? bias[o + 2] : 0f;
+
+                int m = 0;
+                for (; m < limitM4; m += 4)
+                {
+                    ref float x0 = ref Unsafe.Add(ref xBase, (nuint)(m * xStride));
+                    ref float x1 = ref Unsafe.Add(ref xBase, (nuint)((m + 1) * xStride));
+                    ref float x2 = ref Unsafe.Add(ref xBase, (nuint)((m + 2) * xStride));
+                    ref float x3 = ref Unsafe.Add(ref xBase, (nuint)((m + 3) * xStride));
+
+                    Vector256<float> a00 = Vector256<float>.Zero, a01 = Vector256<float>.Zero, a02 = Vector256<float>.Zero;
+                    Vector256<float> a10 = Vector256<float>.Zero, a11 = Vector256<float>.Zero, a12 = Vector256<float>.Zero;
+                    Vector256<float> a20 = Vector256<float>.Zero, a21 = Vector256<float>.Zero, a22 = Vector256<float>.Zero;
+                    Vector256<float> a30 = Vector256<float>.Zero, a31 = Vector256<float>.Zero, a32 = Vector256<float>.Zero;
+
+                    int k = 0;
+                    for (; k <= limitK8; k += 8)
+                    {
+                        nuint uk = (nuint)k;
+                        Vector256<float> wv0 = LoadInt8AsFloat256(ref w0, uk);
+                        Vector256<float> wv1 = LoadInt8AsFloat256(ref w1, uk);
+                        Vector256<float> wv2 = LoadInt8AsFloat256(ref w2, uk);
+
+                        Vector256<float> xv0 = Vector256.LoadUnsafe(ref x0, uk);
+                        a00 = Fma.MultiplyAdd(xv0, wv0, a00);
+                        a01 = Fma.MultiplyAdd(xv0, wv1, a01);
+                        a02 = Fma.MultiplyAdd(xv0, wv2, a02);
+
+                        Vector256<float> xv1 = Vector256.LoadUnsafe(ref x1, uk);
+                        a10 = Fma.MultiplyAdd(xv1, wv0, a10);
+                        a11 = Fma.MultiplyAdd(xv1, wv1, a11);
+                        a12 = Fma.MultiplyAdd(xv1, wv2, a12);
+
+                        Vector256<float> xv2 = Vector256.LoadUnsafe(ref x2, uk);
+                        a20 = Fma.MultiplyAdd(xv2, wv0, a20);
+                        a21 = Fma.MultiplyAdd(xv2, wv1, a21);
+                        a22 = Fma.MultiplyAdd(xv2, wv2, a22);
+
+                        Vector256<float> xv3 = Vector256.LoadUnsafe(ref x3, uk);
+                        a30 = Fma.MultiplyAdd(xv3, wv0, a30);
+                        a31 = Fma.MultiplyAdd(xv3, wv1, a31);
+                        a32 = Fma.MultiplyAdd(xv3, wv2, a32);
+                    }
+
+                    float s00 = Vector256.Sum(a00), s01 = Vector256.Sum(a01), s02 = Vector256.Sum(a02);
+                    float s10 = Vector256.Sum(a10), s11 = Vector256.Sum(a11), s12 = Vector256.Sum(a12);
+                    float s20 = Vector256.Sum(a20), s21 = Vector256.Sum(a21), s22 = Vector256.Sum(a22);
+                    float s30 = Vector256.Sum(a30), s31 = Vector256.Sum(a31), s32 = Vector256.Sum(a32);
+
+                    for (; k < inDim; k++)
+                    {
+                        nuint uk = (nuint)k;
+                        float wk0 = Unsafe.Add(ref w0, uk), wk1 = Unsafe.Add(ref w1, uk), wk2 = Unsafe.Add(ref w2, uk);
+                        float xk0 = Unsafe.Add(ref x0, uk); s00 += xk0 * wk0; s01 += xk0 * wk1; s02 += xk0 * wk2;
+                        float xk1 = Unsafe.Add(ref x1, uk); s10 += xk1 * wk0; s11 += xk1 * wk1; s12 += xk1 * wk2;
+                        float xk2 = Unsafe.Add(ref x2, uk); s20 += xk2 * wk0; s21 += xk2 * wk1; s22 += xk2 * wk2;
+                        float xk3 = Unsafe.Add(ref x3, uk); s30 += xk3 * wk0; s31 += xk3 * wk1; s32 += xk3 * wk2;
+                    }
+
+                    ref float y0 = ref Unsafe.Add(ref yBase, (nuint)(m * yStride + o));
+                    ref float y1 = ref Unsafe.Add(ref yBase, (nuint)((m + 1) * yStride + o));
+                    ref float y2 = ref Unsafe.Add(ref yBase, (nuint)((m + 2) * yStride + o));
+                    ref float y3 = ref Unsafe.Add(ref yBase, (nuint)((m + 3) * yStride + o));
+                    if (addToOutput)
+                    {
+                        y0 += s00 * sc0 + b0; Unsafe.Add(ref y0, 1) += s01 * sc1 + b1; Unsafe.Add(ref y0, 2) += s02 * sc2 + b2;
+                        y1 += s10 * sc0 + b0; Unsafe.Add(ref y1, 1) += s11 * sc1 + b1; Unsafe.Add(ref y1, 2) += s12 * sc2 + b2;
+                        y2 += s20 * sc0 + b0; Unsafe.Add(ref y2, 1) += s21 * sc1 + b1; Unsafe.Add(ref y2, 2) += s22 * sc2 + b2;
+                        y3 += s30 * sc0 + b0; Unsafe.Add(ref y3, 1) += s31 * sc1 + b1; Unsafe.Add(ref y3, 2) += s32 * sc2 + b2;
+                    }
+                    else
+                    {
+                        y0 = s00 * sc0 + b0; Unsafe.Add(ref y0, 1) = s01 * sc1 + b1; Unsafe.Add(ref y0, 2) = s02 * sc2 + b2;
+                        y1 = s10 * sc0 + b0; Unsafe.Add(ref y1, 1) = s11 * sc1 + b1; Unsafe.Add(ref y1, 2) = s12 * sc2 + b2;
+                        y2 = s20 * sc0 + b0; Unsafe.Add(ref y2, 1) = s21 * sc1 + b1; Unsafe.Add(ref y2, 2) = s22 * sc2 + b2;
+                        y3 = s30 * sc0 + b0; Unsafe.Add(ref y3, 1) = s31 * sc1 + b1; Unsafe.Add(ref y3, 2) = s32 * sc2 + b2;
+                    }
+                }
+
+                for (; m < nTokens; m++)
+                {
+                    ref float xm = ref Unsafe.Add(ref xBase, (nuint)(m * xStride));
+                    Vector256<float> a0 = Vector256<float>.Zero, a1 = Vector256<float>.Zero, a2 = Vector256<float>.Zero;
+                    int k = 0;
+                    for (; k <= limitK8; k += 8)
+                    {
+                        nuint uk = (nuint)k;
+                        Vector256<float> xv = Vector256.LoadUnsafe(ref xm, uk);
+                        a0 = Fma.MultiplyAdd(xv, LoadInt8AsFloat256(ref w0, uk), a0);
+                        a1 = Fma.MultiplyAdd(xv, LoadInt8AsFloat256(ref w1, uk), a1);
+                        a2 = Fma.MultiplyAdd(xv, LoadInt8AsFloat256(ref w2, uk), a2);
+                    }
+                    float s0 = Vector256.Sum(a0), s1 = Vector256.Sum(a1), s2 = Vector256.Sum(a2);
+                    for (; k < inDim; k++)
+                    {
+                        nuint uk = (nuint)k;
+                        float xk = Unsafe.Add(ref xm, uk);
+                        s0 += xk * Unsafe.Add(ref w0, uk);
+                        s1 += xk * Unsafe.Add(ref w1, uk);
+                        s2 += xk * Unsafe.Add(ref w2, uk);
+                    }
+                    ref float ym = ref Unsafe.Add(ref yBase, (nuint)(m * yStride + o));
+                    if (addToOutput)
+                    {
+                        ym += s0 * sc0 + b0; Unsafe.Add(ref ym, 1) += s1 * sc1 + b1; Unsafe.Add(ref ym, 2) += s2 * sc2 + b2;
+                    }
+                    else
+                    {
+                        ym = s0 * sc0 + b0; Unsafe.Add(ref ym, 1) = s1 * sc1 + b1; Unsafe.Add(ref ym, 2) = s2 * sc2 + b2;
+                    }
+                }
+            }
+        }
+        else
+        {
+            int sbLen = Vector<sbyte>.Count;
+            int fLen = Vector<float>.Count;
+            if (Vector.IsHardwareAccelerated && inDim >= sbLen)
+            {
+                int limitO3 = oEnd - 2;
+                int limitM4 = nTokens - 3;
+                int limitK = inDim - sbLen;
+
+                for (; o < limitO3; o += 3)
+                {
+                    ReadOnlySpan<sbyte> w0 = qWeight.Slice(o * inDim, inDim);
+                    ReadOnlySpan<sbyte> w1 = qWeight.Slice((o + 1) * inDim, inDim);
+                    ReadOnlySpan<sbyte> w2 = qWeight.Slice((o + 2) * inDim, inDim);
+                    float sc0 = rowScales[o], sc1 = rowScales[o + 1], sc2 = rowScales[o + 2];
+                    float b0 = hasBias ? bias[o] : 0f;
+                    float b1 = hasBias ? bias[o + 1] : 0f;
+                    float b2 = hasBias ? bias[o + 2] : 0f;
+
+                    int m = 0;
+                    for (; m < limitM4; m += 4)
+                    {
+                        ReadOnlySpan<float> x0 = x.Slice(m * xStride, inDim);
+                        ReadOnlySpan<float> x1 = x.Slice((m + 1) * xStride, inDim);
+                        ReadOnlySpan<float> x2 = x.Slice((m + 2) * xStride, inDim);
+                        ReadOnlySpan<float> x3 = x.Slice((m + 3) * xStride, inDim);
+
+                        Vector<float> a00 = Vector<float>.Zero, a01 = Vector<float>.Zero, a02 = Vector<float>.Zero;
+                        Vector<float> a10 = Vector<float>.Zero, a11 = Vector<float>.Zero, a12 = Vector<float>.Zero;
+                        Vector<float> a20 = Vector<float>.Zero, a21 = Vector<float>.Zero, a22 = Vector<float>.Zero;
+                        Vector<float> a30 = Vector<float>.Zero, a31 = Vector<float>.Zero, a32 = Vector<float>.Zero;
+
+                        int k = 0;
+                        for (; k <= limitK; k += sbLen)
+                        {
+                            Vector.Widen(new Vector<sbyte>(w0.Slice(k, sbLen)), out Vector<short> w0s0, out Vector<short> w0s1);
+                            Vector.Widen(w0s0, out Vector<int> w0i0, out Vector<int> w0i1);
+                            Vector.Widen(w0s1, out Vector<int> w0i2, out Vector<int> w0i3);
+
+                            Vector.Widen(new Vector<sbyte>(w1.Slice(k, sbLen)), out Vector<short> w1s0, out Vector<short> w1s1);
+                            Vector.Widen(w1s0, out Vector<int> w1i0, out Vector<int> w1i1);
+                            Vector.Widen(w1s1, out Vector<int> w1i2, out Vector<int> w1i3);
+
+                            Vector.Widen(new Vector<sbyte>(w2.Slice(k, sbLen)), out Vector<short> w2s0, out Vector<short> w2s1);
+                            Vector.Widen(w2s0, out Vector<int> w2i0, out Vector<int> w2i1);
+                            Vector.Widen(w2s1, out Vector<int> w2i2, out Vector<int> w2i3);
+
+                            // Sub-chunk 0..3
+                            int k0 = k, k1 = k + fLen, k2 = k + 2 * fLen, k3 = k + 3 * fLen;
+                            Vector<float> f00 = Vector.ConvertToSingle(w0i0), f10 = Vector.ConvertToSingle(w1i0), f20 = Vector.ConvertToSingle(w2i0);
+                            Vector<float> xv = new Vector<float>(x0.Slice(k0, fLen)); a00 += xv * f00; a01 += xv * f10; a02 += xv * f20;
+                            xv = new Vector<float>(x1.Slice(k0, fLen)); a10 += xv * f00; a11 += xv * f10; a12 += xv * f20;
+                            xv = new Vector<float>(x2.Slice(k0, fLen)); a20 += xv * f00; a21 += xv * f10; a22 += xv * f20;
+                            xv = new Vector<float>(x3.Slice(k0, fLen)); a30 += xv * f00; a31 += xv * f10; a32 += xv * f20;
+
+                            Vector<float> f01 = Vector.ConvertToSingle(w0i1), f11 = Vector.ConvertToSingle(w1i1), f21 = Vector.ConvertToSingle(w2i1);
+                            xv = new Vector<float>(x0.Slice(k1, fLen)); a00 += xv * f01; a01 += xv * f11; a02 += xv * f21;
+                            xv = new Vector<float>(x1.Slice(k1, fLen)); a10 += xv * f01; a11 += xv * f11; a12 += xv * f21;
+                            xv = new Vector<float>(x2.Slice(k1, fLen)); a20 += xv * f01; a21 += xv * f11; a22 += xv * f21;
+                            xv = new Vector<float>(x3.Slice(k1, fLen)); a30 += xv * f01; a31 += xv * f11; a32 += xv * f21;
+
+                            Vector<float> f02 = Vector.ConvertToSingle(w0i2), f12 = Vector.ConvertToSingle(w1i2), f22 = Vector.ConvertToSingle(w2i2);
+                            xv = new Vector<float>(x0.Slice(k2, fLen)); a00 += xv * f02; a01 += xv * f12; a02 += xv * f22;
+                            xv = new Vector<float>(x1.Slice(k2, fLen)); a10 += xv * f02; a11 += xv * f12; a12 += xv * f22;
+                            xv = new Vector<float>(x2.Slice(k2, fLen)); a20 += xv * f02; a21 += xv * f12; a22 += xv * f22;
+                            xv = new Vector<float>(x3.Slice(k2, fLen)); a30 += xv * f02; a31 += xv * f12; a32 += xv * f22;
+
+                            Vector<float> f03 = Vector.ConvertToSingle(w0i3), f13 = Vector.ConvertToSingle(w1i3), f23 = Vector.ConvertToSingle(w2i3);
+                            xv = new Vector<float>(x0.Slice(k3, fLen)); a00 += xv * f03; a01 += xv * f13; a02 += xv * f23;
+                            xv = new Vector<float>(x1.Slice(k3, fLen)); a10 += xv * f03; a11 += xv * f13; a12 += xv * f23;
+                            xv = new Vector<float>(x2.Slice(k3, fLen)); a20 += xv * f03; a21 += xv * f13; a22 += xv * f23;
+                            xv = new Vector<float>(x3.Slice(k3, fLen)); a30 += xv * f03; a31 += xv * f13; a32 += xv * f23;
+                        }
+
+                        float s00 = Vector.Sum(a00), s01 = Vector.Sum(a01), s02 = Vector.Sum(a02);
+                        float s10 = Vector.Sum(a10), s11 = Vector.Sum(a11), s12 = Vector.Sum(a12);
+                        float s20 = Vector.Sum(a20), s21 = Vector.Sum(a21), s22 = Vector.Sum(a22);
+                        float s30 = Vector.Sum(a30), s31 = Vector.Sum(a31), s32 = Vector.Sum(a32);
+
+                        for (; k < inDim; k++)
+                        {
+                            float wk0 = w0[k], wk1 = w1[k], wk2 = w2[k];
+                            float xk0 = x0[k]; s00 += xk0 * wk0; s01 += xk0 * wk1; s02 += xk0 * wk2;
+                            float xk1 = x1[k]; s10 += xk1 * wk0; s11 += xk1 * wk1; s12 += xk1 * wk2;
+                            float xk2 = x2[k]; s20 += xk2 * wk0; s21 += xk2 * wk1; s22 += xk2 * wk2;
+                            float xk3 = x3[k]; s30 += xk3 * wk0; s31 += xk3 * wk1; s32 += xk3 * wk2;
+                        }
+
+                        int y0 = m * yStride + o;
+                        int y1 = (m + 1) * yStride + o;
+                        int y2 = (m + 2) * yStride + o;
+                        int y3 = (m + 3) * yStride + o;
+                        if (addToOutput)
+                        {
+                            y[y0] += s00 * sc0 + b0; y[y0 + 1] += s01 * sc1 + b1; y[y0 + 2] += s02 * sc2 + b2;
+                            y[y1] += s10 * sc0 + b0; y[y1 + 1] += s11 * sc1 + b1; y[y1 + 2] += s12 * sc2 + b2;
+                            y[y2] += s20 * sc0 + b0; y[y2 + 1] += s21 * sc1 + b1; y[y2 + 2] += s22 * sc2 + b2;
+                            y[y3] += s30 * sc0 + b0; y[y3 + 1] += s31 * sc1 + b1; y[y3 + 2] += s32 * sc2 + b2;
+                        }
+                        else
+                        {
+                            y[y0] = s00 * sc0 + b0; y[y0 + 1] = s01 * sc1 + b1; y[y0 + 2] = s02 * sc2 + b2;
+                            y[y1] = s10 * sc0 + b0; y[y1 + 1] = s11 * sc1 + b1; y[y1 + 2] = s12 * sc2 + b2;
+                            y[y2] = s20 * sc0 + b0; y[y2 + 1] = s21 * sc1 + b1; y[y2 + 2] = s22 * sc2 + b2;
+                            y[y3] = s30 * sc0 + b0; y[y3 + 1] = s31 * sc1 + b1; y[y3 + 2] = s32 * sc2 + b2;
+                        }
+                    }
+
+                    for (; m < nTokens; m++)
+                    {
+                        ReadOnlySpan<float> xm = x.Slice(m * xStride, inDim);
+                        float s0 = DotInt8(xm, w0) * sc0 + b0;
+                        float s1 = DotInt8(xm, w1) * sc1 + b1;
+                        float s2 = DotInt8(xm, w2) * sc2 + b2;
+                        int ym = m * yStride + o;
+                        if (addToOutput)
+                        {
+                            y[ym] += s0; y[ym + 1] += s1; y[ym + 2] += s2;
+                        }
+                        else
+                        {
+                            y[ym] = s0; y[ym + 1] = s1; y[ym + 2] = s2;
+                        }
+                    }
+                }
+            }
+        }
+
+        for (; o < oEnd; o++)
+        {
+            ReadOnlySpan<sbyte> wo = qWeight.Slice(o * inDim, inDim);
+            float sco = rowScales[o];
+            float bo = hasBias ? bias[o] : 0f;
+            for (int m = 0; m < nTokens; m++)
+            {
+                float val = DotInt8(x.Slice(m * xStride, inDim), wo) * sco + bo;
                 int ym = m * yStride + o;
                 if (addToOutput) y[ym] += val;
                 else y[ym] = val;

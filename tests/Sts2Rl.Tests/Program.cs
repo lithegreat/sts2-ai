@@ -32,7 +32,8 @@ internal static partial class Program
             ("ux_guard_rules", UxGuardRulesTest),
             ("action_queue_activity_classifier", ActionQueueActivityClassifierTest),
             ("prediction_cache", PredictionCacheTest),
-            ("win_rate_delta", WinRateDeltaTest)
+            ("win_rate_delta", WinRateDeltaTest),
+            ("resident_int8_weight_matrix", ResidentInt8WeightMatrixTest)
         };
 
         var failed = 0;

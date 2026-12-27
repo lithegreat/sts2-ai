@@ -6,4 +6,7 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <OptimizationPreference>Speed</OptimizationPreference>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sts2Rl.Tests" />
+  </ItemGroup>
 </Project>

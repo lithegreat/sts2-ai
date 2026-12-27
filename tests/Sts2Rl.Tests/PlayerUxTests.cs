@@ -888,4 +888,74 @@ internal static partial class Program
                 isMultiplayer: false, isVoteAction: true, localSeatHasVoted: true, manualStepRequested: false),
             "Singleplayer must never be suppressed by co-op vote wait guard.");
     }
+
+    private static void ResidentInt8WeightMatrixTest()
+    {
+        var rng = new Random(42);
+        var cases = new (int Tokens, int InDim, int OutDim, int OStart, int OEnd, bool WithBias, bool AddToOut)[]
+        {
+            (1, 7, 5, 0, 5, true, false),
+            (7, 19, 11, 0, 11, true, false),
+            (7, 19, 11, 2, 9, false, true),
+            (12, 64, 32, 0, 32, true, false),
+            (13, 384, 48, 7, 43, true, true),
+        };
+
+        foreach (var (nTokens, inDim, outDim, oStart, oEnd, withBias, addToOut) in cases)
+        {
+            float[] x = new float[nTokens * inDim];
+            for (int i = 0; i < x.Length; i++) x[i] = (float)(rng.NextDouble() * 4.0 - 2.0);
+
+            sbyte[] q = new sbyte[outDim * inDim];
+            float[] scales = new float[outDim];
+            float[] deq = new float[outDim * inDim];
+            float[] bias = new float[outDim];
+            for (int o = 0; o < outDim; o++)
+            {
+                scales[o] = (float)(0.005 + rng.NextDouble() * 0.05);
+                bias[o] = (float)(rng.NextDouble() * 2.0 - 1.0);
+                for (int k = 0; k < inDim; k++)
+                {
+                    sbyte qv = (sbyte)rng.Next(-127, 128);
+                    q[o * inDim + k] = qv;
+                    deq[o * inDim + k] = qv * scales[o];
+                }
+            }
+
+            var wmInt8 = new WeightMatrix(q, scales);
+            var wmFp32 = new WeightMatrix(deq);
+
+            // 1. LinearInto (matrix-vector) parity
+            float[] refVec = new float[outDim];
+            float[] gotVec = new float[outDim];
+            float[] gotFp32Vec = new float[outDim];
+            TensorOps.LinearInto(x.AsSpan(0, inDim), deq, bias, refVec, inDim, outDim);
+            TensorOps.LinearInto(x.AsSpan(0, inDim), wmInt8, bias, gotVec, inDim, outDim);
+            TensorOps.LinearInto(x.AsSpan(0, inDim), wmFp32, bias, gotFp32Vec, inDim, outDim);
+            for (int o = 0; o < outDim; o++)
+            {
+                float diff = MathF.Abs(refVec[o] - gotVec[o]);
+                Assert(diff < 1e-4f, $"LinearInto int8 mismatch at ({inDim},{outDim})[{o}]: ref={refVec[o]} got={gotVec[o]} diff={diff}");
+                Assert(MathF.Abs(refVec[o] - gotFp32Vec[o]) == 0f, "LinearInto WeightMatrix(float[]) must match float[] path exactly.");
+            }
+
+            // 2. LinearBatchRange parity (with oStart..oEnd slice, addToOutput, bias/no-bias)
+            float[] refY = new float[nTokens * outDim];
+            float[] gotY = new float[nTokens * outDim];
+            for (int i = 0; i < refY.Length; i++)
+            {
+                float init = (float)(rng.NextDouble() * 2.0 - 1.0);
+                refY[i] = init;
+                gotY[i] = init;
+            }
+            ReadOnlySpan<float> biasSpan = withBias ? bias : ReadOnlySpan<float>.Empty;
+            TensorOps.LinearBatchRange(x, inDim, deq, biasSpan, refY, outDim, nTokens, inDim, oStart, oEnd, addToOut);
+            TensorOps.LinearBatchRange(x, inDim, wmInt8, biasSpan, gotY, outDim, nTokens, inDim, oStart, oEnd, addToOut);
+            for (int i = 0; i < refY.Length; i++)
+            {
+                float diff = MathF.Abs(refY[i] - gotY[i]);
+                Assert(diff < 1e-4f, $"LinearBatchRange int8 mismatch at ({nTokens},{inDim},{outDim})[{i}]: ref={refY[i]} got={gotY[i]} diff={diff}");
+            }
+        }
+    }
 }
