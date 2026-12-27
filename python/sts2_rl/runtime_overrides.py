@@ -10,12 +10,13 @@ from immutable per-phase reward contracts:
     - ent_coef_by_kind:    list of [kind_id, coef in [0.0, 0.05]]
     - uniform_kl_by_kind:  list of [kind_id, coef in [0.0, 0.02]]
     - exploration_by_kind: list of [kind_id, eps  in [0.0, 0.15]]
-    - combat_temperature:  [0.75, 1.15]
+    - combat_temperature:  [0.55, 1.15]
     - confident_tau:       [0.50, 0.995]
     - confident_keep:      [0.05, 1.0]
     - p_hard:              [0.0, 0.60]
     - max_replays:         int in [1, 6]
     - seat_distil_coef:    [0.0, 2.0] (only on a run started with ppo.seat_distil_dir)
+    - seat_distil_v_coef:  [0.0, 2.0] (only on a run started with ppo.seat_distil_dir)
 
   Explicitly forbidden here (require explicit Phase handoff to protect Critic calibration):
     rewards.*, gamma, model.*, tokenizer.*
@@ -42,18 +43,22 @@ SCALAR_BOUNDS: dict[str, tuple[float, float]] = {
     "lr": (1e-6, 1e-4),
     "kl_lr_target": (0.002, 0.025),
     "ent_coef": (0.0, 5e-3),
-    "combat_temperature": (0.70, 1.15),
+    "combat_temperature": (0.55, 1.15),
     "confident_tau": (0.50, 0.995),
     "confident_keep": (0.05, 1.0),
     "p_hard": (0.0, 0.60),
     "v22_shared_lr_mult": (0.5, 10.0),
     "coop_control_lr_mult": (0.5, 10.0),
     "role_control_lr_mult": (0.5, 10.0),
+    "fool_mech_lr_mult": (0.5, 10.0),
     "seat_distil_coef": (0.0, 2.0),
+    "seat_distil_v_coef": (0.0, 2.0),
 }
 
 INT_BOUNDS: dict[str, tuple[int, int]] = {
     "max_replays": (1, 6),
+    "seat_distil_rows": (64, 2048),
+    "seat_distil_every": (1, 16),
 }
 
 KIND_TABLE_BOUNDS: dict[str, tuple[float, float]] = {
@@ -206,6 +211,18 @@ def apply_learner_overrides(learner: Any, validated: Mapping[str, Any]) -> dict[
     if new_sd is not None and getattr(cfg, "seat_distil_dir", "") and float(cfg.seat_distil_coef) != float(new_sd):
         diff["seat_distil_coef"] = [float(cfg.seat_distil_coef), float(new_sd)]
         cfg_updates["seat_distil_coef"] = float(new_sd)
+    new_sdv = validated.get("seat_distil_v_coef")
+    if new_sdv is not None and getattr(cfg, "seat_distil_dir", "") and float(getattr(cfg, "seat_distil_v_coef", 0.0)) != float(new_sdv):
+        diff["seat_distil_v_coef"] = [float(getattr(cfg, "seat_distil_v_coef", 0.0)), float(new_sdv)]
+        cfg_updates["seat_distil_v_coef"] = float(new_sdv)
+    new_sdr = validated.get("seat_distil_rows")
+    if new_sdr is not None and getattr(cfg, "seat_distil_dir", "") and int(getattr(cfg, "seat_distil_rows", 256)) != int(new_sdr):
+        diff["seat_distil_rows"] = [int(getattr(cfg, "seat_distil_rows", 256)), int(new_sdr)]
+        cfg_updates["seat_distil_rows"] = int(new_sdr)
+    new_sde = validated.get("seat_distil_every")
+    if new_sde is not None and getattr(cfg, "seat_distil_dir", "") and int(getattr(cfg, "seat_distil_every", 4)) != int(new_sde):
+        diff["seat_distil_every"] = [int(getattr(cfg, "seat_distil_every", 4)), int(new_sde)]
+        cfg_updates["seat_distil_every"] = int(new_sde)
     if "ent_coef_by_kind" in validated:
         new_ek = tuple((int(k), float(v)) for k, v in validated["ent_coef_by_kind"])
         if tuple(cfg.ent_coef_by_kind) != new_ek:
@@ -287,6 +304,18 @@ def apply_learner_overrides(learner: Any, validated: Mapping[str, Any]) -> dict[
                 for g in opt.param_groups:
                     if g.get("role_control"):
                         g["lr_mult"] = new_rm
+    if "fool_mech_lr_mult" in validated:
+        new_fm = float(validated["fool_mech_lr_mult"])
+        old_fm = float(getattr(learner.cfg, "fool_mech_lr_mult", 1.0))
+        if abs(old_fm - new_fm) > 1e-12:
+            diff["fool_mech_lr_mult"] = [old_fm, new_fm]
+            if hasattr(learner.cfg, "fool_mech_lr_mult"):
+                learner.cfg = dataclasses.replace(learner.cfg, fool_mech_lr_mult=new_fm)
+            opt = getattr(learner, "opt", None)
+            if opt is not None:
+                for g in opt.param_groups:
+                    if g.get("fool_mech"):
+                        g["lr_mult"] = new_fm
     return diff
 
 
@@ -483,6 +512,12 @@ def compute_closed_loop_overrides(
                     ent_by_kind_cur[kid] = new_c
                     ek_changed = True
                     reasons.append(f"ent[{kname}]={e_mean:.3f}>{e_hi:.2f}: ent_coef {cur_c:.4f}->{new_c:.4f}")
+            elif cur_uk > 0.0005:
+                new_uk = round(max(0.0005, cur_uk * 0.75), 6)
+                if abs(new_uk - cur_uk) > 1e-8:
+                    uk_by_kind_cur[kid] = new_uk
+                    uk_changed = True
+                    reasons.append(f"ent[{kname}]={e_mean:.3f}>{e_hi:.2f}: uniform_kl {cur_uk:.4f}->{new_uk:.4f}")
     if ek_changed:
         patch["ent_coef_by_kind"] = [[k, ent_by_kind_cur[k]] for k in sorted(ent_by_kind_cur)]
     if uk_changed:

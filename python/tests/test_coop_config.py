@@ -65,16 +65,30 @@ def test_universal_2p_wsl_profile_enables_random_ban_and_warmup(tmp_path: Path) 
     )
     assert cfg["model"]["random_ban_input"] is True
     assert cfg["random_ban"] == {"p_episode": 0.15, "ban_frac": 0.30, "seed": 20261226}
-    assert cfg["learner"]["iteration_samples"] == 32768
+    assert cfg["topology"] == "threads"
+    assert cfg["learner"]["pipeline_prepare"] is False
+    assert cfg["learner"]["backlog_high_iterations"] == pytest.approx(1.5)
+    assert cfg["learner"]["backlog_low_iterations"] == pytest.approx(1.1)
+    assert cfg["learner"]["iteration_samples"] == 24576
+    assert cfg["learner"]["micro_tokens"] == 8192
     assert cfg["ppo"]["warmup_updates"] == 100
-    assert cfg["ppo"]["ent_coef"] == pytest.approx(0.0012)
-    assert cfg["ppo"]["combat_temperature"] == pytest.approx(0.88)
-    assert cfg["ppo"]["ema_decay"] == pytest.approx(0.996)
+    assert cfg["ppo"]["ent_coef"] == pytest.approx(0.00025)
+    assert cfg["ppo"]["combat_temperature"] == pytest.approx(0.72)
+    assert cfg["ppo"]["ema_decay"] == pytest.approx(0.994)
     assert cfg["ppo"]["seat_distil_coef"] == pytest.approx(0.5)
-    assert cfg["ppo"]["seat_distil_v_coef"] == pytest.approx(0.5)
+    assert cfg["ppo"]["seat_distil_v_coef"] == pytest.approx(0.0)
     assert cfg["ppo"]["seat_distil_solo_only"] is True
-    assert cfg["ppo"]["seat_distil_rows"] == 512
+    assert cfg["ppo"]["seat_distil_rows"] == 384
     assert cfg["ppo"]["seat_distil_every"] == 2
+    assert cfg["ppo"]["seat_distil_max_kl"] == pytest.approx(0.006)
+    assert cfg["ppo"]["seat_distil_micro_tokens"] == 3072
+    assert cfg["ppo"]["seat_distil_prioritize_kl"] is True
+    assert cfg["ppo"]["seat_distil_event_smooth"] == pytest.approx(0.05)
+    assert "seat_distil_compile_teachers" not in cfg["ppo"]
+    assert cfg["hard_case"]["fork_floor_min"] == 28
+    assert cfg["hard_case"]["fork_floor_max"] == 44
+    assert cfg["hard_case"]["rloo_sibling_barrier"] is False
+    assert "rare_fork_prob" not in cfg["hard_case"]
 
 
 def test_prepare_fast_path_preserves_false_fool_mech_and_zero_plan_slots(tmp_path: Path) -> None:

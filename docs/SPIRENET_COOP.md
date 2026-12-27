@@ -46,7 +46,7 @@ python -m sts2_rl.spirenet_coop_finetune --profile full_2p --run-name spirenet_c
 # 5. WSL2 / Linux 2P A10 极速档位（28 GB WSL 内存上限下 76 个 1 核低抖动 Linux epoll 宿主 + online 采样 + 席位缩放熵 + POSIX midrun_fork 24–40 层分叉 / rare_fork / 兄弟局 RLOO 聚簇 + state_only 高置信过滤 + 双 CUDA Graphs）
 python -m sts2_rl.spirenet_coop_finetune --profile full_2p_wsl --run-name spirenet_coop_2p_v22_a10_all6
 
-# 6. 推荐：基于 SpireNet-Universal 的统一多人（2P/3P/4P → 单一 COOP.snm）WSL2 续训档位（重点 2P：60% 2P / 12.5% 3P / 12.5% 4P 纯 PPO + 15% 单人锚定由 6 个 v2.2 专精教师做 solo-only 策略 KL + 价值蒸馏；盲测保存/部署硬要求 3P ≥ 88% 且 4P ≥ 92% 不退化；max_pending_steps=5120 零截断）
+# 6. 推荐：基于 SpireNet-Universal 的统一多人（2P/3P/4P → 单一 COOP.snm）WSL2 续训档位（`threads` 零 Swap 共享编译缓存拓扑 + `24576` 步长低 staleness + `micro_tokens=8192` 远离 10.5 GB WDDM 悬崖；重点 2P + 3P 互异/重复全覆盖 + 18% 单人锚定由 6 个 v2.2 专精教师做有界高密度 solo-only 纯策略 KL 蒸馏（粗桶 + `3072` 防溢出微批 + `max_kl=0.006` + 按角色 KL 倾斜弱角 + `EVENT` `0.05` 平滑 + `v_coef=0.0`）；盲测复用 Inductor 缓存、Linux `epoll`、600s 预热超时保护与 McNemar 逐局配对检验，硬要求 3P ≥ 88% 且 4P ≥ 92% 不退化；max_pending_steps=5120 零截断；28–44 层 Act 2/3 Boss 分叉 + RLOO）
 python -m sts2_rl.spirenet_coop_finetune --profile full_universal_wsl --run-name spirenet_coop_universal_a10_all6
 
 # 7. 纯 2P 专用（输出独立 COOP_2P.snm）基于 SpireNet-Universal 的 WSL2 续训档位
@@ -81,7 +81,7 @@ python -m sts2_rl.spirenet_coop_finetune --profile full_2p_universal_wsl --run-n
 常用 CLI 参数：
 - `--init-checkpoint <path>`：初始权重（`full_2p` 默认优先 `best_coop_4p_a10.pt`）。
 - `--v22-graft`：零冷启动手术嫁接全部 8 个 `v2.2` 共享模块 + `coop_control_v1/v2`（`rf=134216475`）。
-- `--graft-coop-control` / `--graft-modules <csv>` / `--graft-all-roles`：对 `<run_dir>/ckpt/latest.pt` 无损追加控制模块（覆盖 `coop_control_v1/v2` 与全 6 角色 v2.2 控制模块 `necro_control_v1/v2`、`silent_control_v1/v2`、`regent_control_v1`、`orb_control_v1`、`defect_detail_v1`、`ironclad_control_v1/v2`、`fool_control_v1`），完整保留已有权重、EMA 与 AdamW 动量；配合 `--warm-graft`（可选 `--warm-from-dir` 与 `--warm-out-scale`）可从 v2.2 单人专精权重热初始化特征提取层。
+- `--graft-coop-control` / `--graft-modules <csv>` / `--graft-all-roles`：对 `<run_dir>/ckpt/latest.pt` 无损追加控制模块（覆盖 `coop_control_v1/v2` 与全 6 角色 v2.2 控制模块 `necro_control_v1/v2`、`silent_control_v1/v2`、`regent_control_v1`、`orb_control_v1`、`defect_detail_v1`、`ironclad_control_v1/v2`、`fool_mech`、`fool_control_v1`），完整保留已有权重、EMA 与 AdamW 动量；配合 `--warm-graft`（可选 `--warm-from-dir` 与 `--warm-out-scale`）可从 v2.2 单人专精权重热初始化特征提取层。
 - `--swa-checkpoints <p1> <p2> ... --swa-out <dst>`：对窄窗内多个兼容里程碑 checkpoint 做 SWA 权平均（保留最新元数据信封）。
 - `--hw-preset` / `--reward-preset` / `--policy-preset` / `--override key.path=val`：三层预设组合与严格点路径覆写（高胜率冲刺可选 `--policy-preset 2p_a10_fork_polish`）。
 

@@ -330,21 +330,75 @@ def test_combat_temperature_controller_uses_runtime_lower_bound() -> None:
     patch, _ = compute_closed_loop_overrides(
         recent_trains=trains,
         recent_learners=[],
-        current_params={"combat_temperature": 0.74},
+        current_params={"combat_temperature": 0.70},
         latest_update=2100,
         last_tune_update=2000,
         best_eval_wr=0.25,
         targets={"combat_nonargmax_range": [0.065, 0.105]},
     )
-    assert patch["combat_temperature"] == pytest.approx(0.73)
+    assert patch["combat_temperature"] == pytest.approx(0.69)
 
     floor_patch, _ = compute_closed_loop_overrides(
         recent_trains=trains,
         recent_learners=[],
-        current_params={"combat_temperature": 0.70},
+        current_params={"combat_temperature": 0.55},
         latest_update=2200,
         last_tune_update=2100,
         best_eval_wr=0.25,
         targets={"combat_nonargmax_range": [0.065, 0.105]},
     )
     assert "combat_temperature" not in floor_patch
+
+
+def test_seat_distil_v_coef_override_and_shop_uniform_kl_cooldown() -> None:
+    @dataclass(frozen=True)
+    class FakePPO:
+        lr: float = 1.5e-5
+        kl_lr_target: float = 0.0045
+        ent_coef: float = 2.5e-4
+        ent_coef_by_kind: tuple[tuple[int, float], ...] = ((7, 0.001),)
+        uniform_kl_by_kind: tuple[tuple[int, float], ...] = ((7, 0.0015),)
+        seat_distil_dir: str = "/tmp/teachers"
+        seat_distil_coef: float = 0.5
+        seat_distil_v_coef: float = 0.5
+        seat_distil_rows: int = 256
+        seat_distil_every: int = 4
+
+    learner = SimpleNamespace(
+        cfg=FakePPO(),
+        device=torch.device("cpu"),
+        _ent_by_kind=np.full(16, 2.5e-4, dtype=np.float32),
+        _uniform_kl=torch.zeros(16, dtype=torch.float32),
+        confident_tau=0.95,
+        confident_keep=0.50,
+    )
+    diff = apply_learner_overrides(
+        learner,
+        validate_runtime_overrides({"seat_distil_v_coef": 0.0, "seat_distil_rows": 768, "seat_distil_every": 1}),
+    )
+    assert diff["seat_distil_v_coef"] == [0.5, 0.0]
+    assert diff["seat_distil_rows"] == [256, 768]
+    assert diff["seat_distil_every"] == [4, 1]
+    assert learner.cfg.seat_distil_v_coef == pytest.approx(0.0)
+    assert learner.cfg.seat_distil_rows == 768
+    assert learner.cfg.seat_distil_every == 1
+
+    # When SHOP ent_coef and exploration are already at floors, cool uniform_kl below 0.0015 down to 0.0005.
+    hot_shop = [{"combat_nonargmax": 0.12, "entropy_by_kind": {"SHOP": 0.69}}] * 5
+    patch, reasons = compute_closed_loop_overrides(
+        recent_trains=hot_shop,
+        recent_learners=[{"kept": 13000, "samples": 16400}] * 5,
+        current_params={
+            "combat_temperature": 0.65,
+            "ent_coef_by_kind": [[7, 0.001]],
+            "uniform_kl_by_kind": [[7, 0.0015]],
+            "exploration_by_kind": [[7, 0.006]],
+        },
+        latest_update=1400,
+        last_tune_update=1300,
+        best_eval_wr=0.50,
+        targets={"combat_nonargmax_range": [0.10, 0.20], "macro_entropy_ranges": {"7": [0.22, 0.65]}},
+        cooldown_updates=50,
+    )
+    assert dict(patch["uniform_kl_by_kind"])[7] < 0.0015
+    assert any("uniform_kl" in r for r in reasons)

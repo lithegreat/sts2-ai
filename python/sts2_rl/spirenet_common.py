@@ -46,6 +46,15 @@ ALL_15_DISTINCT_2P: tuple[str, ...] = tuple("+".join(sorted(c)) for c in itertoo
 DUPLICATE_2P: tuple[str, ...] = tuple(f"{r}+{r}" for r in ALL_ROLES)
 ALL_21_RANDOM_2P: tuple[str, ...] = ALL_15_DISTINCT_2P + DUPLICATE_2P
 ALL_20_DISTINCT_3P: tuple[str, ...] = tuple("+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 3))
+DUPLICATE_3P: tuple[str, ...] = (
+    "+".join(sorted(["IRONCLAD", "IRONCLAD", "SILENT"])),
+    "+".join(sorted(["SILENT", "SILENT", "DEFECT"])),
+    "+".join(sorted(["DEFECT", "DEFECT", "REGENT"])),
+    "+".join(sorted(["REGENT", "REGENT", "NECROBINDER"])),
+    "+".join(sorted(["NECROBINDER", "NECROBINDER", "FOOL"])),
+    "+".join(sorted(["FOOL", "FOOL", "IRONCLAD"])),
+)
+ALL_26_RANDOM_3P: tuple[str, ...] = ALL_20_DISTINCT_3P + DUPLICATE_3P
 ALL_15_DISTINCT_4P: tuple[str, ...] = tuple("+".join(sorted(c)) for c in itertools.combinations(ALL_ROLES, 4))
 DUPLICATE_4P: tuple[str, ...] = (
     "+".join(sorted(["IRONCLAD", "IRONCLAD", "SILENT", "DEFECT"])),

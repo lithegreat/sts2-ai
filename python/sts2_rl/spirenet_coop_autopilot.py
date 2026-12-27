@@ -50,6 +50,7 @@ from .spirenet_common import (
     DEFAULT_LOC_JSON as LOC_JSON,
     DEFAULT_RUN_ROOT,
     DUPLICATE_2P,
+    DUPLICATE_3P,
     DUPLICATE_4P,
     EVAL_SEED_BASE,
     HOST_EXE,
@@ -155,9 +156,78 @@ def _eval_panel_id(party_mode: str, games: int) -> str:
     return f"fixed{EVAL_PANEL_SEED_OFFSET}:{party_mode}:{games}"
 
 
+def _exact_mcnemar_p(gained: int, lost: int) -> float:
+    """Two-sided exact McNemar binomial p-value for discordant pairs (gained vs lost)."""
+    n = gained + lost
+    if n <= 0:
+        return 1.0
+    k = min(gained, lost)
+    # Sum exact binomial tail P(X <= k) for X ~ Bin(n, 0.5), doubled and capped at 1.0.
+    tail = sum(math.comb(n, i) for i in range(k + 1)) * (0.5 ** n)
+    return round(min(1.0, 2.0 * tail), 4)
+
+
+def compute_paired_eval_comparison(
+    cur_details: list[dict[str, Any]],
+    ref_details: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Pair fixed-panel blind eval outcomes by ``(seed, lineup)`` and compute McNemar stats overall and by party."""
+    ref_map: dict[tuple[str, str], bool] = {}
+    for d in ref_details:
+        seed = str(d.get("seed", ""))
+        lu = str(d.get("lineup", ""))
+        if seed and lu:
+            ref_map[(seed, lu)] = (d.get("result") == "win")
+    if not ref_map:
+        return None
+
+    overall = {"paired": 0, "gained": 0, "lost": 0}
+    by_party: dict[str, dict[str, int]] = {}
+    for d in cur_details:
+        key = (str(d.get("seed", "")), str(d.get("lineup", "")))
+        if key not in ref_map:
+            continue
+        cur_win = (d.get("result") == "win")
+        ref_win = ref_map[key]
+        p_key = f"{len(key[1].split('+'))}p"
+        bp = by_party.setdefault(p_key, {"paired": 0, "gained": 0, "lost": 0})
+        overall["paired"] += 1
+        bp["paired"] += 1
+        if cur_win and not ref_win:
+            overall["gained"] += 1
+            bp["gained"] += 1
+        elif ref_win and not cur_win:
+            overall["lost"] += 1
+            bp["lost"] += 1
+
+    if overall["paired"] == 0:
+        return None
+
+    def _pack(c: dict[str, int]) -> dict[str, Any]:
+        return {
+            "paired": c["paired"],
+            "gained": c["gained"],
+            "lost": c["lost"],
+            "net": c["gained"] - c["lost"],
+            "p_value": _exact_mcnemar_p(c["gained"], c["lost"]),
+        }
+
+    return {
+        **_pack(overall),
+        "by_party": {k: _pack(v) for k, v in sorted(by_party.items())},
+    }
+
+
+def _eval_details_path(checkpoint: Path) -> Path:
+    return checkpoint.with_suffix(".eval_details.json")
+
+
 def _write_checkpoint_eval(checkpoint: Path, summary: dict[str, Any]) -> None:
-    """Sidecar read by ``sts2_rl.coop_gate`` to rank checkpoints for packaging."""
+    """Sidecar read by ``sts2_rl.coop_gate`` to rank checkpoints for packaging, plus paired details."""
     _atomic_write_json(checkpoint.with_suffix(".eval.json"), {k: v for k, v in summary.items() if k != "details"})
+    details = summary.get("details")
+    if isinstance(details, list) and details:
+        _atomic_write_json(_eval_details_path(checkpoint), {"version": summary.get("version"), "details": details})
 
 
 def _free_ram_gb() -> float:
@@ -448,10 +518,14 @@ def compute_curriculum_stage_and_sampling(
     n5, wr5, fl5 = _stats(by_asc.get(5, []))
     n10, wr10, fl10 = _stats(by_asc.get(10, []))
 
-    a10_recent = [e for e in episodes[-300:] if int(e.get("ascension", 10)) == 10]
+    a10_recent = [e for e in episodes[-400:] if int(e.get("ascension", 10)) == 10]
     a10_2p = [e for e in a10_recent if len(str(e.get("lineup", "")).split("+")) == 2]
     a10_3p = [e for e in a10_recent if len(str(e.get("lineup", "")).split("+")) == 3]
     a10_4p = [e for e in a10_recent if len(str(e.get("lineup", "")).split("+")) == 4]
+    a10_mine = [e for e in episodes[-1200:] if int(e.get("ascension", 10)) == 10]
+    a10_2p_mine = [e for e in a10_mine if len(str(e.get("lineup", "")).split("+")) == 2]
+    a10_3p_mine = [e for e in a10_mine if len(str(e.get("lineup", "")).split("+")) == 3]
+    a10_4p_mine = [e for e in a10_mine if len(str(e.get("lineup", "")).split("+")) == 4]
     n10_2p, wr10_2p, fl10_2p = _stats(a10_2p)
     n10_3p, wr10_3p, fl10_3p = _stats(a10_3p)
     n10_4p, wr10_4p, fl10_4p = _stats(a10_4p)
@@ -547,7 +621,7 @@ def compute_curriculum_stage_and_sampling(
         ascensions = [[10, 1.0]]
     else:
         # Stage 4: Mixed 2P (40%) + 3P (25%) + 4P (35%) dynamic hard-lineup mining at pure A10 across all 6 roles.
-        # Keeps 4P mastery sharp while rapidly closing the 2P/3P gap with per-squad inverse-WR + floor-deficit weights.
+        # Keeps 4P mastery sharp while rapidly closing the 2P/3P gap with Empirical-Bayes shrunk inverse-WR + floor weights.
         def _mine_group(squad_list: list[str], group_eps: list[dict[str, Any]], group_budget: float) -> list[list[Any]]:
             per_lu_wins: dict[str, list[int]] = {}
             per_lu_floors: dict[str, list[float]] = {}
@@ -555,15 +629,19 @@ def compute_curriculum_stage_and_sampling(
                 lu = str(e.get("lineup", ""))
                 per_lu_wins.setdefault(lu, []).append(1 if e.get("result") == "win" else 0)
                 per_lu_floors.setdefault(lu, []).append(float(e.get("floor", 0)))
+            # Shrink per-lineup stats toward the party group's own pool mean so low-count 3P/4P squads
+            # do not suffer 4x weight spikes from a hardcoded low WR fallback.
+            prior_n = 8.0
+            n_g = len(group_eps)
+            wr_g = (sum(1 for e in group_eps if e.get("result") == "win") / n_g) if n_g else 0.50
+            fl_g = (sum(float(e.get("floor", 0)) for e in group_eps) / n_g) if n_g else 38.0
             raw_w: list[tuple[str, float]] = []
             for lu in squad_list:
                 hist = per_lu_wins.get(lu, [])
                 fl_hist = per_lu_floors.get(lu, [])
-                if len(hist) < 3:
-                    wr_lu, fl_lu = 0.30, 34.0
-                else:
-                    wr_lu = sum(hist) / len(hist)
-                    fl_lu = sum(fl_hist) / len(fl_hist)
+                n_lu = len(hist)
+                wr_lu = (sum(hist) + prior_n * wr_g) / (n_lu + prior_n)
+                fl_lu = (sum(fl_hist) + prior_n * fl_g) / (n_lu + prior_n)
                 floor_deficit = max(0.0, (46.0 - fl_lu) / 46.0)
                 w = max(0.20, ((1.05 - wr_lu) ** 1.3) * (1.0 + 0.55 * floor_deficit))
                 raw_w.append((lu, w))
@@ -598,13 +676,14 @@ def compute_curriculum_stage_and_sampling(
             squads_2p = ALL_15_DISTINCT_2P
 
         lineups = (
-            _mine_group(squads_2p, a10_2p, b2)
-            + _mine_group(ALL_20_DISTINCT_3P, a10_3p, b3)
-            + _mine_group(ALL_21_RANDOM_4P, a10_4p, b4)
+            _mine_group(squads_2p, a10_2p_mine, b2)
+            + _mine_group(ALL_20_DISTINCT_3P, a10_3p_mine, b3 * 0.88)
+            + _mine_group(DUPLICATE_3P, a10_3p_mine, b3 * 0.12)
+            + _mine_group(ALL_21_RANDOM_4P, a10_4p_mine, b4)
         )
         if solo_share > 0.0:
             per_lu_wins_m: dict[str, list[int]] = {}
-            for e in a10_2p:
+            for e in a10_2p_mine:
                 per_lu_wins_m.setdefault(str(e.get("lineup", "")), []).append(1 if e.get("result") == "win" else 0)
             wr_p = wr10_2p if n10_2p else 0.50
             role_w: list[tuple[str, float]] = []
@@ -724,6 +803,7 @@ def run_blind_eval_4p_a10(
     if str(SPIRENET_PY) not in sys.path:
         sys.path.insert(0, str(SPIRENET_PY))
     os.environ["SPIREHOST_LOCALIZATION"] = str(LOC_JSON)
+    os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(REPO_ROOT / "artifacts" / "torch_compile_cache"))
 
     import numpy as np
     import torch
@@ -799,14 +879,24 @@ def run_blind_eval_4p_a10(
     jobs = jobs[lo:hi]
     n_run = len(jobs)
 
+    compile_eval = (
+        specialists_dir is None
+        and device_str.startswith("cuda")
+        and workers > 8
+        and sys.platform == "linux"
+    )
+    # Compiled multi-module evals deserialize TorchInductor caches / capture new bucket graphs lazily on
+    # the first batches, which can exceed 90s; give hosts generous reset/step timeouts so they never drop
+    # at floor 0 with HostTimeout during warmup.
+    eval_timeout_s = 600.0 if compile_eval else 90.0
     hsec = HostSection(
         real=True,
         real_config=str(default_real_host_config(search=False)),
         envs_per_actor=max(1, min(workers, n_run)),
-        start_timeout=180.0,
-        reset_timeout=90.0,
-        step_timeout=90.0,
-        transport="pipe" if sys.platform == "win32" else "stdio",
+        start_timeout=360.0 if compile_eval else 180.0,
+        reset_timeout=eval_timeout_s,
+        step_timeout=eval_timeout_s,
+        transport="pipe" if sys.platform in ("win32", "linux") else "stdio",
     )
     eval_log_dir = checkpoint_path.parent.parent / "eval-host-logs"
     eval_log_dir.mkdir(parents=True, exist_ok=True)
@@ -832,7 +922,7 @@ def run_blind_eval_4p_a10(
             mode="greedy",
             use_graphs=device_str.startswith("cuda"),
             max_graphs=160 if workers > 8 else min(6, max(2, workers)),
-            compile_model=False,
+            compile_model=compile_eval,
             version=version,
         )
     records: list[dict[str, Any]] = []
@@ -870,6 +960,7 @@ def run_blind_eval_4p_a10(
                 pass
 
     wins = sum(1 for r in records if r.get("result") == "win")
+    lost_games = sum(1 for r in records if r.get("result") == "lost")
     n = len(records)
     mean_floor = sum(float(r.get("floor", 0)) for r in records) / max(1, n)
     mean_steps = sum(float(r.get("decisions", 0)) for r in records) / max(1, n)
@@ -895,6 +986,7 @@ def run_blind_eval_4p_a10(
         "ascension": ascension,
         "games": n,
         "wins": wins,
+        "lost_games": lost_games,
         "win_rate": round(wins / max(1, n), 4),
         "mean_floor": round(mean_floor, 2),
         "mean_steps": round(mean_steps, 1),
@@ -929,6 +1021,7 @@ def _run_blind_eval_subprocess(
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONPATH"] = str(REPO_ROOT / "python")
+    env.setdefault("TORCHINDUCTOR_CACHE_DIR", str(REPO_ROOT / "artifacts" / "torch_compile_cache"))
     cmd = [
         sys.executable,
         "-m",
@@ -1401,6 +1494,24 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                         checkpoint_path=latest_ckpt, games=50, seed_offset=state["eval_round"] + 1000, **eval_kwargs
                     )
 
+                paired_vs_best: dict[str, Any] | None = None
+                ref_details_file = _eval_details_path(best_pt)
+                if (
+                    not early_stopped
+                    and isinstance(panel_summary.get("details"), list)
+                    and ref_details_file.is_file()
+                ):
+                    try:
+                        ref_payload = json.loads(ref_details_file.read_text(encoding="utf-8"))
+                        paired_vs_best = compute_paired_eval_comparison(
+                            panel_summary["details"],
+                            list(ref_payload.get("details") or []),
+                        )
+                    except Exception:
+                        paired_vs_best = None
+                if paired_vs_best is not None:
+                    summary = {**summary, "paired_vs_best": paired_vs_best}
+
                 with eval_log_path.open("a", encoding="utf-8") as efh:
                     efh.write(json.dumps({k: v for k, v in summary.items() if k != "details"}) + "\n")
 
@@ -1411,10 +1522,22 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                     f"{k.upper()}={v['wins']}/{v['games']}({v['win_rate']*100:.0f}%,F{v['mean_floor']:.1f})"
                     for k, v in sorted(bp.items())
                 )
+                paired_str = ""
+                if paired_vs_best is not None:
+                    pbp = " | ".join(
+                        f"{k.upper()}:+{v['gained']}/-{v['lost']}(p={v['p_value']:.2f})"
+                        for k, v in sorted((paired_vs_best.get("by_party") or {}).items())
+                    )
+                    paired_str = (
+                        f", paired vs best: +{paired_vs_best['gained']}/-{paired_vs_best['lost']} "
+                        f"(net {paired_vs_best['net']:+d}, p={paired_vs_best['p_value']:.3f}; {pbp})"
+                    )
+                lost_n = int(summary.get("lost_games", 0) or 0)
+                lost_str = f", LOST={lost_n} (host timeout!)" if lost_n > 0 else ""
                 log(
                     f"BLIND EVAL #{state['eval_round']} (u={latest_updates}, s={latest_samples}): "
                     f"{mode_label} A10 Random WR = {summary['wins']}/{summary['games']} ({wr*100:.1f}%), "
-                    f"avg_floor = {fl:.1f}, [{bp_str}], elapsed = {summary['elapsed_s']}s"
+                    f"avg_floor = {fl:.1f}, [{bp_str}]{paired_str}{lost_str}, elapsed = {summary['elapsed_s']}s"
                 )
 
                 wr = float(panel_summary["win_rate"])

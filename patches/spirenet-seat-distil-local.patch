@@ -1,0 +1,251 @@
+diff --git a/py/spire/learner.py b/py/spire/learner.py
+index e1f46cc..e810bc3 100644
+--- a/py/spire/learner.py
++++ b/py/spire/learner.py
+@@ -58,7 +58,14 @@ from .distributions import (DEFAULT_POTION_EXPLORATION_ROOMS, batch_choice_keys,
+                             potion_eligible_mask, potion_mix_log_probs, resolve_room_ids, uniform_cross_entropy)
+ from .exit_buffer import ExitBuffer
+ from .hlgauss_migration import migrate_hlgauss_optimizer, migrate_hlgauss_weights
+-from .model import CAPTURE_LOCK, SpireNet, hl_gauss_probs, migrate_public_history_weights, state_to_cpu
++from .model import (
++    CAPTURE_LOCK,
++    SpireNet,
++    compile_spire_net,
++    hl_gauss_probs,
++    migrate_public_history_weights,
++    state_to_cpu,
++)
+ from .plan_migration import PLAN_PARAM_KEYS, repartition_plan_optimizer
+ from .plans import PlanConfig, plan_teach_scale, unpack_plan_ids
+ from .rollout import GAEConfig, RolloutBatch, Segment, SegmentEnd, apply_rloo, build_batch, stitch_joins
+@@ -196,6 +203,10 @@ class PPOConfig:
+     seat_distil_rows: int = 256
+     seat_distil_every: int = 4  # updates between two steps (one step costs about half a PPO update)
+     seat_distil_max_kl: float = 0.02
++    seat_distil_micro_tokens: int = 3072
++    seat_distil_prioritize_kl: bool = False
++    seat_distil_event_smooth: float = 0.0
++    seat_distil_compile_teachers: bool = False
+     # Dedicated LR multiplier for zero-init Public Inputs v2 parameters (1.0 = default, omitted from config dicts)
+     public_inputs_v2_lr_mult: float = 1.0
+     # Dedicated LR multiplier for zero-init FoolMechModule parameters (1.0 = default, omitted from config dicts)
+@@ -280,6 +291,11 @@ class PPOConfig:
+         assert isinstance(self.seat_distil_solo_only, bool), self.seat_distil_solo_only
+         assert self.seat_distil_coef == 0.0 or self.seat_distil_dir, "seat_distil_coef > 0 requires seat_distil_dir"
+         assert self.seat_distil_rows >= 1 and self.seat_distil_every >= 1 and self.seat_distil_max_kl > 0.0
++        assert self.seat_distil_micro_tokens >= 256, self.seat_distil_micro_tokens
++        assert isinstance(self.seat_distil_prioritize_kl, bool), self.seat_distil_prioritize_kl
++        assert math.isfinite(self.seat_distil_event_smooth) and 0.0 <= self.seat_distil_event_smooth < 1.0, \
++            self.seat_distil_event_smooth
++        assert isinstance(self.seat_distil_compile_teachers, bool), self.seat_distil_compile_teachers
+         if isinstance(self.potion_exploration_rooms, list):
+             object.__setattr__(self, "potion_exploration_rooms", tuple(self.potion_exploration_rooms))
+         assert math.isfinite(self.potion_exploration) and 0.0 <= self.potion_exploration < 1.0, \
+@@ -370,6 +386,10 @@ _EXIT_CONFIG_DEFAULTS: tuple[tuple[str, Any], ...] = (
+     ("seat_distil_rows", 256),
+     ("seat_distil_every", 4),
+     ("seat_distil_max_kl", 0.02),
++    ("seat_distil_micro_tokens", 3072),
++    ("seat_distil_prioritize_kl", False),
++    ("seat_distil_event_smooth", 0.0),
++    ("seat_distil_compile_teachers", False),
+ )
+ 
+ 
+@@ -1206,6 +1226,8 @@ class Learner:
+         self._exit_rng: np.random.Generator | None = None
+         self._exit_lr_scale: float = 1.0
+         self.seat_teachers: dict[int, nn.Module] = {}  # by character id (set_seat_teachers)
++        self._seat_teachers_fwd: dict[int, Any] = {}  # compiled or eager callables for seat_teachers
++        self._seat_distil_char_kl: dict[int, float] = {}  # per-character EMA KL for prioritize_kl sampling
+         self._seat_distil_scale = 1.0
+         self._last_ppo_kl = 0.0
+         if cfg.exit_coef > 0.0:
+@@ -1480,7 +1502,7 @@ class Learner:
+                     break
+                 epochs_done = epoch + 1.0
+         exit_metrics = self._exit_step(lr) if cfg.exit_coef > 0.0 else None
+-        seat_distil = (self._seat_distil_step(rb.samples if blk is None else blk, rb.n_legal, lr)
++        seat_distil = (self._seat_distil_step(rb.samples if blk is None else blk, rb.n_legal, lr, kinds=rb.kinds)
+                        if self.seat_teachers and cfg.seat_distil_coef > 0.0
+                        and self.updates % cfg.seat_distil_every == 0 else None)
+         t_train = time.perf_counter()
+@@ -2526,12 +2548,17 @@ class Learner:
+         # Keep teacher parameters/buffers in fp32 (forward runs under bf16 autocast) so float32
+         # lookup buffers in tactical_mech / macro_obs_v1 do not mismatch float32 index_add targets.
+         self.seat_teachers = {cid: net.to(self.device).eval().requires_grad_(False) for cid, net in nets.items()}
++        if self.cfg.seat_distil_compile_teachers and self.device.type == "cuda":
++            self._seat_teachers_fwd = {cid: compile_spire_net(net).eval() for cid, net in self.seat_teachers.items()}
++        else:
++            self._seat_teachers_fwd = dict(self.seat_teachers)
+ 
+     def _seat_distil_rows_of(self, samples: Sequence[Any], n_legal: np.ndarray
+                              ) -> list[tuple[int, int, np.ndarray, np.ndarray]]:
+-        """This update's distillation rows as ``(character, bucket, rows, seats)`` groups: a seeded uniform draw of
+-        steps with a choice, for each one uniformly drawn seat that has at least two actions. With
+-        ``seat_distil_solo_only``, multi-seat frames are skipped so single-player teachers never overwrite co-op play."""
++        """This update's distillation rows as ``(character, bucket, rows, seats)`` groups: a seeded draw of
++        steps with a choice (optionally KL-prioritised across characters when ``seat_distil_prioritize_kl`` is on),
++        grouped into coarse token buckets to avoid micro-batch fragmentation. With ``seat_distil_solo_only``,
++        multi-seat frames are skipped so single-player teachers never overwrite co-op play."""
+         tok = self.tokenizer
+         seat_slot = tok.layout.slot(Ent.ACTION, ActionCol.SEAT)  # type: ignore[attr-defined]
+         rng = np.random.default_rng((self.cfg.seed, self.updates, 0x53656174))
+@@ -2540,7 +2567,31 @@ class Learner:
+             pool = np.asarray([i for i in pool.tolist() if int(samples[i].cond[1]) == 1], dtype=np.int64)
+         if not len(pool):
+             return []
+-        pool = rng.permutation(pool)[: self.cfg.seat_distil_rows]
++        if len(pool) > self.cfg.seat_distil_rows:
++            if self.cfg.seat_distil_prioritize_kl and self._seat_distil_char_kl:
++                mean_kl = max(1e-4, float(np.mean(list(self._seat_distil_char_kl.values()))))
++                weights = np.empty(len(pool), dtype=np.float64)
++                for idx_p, i in enumerate(pool.tolist()):
++                    c = int(samples[i].cond[2])
++                    rel = self._seat_distil_char_kl.get(c, mean_kl) / mean_kl
++                    weights[idx_p] = min(3.0, max(0.5, rel ** 1.2))
++                probs = weights / weights.sum()
++                pool = rng.choice(pool, size=self.cfg.seat_distil_rows, replace=False, p=probs)
++            else:
++                pool = rng.permutation(pool)[: self.cfg.seat_distil_rows]
++        # Coarse token buckets reduce (character, bucket) fragmentation without exceeding token caps.
++        fine_buckets = tuple(getattr(tok.config, "token_buckets", (64, 128, 256, 384, 512)))  # type: ignore[attr-defined]
++        max_b = max(fine_buckets) if fine_buckets else 512
++        coarse_candidates = tuple(b for b in (128, 256, 384, 512) if b <= max_b)
++        coarse_buckets = coarse_candidates if (coarse_candidates and coarse_candidates[-1] == max_b) else (*coarse_candidates, max_b)
++
++        def _coarse(n_tok: int) -> int:
++            b = tok.config.bucket(n_tok)  # type: ignore[attr-defined]
++            for cb in coarse_buckets:
++                if b <= cb:
++                    return cb
++            return b
++
+         groups: dict[tuple[int, int], tuple[list[int], list[int]]] = {}
+         for i in pool.tolist():
+             smp = samples[i]
+@@ -2551,18 +2602,20 @@ class Learner:
+             seat = int(rng.choice(seats))
+             char = int(smp.cond[2 + seat])
+             if char in self.seat_teachers:
+-                rows, ss = groups.setdefault((char, tok.config.bucket(smp.n_tokens)), ([], []))  # type: ignore[attr-defined]
++                rows, ss = groups.setdefault((char, _coarse(smp.n_tokens)), ([], []))
+                 rows.append(i)
+                 ss.append(seat)
++        tok_cap = min(self.cfg.micro_tokens or self.cfg.seat_distil_micro_tokens, self.cfg.seat_distil_micro_tokens)
+         out = []
+         for (char, bucket), (rows, ss) in groups.items():
+-            cap = max(1, min(self.cfg.micro_batch, min(self.cfg.micro_tokens or 3072, 3072) // bucket))  # eager: small, no VRAM spill
++            cap = max(1, min(self.cfg.micro_batch, tok_cap // max(1, bucket)))
+             for lo in range(0, len(rows), cap):
+                 out.append((char, bucket, np.asarray(rows[lo:lo + cap]), np.asarray(ss[lo:lo + cap])))
+         return out
+ 
+-    def _seat_distil_step(self, samples: Sequence[Any], n_legal: np.ndarray, lr: float) -> dict[str, Any]:
+-        """One step on the mean within-seat KL(specialist || student) (+ optional value MSE) of a small draw of this
++    def _seat_distil_step(self, samples: Sequence[Any], n_legal: np.ndarray, lr: float,
++                          kinds: np.ndarray | None = None) -> dict[str, Any]:
++        """One step on the mean within-seat KL(specialist || student) (+ optional value MSE) of a draw of this
+         update's samples. Same precautions as :meth:`_exit_step` (gradient buffers kept, the capture stream,
+         preconditioned step, KL guard); CAPTURE_LOCK is taken per micro-batch so actor threads can capture in between."""
+         cfg = self.cfg
+@@ -2570,6 +2623,7 @@ class Learner:
+         tok = self.tokenizer
+         seat_slot = tok.layout.slot(Ent.ACTION, ActionCol.SEAT)  # type: ignore[attr-defined]
+         verb_slot = tok.layout.slot(Ent.ACTION, ActionCol.VERB)  # type: ignore[attr-defined]
++        kind_slot = tok.layout.slot(Ent.GLOBAL, G.KIND) if kinds is None else -1  # type: ignore[attr-defined]
+         groups = self._seat_distil_rows_of(samples, n_legal)
+         n_rows = sum(len(g[2]) for g in groups)
+         if not n_rows:
+@@ -2581,6 +2635,9 @@ class Learner:
+             if self.stepper._side is None:
+                 self.stepper._side = torch.cuda.Stream(self.device)
+             side, main = self.stepper._side, torch.cuda.current_stream(self.device)
++        # Keep student forward eager on the side stream: running CompiledSpireNet with dynamic uncaptured
++        # shapes beside the main PPO CUDA graph pool spikes VRAM past 11 GiB on 12 GiB WDDM GPUs.
++        student_fwd: Any = self.model
+ 
+         def on_side(fn: Callable[[], Any]) -> Any:
+             with CAPTURE_LOCK:
+@@ -2599,17 +2656,29 @@ class Learner:
+             seat = action_column(batch, seat_slot)
+             verb = action_column(batch, verb_slot)
+             who = torch.as_tensor(seats, device=self.device)
++            smooth_t: Tensor | None = None
++            if train and cfg.seat_distil_event_smooth > 0.0:
++                if kinds is not None:
++                    is_ev = (kinds[rows] == int(Kind.EVENT))
++                else:
++                    is_ev = np.asarray([int(samples[int(i)].raw[0, kind_slot]) == int(Kind.EVENT) for i in rows], bool)
++                if is_ev.any():
++                    smooth_t = torch.as_tensor(
++                        np.where(is_ev, float(cfg.seat_distil_event_smooth), 0.0).astype(np.float32),
++                        device=self.device,
++                    )
+             with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.autocast):
+-                s_out = self.model(batch)
++                s_out = student_fwd(batch)
+                 logits = s_out["logits"]
+                 if train:
++                    teacher_fn = self._seat_teachers_fwd.get(char, self.seat_teachers[char])
+                     with torch.no_grad():
+-                        t_out = self.seat_teachers[char](batch)
++                        t_out = teacher_fn(batch)
+                     t_logits = t_out["logits"]
+                 else:
+                     t_out = s_out
+                     t_logits = logits
+-            kl, valid, agree = seat_kl(logits, t_logits, seat, verb, who)
++            kl, valid, agree = seat_kl(logits, t_logits, seat, verb, who, smooth=smooth_t)
+             if train and cfg.seat_distil_v_coef > 0.0:
+                 dv2 = (s_out["value"].float() - t_out["value"].float()).square()
+                 loss = (kl + cfg.seat_distil_v_coef * 0.5 * dv2).sum() / n_rows
+@@ -2632,9 +2701,14 @@ class Learner:
+             if probe is None or len(rows) > len(probe[1]):
+                 probe = (char, rows, seats, before)
+         totals = {c: torch.stack(v).sum(0).tolist() for c, v in kl_sum.items()}
++        for c, t in totals.items():
++            if t[1] >= 1.0:
++                ckl = t[0] / t[1]
++                prev = self._seat_distil_char_kl.get(c)
++                self._seat_distil_char_kl[c] = ckl if prev is None else (0.8 * prev + 0.2 * ckl)
+         n_valid = max(1.0, sum(t[1] for t in totals.values()))
+         out: dict[str, Any] = {
+-            "rows": n_rows, "coef": cfg.seat_distil_coef, "solo_only": cfg.seat_distil_solo_only,
++            "rows": n_rows, "groups": len(groups), "coef": cfg.seat_distil_coef, "solo_only": cfg.seat_distil_solo_only,
+             "kl": sum(t[0] for t in totals.values()) / n_valid,
+             "v_mse": sum(t[3] for t in totals.values()) / max(1.0, float(n_rows)),
+             "agree": sum(t[2] for t in totals.values()) / n_valid,
+diff --git a/py/spire/seat_specialists.py b/py/spire/seat_specialists.py
+index e7c4790..7b33964 100644
+--- a/py/spire/seat_specialists.py
++++ b/py/spire/seat_specialists.py
+@@ -68,17 +68,25 @@ def action_column(batch: Mapping[str, Tensor], slot: int) -> Tensor:
+ 
+ 
+ def seat_kl(student_logits: Tensor, teacher_logits: Tensor, action_seat: Tensor, action_verb: Tensor,
+-            seat: Tensor) -> tuple[Tensor, Tensor, Tensor]:
++            seat: Tensor, smooth: Tensor | None = None) -> tuple[Tensor, Tensor, Tensor]:
+     """Per row: KL(teacher || student) over the legal actions of ``seat`` (B,), both renormalised within that seat;
+     whether the row has a choice to teach (>= 2 such actions); whether the arg-max actions agree. UNDO_END_TURN is
+-    left out: single-player teachers never saw it."""
++    left out: single-player teachers never saw it. Optional ``smooth`` (B,) mixes ``smooth`` uniform mass over the
++    seat's valid actions into the teacher distribution (e.g. 0.05 on EVENT frames)."""
+     rows = (torch.isfinite(student_logits) & torch.isfinite(teacher_logits) & (action_seat == seat[:, None])
+             & (action_verb != int(Verb.UNDO_END_TURN)))
+     valid = rows.sum(-1) >= 2
+     neg = torch.finfo(torch.float32).min
+     ls = student_logits.float().masked_fill(~rows, neg).log_softmax(-1)
+     lt = teacher_logits.float().masked_fill(~rows, neg).log_softmax(-1)
+-    kl = torch.where(rows, lt.exp() * (lt - ls), 0.0).sum(-1)
++    if smooth is not None:
++        eps = smooth.float().clamp(0.0, 0.99)[:, None]
++        n_act = rows.sum(-1, keepdim=True).clamp(min=1).float()
++        pt = torch.where(rows, (1.0 - eps) * lt.exp() + eps / n_act, 0.0)
++        log_pt = torch.where(rows & (pt > 0.0), pt.clamp(min=1e-12).log(), 0.0)
++        kl = torch.where(rows, pt * (log_pt - ls), 0.0).sum(-1)
++    else:
++        kl = torch.where(rows, lt.exp() * (lt - ls), 0.0).sum(-1)
+     return torch.where(valid, kl, 0.0), valid, torch.where(rows, ls, neg).argmax(-1) == lt.argmax(-1)
+ 
+ 

@@ -104,6 +104,68 @@ def test_curriculum_sampling_weights_normalized(party_mode: str) -> None:
         assert all(len(lu.split("+")) == 2 for lu, _ in sampling["lineups"])
 
 
+def test_mixed_mining_empirical_bayes_prevents_low_count_4p_weight_spikes() -> None:
+    # 4P has ~96% WR; a lineup with 0-2 games must shrink toward the 4P pool mean rather than a 30% fallback.
+    eps = (
+        [{"ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT+SILENT", "result": "win", "floor": 46}] * 40
+        + [{"ascension": 10, "lineup": "FOOL+IRONCLAD+NECROBINDER+SILENT", "result": "win", "floor": 46}] * 1
+        + [{"ascension": 10, "lineup": "FOOL+FOOL", "result": "loss", "floor": 36}] * 20
+        + [{"ascension": 10, "lineup": "IRONCLAD+REGENT", "result": "win", "floor": 46}] * 20
+        + [{"ascension": 10, "lineup": "DEFECT+IRONCLAD+SILENT", "result": "win", "floor": 46}] * 20
+    )
+    _, samp, _ = compute_curriculum_stage_and_sampling(
+        eps,
+        current_stage="hard_lineup_mining_100pct",
+        best_eval_wr=0.80,
+        party_mode="mixed",
+        focus_2p=True,
+        solo_anchor_share=0.15,
+    )
+    w_map = dict(samp["lineups"])
+    # Both 100%-winning 4P squads (n=40 vs n=1) must receive near-equal weights (ratio < 1.3x, not 4x!).
+    ratio = w_map["FOOL+IRONCLAD+NECROBINDER+SILENT"] / w_map["DEFECT+IRONCLAD+REGENT+SILENT"]
+    assert 0.8 <= ratio <= 1.3
+    # 3P duplicate squads are included (~12% of 3P budget) and remain normalized with all distinct squads.
+    from sts2_rl.spirenet_common import DUPLICATE_3P
+    assert all(lu in w_map and w_map[lu] > 0 for lu in DUPLICATE_3P)
+
+
+def test_paired_eval_mcnemar_and_seat_kl_event_smoothing() -> None:
+    import sys
+    import torch
+    from sts2_rl.spirenet_coop_autopilot import compute_paired_eval_comparison
+
+    ref = [
+        {"seed": f"S{i}", "lineup": "FOOL+SILENT" if i < 10 else "DEFECT+IRONCLAD+REGENT", "result": "loss" if i < 8 else "win"}
+        for i in range(15)
+    ]
+    # Candidate flips 8 losses -> wins and 0 wins -> losses => significant exact McNemar p = 2 * 0.5^8 = 0.0078
+    cur = [
+        {"seed": f"S{i}", "lineup": "FOOL+SILENT" if i < 10 else "DEFECT+IRONCLAD+REGENT", "result": "win"}
+        for i in range(15)
+    ]
+    cmp = compute_paired_eval_comparison(cur, ref)
+    assert cmp is not None
+    assert cmp["paired"] == 15 and cmp["gained"] == 8 and cmp["lost"] == 0 and cmp["net"] == 8
+    assert cmp["p_value"] == pytest.approx(0.0078, abs=1e-4)
+    assert cmp["by_party"]["2p"]["gained"] == 8 and cmp["by_party"]["3p"]["paired"] == 5
+
+    if str(SPIRENET_PY) not in sys.path:
+        sys.path.insert(0, str(SPIRENET_PY))
+    from spire.seat_specialists import seat_kl
+
+    s_log = torch.tensor([[0.0, 0.0, 0.0]])
+    t_log = torch.tensor([[10.0, 0.0, 0.0]])
+    seat = torch.tensor([[0, 0, 0]])
+    verb = torch.tensor([[1, 1, 1]])
+    who = torch.tensor([0])
+    kl_sharp, v1, _ = seat_kl(s_log, t_log, seat, verb, who)
+    kl_smooth, v2, _ = seat_kl(s_log, t_log, seat, verb, who, smooth=torch.tensor([0.05]))
+    assert bool(v1.item()) and bool(v2.item())
+    # Label smoothing softens peaked teacher distribution toward uniform, strictly reducing KL against uniform student
+    assert float(kl_smooth.item()) < float(kl_sharp.item())
+
+
 def test_health_window_ignores_replays_and_forks() -> None:
     def ep(source: str, result: str, floor: int) -> dict[str, object]:
         return {"ep_source": source, "ascension": 10, "lineup": "IRONCLAD+SILENT", "result": result, "floor": floor}
@@ -462,29 +524,31 @@ def test_graft_control_modules_preserves_adamw_and_step0_parity(tmp_path: Path) 
 
     res = graft_control_modules_checkpoint(
         ck_path,
-        modules=("coop_control_v2", "necro_control_v1", "silent_control_v1"),
+        modules=("coop_control_v2", "fool_mech", "necro_control_v1", "silent_control_v1"),
         run_dir=tmp_path,
         backup=True,
     )
     assert res["already_grafted"] is False
-    assert set(res["added_modules"]) == {"coop_control_v2", "necro_control_v1", "silent_control_v1"}
+    assert set(res["added_modules"]) == {"coop_control_v2", "fool_mech", "necro_control_v1", "silent_control_v1"}
     assert res["added_params"] > 0
 
     ck2 = torch.load(ck_path, map_location="cpu", weights_only=False)
     assert ck2["extra"]["model_config"]["coop_control_v2"] is True
+    assert ck2["extra"]["model_config"]["fool_mech"] is True
     assert ck2["extra"]["model_config"]["necro_control_v1"] is True
     assert ck2["extra"]["model_config"]["silent_control_v1"] is True
     assert len(ck2["optimizer"]["state"]) >= 1
     assert any(float(st["step"]) == 42.0 for st in ck2["optimizer"]["state"].values())
 
-    # Verify the grafted checkpoint loads cleanly into Learner with split coop_control + role_control groups
+    # Verify the grafted checkpoint loads cleanly into Learner with split coop_control + role_control + fool_mech groups
     mc2 = ModelConfig.from_dict(ck2["extra"]["model_config"])
     net2 = SpireNet(tok.layout, mc2, catalog)
-    ppo2 = PPOConfig(lr=2.0e-5, v22_shared_lr_mult=1.5, coop_control_lr_mult=3.5, role_control_lr_mult=3.0)
+    ppo2 = PPOConfig(lr=2.0e-5, v22_shared_lr_mult=1.5, coop_control_lr_mult=3.5, role_control_lr_mult=3.0, fool_mech_lr_mult=3.0)
     lrn2 = Learner(net2, tok, ppo2, device="cpu", fast=False, graphs=False)
     lrn2.load(ck_path, allow_config_change=True)
     assert any(g.get("coop_control") and g["lr_mult"] == pytest.approx(3.5) for g in lrn2.opt.param_groups)
     assert any(g.get("role_control") and g["lr_mult"] == pytest.approx(3.0) for g in lrn2.opt.param_groups)
+    assert any(g.get("fool_mech") and g["lr_mult"] == pytest.approx(3.0) for g in lrn2.opt.param_groups)
 
 
 def test_steam_presence_formats_coop_and_solo() -> None:

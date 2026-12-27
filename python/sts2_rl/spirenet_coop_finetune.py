@@ -108,6 +108,7 @@ ROLE_CONTROL_SPECIALIST_MAP: dict[str, str] = {
     "defect_detail_v1": "DEFECT",
     "ironclad_control_v1": "IRONCLAD",
     "ironclad_control_v2": "IRONCLAD",
+    "fool_mech": "FOOL",
     "fool_control_v1": "FOOL",
 }
 ALL_ROLE_CONTROL_MODULES: tuple[str, ...] = tuple(ROLE_CONTROL_SPECIALIST_MAP.keys())
@@ -218,7 +219,8 @@ def build_coop_config(
             raise ValueError(f"Unknown control module {mod_name!r}; allowed: {GRAFTABLE_CONTROL_MODULES}")
         model_cfg[mod_name] = True
     has_any_coop_ctrl = bool(model_cfg.get("coop_control_v1")) or bool(model_cfg.get("coop_control_v2"))
-    has_any_role_ctrl = any(bool(model_cfg.get(m)) for m in ALL_ROLE_CONTROL_MODULES)
+    has_any_role_ctrl = any(m != "fool_mech" and bool(model_cfg.get(m)) for m in ALL_ROLE_CONTROL_MODULES)
+    has_fool_mech = bool(model_cfg.get("fool_mech"))
     cfg: dict[str, Any] = {
         "run_name": run_name,
         "run_root": str(run_root),
@@ -294,6 +296,31 @@ def build_coop_config(
             "seat_distil_rows": int(pol.get("seat_distil_rows", 256)),
             "seat_distil_every": int(pol.get("seat_distil_every", 4)),
             **(
+                {"seat_distil_max_kl": float(pol["seat_distil_max_kl"])}
+                if "seat_distil_max_kl" in pol
+                else {}
+            ),
+            **(
+                {"seat_distil_micro_tokens": int(pol["seat_distil_micro_tokens"])}
+                if "seat_distil_micro_tokens" in pol
+                else {}
+            ),
+            **(
+                {"seat_distil_prioritize_kl": True}
+                if bool(pol.get("seat_distil_prioritize_kl", False))
+                else {}
+            ),
+            **(
+                {"seat_distil_event_smooth": float(pol["seat_distil_event_smooth"])}
+                if float(pol.get("seat_distil_event_smooth", 0.0)) > 0.0
+                else {}
+            ),
+            **(
+                {"seat_distil_compile_teachers": True}
+                if bool(pol.get("seat_distil_compile_teachers", False))
+                else {}
+            ),
+            **(
                 {
                     "crystal_mech_lr_mult": float(pol.get("v22_shared_lr_mult", 1.0)),
                     "class_deck_mech_lr_mult": float(pol.get("v22_shared_lr_mult", 1.0)),
@@ -314,6 +341,13 @@ def build_coop_config(
                     "role_control_lr_mult": float(pol.get("role_control_lr_mult", 3.0)),
                 }
                 if has_any_role_ctrl and float(pol.get("role_control_lr_mult", 3.0)) != 1.0
+                else {}
+            ),
+            **(
+                {
+                    "fool_mech_lr_mult": float(pol.get("fool_mech_lr_mult", pol.get("role_control_lr_mult", 3.0))),
+                }
+                if has_fool_mech and float(pol.get("fool_mech_lr_mult", pol.get("role_control_lr_mult", 3.0))) != 1.0
                 else {}
             ),
         },
@@ -455,8 +489,8 @@ def build_coop_config(
             "compile": hw["compile"],
             "bag_atomic": True,
             "backpressure": "throttle",
-            "backlog_high_iterations": 1.75,
-            "backlog_low_iterations": 1.25,
+            "backlog_high_iterations": float(hw.get("backlog_high_iterations", 1.75)),
+            "backlog_low_iterations": float(hw.get("backlog_low_iterations", 1.25)),
             "heartbeat_s": 1800.0,
             "pipeline_prepare": hw["pipeline_prepare"],
             "replica_device": "",
@@ -807,7 +841,9 @@ def _load_warm_role_module_weights(
             if src_t.shape != exp_t.shape:
                 raise ValueError(f"Shape mismatch warm-grafting {k}: src={src_t.shape} vs target={exp_t.shape}")
             t = src_t.detach().to(dtype=exp_t.dtype, device="cpu").clone()
-            if k.endswith("out.weight"):
+            # Scale direct residual output projections by warm_out_scale (0.0 => exact Step-0 forward parity).
+            # fool_mech has 4 single-layer bias-free residual output projections (card_in/creature_in/global_in/global_post).
+            if k.endswith("out.weight") or (mod == "fool_mech" and k.endswith(".weight")):
                 t.mul_(float(warm_out_scale))
             loaded[k] = t
         warmed_modules.append(mod)
