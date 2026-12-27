@@ -178,7 +178,7 @@ def main(argv: list[str] | None = None) -> None:
         else:
             # Packaging keeps an existing workspace workshop.json, so refresh it from the source.
             staged = read_json(WORKSHOP_DIR / "workshop.json")
-            staged.update(visibility=visibility,
+            staged.update(title=workshop["title"], visibility=visibility,
                           changeNote=versioned_change_note(version, workshop["changeNote"]))
             write_json(WORKSHOP_DIR / "workshop.json", staged)
             upload_workshop(uploader, WORKSHOP_DIR)
