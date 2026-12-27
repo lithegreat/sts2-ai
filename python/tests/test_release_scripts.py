@@ -149,3 +149,37 @@ def test_workshop_audit_rejects_banned_apis(tmp_path: Path) -> None:
     (subject / "Sts2Rl.PeAudit.dll").write_bytes((REPO_ROOT / "README.md").read_bytes())
     result = subprocess.run(["dotnet", str(built / "Sts2Rl.PeAudit.dll"), str(subject)], capture_output=True, text=True)
     assert result.returncode != 0
+
+
+def test_launch_local_coop_builds_expected_2p_and_4p_specs(tmp_path: Path) -> None:
+    import launch_local_coop as coop
+
+    fake_exe = tmp_path / "SlayTheSpire2.exe"
+    fake_exe.write_bytes(b"MZ")
+    assert coop.find_game_exe(tmp_path) == fake_exe.resolve()
+
+    specs_2p = coop.build_launch_specs(
+        fake_exe, players=2, host_mode="host_standard", use_steam=False,
+        position_windows=True, step_x=960, step_y=540, client_id_base=1000,
+    )
+    assert len(specs_2p) == 2
+    assert specs_2p[0][1] == [str(fake_exe), "--force-steam=off", "--fastmp", "host_standard", "-wpos", "0", "0"]
+    assert specs_2p[0][2] == {}
+    assert specs_2p[1][1] == [str(fake_exe), "--force-steam=off", "--fastmp", "join", "--clientId", "1000", "-wpos", "960", "0"]
+
+    assert coop._netstat_has_udp_port("  UDP    0.0.0.0:33771          *:*                                    12345\n", 33771)
+    assert coop._netstat_has_udp_port("  UDP    [::]:33771             *:*                                    12345\n", 33771)
+    assert not coop._netstat_has_udp_port("  UDP    0.0.0.0:337710         *:*                                    12345\n", 33771)
+
+    specs_steam = coop.build_launch_specs(
+        fake_exe, players=4, host_mode="load", use_steam=True,
+        position_windows=False, step_x=960, step_y=540, client_id_base=2000,
+    )
+    assert len(specs_steam) == 4
+    assert specs_steam[0][1] == [str(fake_exe), "--fastmp", "load"]
+    assert specs_steam[0][2] == {"SteamAppId": "2868840"}
+    assert [spec[1][-1] for spec in specs_steam[1:]] == ["2000", "2001", "2002"]
+
+    if coop.IS_WSL:
+        wsl_env = coop._with_wslenv({"SteamAppId": "2868840"}, base_wslenv="FOO/p")
+        assert wsl_env["WSLENV"] == "FOO/p:SteamAppId"
