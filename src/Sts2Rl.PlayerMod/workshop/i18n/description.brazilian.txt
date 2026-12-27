@@ -14,7 +14,7 @@ Um assistente de IA que pode sugerir jogadas ou jogar automaticamente por você.
   — [b]ADV[/b]: apenas sugestões e probabilidades
   — [b]CMBT[/b]: jogo automático apenas no combate
   — [b]FULL[/b]: partida inteira automática (combates, recompensas, mapa, lojas, fogueiras e eventos)
-[*] [b]Claro e intuitivo[/b]: taxa de vitória estimada, PV após combate, porcentagens e [b]clique para jogar na hora[/b].
+[*] [b]Claro e intuitivo[/b]: taxa de vitória estimada, PV após combate, porcentagens, círculo dourado feito à mão na melhor jogada, probabilidades por alvo ao mirar cartas ou poções e [b]clique para jogar na hora[/b].
 [*] [b]Compare antes de escolher[/b]: em recompensas, loja, baú, relíquias dos Ancestrais, fogueira, melhoria e remoção, o número com % (+/−) ao lado de cada opção (cartas, relíquias, poções, remoção, cura, rolar de novo, pular) é a mudança estimada de vitória se você a escolher.
   — Fora de combate a vitória não inclui escolhas ainda não feitas, então a atual mais o número costuma ser a exibida depois
   — Podem diferir se algo mais mudar ao mesmo tempo (relíquias, cura, outras recompensas)
@@ -31,7 +31,10 @@ Um assistente de IA que pode sugerir jogadas ou jogar automaticamente por você.
 [h2]Taxas de vitória em avaliação cega A10[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, média 91.8%)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Multijogador (A10, avaliação cega, COOP.snm)[/b]: [b]2P[/b] 59.2% (161/272 partidas) | [b]3P[/b] 91.1% (41/45 partidas) | [b]4P[/b] 95.2% (60/63 partidas)
+[*] [b]Multijogador (A10, avaliação cega, COOP.snm, 400 partidas, 82.0% geral)[/b]:
+  — [b]2P[/b] 60.6% (97/160; sem Fool [b]67.9%[/b], com Fool [b]45.1%[/b])
+  — [b]3P[/b] 91.0% (91/100; sem Fool [b]96.0%[/b], com Fool [b]86.0%[/b])
+  — [b]4P[/b] 100.0% (140/140; sem Fool [b]100.0%[/b], com Fool [b]100.0%[/b])
 [/list]
 
 [h2]Atalhos[/h2]
@@ -50,6 +53,17 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 
 [hr][/hr]
 [h2]Atualizações recentes[/h2]
+[b]v0.3.1[/b]
+[list]
+[*] A melhor jogada é circulada com um traço dourado feito à mão (ocultado naturalmente pelas cartas de mão por cima); descartar uma poção recomendada marca o ícone dela em vermelho.
+[*] Ao mirar uma carta ou poção, cada inimigo ou aliado mostra a probabilidade da IA com destaque no melhor alvo; a fogueira cooperativa oferece Mend com escolha de aliado.
+[*] Modelo cooperativo atualizado (400 partidas A10, 82.0% geral): 2P 60.6% (sem Fool 67.9%, com Fool 45.1%), 3P 91.0% (sem Fool 96.0%, com Fool 86.0%), 4P 100.0%.
+[*] O painel e os selos continuam visíveis em prévia cinza enquanto um aliado age; seleções simultâneas de cartas no coop não se sobrepõem mais.
+[*] Avisos e alertas movidos para baixo das recomendações para manter a linha clicável parada; corrigido o painel não encolher quando um aviso some.
+[*] Corrigida a troca de poções com cinto cheio nas recompensas (com previsão da troca) e reforçado o filtro de descartes sem sentido em recompensas, loja e eventos.
+[*] Corrigidos o deslocamento nas relíquias de baú e a sobreposição no menu de poções.
+[*] Adicionados fim de turno imediato em veneno letal seguro, proteção Violino + Ficha de aposta, bloqueio de Maldições no Espelho de Dolly e reavaliação silenciosa de recompensas de cartas puladas após obter uma relíquia.
+[/list]
 [b]v0.3.0[/b]
 [list]
 [*] Modelo cooperativo muito mais forte.
@@ -64,11 +78,6 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 [*] Menos travadas: o painel e os selos só são redesenhados quando há mudanças, e os modelos carregam em segundo plano.
 [*] Corrigidos erros ao carregar um jogo salvo com "Continuar".
 [*] O painel não fica mais vazio enquanto espera a próxima jogada.
-[/list]
-[b]v0.2.2[/b]
-[list]
-[*] Uso de CPU bem menor; as decisões da IA não mudaram.
-[*] Corrigido no cooperativo: usar poção ou carta em um aliado aparecia como "em si mesmo".
 [/list]
 
 [hr][/hr]

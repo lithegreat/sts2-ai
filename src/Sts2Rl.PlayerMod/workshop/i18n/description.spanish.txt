@@ -14,7 +14,7 @@ Un asistente de IA que puede sugerir jugadas o jugar automáticamente por ti. Su
   — [b]ADV[/b]: solo sugerencias y probabilidades
   — [b]CMBT[/b]: juego automático solo en combate
   — [b]FULL[/b]: partida completa automática (combates, recompensas, mapa, tiendas, fogatas y eventos)
-[*] [b]Claro e intuitivo[/b]: tasa de victoria estimada, PV tras el combate, porcentajes y [b]clic para ejecutar al instante[/b].
+[*] [b]Claro e intuitivo[/b]: tasa de victoria estimada, PV tras el combate, porcentajes, trazo dorado a mano alrededor de la mejor jugada, probabilidades por objetivo al apuntar cartas o pociones y [b]clic para ejecutar al instante[/b].
 [*] [b]Compara antes de elegir[/b]: en recompensas, tienda, cofres, reliquias de los Antiguos, hogueras, mejora y eliminación, el número con % (+/−) junto a cada opción (cartas, reliquias, pociones, eliminación, curación, volver a tirar, saltar) es el cambio estimado de victoria si la eliges.
   — Fuera del combate la victoria no incluye elecciones aún no hechas, así que la actual más el número suele ser la que verás después
   — Pueden diferir si algo más cambia a la vez (reliquias, curación, otras recompensas)
@@ -31,7 +31,10 @@ Un asistente de IA que puede sugerir jugadas o jugar automáticamente por ti. Su
 [h2]Tasas de victoria en evaluación ciega A10[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% prom.)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Multijugador (A10, evaluación a ciegas, COOP.snm)[/b]: [b]2P[/b] 59.2% (161/272 partidas) | [b]3P[/b] 91.1% (41/45 partidas) | [b]4P[/b] 95.2% (60/63 partidas)
+[*] [b]Multijugador (A10, evaluación a ciegas, COOP.snm, 400 partidas, 82.0% total)[/b]:
+  — [b]2P[/b] 60.6% (97/160; sin Fool [b]67.9%[/b], con Fool [b]45.1%[/b])
+  — [b]3P[/b] 91.0% (91/100; sin Fool [b]96.0%[/b], con Fool [b]86.0%[/b])
+  — [b]4P[/b] 100.0% (140/140; sin Fool [b]100.0%[/b], con Fool [b]100.0%[/b])
 [/list]
 
 [h2]Atajos[/h2]
@@ -50,6 +53,17 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 
 [hr][/hr]
 [h2]Actualizaciones recientes[/h2]
+[b]v0.3.1[/b]
+[list]
+[*] La mejor jugada se rodea con un trazo dorado a mano (ocultado naturalmente por las cartas de mano encima); desechar una poción recomendada marca su icono en rojo.
+[*] Al apuntar una carta o poción se muestran probabilidades sobre cada enemigo o aliado destacando el mejor objetivo; la hoguera cooperativa admite Mend con selección de aliado.
+[*] Modelo cooperativo actualizado (400 partidas A10, 82.0% total): 2P 60.6% (sin Fool 67.9%, con Fool 45.1%), 3P 91.0% (sin Fool 96.0%, con Fool 86.0%), 4P 100.0%.
+[*] El panel y las etiquetas siguen visibles en vista previa gris mientras actúa un aliado; las selecciones de cartas simultáneas en cooperativo ya no se tapan entre sí.
+[*] Avisos y alertas movidos debajo de las recomendaciones para mantener fija la fila clicable; corregido que el panel no se encogiera al desaparecer un aviso.
+[*] Corregido el cambio de poción con cinturón lleno en recompensas (con estimación del intercambio) y reforzado el filtro de descartes sin sentido en recompensas, tienda y eventos.
+[*] Corregidos el desfase en reliquias de cofres y el solapamiento en el menú de pociones.
+[*] Añadidos fin de turno inmediato con veneno letal seguro, protección Violín + Ficha de apuesta, bloqueo de Maldiciones en Espejo de Dolly y reevaluación silenciosa de recompensas de cartas omitidas tras recoger una reliquia.
+[/list]
 [b]v0.3.0[/b]
 [list]
 [*] Modelo cooperativo mucho más fuerte.
@@ -64,11 +78,6 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 [*] Menos tirones: el panel y las etiquetas solo se redibujan cuando hay cambios, y los modelos se cargan en segundo plano.
 [*] Corregidos errores al cargar una partida con «Continuar».
 [*] El panel ya no se vacía mientras espera la siguiente jugada.
-[/list]
-[b]v0.2.2[/b]
-[list]
-[*] Uso de CPU mucho menor; las decisiones de la IA no cambian.
-[*] Corregido en cooperativo: usar una poción o carta sobre un aliado se mostraba como «a ti mismo».
 [/list]
 
 [hr][/hr]

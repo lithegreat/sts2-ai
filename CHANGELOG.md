@@ -10,50 +10,40 @@
 
 ## [Unreleased]
 
-## [0.3.1-rc.2] - 2026-12-27
-
-### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
-
-**中文**
-- 最推荐的操作（出牌、按钮、地图节点、商品、药水等）加高亮框；推荐丢弃药水时，药水栏图标直接标红提示。
-- 修复联机时队友操作期间面板和角标消失：现在照常更新并以灰色显示、提示“队友操作中，别急”，等队友结算完再自动出手。
-- 修复联机营火愈合概率在按钮和队友身上重复显示：队友身上的概率只在点击愈合选目标时出现。
-
-**English**
-- The top recommended action (card, button, map node, shop item, potion, etc.) is now framed; when discarding a potion is recommended, its icon in the potion bar is marked in red.
-- Fixed the panel and tags disappearing while a co-op teammate is acting: they now keep updating, shown greyed with a "teammate is acting" note, and auto-play waits for the teammate to finish.
-- Fixed the co-op Mend probability showing both on the button and on teammates: teammates are only tagged while you pick whom to Mend.
-
-### 开发者变更
-- 最优锚点统一绘制脉动框（按控件旋转贴合）；`SpireUiAnchors` 在丢弃为最优且药水弹窗未打开时把锚点放到药水图标上，卡包选择改用 `NCardBundle.Hitbox`。
-- `Scanner` 在仅队友动作/选择导致忙碌时（`OnlyTeammatesBusy`）生成 `ScanResult.Preview` 决策：不含队友动作、不更新防循环/购药等状态、不派发，HUD 灰色显示。
-
-## [0.3.1-rc.1] - 2026-12-26
+## [0.3.1] - 2026-12-27
 
 相关反馈：#2（本版包含满栏换药、商店/事件丢药限制、联机营火治疗队友；取回手牌的推荐尚未改变，内置 v2.2 权重未启用 `draw_top_select_v1`）。
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
 
 **中文**
-- 拿起指向性的牌或使用药水选目标时，在敌人和联机队友身上显示推荐概率，并高亮最推荐的目标。
-- 修复药水栏已满且战后奖励有新药水时无法推荐丢弃旧药水换新药水的问题，并在丢药时估算完整换药（丢旧得新）的胜率变化。
-- 完善商店、事件与奖励界面的无意义丢药过滤：未满栏、商店无买得起的药水、事件不提供药水或已结束、或持有无法获取药水的遗物时不再推荐丢弃药水，并避免在商店买药后立刻丢弃刚买的药水；同时保留腰带扣、精致蕨叶、石化蟾蜍和混沌药水等合理丢药例外。
-- 联机营火现在支持推荐并执行治疗队友（Mend），并标注具体目标队友。
+- 最推荐的操作（出牌、按钮、地图节点、商品、药水等）用手绘墨线风格的金圈标出；手牌高亮圈随牌遮挡，不再穿透压在上面的牌；推荐丢弃药水时，药水栏图标直接标红提示。
+- 拿起指向性的牌或使用药水选目标时，在敌人和联机队友身上显示推荐概率，并高亮最推荐的目标；联机营火支持推荐并执行治疗队友（愈合），队友身上的愈合概率只在点击愈合选目标时出现。
+- 联机合作模型继续微调升级（400 局 A10 盲测总胜率 82.0%）：2P 60.6%（97/160；不含愚者 67.9%，含愚者 45.1%）| 3P 91.0%（91/100；不含愚者 96.0%，含愚者 86.0%）| 4P 100.0%（140/140；不含愚者 100.0%，含愚者 100.0%）。
+- 联机队友操作期间面板和角标不再消失，改为灰色预览显示并提示“队友操作中，别急”，等队友结算完再自动出手；同时支持联机双方并发选牌不互相遮挡。
+- 队友提示和告警改到推荐行下方，推荐行位置固定，不用移动鼠标就能连续点击；修复提示消失后面板有时不缩回。
+- 修复药水栏已满且战后奖励有新药水时无法推荐丢弃旧药水换新药水的问题，并在丢药时估算完整换药（丢旧得新）的胜率变化；完善商店、事件与奖励界面的无意义丢药过滤（保留腰带扣、精致蕨叶、石化蟾蜍、混沌药水等合理例外，并避免刚买的药水被立刻丢弃）。
+- 修复宝箱遗物高亮框和角标位置偏移，以及药水弹窗“饮用”角标压在“丢弃”按钮上的问题。
 - 补齐毒杀安全直结回合、提琴×赌博筹码 0 弃牌保护、多莉之镜禁复制诅咒，以及奖励页捡遗物后对已跳过选牌的静默预判（仍跳过时不再反复重开界面）。
 
 **English**
-- When you pick up a targeted card or aim a potion, each enemy or co-op teammate now shows the recommended probability, with the best target highlighted.
-- Fixed full-belt potion swapping on reward screens so the AI can recommend discarding an old potion to pick up a new reward potion, with full swap (discard + acquire) win rate change forecasts.
-- Tightened pointless potion-discard filtering across reward, shop, and event screens (requires a full belt and an obtainable/affordable potion, prevents discarding potions bought during the same shop visit, and preserves Belt Buckle, Delicate Frond, Petrified Toad, and Entropic Brew exemptions).
-- Co-op rest sites now support recommending and executing Mend (healing a teammate) with explicit target selection.
-- Added safe guaranteed poison-lethal instant EndTurn, Fiddle × Gambling Chip 0-discard safeguard, Dolly's Mirror anti-Curse copy ban, and post-relic 1-step pre-inference for skipped card rewards (keeps skipped screens closed when the model still skips).
+- The top recommended action (card, button, map node, shop item, potion, etc.) is now circled in a hand-drawn gold ink stroke; hand card frames are occluded naturally by overlapping cards on top, and recommended potion discards mark the potion bar icon in red.
+- Picking up a targeted card or aiming a potion now shows AI probabilities on each enemy or co-op teammate with the best target highlighted; co-op rest sites support recommending and executing Mend on teammates (teammates are tagged only while choosing whom to Mend).
+- Updated co-op model (A10 blind eval, 400 games, 82.0% overall): 2P 60.6% (97/160; without Fool 67.9%, with Fool 45.1%) | 3P 91.0% (91/100; without Fool 96.0%, with Fool 86.0%) | 4P 100.0% (140/140; without Fool 100.0%, with Fool 100.0%).
+- Fixed the panel and tags disappearing while a co-op teammate is acting: they now keep updating in greyed preview mode with a "teammate is acting" note while auto-play waits, and concurrent co-op card selection prompts no longer shadow each other.
+- Teammate notes and alerts now show below the recommendations so click targets stay put; fixed the panel sometimes not shrinking back after a note disappears.
+- Fixed full-belt potion swapping on reward screens with full swap (discard + acquire) win rate change forecasts, and tightened pointless potion-discard filtering across reward, shop, and event screens (preserving Belt Buckle, Delicate Frond, Petrified Toad, and Entropic Brew exemptions and preventing immediate discard of potions bought on the same shop visit).
+- Fixed highlight frame and tag offsets on treasure chest relics and fixed the potion popup's drink tag covering the discard button.
+- Added safe guaranteed poison-lethal instant EndTurn, Fiddle × Gambling Chip 0-discard safeguard, Dolly's Mirror anti-Curse copy ban, and post-relic 1-step pre-inference for skipped card rewards.
 
 ### 开发者变更
-- `SpireUiAnchors` 新增 `CollectTargeted` / `HeldModel` / `ForTargets`：按 `HoveredModelTracker` 识别手持卡牌与选目标中的药水，在目标生物 `Hitbox` 上渲染概率角标与目标框。
-- 新增 `Sts2Rl.Inference/PotionDiscardGuard.cs`（含 `ShopPotionPurchaseTracker`），对齐上游 SpireAdvisor v1.9.0 `ux_guard.py` / `cycle.py` 的全场景丢药过滤，并在 `PlayerAiMod.SpireNet.cs` 中直接检查 `RewardContext.Set.Rewards`、`ShopContext.Inventory.AllEntries` 与 `EventContext.Options`；`DeckWhatIf.cs` 满栏丢药在奖励/商店界面改为估算“丢旧得新”整体换药变化。
-- `RoomDecisions.Rest` 放开 `MendRestSiteOption` 并按上游训练协议为每位队友生成独立动作（`aux = targetSeat`）；同步补齐 `Labels.cs` 目标队友文案、`SpireUiAnchors.cs` 队友角色角标、`Scanner.cs` 选目标期间等待与 `Assist.Rest` 经 `NTargetManager` 自动选择目标队友。
-- 为 `export_spirenet.py` 与纯 .NET 9 推理引擎（`SpireNetModel.V22DrawTopSelect.cs`）完整移植上游 `draw_top_select_v1` 模块，更新 `schemas/spirenet/upstream_release.json`，并在 `test_spirenet_parity.py` 验证与 PyTorch fp32 数值强一致（误差 `< 5e-5`）。
-- 大幅降低与上游 `third_party/spire-advisor` 的重复维护成本并建立防漏同步体系：`Sts2Rl.SpireObs.csproj` 直接链接编译 `third_party/spire-advisor/mod/` 中 29 个未改动文件，并通过纯 .NET 9 MSBuild 目标（`UpstreamPatch.targets` + `upstream_patches.xml`）在编译期对 11 个仅需微小 PE/WhatIf/联机改动的上游文件（含全部 `HostSrc` 与 `Game/Assist.cs`）应用精确锚点补丁，净删 ~5,500 行本地上游副本，仅保留 5 个深度联机/多语言/内存加载覆写；新增 `schemas/spirenet/spire_advisor_sync.json` 与 `scripts/sync_spire_advisor.py`（支持 `--check`/`--diff`/`--update`/`--ack`），配合 `python/sts2_rl/codegen_ux_guard.py`、`python/tests/test_ux_guard_sync.py` 与每日运行的 `upstream-check.yml`（同时监控 `YuuLuo/spirenet` 与 `YuuLuo/spire-advisor` Release 和 `main` 提交），确保上游新增 `HostSrc`、锚点变化、`PinnedVersion`、`UxGuardTables.g.cs` 或剩余覆写基线发生任何变动时均被及时发现。
+- 新增手绘墨线高亮控件 `InkFrame`（手牌框挂载至 `NHandCardHolder` 实现自然遮挡，隐藏时归还 `_frameRoot`）；`SpireUiAnchors` 新增 `CollectTargeted` / `HeldModel` / `ForTargets`，修复宝箱遗物锚点（`Relic.Icon`）、卡包选择锚点（`NCardBundle.Hitbox`）与药水弹窗按钮角标定位。
+- `Scanner` 在仅队友动作/选择导致忙碌时（`OnlyTeammatesBusy` / `SelectionCapture.TopFor`）生成 `ScanResult.Preview` 决策：不含队友动作、不修改 `SpireCycleGuard` / `CoopYield` / 购药追踪状态、不派发，`FilterExtraBans` 兜底保留至少一个合法动作。
+- 新增 `Sts2Rl.Inference/PotionDiscardGuard.cs`（含 `ShopPotionPurchaseTracker`）与 `PlayerUxGuard.cs` / `UxGuardTables.g.cs`，对齐上游 SpireAdvisor v1.9.0 `ux_guard.py` / `cycle.py`；`DeckWhatIf.cs` 满栏丢药在奖励/商店界面估算“丢旧得新”整体换药变化。
+- `RoomDecisions.Rest` 放开 `MendRestSiteOption` 并按上游训练协议为每位队友生成独立动作（`aux = targetSeat`），同步补齐 `Labels.cs`、`SpireUiAnchors.cs` 与 `CoopRestAssist.cs`。
+- 为 `export_spirenet.py` 与纯 .NET 9 推理引擎（`SpireNetModel.V22DrawTopSelect.cs`）完整移植上游 `draw_top_select_v1` 模块，并在 `test_spirenet_parity.py` 验证与 PyTorch fp32 数值强一致。
+- 建立 `third_party/spire-advisor` 最小化复用与防漂移体系：`.csproj` 直接链接 28 个未改动上游文件，`UpstreamPatch.targets` + `upstream_patches.xml` 编译期精确锚点修补 12 个上游文件（含 `HostSrc`、`Game/Assist.cs`、`Game/Capture.cs`），新增 `schemas/spirenet/spire_advisor_sync.json`、`scripts/sync_spire_advisor.py`、`python/sts2_rl/codegen_ux_guard.py`、`test_ux_guard_sync.py` 与每日 `upstream-check.yml`。
+- 新增 SpireNet-Universal 多人统一微调配置（`full_universal_wsl` / `full_2p_universal_wsl`），支持 6 教师仅单人锚点蒸馏、`random_ban_input`、3P/4P 防退化评估守卫、CUDA 显存防碎片设置与按写入时间自动清理里程碑/崩溃/AB 检查点；内置随包 `COOP.snm` 升级至 `u701`（400 局盲测 82.0%，C# fp32 对齐误差 `4.77e-7`）。
 
 ## [0.3.0] - 2026-12-26
 

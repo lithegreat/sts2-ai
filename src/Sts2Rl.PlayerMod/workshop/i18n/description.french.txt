@@ -14,7 +14,7 @@ Un assistant IA capable de suggérer des coups ou de jouer automatiquement à vo
   — [b]ADV[/b] : suggestions et probabilités uniquement
   — [b]CMBT[/b] : combats automatiques uniquement
   — [b]FULL[/b] : partie complète automatique (combats, récompenses, carte, boutiques, feux de camp et événements)
-[*] [b]Clair et intuitif[/b] : taux de victoire estimé, PV après combat, pourcentages sur cartes/boutons et [b]clic pour jouer immédiatement[/b].
+[*] [b]Clair et intuitif[/b] : taux de victoire estimé, PV après combat, pourcentages sur cartes/boutons, cercle doré tracé à la main autour du meilleur coup, probabilités par cible en visant une carte ou potion et [b]clic pour jouer immédiatement[/b].
 [*] [b]Comparer avant de choisir[/b] : récompenses, boutique, coffres, reliques des Anciens, feux de camp, amélioration et retrait affichent près de chaque option (cartes, reliques, potions, retrait, soin, relance, passer) un nombre en % (+/−) : la variation estimée du taux de victoire si vous la prenez.
   — Hors combat, le taux n'inclut pas les choix pas encore faits : taux actuel plus cette valeur donne en général le taux affiché ensuite
   — Les deux peuvent différer si autre chose change en même temps (reliques, soins, autres récompenses)
@@ -31,7 +31,10 @@ Un assistant IA capable de suggérer des coups ou de jouer automatiquement à vo
 [h2]Taux de victoire en évaluation à l'aveugle A10[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% moy.)[/b] : Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Multijoueur (A10, évaluation à l'aveugle, COOP.snm)[/b] : [b]2P[/b] 59.2% (161/272 parties) | [b]3P[/b] 91.1% (41/45 parties) | [b]4P[/b] 95.2% (60/63 parties)
+[*] [b]Multijoueur (A10, évaluation à l'aveugle, COOP.snm, 400 parties, 82.0% au total)[/b] :
+  — [b]2P[/b] 60.6% (97/160 ; sans Fool [b]67.9%[/b], avec Fool [b]45.1%[/b])
+  — [b]3P[/b] 91.0% (91/100 ; sans Fool [b]96.0%[/b], avec Fool [b]86.0%[/b])
+  — [b]4P[/b] 100.0% (140/140 ; sans Fool [b]100.0%[/b], avec Fool [b]100.0%[/b])
 [/list]
 
 [h2]Raccourcis[/h2]
@@ -50,6 +53,17 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 
 [hr][/hr]
 [h2]Mises à jour récentes[/h2]
+[b]v0.3.1[/b]
+[list]
+[*] Le meilleur coup est entouré d'un trait doré à l'encre fait main (naturellement recouvert par les cartes de main au-dessus) ; l'abandon conseillé d'une potion encadre son icône en rouge.
+[*] Viser une carte ou une potion affiche les probabilités sur chaque ennemi ou allié avec la meilleure cible mise en avant ; le feu de camp coop gère Mend avec choix de cible.
+[*] Modèle coopératif mis à jour (400 parties A10, 82.0% au total) : 2P 60.6% (sans Fool 67.9%, avec Fool 45.1%), 3P 91.0% (sans Fool 96.0%, avec Fool 86.0%), 4P 100.0%.
+[*] Le panneau et les badges restent affichés en aperçu grisé pendant qu'un allié joue ; les sélections de cartes simultanées en coop ne se masquent plus.
+[*] Alertes et avis d'alliés déplacés sous les recommandations pour garder la ligne cliquable fixe ; correction du panneau qui ne se rétrécissait pas ensuite.
+[*] Correction de l'échange de potions ceinture pleine dans les récompenses avec estimation de l'échange, et filtrage renforcé des abandons inutiles (récompenses, boutique, événements).
+[*] Correction du décalage sur les reliques de coffre et du chevauchement dans le menu de potion.
+[*] Ajout de la fin de tour instantanée sur poison létal sûr, protection Violon + Jeton de pari, blocage de copie de malédiction sur Miroir de Dolly et réévaluation silencieuse des récompenses de cartes passées après une relique.
+[/list]
 [b]v0.3.0[/b]
 [list]
 [*] Modèle coopératif nettement plus fort.
@@ -64,11 +78,6 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 [*] Moins de saccades : le panneau et les badges ne sont redessinés qu'en cas de changement, et les modèles se chargent en arrière-plan.
 [*] Correction d'erreurs au chargement d'une partie avec « Continuer ».
 [*] Le panneau ne se vide plus pendant l'attente du coup suivant.
-[/list]
-[b]v0.2.2[/b]
-[list]
-[*] Utilisation du processeur fortement réduite ; les décisions de l'IA sont inchangées.
-[*] Correction en coop : une potion ou une carte utilisée sur un allié s'affichait comme « soi-même ».
 [/list]
 
 [hr][/hr]
