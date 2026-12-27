@@ -10,6 +10,23 @@
 
 ## [Unreleased]
 
+## [0.3.3-rc.3] - 2026-12-27
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 联机让先等待与队友战斗内选牌等待（包含打牌、用药水、遗物/能力触发的所有选牌）统一改为 **10 秒可跳过等待**，等待期间面板、推荐行、角标与高亮框统一显示为灰色预览（队友选牌时提示 **“队友烧脑中，别急”**，模型建议让先时提示 **“等队友先出”**），10 秒超时自动继续，也可随时按 `F7` 或直接点击推荐行立即跳过。
+- 本预发布包为调试日志构建（`--debug`），会将等待原因与主线程耗时写入 `godot.log`，方便联机问题复现与排查。
+
+**English**
+- Unified Co-op Yield and all in-combat teammate card selections (from cards, potions, relics, or powers) into a **10s skippable wait**; while waiting, the HUD, recommendation rows, tags, and highlight frames all stay in greyed preview mode (showing **"Teammate is thinking hard, hold on"** during card selection or **"Waiting for ally"** during Co-op Yield), releasing automatically after 10s or immediately via `F7` / clicking a recommended move.
+- This pre-release is built with diagnostic logging (`--debug`), writing wait reasons and tick timings to `godot.log` to aid co-op troubleshooting.
+
+### 开发者变更
+- `CoopYieldGuard`：将 `DefaultTimeoutMs` 调整为 `10000ms`（10s），将参数统一为 `choosingTeammateSeat`，对任意战斗中选牌队友优先触发带倒计时的可跳过等待（`TeammateActionIndex = -1`）。
+- `ActionQueueActivityClassifier` / `Scanner.cs` / `Rooms.cs`：战斗中任意远程队友 `GatheringPlayerChoice` 统一交由 `CoopYieldGuard`（`ScanResult.ChoosingTeammateSeat`）处理，仅实际执行中的动作保持无超时 `Preview`；本地单动作（如仅剩 `EndTurn`）在队友选牌时同样走 `CoopYieldGuard`。
+- `AiModOverlay.cs` / `PlayerAiMod.SpireNet.cs` / `HudStrings.cs` + 10 国语言 `i18n/*.json`：新增 `StatusTeammateThinking`（中文“队友烧脑中，别急 ({0:0.0}s) [F7 跳过]”）与 `previewAllowsStep` 参数，在队友选牌等待期间保持灰显预览且允许 `Step [F7]` 与推荐行点击跳过；同步更新文档、工坊 10 国语言描述中的超时时间与单元测试。
+
 ## [0.3.3-rc.2] - 2026-12-27
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）

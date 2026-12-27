@@ -24,7 +24,7 @@ Ein KI-Assistent, der Züge vorschlägt oder automatisch für dich spielt. Einfa
 [list]
 [*] [b]Automatische Koop-Modellwahl[/b]: Wechselt im Mehrspielermodus (2–4 Spieler) automatisch zum Koop-Modell SpireNet-Universal. Auch im Koop werden die Siegrate des Teams, die verbleibenden Etagen und die Änderung je eigener Option angezeigt.
 [*] [b]Nur eigener Platz & Team-Übersicht[/b]: Liest sichtbare Handkarten, Status und Abstimmungen (Karte / Ereignis / Schatz) der Mitspieler, steuert aber nur deinen Platz und zeigt Badges nur auf deinen Karten und Buttons.
-[*] [b]Koop-Warten & Lagerfeuer[/b]: Unterstützt gegenseitiges Heilen am Lagerfeuer und wartet kurz auf Support-Karten von Teammitgliedern (6,5 s Timeout oder F7 zum Überspringen).
+[*] [b]Koop-Warten & Lagerfeuer[/b]: Unterstützt gegenseitiges Heilen am Lagerfeuer und wartet kurz auf Support-Karten von Teammitgliedern (10 s Timeout oder F7 zum Überspringen).
 [*] [b]Save-&-Load-Schutz[/b]: Erholt sich sauber nach Speichern & Laden im Solo- und Koop-Modus.
 [/list]
 

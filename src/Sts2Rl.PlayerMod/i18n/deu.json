@@ -59,6 +59,7 @@
   "StatusWaiting": "Warte auf nächste Entscheidung...",
   "StatusTransition": "Warte auf Animation...",
   "StatusTeammateActing": "Mitspieler handelt gerade, nur Geduld",
+  "StatusTeammateThinking": "Mitspieler grübelt noch, nur Geduld ({0:0.0}s) [F7 überspringen]",
   "StatusAutoPaused": "Automatisch pausiert ({0} Fehler): {1}",
   "StatusWaitingTeammate": "Warte auf Mitspieler: {0} · {1} ({2:0.0}s) [F7 überspringen]",
   "WarnUnknownCards": "Dem Modell unbekannte Karten: {0}. Empfehlungen evtl. unzuverlässig.",

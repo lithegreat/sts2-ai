@@ -24,7 +24,7 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
 [list]
 [*] [b]Automatic Co-op Model Routing[/b]: Switches to the co-op model SpireNet-Universal automatically in multiplayer (2–4 players). Co-op also shows the team's win rate, remaining floors and how each of your options changes the win rate.
 [*] [b]Local Seat Only & Team Awareness[/b]: Reads teammate visible hands, statuses, and map/event/treasure votes while controlling only your own seat and rendering floating badges solely on your cards and buttons.
-[*] [b]Co-op Yield & Campfire Support[/b]: Cooperates on campfire heals and waits briefly when teammates have high-priority support cards to play (6.5s timeout, or press F7 to skip).
+[*] [b]Co-op Yield & Campfire Support[/b]: Cooperates on campfire heals and waits briefly when teammates have high-priority support cards to play (10s timeout, or press F7 to skip).
 [*] [b]Save & Load Resilience[/b]: Recovers cleanly after solo or multiplayer Save & Load without getting stuck.
 [/list]
 

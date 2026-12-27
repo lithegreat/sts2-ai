@@ -25,7 +25,7 @@ public sealed class CoopYieldGuard
     public const float DefaultMinTeammateProb = 0.20f;
     public const float DefaultEndTurnYieldMinProb = 0.25f;
     public const float DefaultLeadRatio = 1.15f;
-    public const long DefaultTimeoutMs = 6500;
+    public const long DefaultTimeoutMs = 10000;
 
     private readonly float _minTeammateProb;
     private readonly float _endTurnYieldMinProb;
@@ -68,7 +68,8 @@ public sealed class CoopYieldGuard
         ulong stateHash,
         ulong turnKey,
         long nowMs,
-        bool yieldEnabled = true)
+        bool yieldEnabled = true,
+        int choosingTeammateSeat = -1)
     {
         int n = actionSeats.Length;
         float[] localProbs = new float[n];
@@ -137,29 +138,40 @@ public sealed class CoopYieldGuard
             _timedOutStates.Clear();
         }
 
-        if (!yieldEnabled || bestTeammateIdx < 0 || localBest < 0)
+        bool hasChoosingTeammate = choosingTeammateSeat >= 0 && choosingTeammateSeat != localSeat;
+        if (!yieldEnabled || localBest < 0 || (bestTeammateIdx < 0 && !hasChoosingTeammate))
         {
             _hasWait = false;
             return new CoopYieldDecision(false, -1, -1, 0f, localBest, localProbs, 0, false);
         }
 
         bool localBestIsEndTurn = localBest < actionIsEndTurn.Length && actionIsEndTurn[localBest];
-        bool teammateTopLead = jointBest == bestTeammateIdx
+        bool teammateTopLead = bestTeammateIdx >= 0
+            && jointBest == bestTeammateIdx
             && bestTeammateProb >= _minTeammateProb
             && bestTeammateProb >= MathF.Max(0f, localBestRawProb) * _leadRatio;
-        bool avoidPrematureEndTurn = localBestIsEndTurn
+        bool avoidPrematureEndTurn = bestTeammateIdx >= 0
+            && localBestIsEndTurn
             && bestTeammateProb >= _endTurnYieldMinProb;
 
-        if (!teammateTopLead && !avoidPrematureEndTurn)
+        if (!teammateTopLead && !avoidPrematureEndTurn && !hasChoosingTeammate)
         {
             _hasWait = false;
             return new CoopYieldDecision(false, -1, -1, 0f, localBest, localProbs, 0, false);
         }
 
+        // When a teammate is mid-selection (card/potion/relic/power), prioritize reporting that choice wait
+        // so the HUD shows the greyed "teammate thinking" preview with the 10s countdown and F7 skip.
+        int yieldActionIdx = hasChoosingTeammate
+            ? -1
+            : ((teammateTopLead || avoidPrematureEndTurn) ? bestTeammateIdx : -1);
+        int yieldSeat = yieldActionIdx >= 0 ? bestTeammateSeat : choosingTeammateSeat;
+        float yieldProb = yieldActionIdx >= 0 ? bestTeammateProb : 0f;
+
         if (_timedOutStates.Contains(stateHash))
         {
             _hasWait = false;
-            return new CoopYieldDecision(false, bestTeammateIdx, bestTeammateSeat, bestTeammateProb, localBest, localProbs, 0, true);
+            return new CoopYieldDecision(false, yieldActionIdx, yieldSeat, yieldProb, localBest, localProbs, 0, true);
         }
 
         if (!_hasWait || _waitStateHash != stateHash)
@@ -174,14 +186,14 @@ public sealed class CoopYieldGuard
         {
             _timedOutStates.Add(stateHash);
             _hasWait = false;
-            return new CoopYieldDecision(false, bestTeammateIdx, bestTeammateSeat, bestTeammateProb, localBest, localProbs, 0, true);
+            return new CoopYieldDecision(false, yieldActionIdx, yieldSeat, yieldProb, localBest, localProbs, 0, true);
         }
 
         return new CoopYieldDecision(
             ShouldYield: true,
-            TeammateActionIndex: bestTeammateIdx,
-            TeammateSeat: bestTeammateSeat,
-            TeammateProb: bestTeammateProb,
+            TeammateActionIndex: yieldActionIdx,
+            TeammateSeat: yieldSeat,
+            TeammateProb: yieldProb,
             LocalBestAction: localBest,
             LocalProbabilities: localProbs,
             RemainingWaitMs: _timeoutMs - elapsed,

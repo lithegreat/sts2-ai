@@ -386,7 +386,8 @@ internal static partial class Program
 
     private static void CoopYieldGuardTest()
     {
-        var guard = new CoopYieldGuard(minTeammateProb: 0.20f, endTurnYieldMinProb: 0.25f, leadRatio: 1.15f, timeoutMs: 6500);
+        Assert(CoopYieldGuard.DefaultTimeoutMs == 10000, "Default Co-op Yield timeout must be 10s.");
+        var guard = new CoopYieldGuard(minTeammateProb: 0.20f, endTurnYieldMinProb: 0.25f, leadRatio: 1.15f, timeoutMs: CoopYieldGuard.DefaultTimeoutMs);
 
         // Actions: [0]=Local Strike (seat 0), [1]=Local EndTurn (seat 0), [2]=Ally Bash/Vulnerable (seat 1)
         int[] seats = { 0, 0, 1 };
@@ -401,32 +402,47 @@ internal static partial class Program
         Assert(r1.LocalBestAction == 0 && r1.LocalProbabilities[2] == 0f && MathF.Abs(r1.LocalProbabilities[0] + r1.LocalProbabilities[1] - 1f) < 1e-4f,
             "Local recommendation probabilities must exclude ally actions and sum to 1.");
 
-        // 2. Still waiting at +3000ms (remaining 3500ms).
+        // 2. Still waiting at +3000ms (remaining 7000ms).
         CoopYieldDecision r2 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xAAA1UL, turnKey: 1, nowMs: 4000);
-        Assert(r2.ShouldYield && r2.RemainingWaitMs == 3500, "Must keep waiting until timeout expires.");
+        Assert(r2.ShouldYield && r2.RemainingWaitMs == 7000, "Must keep waiting until 10s timeout expires.");
 
-        // 3. Timeout expires at +6500ms -> release AI to play local card and remember timed-out state hash.
-        CoopYieldDecision r3 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xAAA1UL, turnKey: 1, nowMs: 7500);
+        // 3. Timeout expires at +10000ms -> release AI to play local card and remember timed-out state hash.
+        CoopYieldDecision r3 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xAAA1UL, turnKey: 1, nowMs: 11000);
         Assert(!r3.ShouldYield && r3.TimedOut && r3.LocalBestAction == 0,
-            "Must release auto-play after timeout so AFK teammate never deadlocks.");
-        CoopYieldDecision r4 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xAAA1UL, turnKey: 1, nowMs: 7800);
+            "Must release auto-play after 10s timeout so AFK teammate never deadlocks.");
+        CoopYieldDecision r4 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xAAA1UL, turnKey: 1, nowMs: 11300);
         Assert(!r4.ShouldYield && r4.TimedOut, "Must not re-enter yield loop for an already timed-out state.");
 
         // 4. Premature EndTurn guard: local best is EndTurn (0.45), active ally has playable card (0.35) -> yield!
         float[] probsEndTurn = { 0.20f, 0.45f, 0.35f };
-        CoopYieldDecision r5 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsEndTurn, stateHash: 0xBBB2UL, turnKey: 1, nowMs: 9000);
+        CoopYieldDecision r5 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsEndTurn, stateHash: 0xBBB2UL, turnKey: 1, nowMs: 12000);
         Assert(r5.ShouldYield && r5.LocalBestAction == 1 && r5.TeammateActionIndex == 2,
             "Must yield before local EndTurn when an active ally still has high-priority playable buff/support.");
 
         // 5. Local best leads cleanly (0.70 vs ally 0.25) -> do NOT yield, play immediately.
         float[] probsLocalLead = { 0.70f, 0.05f, 0.25f };
-        CoopYieldDecision r6 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsLocalLead, stateHash: 0xCCC3UL, turnKey: 1, nowMs: 10000);
+        CoopYieldDecision r6 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsLocalLead, stateHash: 0xCCC3UL, turnKey: 1, nowMs: 13000);
         Assert(!r6.ShouldYield && r6.LocalBestAction == 0, "Must play immediately when local card leads.");
 
         // 6. Disabling yield via Guard toggle immediately bypasses yield while still filtering local actions.
-        CoopYieldDecision r7 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xDDD4UL, turnKey: 2, nowMs: 11000, yieldEnabled: false);
+        CoopYieldDecision r7 = guard.Evaluate(0, seats, isEndTurn, isYieldable, probsYield, stateHash: 0xDDD4UL, turnKey: 2, nowMs: 14000, yieldEnabled: false);
         Assert(!r7.ShouldYield && r7.LocalBestAction == 0 && r7.LocalProbabilities[2] == 0f,
             "Disabling yield must never pause auto-play while still keeping actions local-only.");
+
+        // 7. Any teammate choosing cards in combat (card/potion like Survivor or relic/power hook like Toolbox)
+        //    triggers 10s skippable choice wait (TeammateActionIndex == -1) and times out cleanly after 10s.
+        int[] localOnlySeats = { 0, 0 };
+        bool[] localOnlyEndTurn = { false, true };
+        bool[] localOnlyYieldable = { false, false };
+        float[] localOnlyProbs = { 0.85f, 0.15f };
+        CoopYieldDecision r8 = guard.Evaluate(0, localOnlySeats, localOnlyEndTurn, localOnlyYieldable, localOnlyProbs,
+            stateHash: 0xEEE5UL, turnKey: 3, nowMs: 20000, yieldEnabled: true, choosingTeammateSeat: 1);
+        Assert(r8.ShouldYield && r8.TeammateSeat == 1 && r8.TeammateActionIndex == -1 && r8.RemainingWaitMs == 10000 && r8.LocalBestAction == 0,
+            "Teammate card choice must trigger 10s Co-op Yield wait with choice sentinel (-1).");
+        CoopYieldDecision r9 = guard.Evaluate(0, localOnlySeats, localOnlyEndTurn, localOnlyYieldable, localOnlyProbs,
+            stateHash: 0xEEE5UL, turnKey: 3, nowMs: 30000, yieldEnabled: true, choosingTeammateSeat: 1);
+        Assert(!r9.ShouldYield && r9.TimedOut && r9.LocalBestAction == 0,
+            "Teammate card choice yield must release after 10s timeout.");
     }
 
     private static void PotionDiscardGuardTest()
@@ -732,8 +748,8 @@ internal static partial class Program
                 executorIsRunning: false, currentAction: staleLocalCanceled, queueFronts: emptyQueues) == CoopActionActivity.Quiet,
             "Stale canceled local CurrentlyRunningAction with idle executor must classify as Quiet.");
 
-        // 2. Teammate actively paused on GatheringPlayerChoice in combat (e.g. Survivor) must report TeammateBusy (preview),
-        //    whereas once combat ends (inCombat=false, queue emptied or stale combat action), it must immediately clear to Quiet.
+        // 2. Any remote teammate paused in GatheringPlayerChoice (card/potion like Survivor or relic/power hook like Toolbox)
+        //    classifies as Quiet so CoopYieldGuard handles it with its 10s skippable greyed preview wait.
         var staleAllyChoice = new TrackedActionSnapshot(ally1, TrackedActionState.GatheringPlayerChoice, TrackedActionType.CombatPlayPhaseOnly);
         TrackedQueueFront[] allyChoosing =
         {
@@ -743,8 +759,8 @@ internal static partial class Program
         };
         Assert(ActionQueueActivityClassifier.Classify(
                 isMultiplayer: true, localNetId: me, inCombat: true, isHoldingHookActions: false,
-                executorIsRunning: false, currentAction: staleAllyChoice, queueFronts: allyChoosing) == CoopActionActivity.TeammateBusy,
-            "Remote teammate actively choosing cards in combat (e.g. Survivor) must show TeammateBusy preview.");
+                executorIsRunning: false, currentAction: staleAllyChoice, queueFronts: allyChoosing) == CoopActionActivity.Quiet,
+            "Remote teammate choosing cards in combat (e.g. Survivor) must stay Quiet so CoopYieldGuard handles 10s skippable preview.");
         Assert(ActionQueueActivityClassifier.Classify(
                 isMultiplayer: true, localNetId: me, inCombat: false, isHoldingHookActions: false,
                 executorIsRunning: false, currentAction: staleAllyChoice, queueFronts: allyChoosing) == CoopActionActivity.Quiet,
@@ -753,6 +769,15 @@ internal static partial class Program
                 isMultiplayer: true, localNetId: me, inCombat: false, isHoldingHookActions: false,
                 executorIsRunning: false, currentAction: staleAllyChoice, queueFronts: emptyQueues) == CoopActionActivity.Quiet,
             "Stale CurrentlyRunningAction after CombatEnded clears queues must classify as Quiet.");
+        TrackedQueueFront[] allyHookChoosing =
+        {
+            new(me, false, TrackedActionState.None, TrackedActionType.None),
+            new(ally1, false, TrackedActionState.GatheringPlayerChoice, TrackedActionType.Combat, FrontIsHookAction: true),
+        };
+        Assert(ActionQueueActivityClassifier.Classify(
+                isMultiplayer: true, localNetId: me, inCombat: true, isHoldingHookActions: false,
+                executorIsRunning: false, currentAction: null, queueFronts: allyHookChoosing) == CoopActionActivity.Quiet,
+            "Remote teammate relic/power hook choice (GenericHookGameAction) must stay Quiet so CoopYieldGuard handles 10s skippable preview.");
 
         // 3. Local player paused on GatheringPlayerChoice MUST still report LocalBusy.
         TrackedQueueFront[] localChoosing =

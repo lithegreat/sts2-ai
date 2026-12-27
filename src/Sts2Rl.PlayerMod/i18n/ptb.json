@@ -59,6 +59,7 @@
   "StatusWaiting": "Aguardando a próxima decisão...",
   "StatusTransition": "Aguardando a animação...",
   "StatusTeammateActing": "Um aliado está jogando, calma",
+  "StatusTeammateThinking": "Um aliado está quebrando a cabeça, calma ({0:0.0}s) [F7 pular]",
   "StatusAutoPaused": "Pausado automaticamente ({0} erros): {1}",
   "StatusWaitingTeammate": "Aguardando aliado: {0} · {1} ({2:0.0}s) [F7 pular]",
   "WarnUnknownCards": "Cartas desconhecidas pelo modelo: {0}. As sugestões podem não ser confiáveis.",

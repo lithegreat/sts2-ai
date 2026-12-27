@@ -59,6 +59,7 @@
   "StatusWaiting": "次の判断を待っています...",
   "StatusTransition": "アニメーション待ち...",
   "StatusTeammateActing": "味方が操作中です。少々お待ちを",
+  "StatusTeammateThinking": "味方が長考中です、少々お待ちを（{0:0.0}s）[F7 スキップ]",
   "StatusAutoPaused": "自動停止しました（{0} 回失敗）：{1}",
   "StatusWaitingTeammate": "味方を待っています：{0} · {1}（{2:0.0}s）[F7 スキップ]",
   "WarnUnknownCards": "モデルが知らないカード：{0}。推奨は不正確な可能性があります。",

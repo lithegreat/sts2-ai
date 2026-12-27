@@ -1173,7 +1173,7 @@ public static partial class PlayerAiMod
         string bannerText = _pauseBanner;
         bool bannerIsError = true;
 
-        if (!scan.Preview && scan.HasTeammateActions && scan.Decision.Kind == DecisionKind.Combat)
+        if (!scan.Preview && (scan.HasTeammateActions || scan.ChoosingTeammateSeat >= 0) && scan.Decision.Kind == DecisionKind.Combat)
         {
             int nAct = scan.Decision.Actions.Count;
             int[] seats = new int[nAct];
@@ -1200,7 +1200,8 @@ public static partial class PlayerAiMod
                 frameHash,
                 turnKey,
                 nowMs,
-                yieldEnabled: GuardOptions.Enabled);
+                yieldEnabled: GuardOptions.Enabled,
+                choosingTeammateSeat: scan.ChoosingTeammateSeat);
 
             displayPred = new SpireNetPrediction
             {
@@ -1213,15 +1214,23 @@ public static partial class PlayerAiMod
                 PredictedPostHpRatio = pred.PredictedPostHpRatio,
             };
 
-            if (yieldRes.ShouldYield && yieldRes.TeammateActionIndex >= 0 && yieldRes.TeammateActionIndex < nAct)
+            if (yieldRes.ShouldYield && yieldRes.TeammateSeat >= 0)
             {
                 shouldYieldToTeammate = true;
+                bool isChoiceWait = yieldRes.TeammateActionIndex < 0;
                 if (string.IsNullOrEmpty(bannerText))
                 {
-                    string allyName = FormatTeammateName(run, yieldRes.TeammateSeat);
-                    string allyAction = Labels.Of(scan.Decision, yieldRes.TeammateActionIndex);
                     float remainSec = MathF.Max(0.1f, yieldRes.RemainingWaitMs / 1000f);
-                    bannerText = strings.StatusWaitingTeammate(allyName, allyAction, remainSec);
+                    if (isChoiceWait)
+                    {
+                        bannerText = strings.StatusTeammateThinking(remainSec);
+                    }
+                    else
+                    {
+                        string allyName = FormatTeammateName(run, yieldRes.TeammateSeat);
+                        string allyAction = Labels.Of(scan.Decision, yieldRes.TeammateActionIndex);
+                        bannerText = strings.StatusWaitingTeammate(allyName, allyAction, remainSec);
+                    }
                     bannerIsError = false;
                 }
             }
@@ -1264,7 +1273,8 @@ public static partial class PlayerAiMod
             localSeat: scan.LocalSeat,
             stateKey: neutral?.State ?? frameHash,
             forecast: neutral?.Forecast,
-            preview: scan.Preview);
+            preview: scan.Preview || shouldYieldToTeammate,
+            previewAllowsStep: shouldYieldToTeammate && !scan.Preview);
         TickTimings.Record(TickStage.Hud, hudStart);
 
         bool stepNow = _stepOnceRequested;

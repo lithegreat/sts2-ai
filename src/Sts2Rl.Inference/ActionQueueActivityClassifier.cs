@@ -51,9 +51,9 @@ public readonly record struct TrackedQueueFront(
 /// 1) ActionExecutor.CurrentlyRunningAction is not cleared when an action pauses for player choice
 ///    (GatheringPlayerChoice) or is later canceled on CombatEnded(), leaving a stale non-null reference
 ///    even after ActionExecutor.IsRunning becomes false.
-/// 2) While a teammate's live queued action is paused in GatheringPlayerChoice (e.g. Survivor discard in combat),
-///    the local player sees a provisional "Teammate is acting" preview until the choice finishes or combat ends
-///    (which cancels/removes the queued combat action and flips inCombat to false).
+/// 2) While any remote teammate's action is paused in GatheringPlayerChoice (card, potion, or relic/power hook),
+///    this returns Quiet so CoopYieldGuard handles it with its 10s skippable greyed preview wait instead of
+///    indefinitely blocking local play.
 /// </summary>
 public static class ActionQueueActivityClassifier
 {
@@ -125,10 +125,6 @@ public static class ActionQueueActivityClassifier
                 if (isLocal)
                 {
                     return CoopActionActivity.LocalBusy;
-                }
-                if (IsRunnableNow(q.FrontActionType, inCombat, q.IsPaused, isHoldingHookActions, q.FrontIsHookAction))
-                {
-                    teammateBusy = true;
                 }
                 continue;
             }

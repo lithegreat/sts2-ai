@@ -24,7 +24,7 @@ Un asistente de IA que puede sugerir jugadas o jugar automáticamente por ti. Su
 [list]
 [*] [b]Cambio automático a modelo coop[/b]: en multijugador (2 a 4 jugadores) carga automáticamente el modelo cooperativo SpireNet-Universal. En cooperativo también se muestran la victoria del equipo, los pisos restantes y el cambio de cada una de tus opciones.
 [*] [b]Solo tu asiento y visión de equipo[/b]: lee manos visibles, estados y votaciones (mapa / evento / tesoro) de aliados, controlando únicamente tu asiento y mostrando insignias solo en tus cartas y botones.
-[*] [b]Espera de apoyo y fogatas[/b]: coopera con curaciones en fogata y espera cartas de apoyo aliadas (límite de 6,5 s o F7 para omitir).
+[*] [b]Espera de apoyo y fogatas[/b]: coopera con curaciones en fogata y espera cartas de apoyo aliadas (límite de 10 s o F7 para omitir).
 [*] [b]Tolerancia a Save & Load[/b]: se recupera limpiamente tras guardar/cargar en solo y multijugador.
 [/list]
 

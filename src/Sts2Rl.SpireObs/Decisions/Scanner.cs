@@ -78,6 +78,9 @@ public sealed class ScanResult
     /// <summary>True when active teammates' playable cards/potions were included read-only for Co-op Yield scoring.</summary>
     public bool HasTeammateActions;
 
+    /// <summary>Seat index of a teammate currently choosing cards in combat (GatheringPlayerChoice), or -1.</summary>
+    public int ChoosingTeammateSeat = -1;
+
     /// <summary>
     /// Co-op: built while a teammate's action or choice is still resolving. Shown as provisional, never acted on.
     /// </summary>
@@ -235,6 +238,7 @@ public sealed class Scanner
         r.UiOnly = false;
         r.MapPeek = false;
         r.HasTeammateActions = false;
+        r.ChoosingTeammateSeat = -1;
         r.Preview = false;
         r.Note = "";
         RunManager rm = RunManager.Instance;
@@ -383,7 +387,7 @@ public sealed class Scanner
                 }
             }
         }
-        if (d.Actions.Count == 1 && !r.HasTeammateActions)
+        if (d.Actions.Count == 1 && !r.HasTeammateActions && r.ChoosingTeammateSeat < 0)
         {
             r.State = ScanState.Auto;
             r.AutoIndex = 0;
@@ -480,7 +484,12 @@ public sealed class Scanner
 
     internal static bool IsSeatGatheringChoice(RunManager rm, ulong ownerId)
     {
-        var queues = rm.ActionQueueSet._actionQueues;
+        var queueSet = rm.ActionQueueSet;
+        if (!queueSet._isInCombat)
+        {
+            return false;
+        }
+        var queues = queueSet._actionQueues;
         for (int i = 0; i < queues.Count; i++)
         {
             var q = queues[i];
@@ -653,13 +662,15 @@ public sealed class Scanner
                 _d.Reset(DecisionKind.Combat, null, actingSeat: localSeat, context: _combat),
                 includeTeammateActions && !r.Preview,
                 out bool hasTeammateActions,
-                out bool teammatesBusy);
+                out bool teammatesBusy,
+                out int choosingTeammateSeat);
             if (why != NotReady.Ready)
             {
                 r.Note = why.ToString();
                 return false;
             }
             r.HasTeammateActions = hasTeammateActions;
+            r.ChoosingTeammateSeat = choosingTeammateSeat;
             r.Preview |= teammatesBusy;
             NPlayerHand? hand = NPlayerHand.Instance;
             if (hand != null && hand.IsInCardSelection)

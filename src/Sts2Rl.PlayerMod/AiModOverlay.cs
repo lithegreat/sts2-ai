@@ -974,7 +974,8 @@ public sealed class AiModOverlay
         int localSeat = -1,
         ulong stateKey = 0,
         IReadOnlyDictionary<int, WinForecast>? forecast = null,
-        bool preview = false)
+        bool preview = false,
+        bool previewAllowsStep = false)
     {
         if (!IsValid) return;
 
@@ -985,10 +986,11 @@ public sealed class AiModOverlay
         _idleCard.Visible = false;
         _activeSection.Visible = true;
         _preview = preview;
-        _stepBtn.Disabled = preview;
+        bool blockStep = preview && !previewAllowsStep;
+        _stepBtn.Disabled = blockStep;
         _kpiRow.Modulate = preview ? new Color(1f, 1f, 1f, 0.58f) : Colors.White;
 
-        if (preview)
+        if (blockStep)
         {
             bool alerting = !string.IsNullOrEmpty(alertBanner);
             ShowBanner(alerting ? $"{s.StatusTeammateActing}\n{alertBanner}" : s.StatusTeammateActing,
@@ -1072,7 +1074,7 @@ public sealed class AiModOverlay
                 _actionRows[i].Bind(actionId, label, prob, isBest, s, predicted, _activeLang, style);
                 if (preview)
                 {
-                    _actionRows[i].SetInteractive(false);
+                    _actionRows[i].SetInteractive(!blockStep, dimmed: true);
                 }
             }
             else
@@ -2053,11 +2055,12 @@ public sealed class AiModOverlay
             HudTheme.ApplyLabelEmphasis(_forecastLabel, _style, _language, bold: true, outlineSize: rowOutline);
         }
 
-        public void SetInteractive(bool enabled)
+        public void SetInteractive(bool enabled, bool? dimmed = null)
         {
+            bool isDimmed = dimmed ?? !enabled;
             _interactive = enabled;
             Root.MouseDefaultCursorShape = enabled ? Control.CursorShape.PointingHand : Control.CursorShape.Arrow;
-            Root.Modulate = enabled ? Colors.White : new Color(1f, 1f, 1f, 0.58f);
+            Root.Modulate = isDimmed ? new Color(1f, 1f, 1f, 0.58f) : Colors.White;
             if (!enabled && _isHovered)
             {
                 _isHovered = false;

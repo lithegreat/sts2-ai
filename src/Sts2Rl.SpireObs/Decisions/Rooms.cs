@@ -45,13 +45,16 @@ public static class CombatDecision
         Decision d,
         bool includeTeammateActions,
         out bool hasTeammateActions,
-        out bool teammatesBusy)
+        out bool teammatesBusy,
+        out int choosingTeammateSeat)
     {
         hasTeammateActions = false;
         teammatesBusy = false;
+        choosingTeammateSeat = -1;
         NotReady engine = CombatReadiness.Engine(cm, rm, out CombatState? state);
-        // Teammates' cards actively resolving do not stop the local player from playing (shown as a preview),
-        // while stale CurrentlyRunningAction references or teammates paused on card selection do not block at all.
+        // Teammates' actions actively executing show as a non-interactive preview;
+        // teammates choosing cards (GatheringPlayerChoice) stay non-blocking so CoopYieldGuard handles them
+        // with its 10s skippable greyed preview wait.
         if (engine is NotReady.ExecutorRunning or NotReady.QueueNotEmpty)
         {
             CoopActionActivity activity = Scanner.ClassifyActionActivity(rm, run, localPlayer);
@@ -105,12 +108,19 @@ public static class CombatDecision
                 {
                     mySeat = slot;
                 }
-                else if (activeTeammates != null
-                    && seatWhy == NotReady.Ready
-                    && p.Creature.IsAlive
-                    && !Scanner.IsSeatGatheringChoice(rm, p.NetId))
+                else
                 {
-                    activeTeammates.Add(slot);
+                    if (choosingTeammateSeat < 0
+                        && !teammatesBusy
+                        && p.Creature.IsAlive
+                        && Scanner.IsSeatGatheringChoice(rm, p.NetId))
+                    {
+                        choosingTeammateSeat = s;
+                    }
+                    if (activeTeammates != null && seatWhy == NotReady.Ready && p.Creature.IsAlive)
+                    {
+                        activeTeammates.Add(slot);
+                    }
                 }
             }
             if (mySeat == null)

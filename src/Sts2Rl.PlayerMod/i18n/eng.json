@@ -59,6 +59,7 @@
   "StatusWaiting": "Waiting for next decision...",
   "StatusTransition": "Waiting for animation...",
   "StatusTeammateActing": "Teammate is acting, hold on.",
+  "StatusTeammateThinking": "Teammate is thinking hard, hold on ({0:0.0}s) [F7 skip]",
   "StatusAutoPaused": "Auto-paused ({0} errors): {1}",
   "StatusWaitingTeammate": "Waiting for ally: {0} · {1} ({2:0.0}s) [F7 skip]",
   "WarnUnknownCards": "Cards unknown to the model: {0}. Advice may be unreliable.",
