@@ -85,6 +85,7 @@ GRACEFUL_STOP_TIMEOUT_S = 120.0
 # v2: health statistics come from normal episodes only.
 HEALTH_METRIC_VERSION = 2
 HEALTHY_MAX_AGE_UPDATES = 240
+KEEP_CRASH_CHECKPOINTS = 2
 
 
 def _normal_episodes(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -282,14 +283,18 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
-def prune_milestone_checkpoints(ckpt_dir: Path, keep: int) -> list[Path]:
-    """Delete all but the newest ``keep`` periodic ``u<updates>.pt`` snapshots (``keep <= 0`` keeps everything)."""
-    if keep <= 0:
-        return []
-    milestones = sorted(
-        (p for p in ckpt_dir.glob("u*.pt") if p.stem[1:].isdigit()), key=lambda p: int(p.stem[1:])
-    )
-    removed = milestones[:-keep]
+def prune_checkpoints(ckpt_dir: Path, keep_milestones: int) -> list[Path]:
+    """Delete old periodic ``u<updates>.pt`` (``keep_milestones <= 0`` keeps all) and ``crash-u<updates>.pt`` files."""
+    removed: list[Path] = []
+    for prefix, keep in (("u", keep_milestones), ("crash-u", KEEP_CRASH_CHECKPOINTS)):
+        if keep <= 0:
+            continue
+        # Newest by write time: a rollback rewinds the update counter.
+        matches = sorted(
+            (p for p in ckpt_dir.glob(f"{prefix}*.pt") if p.stem[len(prefix):].isdigit()),
+            key=lambda p: p.stat().st_mtime,
+        )
+        removed += matches[:-keep]
     for path in removed:
         path.unlink(missing_ok=True)
     return removed
@@ -1113,7 +1118,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
             state["last_launch_time"] = time.time()
             time.sleep(20)
         _ensure_tb_bridge(args.run_name, run_dir)
-        prune_milestone_checkpoints(run_dir / "ckpt", args.keep_milestones)
+        prune_checkpoints(run_dir / "ckpt", args.keep_milestones)
 
         # 2. Check if machine became idle overnight -> auto-upgrade lite -> full (3x faster).
         if args.auto_upgrade_full and state["profile"] == "lite":

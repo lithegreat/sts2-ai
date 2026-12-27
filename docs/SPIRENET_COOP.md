@@ -150,7 +150,7 @@ python -m sts2_rl.spirenet_coop_autopilot --eval-only --party-mode mixed --check
    - 盲测胜率达到 `>= 83%` 时（仅当周期局数不足 30）升级至 30 局评估，达到 `>= 93%` 时自动升级为 50 局认证测试（使用面板外的新种子）；达成 50/50（100%）后写入 `GOAL_ACHIEVED.json` 并优雅停止训练。
    - 课程加权、健康快照与回归回滚只统计已完成（`result in ("win", "loss")`）的 `ep_source == "normal"` 对局（排除种子重放、中途分叉及重启导致的 `shutdown`/`lost` 中断局），覆盖全部 A10 合作对局（2P/3P/4P）。健康快照超过 240 次更新未刷新时放宽胜率要求，避免回滚点停留过旧。首次启用该口径时，旧快照另存为 `ckpt/healthy_best.pre_v2.pt`。
    - `--target-win-rate 0.5`：固定面板胜率达到目标后，再用面板外的新种子跑一次同样局数的确认评估；两次都达标才写入 `GOAL_ACHIEVED.json`、保存 `ckpt/achieved_target_<mode>_a10.pt` 并停止训练，否则继续训练。
-   - 磁盘占用：训练器每 25 次更新写一个约 312MB 的 `ckpt/u<updates>.pt`，autopilot 只保留最近 `--keep-milestones` 个（默认 `8`，`0` 为全部保留）；`latest.pt`、`healthy_best.pt`、`best_coop_*.pt`、`crash-u*.pt` 不受影响。要长期保留某个快照请改名或复制到别处。在 WSL2 中，虚拟磁盘 `ext4.vhdx` 只增不减，删除文件后 Windows 盘空间不会归还，需 `wsl --shutdown` 后手动压缩。
+   - 磁盘占用：训练器每 25 次更新写一个约 312MB 的 `ckpt/u<updates>.pt`，autopilot 按写入时间只保留最近 `--keep-milestones` 个（默认 `8`，`0` 为全部保留），`crash-u*.pt` 只保留最近 2 个；`latest.pt`、`healthy_best.pt`、`best_coop_*.pt` 不受影响。要长期保留某个快照请改名或复制到别处。在 WSL2 中，虚拟磁盘 `ext4.vhdx` 只增不减，删除文件后 Windows 盘空间不会归还，需 `wsl --shutdown` 后手动压缩。
    - WSL2 常驻训练：Windows 侧没有打开的 WSL 终端时，发行版默认空闲 15 秒后关机（仅通过 VS Code tunnel 连接或后台进程不算活动），训练随之中断。训练期间保持一个 WSL 终端窗口，或在 Windows 的 `.wslconfig` 中设置 `[general] instanceIdleTimeout=-1`。
 3. **合作模型门控部署（`COOP.snm` / `COOP_2P.snm`）**：
    - `mixed` / `4p` 模式：每次刷新最佳模型保存 `best_coop_4p_a10.pt` 并导出 `best_COOP.snm` 至运行目录；仅当盲测胜率达到门槛（默认 `MIN_MOD_DEPLOY_WR = 0.50`，若存在 `specialist_4p_a10_baseline.json` 则为 `max(0.30, baseline_wr + 0.05)`）时，才同步部署到 `dist/Sts2AiAutoPlay/models/COOP.snm`。
@@ -190,7 +190,7 @@ PYTHONPATH=python .venv/bin/python -m sts2_rl.train_ab --base-run artifacts/runs
     --duration-s 7200 --eval-games 200 --variant base --variant guided:ppo.shaping_end_scale=0.3
 ```
 
-结果写入 `artifacts/runs/ab/<tag>.json`（吞吐、显存峰值、普通 A10 对局采样胜率及 95% 区间、可选盲测）。
+结果写入 `artifacts/runs/ab/<tag>.json`（吞吐、显存峰值、普通 A10 对局采样胜率及 95% 区间、可选盲测）。每个变体成功跑完、结果写入后会删除其 `ckpt/*.pt`（日志与 json 保留）；后续还要用这些权重时传 `--keep-checkpoints`。失败的变体保留 checkpoint 供排查。
 
 ---
 

@@ -31,7 +31,7 @@ from sts2_rl.spirenet_coop_autopilot import (
     assess_training_health,
     compute_curriculum_stage_and_sampling,
     eval_is_due,
-    prune_milestone_checkpoints,
+    prune_checkpoints,
 )
 from sts2_rl.spirenet_coop_finetune import (
     COOP_2P_4P_ALL6_LINEUPS,
@@ -43,6 +43,7 @@ from sts2_rl.spirenet_coop_finetune import (
     resolve_default_init_checkpoint,
 )
 from sts2_rl.steam_presence import format_training_presence
+from sts2_rl import train_ab
 from sts2_rl.train_ab import variant_config
 
 
@@ -957,13 +958,38 @@ def test_coop_monitor_tracks_1p_distillation_random_ban_and_guardrails(tmp_path:
     assert snap_1p["window_summary"]["games"] == 1 and snap_1p["window_summary"]["wins"] == 1
 
 
-def test_prune_milestone_checkpoints_keeps_newest_and_named_files(tmp_path: Path) -> None:
-    named = {"latest.pt", "healthy_best.pt", "crash-u000001.pt", "UNIVERSAL-distill-u3734.pt"}
-    for name in named | {"u000025.pt", "u000050.pt", "u999999.pt", "u1000000.pt"}:
+def test_prune_checkpoints_keeps_latest_written_and_named_files(tmp_path: Path) -> None:
+    named = {"latest.pt", "healthy_best.pt", "UNIVERSAL-distill-u3734.pt"}
+    # Written oldest first; after a rollback the newest files carry lower update numbers.
+    written = ["u000900.pt", "crash-u000001.pt", "u000950.pt", "crash-u000002.pt", "u000700.pt", "crash-u000003.pt"]
+    for age, name in enumerate(written):
         (tmp_path / name).touch()
-    assert prune_milestone_checkpoints(tmp_path, 0) == []
-    prune_milestone_checkpoints(tmp_path, 2)
-    assert {p.name for p in tmp_path.iterdir()} == named | {"u999999.pt", "u1000000.pt"}
+        os.utime(tmp_path / name, (age, age))
+    for name in named:
+        (tmp_path / name).touch()
+    prune_checkpoints(tmp_path, 2)
+    assert {p.name for p in tmp_path.iterdir()} == named | {
+        "u000950.pt", "u000700.pt", "crash-u000002.pt", "crash-u000003.pt"}
+
+
+@pytest.mark.parametrize("ok,extra,kept", [(True, [], False), (True, ["--keep-checkpoints"], True), (False, [], True)])
+def test_train_ab_drops_variant_checkpoints_after_a_good_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ok: bool, extra: list[str], kept: bool
+) -> None:
+    ckpt = tmp_path / "ab" / "t-a" / "ckpt" / "latest.pt"
+
+    def fake_variant(*_args, **_kwargs) -> Path:
+        ckpt.parent.mkdir(parents=True)
+        ckpt.touch()
+        return ckpt.parent.parent
+
+    monkeypatch.setattr(train_ab, "run_variant", fake_variant)
+    monkeypatch.setattr(train_ab, "summarize_run", lambda *_a, **_k: {"ok": ok})
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["train_ab", "--base-run", str(tmp_path), "--run-root", str(tmp_path / "ab"),
+                                      "--tag", "t", "--variant", "a", "--duration-s", "1", *extra])
+    assert train_ab.main() == 0
+    assert ckpt.exists() is kept
 
 
 

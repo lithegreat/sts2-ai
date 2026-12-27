@@ -179,6 +179,8 @@ def main() -> int:
     ap.add_argument("--eval-games", type=int, default=0)
     ap.add_argument("--eval-workers", type=int, default=48)
     ap.add_argument("--party-mode", choices=("mixed", "2p", "4p"), default="2p")
+    ap.add_argument("--keep-checkpoints", action="store_true",
+                    help="Keep each variant's ckpt/*.pt (about 1 GB or more per variant) after its results are written.")
     args = ap.parse_args()
 
     base_run = args.base_run.resolve()
@@ -205,6 +207,9 @@ def main() -> int:
         report["variants"][name] = res
         report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(res), flush=True)
+        if res["ok"] and not args.keep_checkpoints:  # a failed variant keeps its crash checkpoint for debugging
+            for path in (run_dir / "ckpt").glob("*.pt"):
+                path.unlink()
     return 0
 
 
