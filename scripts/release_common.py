@@ -48,9 +48,10 @@ def _prepare_command(command: list[Any], env: dict[str, str] | None) -> tuple[li
     merged_env = {**os.environ, **DOTNET_ENV, **(env or {})}
     if IS_WSL and args and args[0].lower().endswith(".exe"):
         merged_env = {**_wsl_interop_env(), **merged_env}
-        # Fall back to /init when systemd-binfmt clears the WSLInterop binfmt registration.
+        # Fall back to /init when systemd-binfmt clears the WSLInterop binfmt registration
+        # (/init expects binfmt preserve-argv[0] layout: [/init, exe, argv0, arg1, ...]).
         if not any(Path("/proc/sys/fs/binfmt_misc").glob("WSLInterop*")) and Path("/init").is_file():
-            args = ["/init", *args]
+            args = ["/init", args[0], args[0], *args[1:]]
     return args, merged_env
 
 
