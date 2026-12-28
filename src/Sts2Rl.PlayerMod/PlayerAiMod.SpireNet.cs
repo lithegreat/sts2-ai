@@ -91,13 +91,8 @@ public static partial class PlayerAiMod
 
             if (!_spireHooksInstalled)
             {
-                var harmony = new Harmony("sts2rl.spireobs.capture");
-                SelectionCapture.Install(harmony);
-                IntentTracker.Install(harmony);
-                PreviewCloneGuard.Install(harmony);
-                AsyncActivityTracker.Install(harmony);
-                SpireAdvisor.SpireObsBridge.RunContextProvider = () => _spireScanner?.Context;
-                DrawKnowledgeTracker.Install(harmony);
+                SpireAdvisor.SpireObsBridge.RegisterRunContextProvider(ModId, () => _spireScanner?.Context);
+                SpireAdvisor.SpireObsBridge.EnsureObsHooksInstalled("sts2rl.spireobs.capture");
                 _spireHooksInstalled = true;
             }
 
