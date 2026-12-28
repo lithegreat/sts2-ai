@@ -16,17 +16,17 @@
 !!! tip "使用小建议"
     前 5 个角色几乎都稳稳在 **92%～96%** 左右；**愚者**本身机制更吃运气和细腻操作，AI 也会打得非常不错（83.7%），但如果你想追求极致，关键回合可以自己多看一眼。
 
-## 多人联机（进阶 10，400 局盲测总胜率 82.0%）
+## 多人联机（进阶 10，400 局盲测总胜率 84.5%）
 
 <div class="wr-bar"><span class="wr-bar__label">4 人开黑（4P）</span><div class="wr-bar__track"><div class="wr-bar__fill wr-bar__fill--coop" style="width:100%"></div></div><span class="wr-bar__val">100.0%</span></div>
-<div class="wr-bar"><span class="wr-bar__label">3 人开黑（3P）</span><div class="wr-bar__track"><div class="wr-bar__fill wr-bar__fill--coop" style="width:91.0%"></div></div><span class="wr-bar__val">91.0%</span></div>
-<div class="wr-bar"><span class="wr-bar__label">2 人开黑（2P）</span><div class="wr-bar__track"><div class="wr-bar__fill wr-bar__fill--coop" style="width:60.6%"></div></div><span class="wr-bar__val">60.6%</span></div>
+<div class="wr-bar"><span class="wr-bar__label">3 人开黑（3P）</span><div class="wr-bar__track"><div class="wr-bar__fill wr-bar__fill--coop" style="width:93.0%"></div></div><span class="wr-bar__val">93.0%</span></div>
+<div class="wr-bar"><span class="wr-bar__label">2 人开黑（2P）</span><div class="wr-bar__track"><div class="wr-bar__fill wr-bar__fill--coop" style="width:65.6%"></div></div><span class="wr-bar__val">65.6%</span></div>
 
 | 人数 | 胜率 | 详细战绩 |
 | --- | ---: | --- |
 | **4 人局（4P）** | **100.0%** | 140 / 140 全胜（有没有愚者都是 100.0%） |
-| **3 人局（3P）** | **91.0%** | 91 / 100 胜（不含愚者 **96.0%**，含愚者 **86.0%**） |
-| **2 人局（2P）** | **60.6%** | 97 / 160 胜（不含愚者 **67.9%**，含愚者 **45.1%**） |
+| **3 人局（3P）** | **93.0%** | 93 / 100 胜（不含愚者 **96.0%**，含愚者 **90.0%**） |
+| **2 人局（2P）** | **65.6%** | 105 / 160 胜（不含愚者 **71.6%**，含愚者 **52.9%**） |
 
 - **3～4 人局**配合非常稳，基本可以放心交给 AI 当靠谱队友；
 - **2 人局**容错低一些（尤其是带愚者的组合），建议开 `ADV` 提示模式或者关键战斗自己把关，会更有乐趣也更稳。

@@ -33,9 +33,9 @@ Un asistente de IA que puede sugerir jugadas o jugar automáticamente por ti. Su
 [h2]Tasas de victoria en evaluación ciega A10[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% prom.)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Multijugador (A10, evaluación a ciegas, COOP.snm, 400 partidas, 82.0% total)[/b]:
-  — [b]2P[/b] 60.6% (97/160; sin Fool [b]67.9%[/b], con Fool [b]45.1%[/b])
-  — [b]3P[/b] 91.0% (91/100; sin Fool [b]96.0%[/b], con Fool [b]86.0%[/b])
+[*] [b]Multijugador (A10, evaluación a ciegas, COOP.snm, 400 partidas, 84.5% total)[/b]:
+  — [b]2P[/b] 65.6% (105/160; sin Fool [b]71.6%[/b], con Fool [b]52.9%[/b])
+  — [b]3P[/b] 93.0% (93/100; sin Fool [b]96.0%[/b], con Fool [b]90.0%[/b])
   — [b]4P[/b] 100.0% (140/140; sin Fool [b]100.0%[/b], con Fool [b]100.0%[/b])
 [/list]
 

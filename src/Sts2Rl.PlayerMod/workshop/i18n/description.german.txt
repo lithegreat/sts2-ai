@@ -33,9 +33,9 @@ Ein KI-Assistent, der Züge vorschlägt oder automatisch für dich spielt. Einfa
 [h2]A10-Blindtest-Siegquoten[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% avg)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Mehrspieler (A10, Blindtest, COOP.snm, 400 Spiele, 82.0% gesamt)[/b]:
-  — [b]2P[/b] 60.6% (97/160; ohne Fool [b]67.9%[/b], mit Fool [b]45.1%[/b])
-  — [b]3P[/b] 91.0% (91/100; ohne Fool [b]96.0%[/b], mit Fool [b]86.0%[/b])
+[*] [b]Mehrspieler (A10, Blindtest, COOP.snm, 400 Spiele, 84.5% gesamt)[/b]:
+  — [b]2P[/b] 65.6% (105/160; ohne Fool [b]71.6%[/b], mit Fool [b]52.9%[/b])
+  — [b]3P[/b] 93.0% (93/100; ohne Fool [b]96.0%[/b], mit Fool [b]90.0%[/b])
   — [b]4P[/b] 100.0% (140/140; ohne Fool [b]100.0%[/b], mit Fool [b]100.0%[/b])
 [/list]
 

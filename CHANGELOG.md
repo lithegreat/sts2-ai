@@ -10,6 +10,25 @@
 
 ## [Unreleased]
 
+## [0.3.4-rc.1] - 2026-12-28
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 联机合作模型更新（400 局 A10 盲测总胜率 84.5%）：2P 65.6%（105/160；不含愚者 71.6%，含愚者 52.9%）| 3P 93.0%（93/100；不含愚者 96.0%，含愚者 90.0%）| 4P 100.0%（140/140）。
+- 展开模式下可拖动面板上下边缘，调整显示的推荐条数（1–10 条，默认 5 条）。
+- 暂不支持标准模式以外的模式（每日挑战、恐惧、极速、自定模式）：面板会用黄色横幅提示建议和胜率可能不可靠，功能照常可用。
+
+**English**
+- Updated co-op model (A10 blind eval, 400 games, 84.5% overall): 2P 65.6% (105/160; without Fool 71.6%, with Fool 52.9%) | 3P 93.0% (93/100; without Fool 96.0%, with Fool 90.0%) | 4P 100.0% (140/140).
+- Drag the top or bottom edge of the expanded panel to change how many suggestions it shows (1–10, 5 by default).
+- Modes other than Standard (Daily, Dread, Blitz, Custom) are not supported yet: the panel shows a yellow banner saying suggestions and win rates may be unreliable, and keeps working.
+
+### 开发者变更
+- 联机模型：`spirenet_coop_universal_a10_all6` `u2168`（`best_coop_4p_a10.pt`，SHA-256 `ddf5eace…`，由 `artifacts/coop_release.json` 选定）。
+- HUD：尖塔风格下按 `reward_panel.png` 的底部透明留白上移下拖拽条。
+- `release.py`：预发布版号默认只发 GitHub（`--workshop` / `--i18n` 显式开启），且不再改写 `workshop.json`。
+
 ## [0.3.3] - 2026-12-27
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）

@@ -16,17 +16,17 @@ Each of the 6 official characters has its own dedicated specialist brain:
 !!! tip "Practical Takeaway"
     The first five characters sit steadily around **92%–96%**. **Fool** is trickier and more swingy, so the AI still plays very strongly (83.7%), though taking a closer look on pivotal turns can pay off.
 
-## Multiplayer Co-op (A10, 82.0% Across 400 Games)
+## Multiplayer Co-op (A10, 84.5% Across 400 Games)
 
 <div class="wr-bar"><span class="wr-bar__label">4 Players (4P)</span><div class="wr-bar__track"><div class="wr-bar__fill wr-bar__fill--coop" style="width:100%"></div></div><span class="wr-bar__val">100.0%</span></div>
-<div class="wr-bar"><span class="wr-bar__label">3 Players (3P)</span><div class="wr-bar__track"><div class="wr-bar__fill wr-bar__fill--coop" style="width:91.0%"></div></div><span class="wr-bar__val">91.0%</span></div>
-<div class="wr-bar"><span class="wr-bar__label">2 Players (2P)</span><div class="wr-bar__track"><div class="wr-bar__fill wr-bar__fill--coop" style="width:60.6%"></div></div><span class="wr-bar__val">60.6%</span></div>
+<div class="wr-bar"><span class="wr-bar__label">3 Players (3P)</span><div class="wr-bar__track"><div class="wr-bar__fill wr-bar__fill--coop" style="width:93.0%"></div></div><span class="wr-bar__val">93.0%</span></div>
+<div class="wr-bar"><span class="wr-bar__label">2 Players (2P)</span><div class="wr-bar__track"><div class="wr-bar__fill wr-bar__fill--coop" style="width:65.6%"></div></div><span class="wr-bar__val">65.6%</span></div>
 
 | Party Size | Win Rate | Breakdown |
 | --- | ---: | --- |
 | **4 Players (4P)** | **100.0%** | 140 / 140 wins (100.0% with and without Fool) |
-| **3 Players (3P)** | **91.0%** | 91 / 100 wins (**96.0%** without Fool, **86.0%** with Fool) |
-| **2 Players (2P)** | **60.6%** | 97 / 160 wins (**67.9%** without Fool, **45.1%** with Fool) |
+| **3 Players (3P)** | **93.0%** | 93 / 100 wins (**96.0%** without Fool, **90.0%** with Fool) |
+| **2 Players (2P)** | **65.6%** | 105 / 160 wins (**71.6%** without Fool, **52.9%** with Fool) |
 
 - **3–4 player runs** are rock solid—great for relaxed co-op auto-play.
 - **2-player runs** have less margin for error (especially with Fool), so using `ADV` hints or stepping in on key fights makes them even more fun and reliable.
