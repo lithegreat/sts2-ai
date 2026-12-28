@@ -26,7 +26,7 @@
    - 玩家端 Mod 必须保持纯托管 .NET 9（零原生 DLL / P/Invoke / `System.IO` / `System.Net` / 进程调用，全部读写经 `ModStorage`），并保证 `package_player_mod.py` 的 Steam Workshop 规则 1–5 PE 自检（`src/Sts2Rl.PeAudit`）通过。
    - 严禁向游戏原始安装目录或用户个人 Steam 存档写入任何测试/训练文件。
 5. **共享核心库与上游最小化复用（`third_party/sts2-ai-core` + `spire-advisor`）**
-   - `Sts2Rl.Inference`、`Sts2Rl.SpireObs`、`Sts2Rl.PeAudit`、`schemas/spirenet/{vocab.json,fair-localization-eng.json,spire_advisor_sync.json}` 与 `third_party/spire-advisor` 统一由独立共享核心仓库 `third_party/sts2-ai-core`（`lithegreat/sts2-ai-core`）维护，供 `sts2-ai` 与 `sts2-ai-teammate` 共同复用。
+   - `Sts2Rl.Inference`、`Sts2Rl.SpireObs`、`Sts2Rl.PeAudit`、`schemas/spirenet/{vocab.json,fair-localization-eng.json,spire_advisor_sync.json}`、`site/shared/`（通用玩家说明书页面 + `scripts/mkdocs_shared_docs.py` hook）与 `third_party/spire-advisor` 统一由独立共享核心仓库 `third_party/sts2-ai-core`（`lithegreat/sts2-ai-core`）维护，供 `sts2-ai` 与 `sts2-ai-teammate` 共同复用。
    - 复用上游 `spire-advisor` 代码严格遵循优先级：**`.csproj` 直接链接编译 > 代码生成（如 `codegen_ux_guard.py`） > 编译期精确锚点补丁（`UpstreamPatch.targets` + `upstream_patches.xml`，新增辅助逻辑放 `Support/` 或 `partial class`） > 本地完整覆写**；严禁为微小改动整份拷贝上游文件。
    - 上游 `HostSrc/` 全部 `.cs` 文件须 100% 纳入受控清单（直链 / 补丁 / `ignored_hostsrc_files`）；仅允许真正深度分叉的覆写保留本地文件，并与其对应上游文件及 `server/ux_guard.py` 一起在 `third_party/sts2-ai-core/schemas/spirenet/spire_advisor_sync.json` 记录 SHA-256 基线，改动后通过 `python scripts/sync_spire_advisor.py --check` 与 `test_ux_guard_sync.py` 校验 0 漂移。
 6. **文档与代码同步**
