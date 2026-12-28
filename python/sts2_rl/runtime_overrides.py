@@ -585,6 +585,50 @@ def compute_closed_loop_overrides(
         patch["kl_lr_target"] = target_kl
         reasons.append(f"best_wr={best_eval_wr:.1%}: kl_lr_target {cur_kl:.4f}->{target_kl:.4f}")
 
+    # 5. Marginal-gain & stall auto-backoff for auxiliary seat distillation:
+    # prevent retired/flat solo teacher distillation from permanently burning GPU time & VRAM.
+    cur_sd_coef = float(current_params.get("seat_distil_coef", 0.0) or 0.0)
+    cur_sd_every = int(current_params.get("seat_distil_every", 4) or 4)
+    if cur_sd_coef > 0.0:
+        sd_entries = [
+            r["seat_distil"]
+            for r in recent_learners
+            if isinstance(r.get("seat_distil"), Mapping)
+        ]
+        if len(sd_entries) >= 8:
+            empty_frac = sum(1 for sd in sd_entries[-8:] if int(sd.get("rows", 0) or 0) == 0) / 8.0
+            nonempty = [sd for sd in sd_entries if int(sd.get("rows", 0) or 0) > 0]
+            mean_ms = (
+                sum(float(sd.get("ms", 0.0) or 0.0) for sd in nonempty[-8:]) / len(nonempty[-8:])
+                if nonempty
+                else 0.0
+            )
+            kl_vals = [float(sd["kl"]) for sd in nonempty if isinstance(sd.get("kl"), (int, float))]
+            flat_kl = False
+            if len(kl_vals) >= 16:
+                half = len(kl_vals) // 2
+                first_kl = sum(kl_vals[:half]) / half
+                second_kl = sum(kl_vals[half:]) / max(1, len(kl_vals) - half)
+                flat_kl = first_kl >= 0.10 and second_kl >= 0.97 * first_kl
+
+            sd_trigger: str | None = None
+            if empty_frac >= 0.40:
+                sd_trigger = f"empty_rows={empty_frac:.0%}"
+            elif mean_ms >= 8000.0:
+                sd_trigger = f"ms={mean_ms:.0f}ms>=8000ms"
+            elif flat_kl:
+                sd_trigger = f"kl_flat={kl_vals[-1]:.3f}"
+
+            if sd_trigger is not None:
+                if cur_sd_every < 16:
+                    new_every = min(16, cur_sd_every * 2)
+                    patch["seat_distil_every"] = new_every
+                    reasons.append(f"seat_distil({sd_trigger}): every {cur_sd_every}->{new_every}")
+                else:
+                    new_coef = 0.0 if cur_sd_coef <= 0.10 else round(cur_sd_coef * 0.5, 4)
+                    patch["seat_distil_coef"] = new_coef
+                    reasons.append(f"seat_distil({sd_trigger}, every at cap): coef {cur_sd_coef:.3f}->{new_coef:.3f}")
+
     if patch:
         patch = validate_runtime_overrides(patch)
     return patch, reasons

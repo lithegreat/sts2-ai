@@ -338,6 +338,38 @@ def test_combat_temperature_controller_uses_runtime_lower_bound() -> None:
     )
     assert patch["combat_temperature"] == pytest.approx(0.69)
 
+
+def test_seat_distil_auto_backoff_on_stall_empty_or_flat_kl() -> None:
+    trains = [{"envs_alive": 48, "combat_nonargmax": 0.10}] * 5
+    # 1. Slow distillation (>8s/step) steps seat_distil_every 4 -> 8
+    slow_sd = [{"seat_distil": {"rows": 384, "kl": 0.16, "ms": 11500.0}}] * 8
+    patch1, reasons1 = compute_closed_loop_overrides(
+        recent_trains=trains,
+        recent_learners=slow_sd,
+        current_params={"combat_temperature": 0.72, "seat_distil_coef": 0.5, "seat_distil_every": 4},
+        latest_update=400,
+        last_tune_update=300,
+        best_eval_wr=0.80,
+        targets={"combat_nonargmax_range": [0.06, 0.14]},
+    )
+    assert patch1["seat_distil_every"] == 8
+    assert any("seat_distil" in r for r in reasons1)
+
+    # 2. Once seat_distil_every is at cap (16) and KL stays flat, halve seat_distil_coef
+    flat_sd = [{"seat_distil": {"rows": 384, "kl": 0.165, "ms": 2000.0}}] * 16
+    patch2, reasons2 = compute_closed_loop_overrides(
+        recent_trains=trains,
+        recent_learners=flat_sd,
+        current_params={"combat_temperature": 0.72, "seat_distil_coef": 0.5, "seat_distil_every": 16},
+        latest_update=500,
+        last_tune_update=400,
+        best_eval_wr=0.80,
+        targets={"combat_nonargmax_range": [0.06, 0.14]},
+    )
+    assert patch2["seat_distil_coef"] == pytest.approx(0.25)
+    assert any("kl_flat" in r for r in reasons2)
+
+
     floor_patch, _ = compute_closed_loop_overrides(
         recent_trains=trains,
         recent_learners=[],

@@ -70,19 +70,21 @@ def _gpu_info() -> dict[str, Any]:
     if exe:
         try:
             res = subprocess.run(
-                [exe, "--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu",
+                [exe, "--query-gpu=name,memory.used,memory.total,utilization.gpu,utilization.memory,power.draw,temperature.gpu",
                  "--format=csv,noheader,nounits"],
                 capture_output=True, text=True, timeout=1.5, check=False,
             )
             line = (res.stdout or "").strip().splitlines()[0] if res.returncode == 0 and res.stdout.strip() else ""
             parts = [p.strip() for p in line.split(",")]
-            if len(parts) >= 5:
+            if len(parts) >= 7:
                 out = {
                     "name": parts[0],
                     "mem_used_mb": int(float(parts[1])),
                     "mem_total_mb": int(float(parts[2])),
                     "util_pct": int(float(parts[3])),
-                    "temp_c": int(float(parts[4])),
+                    "mem_util_pct": int(float(parts[4])),
+                    "power_w": round(float(parts[5]), 1),
+                    "temp_c": int(float(parts[6])),
                 }
         except Exception:
             out = {}
@@ -178,6 +180,7 @@ def _detect_run_processes(run_name: str) -> dict[str, Any]:
         "eval_pids": [],
         "eval_every_updates": 240,
         "target_win_rate": None,
+        "target_2p_win_rate": None,
         "party_mode_arg": None,
     }
     if not sys.platform.startswith("linux"):
@@ -212,6 +215,11 @@ def _detect_run_processes(run_name: str) -> dict[str, Any]:
                     elif tok == "--target-win-rate":
                         try:
                             info["target_win_rate"] = float(toks[i + 1])
+                        except ValueError:
+                            pass
+                    elif tok == "--target-2p-win-rate":
+                        try:
+                            info["target_2p_win_rate"] = float(toks[i + 1])
                         except ValueError:
                             pass
                     elif tok == "--party-mode":
@@ -367,6 +375,10 @@ def _health_lights(
     lr: float | None = None,
     warmup_updates: int = 0,
     latest_updates: int = 0,
+    swap_used_gb: float | None = None,
+    stepper: dict[str, Any] | None = None,
+    macro_2p: dict[str, Any] | None = None,
+    config_drift: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     lights: list[dict[str, Any]] = []
 
@@ -379,9 +391,25 @@ def _health_lights(
         used_gb = gpu["mem_used_mb"] / 1024.0
         tot_gb = gpu["mem_total_mb"] / 1024.0
         ratio = used_gb / max(0.1, tot_gb)
-        lvl = "bad" if ratio >= 0.94 else ("warn" if ratio >= 0.85 else "ok")
-        add("GPU 显存 / 利用率", f"{used_gb:.1f}/{tot_gb:.1f}GB · {gpu['util_pct']}%", lvl,
-            f"{gpu.get('name', 'GPU')} · 温度 {gpu.get('temp_c', '--')}°C")
+        pwr = gpu.get("power_w")
+        mem_bw = gpu.get("mem_util_pct")
+        wddm_stall = (
+            gpu.get("util_pct", 0) >= 80
+            and isinstance(mem_bw, (int, float)) and mem_bw <= 15
+            and isinstance(pwr, (int, float)) and pwr <= 105.0
+        )
+        lvl = "bad" if (ratio >= 0.88 or wddm_stall) else ("warn" if ratio >= 0.82 else "ok")
+        pwr_txt = f" · {pwr:.0f}W" if isinstance(pwr, (int, float)) else ""
+        bw_txt = f" · 带宽 {mem_bw}%" if isinstance(mem_bw, (int, float)) else ""
+        extra_hint = "⚠ 检测到 WDDM 显存换页悬崖！" if wddm_stall else f"{gpu.get('name', 'GPU')} · 温度 {gpu.get('temp_c', '--')}°C{bw_txt}"
+        add("GPU 显存 / 功耗", f"{used_gb:.1f}/{tot_gb:.1f}GB · {gpu['util_pct']}%{pwr_txt}", lvl, extra_hint)
+    if stepper and isinstance(stepper.get("captures"), (int, float)):
+        active_g = int(stepper.get("graph_shapes", 0) or 0)
+        caps = int(stepper.get("captures", 0) or 0)
+        sup = int(stepper.get("superseded_graphs", max(0, caps - active_g)) or 0)
+        recl = int(stepper.get("pool_reclaims", 0) or 0)
+        lvl = "bad" if sup >= 120 else ("warn" if sup >= 64 else "ok")
+        add("CUDA 图池", f"活跃 {active_g} · 废弃 {sup}", lvl, f"累计捕获 {caps} · 已自动回收 {recl} 次")
     if dec_s is not None:
         lvl = "ok" if dec_s >= 900 else ("warn" if dec_s >= 550 else "bad")
         add("采样吞吐", f"{dec_s:,.0f} 步/秒", lvl, "绿色 ≥900 步/秒")
@@ -419,8 +447,21 @@ def _health_lights(
         lvl = "ok" if rloo_rate >= 0.45 else ("warn" if rloo_rate >= 0.15 else "bad")
         add("RLOO 兄弟命中", f"{rloo_rate * 100:.0f}%", lvl, "近 30 次更新触发兄弟分叉降方差的比例")
     if mem_avail_gb is not None:
-        lvl = "ok" if mem_avail_gb >= 3.0 else ("warn" if mem_avail_gb >= 1.5 else "bad")
-        add("系统可用内存", f"{mem_avail_gb:.1f} GB", lvl, "安全线 ≥3.0 GB")
+        lvl = "ok" if mem_avail_gb >= 3.0 else ("warn" if mem_avail_gb >= 1.8 else "bad")
+        swap_txt = f" · Swap {swap_used_gb:.1f}GB" if isinstance(swap_used_gb, (int, float)) else ""
+        if isinstance(swap_used_gb, (int, float)) and swap_used_gb >= 3.0:
+            lvl = "bad"
+        elif isinstance(swap_used_gb, (int, float)) and swap_used_gb >= 1.5 and lvl == "ok":
+            lvl = "warn"
+        add("系统可用内存", f"{mem_avail_gb:.1f} GB{swap_txt}", lvl, "安全线 ≥3.0 GB 且 Swap <1.5 GB")
+    if macro_2p and macro_2p.get("macro_wr") is not None:
+        f_txt = f" · 愚者 {macro_2p['fool_wr'] * 100:.1f}%" if macro_2p.get("fool_wr") is not None else ""
+        nf_txt = f" · 非愚者 {macro_2p['nofool_wr'] * 100:.1f}%" if macro_2p.get("nofool_wr") is not None else ""
+        add("2P 阵容均衡胜率", f"{macro_2p['macro_wr'] * 100:.1f}%", "ok",
+            f"21 阵容等权宏平均（消除难局加权偏移）{f_txt}{nf_txt}")
+    if config_drift:
+        add("配置漂移提示", f"{len(config_drift)} 项未同步", "warn",
+            f"runtime_overrides 与 preset 不一致: {', '.join(config_drift[:4])}")
     return lights
 
 
@@ -510,14 +551,16 @@ def build_dashboard_snapshot(
     for lu, w in samp_weights.items():
         target_weight_by_party[_party_size(lu)] += w
 
-    # Per-party breakdown (1p / 2p / 3p / 4p) over normal_window
+    # Per-party breakdown (1p / 2p / 3p / 4p) over normal_window — includes actual decision-step share
     by_party: dict[str, dict[str, Any]] = {}
     win_total_n = max(1, len(normal_window))
+    win_total_dec = sum(int(e.get("decisions", 0) or 0) for e in normal_window)
     for ps in (1, 2, 3, 4):
         sub = [e for e in normal_window if _party_size(str(e.get("lineup", ""))) == ps]
         if sub:
             w = sum(1 for e in sub if e.get("result") == "win")
             lo, hi = wilson_ci(w, len(sub))
+            sub_dec = sum(int(e.get("decisions", 0) or 0) for e in sub)
             by_party[f"{ps}p"] = {
                 "games": len(sub),
                 "wins": w,
@@ -526,6 +569,8 @@ def build_dashboard_snapshot(
                 "mean_floor": round(statistics.mean(float(e.get("floor", 0)) for e in sub), 2),
                 "target_weight": round(target_weight_by_party.get(ps, 0.0), 4),
                 "actual_share": round(len(sub) / win_total_n, 4),
+                "decision_share": round(sub_dec / win_total_dec, 4) if win_total_dec > 0 else round(len(sub) / win_total_n, 4),
+                "avg_decisions": round(sub_dec / len(sub), 1) if sub_dec > 0 else 0.0,
             }
 
     # Apply optional party_filter ("all" | "1p" | "2p" | "3p" | "4p")
@@ -879,9 +924,64 @@ def build_dashboard_snapshot(
         )
 
     mem = _mem_info_gb()
+    swap_used_gb = (
+        round(max(0.0, mem["SwapTotal"] - mem["SwapFree"]), 2)
+        if ("SwapTotal" in mem and "SwapFree" in mem)
+        else None
+    )
     gpu = _gpu_info()
+    latest_stepper = learners[-1].get("stepper") if (learners and isinstance(learners[-1].get("stepper"), dict)) else None
+    latest_cuda_reserved = (
+        round(float(learners[-1]["cuda_reserved_mb"]), 1)
+        if (learners and isinstance(learners[-1].get("cuda_reserved_mb"), (int, float)))
+        else None
+    )
+
+    # Lineup-balanced macro 2P WR (equal weight per lineup so hard-lineup sampling skew never hides gains)
+    macro_2p: dict[str, Any] = {}
+    if pair_buckets:
+        all_lu_wrs = [sum(1 for e in arr if e.get("result") == "win") / len(arr) for arr in pair_buckets.values() if len(arr) >= 3]
+        fool_wrs = [sum(1 for e in arr if e.get("result") == "win") / len(arr) for k, arr in pair_buckets.items() if "FOOL" in k and len(arr) >= 3]
+        nofool_wrs = [sum(1 for e in arr if e.get("result") == "win") / len(arr) for k, arr in pair_buckets.items() if "FOOL" not in k and len(arr) >= 3]
+        if all_lu_wrs:
+            macro_2p = {
+                "lineups": len(all_lu_wrs),
+                "macro_wr": round(statistics.mean(all_lu_wrs), 4),
+                "fool_wr": round(statistics.mean(fool_wrs), 4) if fool_wrs else None,
+                "nofool_wr": round(statistics.mean(nofool_wrs), 4) if nofool_wrs else None,
+            }
+
+    # Detect un-synced drift between runtime_overrides.json and the active policy preset
+    config_drift: list[str] = []
+    ov_live = _read_json(run_dir / "runtime_overrides.json")
+    if ov_live and prof_name in PROFILE_PRESET_MAP:
+        try:
+            pol_live = resolve_preset_triad(prof_name)[2]
+            drift_map = {
+                "lr": ("default_lr", 1e-7),
+                "fool_mech_lr_mult": ("fool_mech_lr_mult", 0.05),
+                "role_control_lr_mult": ("role_control_lr_mult", 0.05),
+                "coop_control_lr_mult": ("coop_control_lr_mult", 0.05),
+                "v22_shared_lr_mult": ("v22_shared_lr_mult", 0.05),
+                "seat_distil_coef": ("seat_distil_coef", 0.05),
+                "seat_distil_every": ("seat_distil_every", 0.5),
+            }
+            for ov_k, (pol_k, tol) in drift_map.items():
+                if ov_k in ov_live and pol_k in pol_live:
+                    if ov_k == "seat_distil_every" and float(pol_live.get("seat_distil_coef", 0.0) or 0.0) <= 0.0:
+                        continue
+                    try:
+                        if abs(float(ov_live[ov_k]) - float(pol_live[pol_k])) > tol:
+                            config_drift.append(f"{ov_k}({ov_live[ov_k]}!={pol_live[pol_k]})")
+                    except (TypeError, ValueError):
+                        pass
+        except Exception:
+            pass
+    target_2p_wr = proc["target_2p_win_rate"]
     target_wr = proc["target_win_rate"]
-    if target_wr is None:
+    if target_2p_wr is not None:
+        target_wr = target_2p_wr
+    elif target_wr is None:
         target_wr = 0.50 if party_mode == "2p" else 0.80
 
     overall_n = len(filtered_eps)
@@ -897,6 +997,8 @@ def build_dashboard_snapshot(
         "available_parties": sorted(by_party.keys()),
         "phase": {"code": phase, "zh": phase_zh, "detail": phase_detail},
         "target_win_rate": target_wr,
+        "target_2p_win_rate": target_2p_wr,
+        "target_metric": "2p" if target_2p_wr is not None else "overall",
         "specialist_baseline": _detect_specialist_baseline(root, run_dir, party_mode),
         "universal_baseline": universal_ref,
         "guardrails": guardrails,
@@ -928,9 +1030,11 @@ def build_dashboard_snapshot(
             "mean_floor": round(statistics.mean(float(e.get("floor", 0)) for e in filtered_eps), 2) if overall_n else 0.0,
             "by_party": by_party,
             "by_source": by_source,
+            "macro_2p": macro_2p,
         },
         "distillation": distil_info,
         "random_ban": random_ban_info,
+        "config_drift": config_drift,
         "telemetry": {
             "decisions_per_s": round(med_dec_s, 1) if med_dec_s is not None else None,
             "kept_samples_per_s": kept_s,
@@ -945,6 +1049,9 @@ def build_dashboard_snapshot(
             "staleness": round(med_stale, 2) if med_stale is not None else None,
             "combat_nonargmax": round(combat_nonargmax, 3) if combat_nonargmax is not None else None,
             "rloo_hit_rate": rloo_rate,
+            "cuda_reserved_mb": latest_cuda_reserved,
+            "stepper": latest_stepper,
+            "swap_used_gb": swap_used_gb,
             "mem_gb": mem,
             "gpu": gpu,
         },
@@ -965,6 +1072,10 @@ def build_dashboard_snapshot(
             lr=latest_lr,
             warmup_updates=warmup_updates,
             latest_updates=latest_updates,
+            swap_used_gb=swap_used_gb,
+            stepper=latest_stepper,
+            macro_2p=macro_2p,
+            config_drift=config_drift,
         ),
         "role_stats": role_stats,
         "heatmap_2p": heatmap_2p,
@@ -1462,16 +1573,18 @@ async function refresh() {
   // Best eval KPI + progress bar + 3P/4P non-regression guardrails
   const be = d.best_eval;
   const tgt = d.target_win_rate || 0.5;
+  const is2pTarget = d.target_metric === '2p';
   const gr = d.guardrails || {};
   $('evalPanelTag').textContent = d.progress.eval_panel || d.party_mode.toUpperCase();
   if (be) {
-    $('kpiBestWr').textContent = `${(be.win_rate * 100).toFixed(2)}%`;
     const bpBe = be.by_party || {};
+    const curWr = (is2pTarget && bpBe['2p'] && bpBe['2p'].games > 0) ? bpBe['2p'].win_rate : be.win_rate;
+    $('kpiBestWr').textContent = `${(be.win_rate * 100).toFixed(2)}%`;
     const bpSummary = ['2p', '3p', '4p'].filter(k => bpBe[k] && bpBe[k].games > 0)
-      .map(k => `${k.toUpperCase()} ${(bpBe[k].win_rate*100).toFixed(0)}%`).join(' · ');
+      .map(k => `${k.toUpperCase()} ${(bpBe[k].win_rate*100).toFixed(1)}%`).join(' · ');
     $('kpiBestSub').textContent = `${be.wins}/${be.games} 局 (CI ${(be.ci95[0]*100).toFixed(1)}%-${(be.ci95[1]*100).toFixed(1)}%) · 均层 ${be.mean_floor} · u=${be.updates}`;
     $('kpiBestGuard').innerHTML = bpSummary ? `<span style="color:var(--accent)">${bpSummary}</span>` : '';
-    const frac = Math.min(100, (be.win_rate / tgt) * 100);
+    const frac = Math.min(100, (curWr / tgt) * 100);
     $('progBar').style.width = `${frac.toFixed(1)}%`;
   } else {
     $('kpiBestWr').textContent = '--';
@@ -1484,16 +1597,17 @@ async function refresh() {
     $('progBar').style.width = '0%';
   }
   const refMark = d.specialist_baseline || (d.party_mode === 'mixed' && d.universal_baseline && d.universal_baseline.win_rate ? d.universal_baseline : null);
-  if (refMark && refMark.win_rate != null) {
+  const refWr = refMark ? ((is2pTarget && refMark.by_party && refMark.by_party['2p']) ? refMark.by_party['2p'].win_rate : refMark.win_rate) : null;
+  if (refMark && refWr != null) {
     const bm = $('baseMark');
-    const bfrac = Math.min(98, (refMark.win_rate / tgt) * 100);
+    const bfrac = Math.min(98, (refWr / tgt) * 100);
     bm.style.display = 'block';
     bm.style.left = `${bfrac.toFixed(1)}%`;
-    $('baseMarkTxt').textContent = `${d.specialist_baseline ? '专精' : 'Universal'} ${(refMark.win_rate*100).toFixed(1)}%`;
+    $('baseMarkTxt').textContent = `${d.specialist_baseline ? '专精' : 'Universal'} ${(refWr*100).toFixed(1)}%`;
   } else {
     $('baseMark').style.display = 'none';
   }
-  $('progCaption').innerHTML = `<span>0%</span><span>目标 ${(tgt*100).toFixed(0)}%</span>`;
+  $('progCaption').innerHTML = `<span>0%</span><span>${is2pTarget ? '2P ' : ''}目标 ${(tgt*100).toFixed(0)}%</span>`;
 
   // Window summary KPI
   const ws = d.window_summary;
@@ -1551,7 +1665,8 @@ async function refresh() {
     const isAct = partyFilter === k;
     const minGuard = k === '3p' ? gr.min_3p_wr : (k === '4p' ? gr.min_4p_wr : null);
     const guardBadge = minGuard ? `<span>红线 ${Math.round(minGuard*100)}%</span>` : (k === '1p' ? '<span>教师锚定</span>' : '');
-    const wInfo = v.target_weight ? `目标 ${(v.target_weight*100).toFixed(1)}% · 实际 ${(v.actual_share*100).toFixed(1)}%` : `占比 ${(v.actual_share*100).toFixed(1)}%`;
+    const decTxt = v.decision_share != null ? ` · 步数 ${(v.decision_share*100).toFixed(1)}%` : '';
+    const wInfo = v.target_weight ? `局数目标 ${(v.target_weight*100).toFixed(1)}% · 实际 ${(v.actual_share*100).toFixed(1)}%${decTxt}` : `局数 ${(v.actual_share*100).toFixed(1)}%${decTxt}`;
     return `<div class="pcard ${isAct ? 'active' : ''}" data-party="${k}" title="点击筛选 ${k.toUpperCase()} 对局">
       <div class="pt"><span>${k.toUpperCase()} 普通 A10 (${v.games}局)</span>${guardBadge}</div>
       <div class="pv">${(v.win_rate*100).toFixed(1)}% <span class="muted" style="font-size:12px">均 ${v.mean_floor}F</span></div>

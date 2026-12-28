@@ -27,9 +27,11 @@ import os
 import random
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -69,7 +71,12 @@ EVAL_PANEL_SEED_OFFSET = 1
 # With the trainer paused the GPU is free, so evals run wide and use a panel large enough to rank checkpoints
 # (standard error ~3pp at 200 games vs ~6.5pp at 48).
 PAUSED_EVAL_GAMES = 200
-PAUSED_EVAL_WORKERS = 48
+PAUSED_EVAL_WORKERS = 64
+
+# Per-seat decision cap for blind eval (host limit = cap * n_seats -> 8k / 12k / 16k for 2P / 3P / 4P).
+# Leaves >=2.5x headroom over historical normal wins (2P max ~7985, 3P ~4678, 4P ~5291) while cutting 4P
+# infinite-loop tails by 3x compared to 12000 (48k total).
+EVAL_MAX_DECISIONS_PER_SEAT = 4000
 
 # --target-win-rate is confirmed on seeds outside the periodic panel, a fresh set per eval round.
 TARGET_CONFIRM_SEED_OFFSET = 2000
@@ -331,6 +338,35 @@ def _eval_workers_for_ram(workers: int, free_gb: float) -> int:
     return max(1, min(workers, max(4, int((free_gb - EVAL_RAM_RESERVE_GB) / EVAL_HOST_RAM_GB))))
 
 
+def _job_party_size(job: Any) -> int:
+    chars = getattr(job, "characters", None)
+    if chars is not None:
+        return len(chars)
+    lu = str(getattr(job, "lineup", ""))
+    return len(lu.split("+")) if lu else 0
+
+
+def _order_eval_jobs_lpt(jobs: Sequence[Any]) -> list[Any]:
+    """Longest-Processing-Time-first dispatch (4P -> 3P -> 2P) preserving exact panel membership.
+
+    Running long 4P games first absorbs rare slow/capped episodes under full worker concurrency and
+    primes large token/entity CUDA-graph buckets up front instead of leaving batch=1 stragglers at the tail.
+    """
+    return sorted(jobs, key=lambda j: -_job_party_size(j))
+
+
+def _eval_actor_batch_params(workers: int) -> tuple[int, int, float]:
+    """Return ``(max_batch, min_group, max_wait_ms)`` tuned for blind-eval concurrency."""
+    max_batch = max(4, min(64, workers))
+    if workers > 8:
+        min_group = max(8, min(24, (workers * 3) // 8))
+        max_wait_ms = 6.0
+    else:
+        min_group = max(1, workers // 4)
+        max_wait_ms = 2.0
+    return max_batch, min_group, max_wait_ms
+
+
 def _popen_bg_kwargs() -> dict[str, Any]:
     if sys.platform == "win32":
         return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | _NO_WINDOW}
@@ -369,9 +405,32 @@ def prune_checkpoints(ckpt_dir: Path, keep_milestones: int) -> list[Path]:
 def _read_jsonl(path: Path, max_tail: int | None = None) -> list[dict[str, Any]]:
     if not path.exists():
         return []
-    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
-    if max_tail is not None and len(lines) > max_tail:
-        lines = lines[-max_tail:]
+    if max_tail is None:
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    elif max_tail <= 0:
+        return []
+    else:
+        # Reverse-seek chunked tail reader: avoids loading 200+ MB metrics.jsonl into RAM every 30s.
+        chunk_size = 262_144
+        chunks: list[bytes] = []
+        newlines = 0
+        with path.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            pos = fh.tell()
+            while pos > 0 and newlines <= max_tail:
+                read_len = min(chunk_size, pos)
+                pos -= read_len
+                fh.seek(pos)
+                buf = fh.read(read_len)
+                chunks.append(buf)
+                newlines += buf.count(b"\n")
+        raw = b"".join(reversed(chunks)).decode("utf-8", errors="ignore")
+        lines = raw.splitlines()
+        if pos > 0 and lines:
+            # Drop the potentially truncated leading partial line when we didn't reach BOF.
+            lines = lines[1:]
+        if len(lines) > max_tail:
+            lines = lines[-max_tail:]
     out: list[dict[str, Any]] = []
     for line in lines:
         line = line.strip()
@@ -486,6 +545,175 @@ def _terminate_run_processes(run_name: str, grace_s: float = GRACEFUL_STOP_TIMEO
     except Exception:
         pass
     return False
+
+
+def _probe_gpu_telemetry() -> dict[str, float]:
+    """Query local NVIDIA GPU VRAM / util / memory-bandwidth / power via nvidia-smi (fail-safe)."""
+    exe = shutil.which("nvidia-smi")
+    if not exe and Path("/usr/lib/wsl/lib/nvidia-smi").is_file():
+        exe = "/usr/lib/wsl/lib/nvidia-smi"
+    if not exe:
+        return {}
+    try:
+        res = subprocess.run(
+            [
+                exe,
+                "--query-gpu=memory.used,memory.total,utilization.gpu,utilization.memory,power.draw,temperature.gpu",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        line = (res.stdout or "").strip().splitlines()[0] if res.returncode == 0 and res.stdout.strip() else ""
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) >= 6:
+            return {
+                "vram_used_mb": float(parts[0]),
+                "vram_total_mb": float(parts[1]),
+                "gpu_util": float(parts[2]),
+                "mem_util": float(parts[3]),
+                "power_w": float(parts[4]),
+                "temp_c": float(parts[5]),
+            }
+    except Exception:
+        pass
+    return {}
+
+
+def _read_pswpout_kb() -> float | None:
+    """Return cumulative Linux swap-out volume in KiB from ``/proc/vmstat`` (None on non-Linux)."""
+    if not sys.platform.startswith("linux"):
+        return None
+    p = Path("/proc/vmstat")
+    if not p.is_file():
+        return None
+    try:
+        page_kb = os.sysconf("SC_PAGE_SIZE") / 1024.0
+        for line in p.read_text(encoding="utf-8").splitlines():
+            if line.startswith("pswpout "):
+                return float(line.split()[1]) * page_kb
+    except Exception:
+        pass
+    return None
+
+
+def assess_hardware_efficiency(
+    *,
+    gpu: Mapping[str, float],
+    mem_avail_gb: float | None,
+    pswpout_kb_s: float | None,
+    recent_trains: Sequence[Mapping[str, Any]],
+    recent_learners: Sequence[Mapping[str, Any]],
+    state: dict[str, Any],
+    uptime_s: float,
+    now: float,
+    streak_threshold: int = 4,
+    cooldown_s: float = 1200.0,
+) -> dict[str, Any]:
+    """Detect sustained WDDM VRAM thrashing, host swap thrashing, or throughput collapse.
+
+    Mutates ``state`` counters (``hw_degraded_streak``, ``hw_baseline_update_s``) and returns a
+    structured diagnostic dict with ``restart=True`` once degradation persists for
+    ``streak_threshold`` consecutive polls outside the post-launch warmup grace window.
+    """
+    if uptime_s < 360.0:
+        state["hw_degraded_streak"] = 0
+        return {"degraded": False, "restart": False, "reasons": [], "streak": 0}
+
+    # Learn a per-incarnation steady-state sec/update baseline from post-warmup learner intervals.
+    launch_t = float(state.get("last_launch_time", 0.0) or 0.0)
+    post_l = [r for r in recent_learners if float(r.get("t", 0.0) or 0.0) > launch_t + 120.0]
+    dts = [
+        float(post_l[i]["t"]) - float(post_l[i - 1]["t"])
+        for i in range(1, len(post_l))
+        if 1.0 < (float(post_l[i]["t"]) - float(post_l[i - 1]["t"])) < 300.0
+    ]
+    recent_upd_s = statistics.median(dts[-5:]) if len(dts) >= 5 else None
+    base_upd_s = state.get("hw_baseline_update_s")
+    if base_upd_s is None and len(dts) >= 6:
+        # Establish baseline once at least 6 post-warmup intervals have completed.
+        base_upd_s = round(statistics.median(dts[:12]), 2)
+        state["hw_baseline_update_s"] = base_upd_s
+
+    reasons: list[str] = []
+    v_used = float(gpu.get("vram_used_mb", 0.0) or 0.0)
+    v_tot = float(gpu.get("vram_total_mb", 0.0) or 0.0)
+    vram_ratio = (v_used / v_tot) if v_tot > 0.0 else 0.0
+
+    latest_reserved_mb = next(
+        (
+            float(r["cuda_reserved_mb"])
+            for r in reversed(recent_learners)
+            if isinstance(r.get("cuda_reserved_mb"), (int, float))
+        ),
+        None,
+    )
+    trainer_vram_ratio = (
+        (latest_reserved_mb / v_tot) if (v_tot > 0.0 and latest_reserved_mb is not None) else None
+    )
+
+    g_util = float(gpu.get("gpu_util", 0.0) or 0.0)
+    m_util = float(gpu.get("mem_util", 100.0) if "mem_util" in gpu else 100.0)
+    pwr = float(gpu.get("power_w", 999.0) if "power_w" in gpu else 999.0)
+    wddm_stall = v_tot > 0.0 and g_util >= 80.0 and m_util <= 15.0 and pwr <= 105.0
+    if wddm_stall:
+        reasons.append(f"wddm_pcie_stall(gpu={g_util:.0f}%,mem_bw={m_util:.0f}%,pwr={pwr:.0f}W)")
+
+    gpu_us_vals = [
+        float((r.get("stage_us") or {}).get("gpu", 0.0))
+        for r in recent_trains[-6:]
+        if isinstance(r.get("stage_us"), Mapping)
+        and isinstance((r.get("stage_us") or {}).get("gpu"), (int, float))
+        and float((r.get("stage_us") or {}).get("gpu", 0.0)) > 0.0
+    ]
+    med_gpu_us = statistics.median(gpu_us_vals[-4:]) if len(gpu_us_vals) >= 4 else None
+    gpu_stage_slow = med_gpu_us is not None and med_gpu_us >= 2500.0
+    if gpu_stage_slow:
+        reasons.append(f"actor_gpu_stage={med_gpu_us:.0f}us>=2500us")
+
+    if mem_avail_gb is not None and mem_avail_gb < 2.0:
+        reasons.append(f"mem_avail={mem_avail_gb:.2f}GB<2.0GB")
+    elif pswpout_kb_s is not None and pswpout_kb_s >= 256.0 and (mem_avail_gb is None or mem_avail_gb < 4.5):
+        reasons.append(f"swap_out={pswpout_kb_s:.0f}KB/s")
+
+    upd_slow = (
+        isinstance(base_upd_s, (int, float))
+        and base_upd_s > 0.0
+        and recent_upd_s is not None
+        and recent_upd_s >= max(65.0, 1.8 * float(base_upd_s))
+    )
+    if upd_slow:
+        reasons.append(f"sec_per_upd={recent_upd_s:.1f}s>=1.8x({float(base_upd_s):.1f}s)")
+
+    # On WSL2 nvidia-smi memory.used includes Windows desktop apps; only treat whole-card VRAM as
+    # degraded when near hard exhaustion (>=94%) or when paired with trainer/WDDM pressure signals.
+    if v_tot > 0.0:
+        if vram_ratio >= 0.94:
+            reasons.append(f"vram={v_used:.0f}/{v_tot:.0f}MiB ({vram_ratio * 100:.1f}%>=94%)")
+        elif trainer_vram_ratio is not None and trainer_vram_ratio >= 0.84 and vram_ratio >= 0.86:
+            reasons.append(
+                f"trainer_vram={latest_reserved_mb:.0f}/{v_tot:.0f}MiB ({trainer_vram_ratio * 100:.1f}%>=84%)"
+            )
+        elif vram_ratio >= 0.88 and (wddm_stall or gpu_stage_slow or upd_slow):
+            reasons.append(f"vram={v_used:.0f}/{v_tot:.0f}MiB ({vram_ratio * 100:.1f}%>=88%)")
+
+    if reasons:
+        streak = int(state.get("hw_degraded_streak", 0)) + 1
+    else:
+        streak = 0
+    state["hw_degraded_streak"] = streak
+    last_hw_restart = float(state.get("last_hw_restart_time", 0.0) or 0.0)
+    restart = streak >= streak_threshold and (now - last_hw_restart) >= cooldown_s
+    return {
+        "degraded": bool(reasons),
+        "restart": restart,
+        "reasons": reasons,
+        "streak": streak,
+        "recent_update_s": round(recent_upd_s, 2) if recent_upd_s is not None else None,
+        "baseline_update_s": base_upd_s,
+    }
 
 
 def compute_curriculum_stage_and_sampling(
@@ -648,21 +876,40 @@ def compute_curriculum_stage_and_sampling(
             tot = sum(w for _, w in raw_w) or 1.0
             return [[lu, round(group_budget * (w / tot), 5)] for lu, w in raw_w]
 
-        # Dynamically adapt 2P/3P/4P budgets. In focus_2p mode (unified Universal COOP.snm), concentrate ~60% of
-        # episodes on 2P while keeping ~12.5% each on 3P/4P (rising automatically if 3P or 4P lags) plus optional
-        # solo anchor games weighted by inverse 2P role win rate.
+        # Dynamically adapt 2P/3P/4P budgets. In focus_2p mode (unified Universal COOP.snm), allocate directly
+        # in *decision-step* space (~72% 2P / 14% 3P / 14% 4P of co-op gradient steps, auto-boosting 3P/4P if
+        # their WR dips below guardrails) and divide by empirical mean episode decisions so longer 3P/4P runs
+        # (1.6-2.1x 2P) never silently crowd out 2P training compute.
         solo_share = min(0.40, max(0.0, float(solo_anchor_share)))
         coop_share = 1.0 - solo_share
+        step_budget_diag: dict[str, Any] = {}
         if focus_2p:
             wr2 = wr10_2p if n10_2p >= 12 else 0.59
             wr3 = wr10_3p if n10_3p >= 10 else 0.91
             wr4 = wr10_4p if n10_4p >= 10 else 0.95
-            # Base co-op split (0.60 / 0.125 / 0.125 of total when solo_share=0.15); auto-boost 3P/4P if they dip.
-            raw_b3 = min(0.24, 0.125 + max(0.0, 0.88 - wr3) * 0.60)
-            raw_b4 = min(0.24, 0.125 + max(0.0, 0.93 - wr4) * 0.60)
-            raw_b2 = max(0.35, coop_share - raw_b3 - raw_b4)
+
+            def _mean_dec(rows: list[dict[str, Any]], fallback: float) -> float:
+                vals = [float(r["decisions"]) for r in rows if isinstance(r.get("decisions"), (int, float)) and float(r["decisions"]) > 0]
+                return (sum(vals) / len(vals)) if len(vals) >= 8 else fallback
+
+            avg_dec_2 = _mean_dec(a10_2p_mine, 1500.0)
+            avg_dec_3 = _mean_dec(a10_3p_mine, 2400.0)
+            avg_dec_4 = _mean_dec(a10_4p_mine, 3150.0)
+            # Target co-op decision-step shares (72% / 14% / 14% steady-state); auto-boost 3P/4P on dip.
+            step_s3 = min(0.32, 0.14 + max(0.0, 0.88 - wr3) * 0.75)
+            step_s4 = min(0.32, 0.14 + max(0.0, 0.93 - wr4) * 0.75)
+            step_s2 = max(0.45, 1.0 - step_s3 - step_s4)
+            s_tot = step_s2 + step_s3 + step_s4
+            step_s2, step_s3, step_s4 = step_s2 / s_tot, step_s3 / s_tot, step_s4 / s_tot
+            raw_b2 = step_s2 / avg_dec_2
+            raw_b3 = step_s3 / avg_dec_3
+            raw_b4 = step_s4 / avg_dec_4
             b_sum = raw_b2 + raw_b3 + raw_b4
             b2, b3, b4 = coop_share * raw_b2 / b_sum, coop_share * raw_b3 / b_sum, coop_share * raw_b4 / b_sum
+            step_budget_diag = {
+                "target_step_shares": {"2p": round(step_s2, 4), "3p": round(step_s3, 4), "4p": round(step_s4, 4)},
+                "avg_decisions": {"2p": round(avg_dec_2, 1), "3p": round(avg_dec_3, 1), "4p": round(avg_dec_4, 1)},
+            }
             squads_2p = ALL_21_RANDOM_2P
         else:
             wr2 = wr10_2p if n10_2p >= 12 else 0.15
@@ -712,6 +959,7 @@ def compute_curriculum_stage_and_sampling(
         "a10_2p": {"n": n10_2p, "wr": round(wr10_2p, 4), "floor": round(fl10_2p, 2)},
         "a10_3p": {"n": n10_3p, "wr": round(wr10_3p, 4), "floor": round(fl10_3p, 2)},
         "a10_4p": {"n": n10_4p, "wr": round(wr10_4p, 4), "floor": round(fl10_4p, 2)},
+        **(step_budget_diag if stage == "hard_lineup_mining_100pct" and focus_2p else {}),
     }
     return stage, payload, diag
 
@@ -795,6 +1043,7 @@ def run_blind_eval_4p_a10(
     specialists_dir: Path | None = None,
     job_start: int = 0,
     job_end: int | None = None,
+    max_episode_decisions: int = EVAL_MAX_DECISIONS_PER_SEAT,
 ) -> dict[str, Any]:
     """Strict blind greedy EMA evaluation on random co-op all-6-role lineups (eval seed domain).
 
@@ -876,7 +1125,7 @@ def run_blind_eval_4p_a10(
         jobs.append(EpisodeJob(parse_lineup(lineup_str, vocab), lineup_str, ascension, seed_str, str(i)))
     lo = max(0, int(job_start))
     hi = games if job_end is None else min(games, max(lo, int(job_end)))
-    jobs = jobs[lo:hi]
+    jobs = _order_eval_jobs_lpt(jobs[lo:hi])
     n_run = len(jobs)
 
     compile_eval = (
@@ -935,6 +1184,7 @@ def run_blind_eval_4p_a10(
                 won = sum(1 for x in records if x.get("result") == "win")
                 print(f"  eval {len(records)}/{len(jobs)} games, {won} wins, {time.monotonic() - t0:.0f}s", flush=True)
 
+    max_batch, min_group, max_wait_ms = _eval_actor_batch_params(workers)
     t0 = time.monotonic()
     try:
         actor = Actor(
@@ -944,10 +1194,11 @@ def run_blind_eval_4p_a10(
             JobList(jobs),
             ActorConfig(
                 mode="eval",
-                max_batch=max(4, min(64, workers)),
-                min_group=max(1, workers // 4),
+                max_batch=max_batch,
+                max_wait_ms=max_wait_ms,
+                min_group=min_group,
                 reset_flags=rf,
-                max_episode_decisions=12000,
+                max_episode_decisions=int(max_episode_decisions),
             ),
             on_episode=on_ep,
         )
@@ -1016,6 +1267,7 @@ def _run_blind_eval_subprocess(
     eval_device: str = "auto",
     job_start: int = 0,
     job_end: int | None = None,
+    max_episode_decisions: int = EVAL_MAX_DECISIONS_PER_SEAT,
 ) -> dict[str, Any]:
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
@@ -1039,6 +1291,8 @@ def _run_blind_eval_subprocess(
         str(workers),
         "--eval-seed-offset",
         str(seed_offset),
+        "--eval-max-decisions",
+        str(int(max_episode_decisions)),
         "--eval-job-start",
         str(int(job_start)),
         "--eval-out",
@@ -1164,7 +1418,13 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
         }
 
     target_lbl = "2P" if args.party_mode == "2p" else ("4P" if args.party_mode == "4p" else "2P/3P/4P")
-    log(f"Autopilot started for {run_dir} (stage={state['stage']}, profile={state['profile']}, target={(args.target_win_rate or 1.0) * 100:.0f}% {target_lbl} A10 random)")
+    target_2p_wr = getattr(args, "target_2p_win_rate", None)
+    if target_2p_wr is not None:
+        tgt_desc = f"2P {target_2p_wr * 100:.0f}% ({target_lbl} A10 random)"
+    else:
+        tgt_desc = f"{(args.target_win_rate or 1.0) * 100:.0f}% {target_lbl} A10 random"
+    log(f"Autopilot started for {run_dir} (stage={state['stage']}, profile={state['profile']}, target={tgt_desc})")
+    prev_pswpout: tuple[float, float] | None = None
 
     while True:
         if state.get("goal_achieved"):
@@ -1183,6 +1443,8 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
             log(f"Trainer not running; launching with profile={state['profile']} lr={cur_lr:.2e} (--resume)...")
             _launch_trainer(args.run_name, args.run_root, state["profile"], lr=cur_lr)
             state["last_launch_time"] = time.time()
+            state["hw_degraded_streak"] = 0
+            state["hw_baseline_update_s"] = None
             time.sleep(20)
         elif stale_s > args.stall_timeout_s:
             log(f"Trainer metrics stale for {stale_s:.0f}s (> {args.stall_timeout_s}s); restarting with --resume...")
@@ -1190,6 +1452,8 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
             time.sleep(5)
             _launch_trainer(args.run_name, args.run_root, state["profile"], lr=cur_lr)
             state["last_launch_time"] = time.time()
+            state["hw_degraded_streak"] = 0
+            state["hw_baseline_update_s"] = None
             time.sleep(20)
         _ensure_tb_bridge(args.run_name, run_dir)
         prune_checkpoints(run_dir / "ckpt", args.keep_milestones)
@@ -1216,15 +1480,53 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
         episodes = _read_jsonl(run_dir / "episodes.jsonl", max_tail=1800)
         metrics_tail = _read_jsonl(metrics_path, max_tail=160)
         recent_learners = [row for row in metrics_tail if row.get("kind") == "learner"]
+        recent_trains_all = [row for row in metrics_tail if row.get("kind") == "train"]
         latest_updates = int(recent_learners[-1].get("updates", 0)) if recent_learners else 0
         latest_samples = int(recent_learners[-1].get("samples_seen", 0)) if recent_learners else 0
+
+        # 3a. Hardware efficiency watchdog: catch WDDM VRAM cliff, swap thrashing, or throughput collapse
+        # before the trainer silently slows down by 3-10x, and recycle fragmented graph pools / RSS cleanly.
+        now_t = time.time()
+        uptime_since_launch = now_t - float(state.get("last_launch_time", 0.0))
+        cur_pswp = _read_pswpout_kb()
+        pswp_rate: float | None = None
+        if cur_pswp is not None:
+            if prev_pswpout is not None and now_t > prev_pswpout[0]:
+                pswp_rate = max(0.0, (cur_pswp - prev_pswpout[1]) / (now_t - prev_pswpout[0]))
+            prev_pswpout = (now_t, cur_pswp)
+        hw_diag = assess_hardware_efficiency(
+            gpu=_probe_gpu_telemetry(),
+            mem_avail_gb=_free_ram_gb() if sys.platform.startswith("linux") else None,
+            pswpout_kb_s=pswp_rate,
+            recent_trains=recent_trains_all,
+            recent_learners=recent_learners,
+            state=state,
+            uptime_s=uptime_since_launch,
+            now=now_t,
+        )
+        state["hw_diag"] = hw_diag
+        if hw_diag["restart"] and train_pids:
+            log(
+                f"HARDWARE EFFICIENCY DEGRADED (streak={hw_diag['streak']}, reasons={', '.join(hw_diag['reasons'])})! "
+                "Gracefully restarting trainer (--resume) to reclaim VRAM/graph pool & host RSS..."
+            )
+            _terminate_run_processes(args.run_name)
+            time.sleep(5)
+            _launch_trainer(args.run_name, args.run_root, state["profile"], lr=cur_lr)
+            now_r = time.time()
+            state["last_launch_time"] = now_r
+            state["last_hw_restart_time"] = now_r
+            state["hw_degraded_streak"] = 0
+            state["hw_baseline_update_s"] = None
+            _atomic_write_json(state_path, state)
+            time.sleep(20)
+            continue
 
         # 3b. Automated regression / policy-destabilization detector & self-healing rollback.
         # Guard against post-restart survivorship bias (early deaths finish first after a fresh launch):
         # only evaluate rollback after >= 360s uptime since last launch AND >= 25 updates since last rollback.
         latest_ckpt = run_dir / "ckpt" / "latest.pt"
         healthy_ckpt = run_dir / "ckpt" / "healthy_best.pt"
-        uptime_since_launch = time.time() - float(state.get("last_launch_time", 0.0))
         if state.get("health_metric_version") != HEALTH_METRIC_VERSION:
             # Older baselines mixed in replays/forks and are not comparable; keep the old snapshot aside.
             if healthy_ckpt.exists():
@@ -1260,7 +1562,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                     )
 
             if health["rollback"]:
-                new_lr = max(1e-5, round(cur_lr * 0.75, 7))
+                new_lr = min(cur_lr, max(1e-6, round(cur_lr * 0.75, 8)))
                 log(
                     f"REGRESSION DETECTED (wr80={roll_wr*100:.1f}%, floor80={roll_floor:.1f} vs best={float(state.get('best_healthy_floor', 0.0)):.1f}, "
                     f"die_Act1={die_act1*100:.1f}%, kl5={last5_kl:.4f}, comb_ent5={health['comb_ent5']:.3f})! "
@@ -1269,10 +1571,13 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 state["lr"] = new_lr
                 state["last_rollback_updates"] = latest_updates
                 state["last_launch_time"] = time.time()
+                state["hw_degraded_streak"] = 0
+                state["hw_baseline_update_s"] = None
                 _terminate_run_processes(args.run_name)
                 time.sleep(5)
                 shutil.copy2(healthy_ckpt, latest_ckpt)
                 _launch_trainer(args.run_name, args.run_root, state["profile"], lr=new_lr)
+                _atomic_write_json(state_path, state)
                 time.sleep(25)
 
         pol_live = resolve_preset_triad(state["profile"])[2]
@@ -1340,6 +1645,8 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                         "confident_keep": lrn_c.get("confident_keep", 0.20),
                         "p_hard": hc_c.get("p_hard", 0.12),
                         "max_replays": hc_c.get("max_replays", 2),
+                        "seat_distil_coef": ppo_c.get("seat_distil_coef", 0.0),
+                        "seat_distil_every": ppo_c.get("seat_distil_every", 4),
                     }
                 except Exception:
                     pass
@@ -1412,6 +1719,7 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                     "out_json": tmp_out,
                     "party_mode": args.party_mode,
                     "eval_device": args.eval_device,
+                    "max_episode_decisions": args.eval_max_decisions,
                 }
                 panel = _eval_panel_id(args.party_mode, args.eval_games)
                 if state.get("eval_panel") != panel:
@@ -1588,24 +1896,62 @@ def run_autopilot_loop(args: argparse.Namespace) -> int:
                 state["last_eval_time"] = time.time()
 
                 target_wr = args.target_win_rate
-                if (not early_stopped) and not (regressed_3p or regressed_4p) and target_wr is not None and wr >= target_wr:
-                    log(f"Panel win rate {wr*100:.1f}% >= target {target_wr*100:.1f}%; confirming on {args.eval_games} fresh seeds...")
+                target_2p_wr = getattr(args, "target_2p_win_rate", None)
+
+                def _summary_hits_target(ev_sum: dict[str, Any]) -> bool:
+                    if target_wr is None and target_2p_wr is None:
+                        return False
+                    ev_bp = ev_sum.get("by_party") or {}
+                    if args.party_mode == "mixed":
+                        if min_3p > 0.0 and "3p" in ev_bp and int(ev_bp["3p"].get("games", 0)) > 0 and float(ev_bp["3p"]["win_rate"]) < min_3p:
+                            return False
+                        if min_4p > 0.0 and "4p" in ev_bp and int(ev_bp["4p"].get("games", 0)) > 0 and float(ev_bp["4p"]["win_rate"]) < min_4p:
+                            return False
+                    if target_wr is not None and float(ev_sum.get("win_rate", 0.0)) < target_wr:
+                        return False
+                    if target_2p_wr is not None:
+                        p2 = ev_bp.get("2p") or {}
+                        p2_wr = float(p2["win_rate"]) if int(p2.get("games", 0)) > 0 else (float(ev_sum.get("win_rate", 0.0)) if is_2p_mode else 0.0)
+                        if p2_wr < target_2p_wr:
+                            return False
+                    return True
+
+                if (not early_stopped) and not (regressed_3p or regressed_4p) and _summary_hits_target(panel_summary):
+                    p2_panel_wr = float((panel_bp.get("2p") or {}).get("win_rate", wr))
+                    hit_msg = (
+                        f"Panel 2P win rate {p2_panel_wr*100:.1f}% >= target {target_2p_wr*100:.1f}%"
+                        if target_2p_wr is not None
+                        else f"Panel win rate {wr*100:.1f}% >= target {float(target_wr)*100:.1f}%"
+                    )
+                    log(f"{hit_msg}; confirming on {args.eval_games} fresh seeds...")
                     confirm = _run_blind_eval_subprocess(
                         checkpoint_path=latest_ckpt,
                         games=args.eval_games,
                         seed_offset=TARGET_CONFIRM_SEED_OFFSET + state["eval_round"],
                         **eval_kwargs,
                     )
-                    log(f"TARGET CONFIRMATION (u={latest_updates}): {confirm['wins']}/{confirm['games']} ({confirm['win_rate']*100:.1f}%)")
-                    if confirm["win_rate"] >= target_wr:
+                    cbp = confirm.get("by_party") or {}
+                    cbp_str = (
+                        f" [2P={float((cbp.get('2p') or {}).get('win_rate', 0.0))*100:.1f}%]"
+                        if "2p" in cbp
+                        else ""
+                    )
+                    log(f"TARGET CONFIRMATION (u={latest_updates}): {confirm['wins']}/{confirm['games']} ({confirm['win_rate']*100:.1f}%){cbp_str}")
+                    if _summary_hits_target(confirm):
                         shutil.copy2(latest_ckpt, run_dir / "ckpt" / f"achieved_target_{args.party_mode}_a10.pt")
                         _atomic_write_json(
                             run_dir / "GOAL_ACHIEVED.json",
-                            {"target_win_rate": target_wr, "panel": panel_summary, "confirmation": confirm},
+                            {
+                                **({"target_win_rate": target_wr} if target_wr is not None else {}),
+                                **({"target_2p_win_rate": target_2p_wr} if target_2p_wr is not None else {}),
+                                "panel": panel_summary,
+                                "confirmation": confirm,
+                            },
                         )
                         state["goal_achieved"] = True
                         _atomic_write_json(state_path, state)
-                        log(f"GOAL ACHIEVED: {target_wr*100:.1f}% {mode_label} A10 win rate confirmed. Stopping trainer cleanly.")
+                        goal_lbl = f"2P {target_2p_wr*100:.1f}%" if target_2p_wr is not None else f"{float(target_wr)*100:.1f}% {mode_label}"
+                        log(f"GOAL ACHIEVED: {goal_lbl} A10 win rate confirmed. Stopping trainer cleanly.")
                         _terminate_run_processes(args.run_name)
                         return 0
 
@@ -1659,9 +2005,11 @@ def main() -> int:
     ap.add_argument("--eval-stage1-games", type=int, default=0, help="Optional Stage-1 slice size (e.g. 200 of 600) for two-stage early-stopping blind eval (0 = run full panel).")
     ap.add_argument("--eval-early-stop-z", type=float, default=1.28, help="One-sided z threshold for Stage-1 early stopping (higher = more conservative, default 1.28).")
     ap.add_argument("--eval-workers", type=int, default=None, help=f"Default: {PAUSED_EVAL_WORKERS} with --eval-pause-trainer, else 4 (capped by free RAM).")
+    ap.add_argument("--eval-max-decisions", type=int, default=EVAL_MAX_DECISIONS_PER_SEAT, help=f"Per-seat decision cap for blind eval (host limit = cap * n_seats; default: {EVAL_MAX_DECISIONS_PER_SEAT}).")
     ap.add_argument("--eval-device", choices=("auto", "cpu", "cuda"), default="auto", help="Device for blind eval subprocess (use 'cuda' with --eval-pause-trainer for fast zero-contention eval).")
     ap.add_argument("--eval-pause-trainer", action="store_true", help="Temporarily pause trainer during periodic blind eval so GPU/CPU are 100% exclusive (prevents WDDM VRAM contention & CPU timeouts), then auto-resume.")
-    ap.add_argument("--target-win-rate", type=float, default=None, help="Stop once the panel win rate reaches this (0-1) and an equally large eval on fresh seeds confirms it.")
+    ap.add_argument("--target-win-rate", type=float, default=None, help="Stop once the panel overall win rate reaches this (0-1) and an equally large eval on fresh seeds confirms it.")
+    ap.add_argument("--target-2p-win-rate", type=float, default=None, help="Stop once the panel 2P win rate reaches this (0-1) without 3P/4P regression and an equally large fresh-seed eval confirms it.")
     ap.add_argument("--auto-upgrade-full", action="store_true", default=True)
     ap.add_argument("--skip-a5-ramp", action="store_true", help="Start 2P autopilot directly at pure A10 hard-lineup mining (automatic for full_2p_universal_wsl).")
     ap.add_argument("--solo-anchor-share", type=float, default=None, help="Optional share (0..0.4) of 1P A10 anchor games mixed into 2P curriculum for solo-only teacher distillation (default: from policy preset).")
@@ -1692,6 +2040,7 @@ def main() -> int:
             eval_device=args.eval_device,
             job_start=args.eval_job_start,
             job_end=args.eval_job_end,
+            max_episode_decisions=args.eval_max_decisions,
         )
         if args.eval_out is not None:
             _atomic_write_json(args.eval_out, summary)

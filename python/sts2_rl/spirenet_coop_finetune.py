@@ -441,6 +441,11 @@ def build_coop_config(
             "gpu_priority": hw.get("actor_gpu_priority", ""),
             "switch_interval_ms": 5.0 if hw["topology"] == "threads" else 0.0,
             "compile": hw.get("actor_compile", False),
+            **(
+                {"max_graphs": int(hw["max_actor_graphs"])}
+                if int(hw.get("max_actor_graphs", 0) or 0) > 0
+                else {}
+            ),
         },
         "hosts": {
             "command": [],
@@ -506,6 +511,11 @@ def build_coop_config(
             **(
                 {"confident_unbiased_mode": str(pol["confident_unbiased_mode"])}
                 if str(pol.get("confident_unbiased_mode", "off")) != "off"
+                else {}
+            ),
+            **(
+                {"cuda_mem_fraction": float(hw["cuda_mem_fraction"])}
+                if float(hw.get("cuda_mem_fraction", 0.0) or 0.0) > 0.0
                 else {}
             ),
         },

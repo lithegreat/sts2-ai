@@ -86,8 +86,9 @@ def test_universal_2p_wsl_profile_enables_random_ban_and_warmup(tmp_path: Path) 
     assert cfg["ppo"]["seat_distil_prioritize_kl"] is True
     assert cfg["ppo"]["seat_distil_event_smooth"] == pytest.approx(0.05)
     assert "seat_distil_compile_teachers" not in cfg["ppo"]
-    assert cfg["hard_case"]["fork_floor_min"] == 28
+    assert cfg["hard_case"]["fork_floor_min"] == 22
     assert cfg["hard_case"]["fork_floor_max"] == 44
+    assert cfg["hard_case"]["seed_min_floor"] == 14
     assert cfg["hard_case"]["rloo_sibling_barrier"] is False
     assert "rare_fork_prob" not in cfg["hard_case"]
 
@@ -198,3 +199,31 @@ def test_run_manifest_keeps_every_config_and_uncommitted_changes(
     assert [cfg["hard_case"]["p_hard"] for cfg in saved] == [0.1, 0.2]
     assert (tmp_path / first["git_diff"]).read_bytes() == b"-old\n+new\n"
     assert second["git_diff"] == ""
+
+
+def test_universal_wsl_profile_sets_vram_cap_actor_graph_limit_and_retired_distil(tmp_path: Path) -> None:
+    cfg = build_coop_config(
+        run_name="test_u_wsl",
+        run_root=tmp_path,
+        ascension=10,
+        profile_name="full_universal_wsl",
+        lr=8.0e-6,
+        max_updates=100,
+        duration_s=None,
+        use_fool_mech=True,
+        plan_slots=0,
+        structured_obs=True,
+        public_inputs_v2=True,
+        reset_flags=134216475,
+        seed=7,
+        random_ban_input=True,
+        v22_shared=True,
+    )
+    assert cfg["hosts"]["envs_per_actor"] == 48
+    assert cfg["actor"]["max_graphs"] == 64
+    assert cfg["learner"]["cuda_mem_fraction"] == pytest.approx(0.80)
+    assert cfg["learner"]["ring_capacity_samples"] == 65536
+    assert cfg["ppo"]["seat_distil_coef"] == pytest.approx(0.0)
+    assert cfg["ppo"]["seat_distil_dir"] == ""
+    assert cfg["hard_case"]["fork_floor_min"] == 30
+

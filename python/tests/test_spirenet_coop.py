@@ -166,6 +166,22 @@ def test_paired_eval_mcnemar_and_seat_kl_event_smoothing() -> None:
     assert float(kl_smooth.item()) < float(kl_sharp.item())
 
 
+def test_read_jsonl_reverse_tail_handles_large_files_without_full_read(tmp_path: Path) -> None:
+    from sts2_rl.spirenet_coop_autopilot import _read_jsonl
+
+    p = tmp_path / "big.jsonl"
+    # > 600 KB so reverse seek must read multiple 256 KB chunks and discard truncated leading partial lines.
+    pad = "x" * 1024
+    with p.open("w", encoding="utf-8") as fh:
+        for i in range(600):
+            fh.write(json.dumps({"i": i, "pad": pad}) + "\n")
+    tail = _read_jsonl(p, max_tail=5)
+    assert [r["i"] for r in tail] == [595, 596, 597, 598, 599]
+    all_rows = _read_jsonl(p)
+    assert len(all_rows) == 600 and all_rows[0]["i"] == 0 and all_rows[-1]["i"] == 599
+    assert _read_jsonl(p, max_tail=0) == []
+
+
 def test_health_window_ignores_replays_and_forks() -> None:
     def ep(source: str, result: str, floor: int) -> dict[str, object]:
         return {"ep_source": source, "ascension": 10, "lineup": "IRONCLAD+SILENT", "result": result, "floor": floor}
@@ -754,6 +770,54 @@ def test_target_win_rate_needs_confirmation_on_fresh_seeds(
     assert len(stops) == int(reached)
 
 
+@pytest.mark.parametrize("p2_wr,expect_goal", [(0.75, False), (0.81, True)])
+def test_target_2p_win_rate_in_mixed_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, p2_wr: float, expect_goal: bool
+) -> None:
+    from sts2_rl import spirenet_coop_autopilot as ap
+
+    run_dir = tmp_path / "run"
+    (run_dir / "ckpt").mkdir(parents=True)
+    (run_dir / "ckpt" / "latest.pt").write_bytes(b"x")
+    (run_dir / "metrics.jsonl").write_text(json.dumps({"kind": "learner", "updates": 600, "samples_seen": 1}) + "\n", encoding="utf-8")
+    (run_dir / "autopilot_state.json").write_text(json.dumps({
+        "stage": "hard_lineup_mining_100pct", "profile": "full_universal_wsl", "best_eval_wr": 0.84, "best_eval_floor": 44.0,
+        "last_eval_updates": 0, "last_eval_time": 0.0, "eval_panel": "fixed1:mixed:400", "last_launch_time": time.time(),
+    }), encoding="utf-8")
+    offsets, stops = [], []
+
+    def fake_eval(*, seed_offset: int, games: int, **_: object) -> dict[str, object]:
+        offsets.append(seed_offset)
+        overall = round(0.4 * p2_wr + 0.25 * 0.94 + 0.35 * 1.0, 4)
+        return {
+            "win_rate": overall,
+            "wins": int(round(overall * games)),
+            "games": games,
+            "mean_floor": 45.0,
+            "elapsed_s": 1.0,
+            "by_party": {
+                "2p": {"games": 160, "wins": int(round(p2_wr * 160)), "win_rate": p2_wr, "mean_floor": 43.0},
+                "3p": {"games": 100, "wins": 94, "win_rate": 0.94, "mean_floor": 45.5},
+                "4p": {"games": 140, "wins": 140, "win_rate": 1.0, "mean_floor": 46.4},
+            },
+        }
+
+    monkeypatch.setattr(ap, "_run_blind_eval_subprocess", fake_eval)
+    monkeypatch.setattr(ap, "_spire_train_pids", lambda *_: [1])
+    monkeypatch.setattr(ap, "_terminate_run_processes", lambda *_: stops.append(1) or True)
+    monkeypatch.setattr(ap, "_export_best_snm", lambda *_: None)
+    monkeypatch.setattr(ap, "publish_release", lambda *_: {"coop": None, "coop_2p": None})
+    monkeypatch.setattr(ap, "_ensure_tb_bridge", lambda *_: None)
+    monkeypatch.setattr("sys.argv", [
+        "autopilot", "--run-name", "run", "--run-root", str(tmp_path), "--profile", "full_universal_wsl", "--party-mode", "mixed",
+        "--eval-games", "400", "--no-auto-tune", "--target-2p-win-rate", "0.80", "--once",
+    ])
+    assert ap.main() == 0
+    assert (run_dir / "GOAL_ACHIEVED.json").exists() == expect_goal
+    assert len(stops) == int(expect_goal)
+    assert offsets == ([1, 2001] if expect_goal else [1])
+
+
 def test_curriculum_ignores_shutdown_and_lost_episodes() -> None:
     eps = (
         [{"ep_source": "normal", "ascension": 10, "lineup": "IRONCLAD+SILENT", "result": "win", "floor": 46}] * 10
@@ -975,7 +1039,9 @@ def test_2p_curriculum_solo_anchor_share_prioritizes_weak_roles() -> None:
 
 
 def test_mixed_focus_2p_curriculum_and_3p_4p_dip_guard() -> None:
-    # Steady state (3P ~91%, 4P ~95%): ~60% 2P / 12.5% 3P / 12.5% 4P / 15% 1P solo anchor.
+    # Steady state (3P ~91%, 4P ~95%): step-normalized co-op budget targets 72% 2P / 14% 3P / 14% 4P
+    # decision steps -> with default avg_decisions (1500/2400/3150), episode split is ~82.4% / 10.0% / 7.6%
+    # when solo_anchor_share=0.0, and ~70.0% / 8.5% / 6.5% / 15% when solo_anchor_share=0.15.
     steady = (
         [{"ep_source": "normal", "ascension": 10, "lineup": "FOOL+SILENT", "result": "loss", "floor": 30}] * 15
         + [{"ep_source": "normal", "ascension": 10, "lineup": "IRONCLAD+REGENT", "result": "win", "floor": 46}] * 25
@@ -984,17 +1050,40 @@ def test_mixed_focus_2p_curriculum_and_3p_4p_dip_guard() -> None:
         + [{"ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT+SILENT", "result": "win", "floor": 46}] * 19
         + [{"ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT+SILENT", "result": "loss", "floor": 42}] * 1
     )
-    stage, samp, _ = compute_curriculum_stage_and_sampling(
+    stage, samp, diag = compute_curriculum_stage_and_sampling(
         steady, current_stage="hard_lineup_mining_100pct", best_eval_wr=0.79, party_mode="mixed",
         solo_anchor_share=0.15, focus_2p=True,
     )
     assert stage == "hard_lineup_mining_100pct"
     by_n = {k: sum(w for lu, w in samp["lineups"] if len(lu.split("+")) == k) for k in (1, 2, 3, 4)}
     assert by_n[1] == pytest.approx(0.15, abs=2e-3)
-    assert by_n[2] == pytest.approx(0.60, abs=5e-3)
-    assert by_n[3] == pytest.approx(0.125, abs=5e-3)
-    assert by_n[4] == pytest.approx(0.125, abs=5e-3)
+    assert by_n[2] == pytest.approx(0.70, abs=5e-3)
+    assert by_n[3] == pytest.approx(0.085, abs=5e-3)
+    assert by_n[4] == pytest.approx(0.065, abs=5e-3)
+    assert diag["target_step_shares"] == {"2p": pytest.approx(0.72), "3p": pytest.approx(0.14), "4p": pytest.approx(0.14)}
     assert sum(1 for lu, _ in samp["lineups"] if len(lu.split("+")) == 2) == 21  # includes mirror pairs
+
+    _, samp_no_solo, _ = compute_curriculum_stage_and_sampling(
+        steady, current_stage="hard_lineup_mining_100pct", best_eval_wr=0.845, party_mode="mixed",
+        solo_anchor_share=0.0, focus_2p=True,
+    )
+    by_n0 = {k: sum(w for lu, w in samp_no_solo["lineups"] if len(lu.split("+")) == k) for k in (1, 2, 3, 4)}
+    assert by_n0[1] == 0.0
+    assert by_n0[2] == pytest.approx(0.824, abs=6e-3)
+    assert by_n0[3] == pytest.approx(0.100, abs=5e-3)
+    assert by_n0[4] == pytest.approx(0.076, abs=5e-3)
+
+    # Longer 4P episodes automatically receive lower episode probability so decision-step share stays fixed.
+    long_4p = [
+        {**e, "decisions": 1500 if len(e["lineup"].split("+")) == 2 else (2400 if len(e["lineup"].split("+")) == 3 else 4800)}
+        for e in steady
+    ]
+    _, samp_l4, _ = compute_curriculum_stage_and_sampling(
+        long_4p, current_stage="hard_lineup_mining_100pct", best_eval_wr=0.845, party_mode="mixed",
+        solo_anchor_share=0.0, focus_2p=True,
+    )
+    b4_long = sum(w for lu, w in samp_l4["lineups"] if len(lu.split("+")) == 4)
+    assert b4_long < by_n0[4] - 0.015
 
     # When 3P dips to 75%, its share automatically rises to protect 3P mastery.
     dipped = [e for e in steady if len(e["lineup"].split("+")) != 3] + (
@@ -1006,7 +1095,7 @@ def test_mixed_focus_2p_curriculum_and_3p_4p_dip_guard() -> None:
         solo_anchor_share=0.15, focus_2p=True,
     )
     b3_dip = sum(w for lu, w in samp_dip["lineups"] if len(lu.split("+")) == 3)
-    assert b3_dip > by_n[3] + 0.05
+    assert b3_dip > by_n[3] + 0.04
 
 
 def test_coop_monitor_tracks_1p_distillation_random_ban_and_guardrails(tmp_path: Path) -> None:
@@ -1097,6 +1186,224 @@ def test_train_ab_drops_variant_checkpoints_after_a_good_run(
     assert ckpt.exists() is kept
 
 
+def test_blind_eval_lpt_scheduling_batching_and_decision_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+    from sts2_rl import spirenet_coop_autopilot as ap
+
+    raw_jobs = [
+        SimpleNamespace(characters=(1, 2), lineup="DEFECT+SILENT", seed="S2A"),
+        SimpleNamespace(characters=(1, 2, 3), lineup="DEFECT+IRONCLAD+SILENT", seed="S3A"),
+        SimpleNamespace(characters=(1, 2), lineup="FOOL+REGENT", seed="S2B"),
+        SimpleNamespace(characters=(1, 2, 3, 4), lineup="DEFECT+FOOL+IRONCLAD+SILENT", seed="S4A"),
+        SimpleNamespace(characters=(1, 2, 3, 4), lineup="FOOL+IRONCLAD+REGENT+SILENT", seed="S4B"),
+        SimpleNamespace(lineup="DEFECT+FOOL+REGENT", seed="S3B"),
+    ]
+    ordered = ap._order_eval_jobs_lpt(raw_jobs)
+    assert [j.seed for j in ordered] == ["S4A", "S4B", "S3A", "S3B", "S2A", "S2B"]
+    assert {(j.lineup, j.seed) for j in ordered} == {(j.lineup, j.seed) for j in raw_jobs}
+
+    assert ap._eval_actor_batch_params(64) == (64, 24, 6.0)
+    assert ap._eval_actor_batch_params(48) == (48, 18, 6.0)
+    assert ap._eval_actor_batch_params(4) == (4, 1, 2.0)
+
+    seen_cmd: list[str] = []
+
+    def fake_run(cmd: list[str], **_: object) -> None:
+        seen_cmd.extend(cmd)
+        out_path = Path(cmd[cmd.index("--eval-out") + 1])
+        out_path.write_text(json.dumps({"games": 4, "wins": 4, "win_rate": 1.0}), encoding="utf-8")
+
+    monkeypatch.setattr(ap.subprocess, "run", fake_run)
+    res = ap._run_blind_eval_subprocess(
+        checkpoint_path=tmp_path / "latest.pt",
+        games=4,
+        workers=64,
+        seed_offset=1,
+        out_json=tmp_path / "out.json",
+        party_mode="mixed",
+        eval_device="cuda",
+    )
+    assert res["wins"] == 4
+    idx = seen_cmd.index("--eval-max-decisions")
+    assert seen_cmd[idx + 1] == str(ap.EVAL_MAX_DECISIONS_PER_SEAT)
+    assert ap.EVAL_MAX_DECISIONS_PER_SEAT == 4000
+    assert ap.PAUSED_EVAL_WORKERS == 64
 
 
+def test_assess_hardware_efficiency_detects_wddm_swap_and_throughput_collapse() -> None:
+    from sts2_rl.spirenet_coop_autopilot import assess_hardware_efficiency
 
+    healthy_gpu = {"vram_used_mb": 7800.0, "vram_total_mb": 12227.0, "gpu_util": 99.0, "mem_util": 52.0, "power_w": 180.0}
+    wddm_gpu = {"vram_used_mb": 10800.0, "vram_total_mb": 12227.0, "gpu_util": 99.0, "mem_util": 8.0, "power_w": 71.0}
+    state: dict[str, object] = {"last_launch_time": 1000.0}
+    learners = [{"t": 1200.0 + i * 35.0} for i in range(10)]
+
+    # Warmup grace (< 360s) must never trigger even under bad telemetry
+    d_warm = assess_hardware_efficiency(
+        gpu=wddm_gpu, mem_avail_gb=1.2, pswpout_kb_s=900.0,
+        recent_trains=[], recent_learners=learners, state=state, uptime_s=120.0, now=1120.0,
+    )
+    assert d_warm["degraded"] is False and d_warm["restart"] is False
+
+    # Healthy steady state learns baseline ~35s/upd and stays at streak 0
+    d_ok = assess_hardware_efficiency(
+        gpu=healthy_gpu, mem_avail_gb=6.5, pswpout_kb_s=0.0,
+        recent_trains=[{"stage_us": {"gpu": 250.0}}] * 4, recent_learners=learners,
+        state=state, uptime_s=600.0, now=1600.0,
+    )
+    assert d_ok["degraded"] is False and d_ok["baseline_update_s"] == pytest.approx(35.0)
+
+    # Whole-card VRAM at ~88% (e.g. Windows desktop + trainer under 80% cap) with healthy bandwidth/power/speed
+    # must NOT falsely trip a restart, whereas >=94% near-OOM or trainer_vram >=84% does.
+    desktop_busy_gpu = {**healthy_gpu, "vram_used_mb": 10800.0}
+    d_desktop = assess_hardware_efficiency(
+        gpu=desktop_busy_gpu, mem_avail_gb=6.5, pswpout_kb_s=0.0,
+        recent_trains=[{"stage_us": {"gpu": 250.0}}] * 4,
+        recent_learners=[{**r, "cuda_reserved_mb": 8400.0} for r in learners],
+        state=state, uptime_s=700.0, now=1700.0,
+    )
+    assert d_desktop["degraded"] is False and d_desktop["streak"] == 0
+
+    d_trainer_leak = assess_hardware_efficiency(
+        gpu=desktop_busy_gpu, mem_avail_gb=6.5, pswpout_kb_s=0.0,
+        recent_trains=[{"stage_us": {"gpu": 250.0}}] * 4,
+        recent_learners=[{**r, "cuda_reserved_mb": 10400.0} for r in learners],
+        state=state, uptime_s=730.0, now=1730.0,
+    )
+    assert d_trainer_leak["degraded"] is True
+    assert any("trainer_vram" in r for r in d_trainer_leak["reasons"])
+    state["hw_degraded_streak"] = 0
+
+    # WDDM + swap + slow updates must accumulate streak and request restart at threshold=3
+    slow_learners = learners + [{"t": 1515.0 + i * 80.0} for i in range(1, 7)]
+    for tick in range(1, 4):
+        d = assess_hardware_efficiency(
+            gpu=wddm_gpu, mem_avail_gb=1.5, pswpout_kb_s=500.0,
+            recent_trains=[{"stage_us": {"gpu": 8000.0}}] * 4, recent_learners=slow_learners,
+            state=state, uptime_s=900.0, now=2000.0 + tick * 30.0, streak_threshold=3,
+        )
+        assert d["degraded"] is True
+        assert d["restart"] is (tick == 3)
+        assert any("wddm_pcie_stall" in r for r in d["reasons"])
+        assert any("mem_avail" in r for r in d["reasons"])
+        assert any("sec_per_upd" in r for r in d["reasons"])
+
+    # Cooldown suppresses immediate re-restart
+    state["last_hw_restart_time"] = 2050.0
+    d_cd = assess_hardware_efficiency(
+        gpu=wddm_gpu, mem_avail_gb=1.5, pswpout_kb_s=500.0,
+        recent_trains=[], recent_learners=slow_learners,
+        state=state, uptime_s=900.0, now=2200.0, streak_threshold=3, cooldown_s=1200.0,
+    )
+    assert d_cd["degraded"] is True and d_cd["restart"] is False
+
+
+def test_coop_monitor_exposes_decision_share_macro_2p_drift_and_wddm_lights(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sts2_rl import coop_monitor as cm
+
+    run_dir = tmp_path / "spirenet_coop_guard_test"
+    run_dir.mkdir()
+    (run_dir / "autopilot_state.json").write_text(json.dumps({
+        "stage": "hard_lineup_mining_100pct",
+        "profile": "full_universal_wsl",
+        "latest_updates": 2900,
+    }), encoding="utf-8")
+    (run_dir / "config.json").write_text(json.dumps({
+        "model": {"coop_control_v1": True},
+        "hosts": {"envs_per_actor": 48, "transport": "pipe"},
+        "learner": {"acting_weights": "online"},
+    }), encoding="utf-8")
+    (run_dir / "runtime_overrides.json").write_text(json.dumps({
+        "lr": 1.2e-5,
+        "fool_mech_lr_mult": 3.5,
+    }), encoding="utf-8")
+    (run_dir / "sampling.json").write_text(json.dumps({
+        "lineups": [["FOOL+SILENT", 0.80], ["DEFECT+IRONCLAD+REGENT+SILENT", 0.20]],
+    }), encoding="utf-8")
+    eps = (
+        [{"t": 10.0, "ep_source": "normal", "ascension": 10, "lineup": "FOOL+SILENT", "result": "loss", "floor": 38, "decisions": 1000}] * 3
+        + [{"t": 11.0, "ep_source": "normal", "ascension": 10, "lineup": "IRONCLAD+REGENT", "result": "win", "floor": 46, "decisions": 1000}] * 3
+        + [{"t": 12.0, "ep_source": "normal", "ascension": 10, "lineup": "DEFECT+IRONCLAD+REGENT+SILENT", "result": "win", "floor": 46, "decisions": 3000}] * 2
+    )
+    (run_dir / "episodes.jsonl").write_text("\n".join(json.dumps(e) for e in eps) + "\n", encoding="utf-8")
+    (run_dir / "metrics.jsonl").write_text(
+        json.dumps({"kind": "learner", "t": 20.0, "updates": 2900, "samples_seen": 85_000_000,
+                    "approx_kl": 0.002, "explained_variance": 0.85, "time_train": 20.0, "wait_s": 10.0,
+                    "cuda_reserved_mb": 7200.0,
+                    "stepper": {"graphs": True, "captures": 160, "graph_shapes": 30, "superseded_graphs": 130, "pool_reclaims": 1}}) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cm, "_gpu_info", lambda: {
+        "name": "RTX 5070", "mem_used_mb": 10900, "mem_total_mb": 12227,
+        "util_pct": 99, "mem_util_pct": 8, "power_w": 72.0, "temp_c": 56,
+    })
+    monkeypatch.setattr(cm, "_mem_info_gb", lambda: {"MemTotal": 27.0, "MemAvailable": 3.5, "SwapTotal": 8.0, "SwapFree": 4.5})
+
+    snap = cm.build_dashboard_snapshot(run_dir, run_root=tmp_path)
+    # 2P has 6*1000=6000 decisions, 4P has 2*3000=6000 decisions -> 50% / 50% decision_share (despite 75%/25% game share)
+    assert snap["window_summary"]["by_party"]["2p"]["decision_share"] == pytest.approx(0.5)
+    assert snap["window_summary"]["by_party"]["4p"]["decision_share"] == pytest.approx(0.5)
+    assert snap["window_summary"]["macro_2p"]["macro_wr"] == pytest.approx(0.5)
+    assert snap["window_summary"]["macro_2p"]["fool_wr"] == pytest.approx(0.0)
+    assert snap["window_summary"]["macro_2p"]["nofool_wr"] == pytest.approx(1.0)
+    assert any("fool_mech_lr_mult" in item for item in snap["config_drift"])
+    lights_by_title = {h["title"]: h for h in snap["health"]}
+    assert lights_by_title["GPU 显存 / 功耗"]["level"] == "bad"
+    assert "WDDM" in lights_by_title["GPU 显存 / 功耗"]["hint"]
+    assert lights_by_title["CUDA 图池"]["level"] == "bad"
+    assert lights_by_title["系统可用内存"]["level"] == "bad"  # Swap 3.5 GB >= 3.0 GB
+    assert lights_by_title["配置漂移提示"]["level"] == "warn"
+
+
+def test_rollback_lowers_sub_1e5_lr_and_persists_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sts2_rl import spirenet_coop_autopilot as ap
+
+    run_dir = tmp_path / "run"
+    (run_dir / "ckpt").mkdir(parents=True)
+    (run_dir / "ckpt" / "latest.pt").write_bytes(b"bad")
+    (run_dir / "ckpt" / "healthy_best.pt").write_bytes(b"good")
+    (run_dir / "metrics.jsonl").write_text(
+        json.dumps({"kind": "learner", "t": time.time(), "updates": 500, "samples_seen": 100}) + "\n",
+        encoding="utf-8",
+    )
+    (run_dir / "autopilot_state.json").write_text(json.dumps({
+        "stage": "hard_lineup_mining_100pct",
+        "profile": "full_universal_wsl",
+        "lr": 8.0e-6,
+        "best_eval_wr": 0.80,
+        "best_eval_floor": 44.0,
+        "best_healthy_floor": 44.0,
+        "best_healthy_wr": 0.70,
+        "health_metric_version": ap.HEALTH_METRIC_VERSION,
+        "last_eval_updates": 480,
+        "last_eval_time": time.time(),
+        "eval_panel": "fixed1:mixed:400",
+        "last_launch_time": time.time() - 600.0,
+    }), encoding="utf-8")
+
+    launched_lrs: list[float] = []
+    monkeypatch.setattr(ap, "_spire_train_pids", lambda *_: [1])
+    monkeypatch.setattr(ap, "_terminate_run_processes", lambda *_: True)
+    monkeypatch.setattr(ap, "_launch_trainer", lambda *_a, lr, **_kw: launched_lrs.append(lr))
+    monkeypatch.setattr(ap, "_ensure_tb_bridge", lambda *_: None)
+    monkeypatch.setattr(ap, "_probe_gpu_telemetry", lambda: {})
+    monkeypatch.setattr(ap, "assess_training_health", lambda *_a, **_kw: {
+        "roll_wr": 0.25, "roll_floor": 25.0, "die_act1": 0.40, "kl5": 0.02, "comb_ent5": 0.1,
+        "snapshot": False, "stale_refresh": False, "rollback": True,
+    })
+    monkeypatch.setattr(ap.time, "sleep", lambda *_: None)
+    monkeypatch.setattr("sys.argv", [
+        "autopilot", "--run-name", "run", "--run-root", str(tmp_path),
+        "--profile", "full_universal_wsl", "--party-mode", "mixed", "--no-auto-tune", "--once",
+    ])
+    assert ap.main() == 0
+    assert launched_lrs == [pytest.approx(6.0e-6)]
+    state = json.loads((run_dir / "autopilot_state.json").read_text(encoding="utf-8"))
+    assert state["lr"] == pytest.approx(6.0e-6)
+    assert (run_dir / "ckpt" / "latest.pt").read_bytes() == b"good"

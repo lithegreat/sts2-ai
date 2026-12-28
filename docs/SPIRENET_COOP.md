@@ -46,7 +46,7 @@ python -m sts2_rl.spirenet_coop_finetune --profile full_2p --run-name spirenet_c
 # 5. WSL2 / Linux 2P A10 极速档位（28 GB WSL 内存上限下 76 个 1 核低抖动 Linux epoll 宿主 + online 采样 + 席位缩放熵 + POSIX midrun_fork 24–40 层分叉 / rare_fork / 兄弟局 RLOO 聚簇 + state_only 高置信过滤 + 双 CUDA Graphs）
 python -m sts2_rl.spirenet_coop_finetune --profile full_2p_wsl --run-name spirenet_coop_2p_v22_a10_all6
 
-# 6. 推荐：基于 SpireNet-Universal 的统一多人（2P/3P/4P → 单一 COOP.snm）WSL2 续训档位（`threads` 零 Swap 共享编译缓存拓扑 + `24576` 步长低 staleness + `micro_tokens=8192` 远离 10.5 GB WDDM 悬崖；重点 2P + 3P 互异/重复全覆盖 + 18% 单人锚定由 6 个 v2.2 专精教师做有界高密度 solo-only 纯策略 KL 蒸馏（粗桶 + `3072` 防溢出微批 + `max_kl=0.006` + 按角色 KL 倾斜弱角 + `EVENT` `0.05` 平滑 + `v_coef=0.0`）；盲测复用 Inductor 缓存、Linux `epoll`、600s 预热超时保护与 McNemar 逐局配对检验，硬要求 3P ≥ 88% 且 4P ≥ 92% 不退化；max_pending_steps=5120 零截断；28–44 层 Act 2/3 Boss 分叉 + RLOO）
+# 6. 推荐：基于 SpireNet-Universal 的统一多人（2P/3P/4P → 单一 COOP.snm）WSL2 续训档位（`threads` 零 Swap 共享编译缓存拓扑 + 48 个 1 核低抖动 Linux `epoll` 宿主 + `24576` 步长 / `ring=65536` / `max_pending_steps=4096` + `micro_tokens=8192` + `cuda_mem_fraction=0.80` + `max_actor_graphs=64` + 废弃 CUDA Graph 池自动回收，稳守 12 GB WDDM 显存安全线；`focus_2p` 按实际决策步数归一化配额 ~72% 2P / 14% 3P / 14% 4P 步数（自动按实测单局步数反算局数权重）并硬守 3P ≥ 88% / 4P ≥ 92% 不退化；Act 1 Boss 14+ 种子重放与 30–44 层 Act 2/3 Boss 分叉 + RLOO；`autopilot` 内置 WDDM 换页/Swap/吞吐退化看门狗与 `seat_distil` 横盘自动退场）
 python -m sts2_rl.spirenet_coop_finetune --profile full_universal_wsl --run-name spirenet_coop_universal_a10_all6
 
 # 7. 纯 2P 专用（输出独立 COOP_2P.snm）基于 SpireNet-Universal 的 WSL2 续训档位
@@ -144,7 +144,7 @@ python -m sts2_rl.spirenet_coop_autopilot --eval-only --party-mode mixed --check
      - `--party-mode mixed`（默认）：混合 **2P**（15 组互异组合）、**3P**（20 组互异组合）与 **4P**（21 组阵容）全 A10 随机角色，按各人数段实时胜率自适应分配预算（2P 滞后时最高可升至 55%），并在组内按逆胜率与楼层亏空动态加权。
      - `--party-mode 2p`：在 2P A10 胜率尚低（`< 30%`）时自动先走 `ramp_a5_a10_2p`（40% A5 + 60% A10）过渡课程，待 2P 胜率稳定跨越 Boss 墙（盲测 `>= 35%` 或 A10 训练 `>= 30%`）后自动平滑晋级纯 A10，覆盖全部 21 组阵容（15 组互异 + 6 组镜像双人）。
 2. **显存隔离盲测、认证与回归回滚**：
-   - 每 `--eval-every-updates`（默认 `240`），或距上次评测超过 `--eval-interval-s`（默认 `14400s`）且至少推进 `--eval-min-updates`（默认 `120`）次更新时，拉起短生命周期子进程执行贪心 EMA 盲测，完成后立即释放显存。默认 `48` 局 / 4 环境；使用 `--eval-pause-trainer` 时为 `200` 局 / 48 环境（按可用内存自动下调环境数，标准误约 3pp）。
+   - 每 `--eval-every-updates`（默认 `240`），或距上次评测超过 `--eval-interval-s`（默认 `14400s`）且至少推进 `--eval-min-updates`（默认 `120`）次更新时，拉起短生命周期子进程执行贪心 EMA 盲测，完成后立即释放显存。默认 `48` 局 / 4 环境；使用 `--eval-pause-trainer` 时为 `200` 局 / 64 环境（按可用内存自动下调环境数，标准误约 3pp）。执行时在保持固定面板 `(lineup, seed)` 集合完全不变的前提下采用 LPT 调度（先 4P → 再 3P → 最后 2P），配合每席位 `--eval-max-decisions`（默认 `4000`，对应 2P/3P/4P 上限 8k/12k/16k）与宽并发批处理（`max_wait_ms=6.0`、`min_group` 随并发缩放），消除队尾单局死循环与长尾空转。
    - Linux 下停止训练器时先发 `SIGINT` 并最多等待 120 秒，让其写完最终 checkpoint；超时才强制结束，且只结束本 run 的进程。
    - 盲测内容：
      - `mixed` 模式按 ~40% 2P / 25% 3P / 35% 4P 联合盲测，并在 `autopilot_eval.jsonl` 中额外记录 `by_party` 分人数段胜率与均层。
@@ -153,7 +153,7 @@ python -m sts2_rl.spirenet_coop_autopilot --eval-only --party-mode mixed --check
    - 游戏种子是由评估域种子初始化的随机数发生器生成的 12 位字符串。它与训练种子来自不同的随机流，撞种概率可忽略，但训练端没有逐个排除面板种子。
    - 盲测胜率达到 `>= 83%` 时（仅当周期局数不足 30）升级至 30 局评估，达到 `>= 93%` 时自动升级为 50 局认证测试（使用面板外的新种子）；达成 50/50（100%）后写入 `GOAL_ACHIEVED.json` 并优雅停止训练。
    - 课程加权、健康快照与回归回滚只统计已完成（`result in ("win", "loss")`）的 `ep_source == "normal"` 对局（排除种子重放、中途分叉及重启导致的 `shutdown`/`lost` 中断局），覆盖全部 A10 合作对局（2P/3P/4P）。健康快照超过 240 次更新未刷新时放宽胜率要求，避免回滚点停留过旧。首次启用该口径时，旧快照另存为 `ckpt/healthy_best.pre_v2.pt`。
-   - `--target-win-rate 0.5`：固定面板胜率达到目标后，再用面板外的新种子跑一次同样局数的确认评估；两次都达标才写入 `GOAL_ACHIEVED.json`、保存 `ckpt/achieved_target_<mode>_a10.pt` 并停止训练，否则继续训练。
+   - `--target-win-rate 0.5` / `--target-2p-win-rate 0.8`：固定面板整体胜率（或 `mixed` 模式下的 **2P 分项胜率**，且要求 3P/4P 不退化）达到目标后，再用面板外的新种子跑一次同样局数的确认评估；两次都达标才写入 `GOAL_ACHIEVED.json`、保存 `ckpt/achieved_target_<mode>_a10.pt` 并停止训练，否则继续训练。
    - 磁盘占用：训练器每 25 次更新写一个约 312MB 的 `ckpt/u<updates>.pt`，autopilot 按写入时间只保留最近 `--keep-milestones` 个（默认 `8`，`0` 为全部保留），`crash-u*.pt` 只保留最近 2 个；`latest.pt`、`healthy_best.pt`、`best_coop_*.pt` 不受影响。要长期保留某个快照请改名或复制到别处。在 WSL2 中，虚拟磁盘 `ext4.vhdx` 只增不减，删除文件后 Windows 盘空间不会归还，需 `wsl --shutdown` 后手动压缩。
    - WSL2 常驻训练：Windows 侧没有打开的 WSL 终端时，发行版默认空闲 15 秒后关机（仅通过 VS Code tunnel 连接或后台进程不算活动），训练随之中断。训练期间保持一个 WSL 终端窗口，或在 Windows 的 `.wslconfig` 中设置 `[general] instanceIdleTimeout=-1`。
 3. **合作模型发布清单（`artifacts/coop_release.json`）**：
@@ -205,7 +205,7 @@ PYTHONPATH=python .venv/bin/python -m sts2_rl.train_ab --base-run artifacts/runs
 `coop_monitor.py` 是一个零外部依赖的本地中文 Web 监控（Python 标准库 `http.server`，只读尾部读取运行日志，每 5 秒自动静默刷新），同时兼容 **2P / 3P / 4P 与混合人数**训练：
 
 - **顶部控制台**：自动发现 `artifacts/runs/` 下全部合作运行并按运行状态与更新时间排序，一键切换不同 2P / 4P / 混合运行；支持按人数（`全部` / `2P` / `3P` / `4P`）与近窗局数（400 / 1200 / 3000 局）实时筛选。
-- **核心视图**：目标胜率进度条（叠加 6 专精基线）、冷编译/全速训练/盲测状态灯与下次盲测倒计时、红绿灯健康体检（吞吐、有效反传、Host P99、策略 KL、陈旧度、RLOO 命中率、可用内存）、盲测 95% 置信区间折线图、近窗采样胜率与均层走势、2P 6×6 双人热力图、全人数通用 6 角色综合胜率柱状图与最强/最弱阵容 Top 10 榜、8 阶爬塔生存漏斗、头号杀手 Boss 榜与最近 25 局实时战报滚动流。
+- **核心视图**：目标胜率进度条（叠加 6 专精基线）、冷编译/全速训练/盲测状态灯与下次盲测倒计时、红绿灯健康体检（GPU 显存/功耗/WDDM 换页检测、CUDA 图池废弃数、Swap/可用内存、2P 阵容均衡宏平均胜率、配置漂移提示、吞吐、有效反传、Host P99、策略 KL、陈旧度、RLOO 命中率）、各人数局数与实际决策步数占比卡片、盲测 95% 置信区间折线图、近窗采样胜率与均层走势、2P 6×6 双人热力图、全人数通用 6 角色综合胜率柱状图与最强/最弱阵容 Top 10 榜、8 阶爬塔生存漏斗、头号杀手 Boss 榜与最近 25 局实时战报滚动流。
 
 ```bash
 # 启动实时中文 Web 作战大屏（默认监听 127.0.0.1:8765，可选 --run-name / --run-root / --host / --port）
