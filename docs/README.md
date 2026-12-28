@@ -18,6 +18,7 @@
 | 文档 | 内容简介 |
 |---|---|
 | [架构与目录总览（ARCHITECTURE.md）](./ARCHITECTURE.md) | 仓库目录结构、公平观测原则（严格 POMDP）、纯 .NET 9 本地推理引擎与玩家端护栏、训练/评估种子域隔离及测试验证命令。 |
+| [跨 Mod 兼容性架构与校验指南（CROSS_MOD_COMPAT.md）](../third_party/sts2-ai-core/docs/CROSS_MOD_COMPAT.md) | `Sts2AiAutoPlay` × `Sts2AiTeammate` × `sts2-ai-core` 三仓共享契约（`SharedModContract` / `CoreApiVersion` / `SharedSnmModelCache` / 同局共享 `DrawKnowledge`）、ABI 演进规则与三仓对称 CI 门禁。 |
 | [Sidecar 控制模块自动化方案（SIDECAR_AUTOMATION.md）](./SIDECAR_AUTOMATION.md) | 面向未来 SpireNet `v2.3` / `v3.x` 新增特色控制模块的纯托管自动导出设计（手写稳定主干 + `torch.export` Sidecar IR / AOT 代码生成与分阶段落地路线）。 |
 | [AI 编程代理指引（AGENTS.md）](../AGENTS.md) | 面向贡献者与 AI 代理的核心不变量、任务路由表与按需深读指引。 |
 

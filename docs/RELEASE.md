@@ -47,8 +47,9 @@ python scripts/package_player_mod.py --debug
 
 1. 在 `CHANGELOG.md` 写好 `## [X.Y.Z]` 小节（正式版须有面向玩家的中文和 English 说明）；更新工坊描述的“最近更新”与 `workshop/i18n/metadata.json` 各语言的 `changeNote`。
 2. 运行 `python scripts/sync_docs_site.py`，把生成的 `site/docs/changelog*.md` 一起提交。
-3. 推送 `main`，等 CI 通过。
-4. 建议先 `python scripts/package_player_mod.py` 进游戏实测，正式版之前先发一个 `-rc.N`。
+3. 若本版本改动了 `third_party/sts2-ai-core` 或 HUD 扩展接口，先推送 `sts2-ai-core` 并同步升级两仓子模块，运行 `python scripts/check_teammate_compat.py --strict-submodule --build` 确认与 `Sts2AiTeammate` 双仓联合编译及双份 PE 审计全部通过（详见 [CROSS_MOD_COMPAT.md](../third_party/sts2-ai-core/docs/CROSS_MOD_COMPAT.md)）。
+4. 推送 `main`，等 CI 通过。
+5. 建议先 `python scripts/package_player_mod.py` 进游戏实测，正式版之前先发一个 `-rc.N`。
 
 ```bash
 # 预览（不改文件、不推送、不上传；未通过的检查以 [DRY-RUN] Would stop 列出）

@@ -75,6 +75,9 @@
 4. **玩家端纯托管安全边界**
    - 玩家端仅分发 3 个纯托管 .NET 9 DLL（`Sts2AiAutoPlay.dll`、`Sts2Rl.Inference.dll`、`Sts2Rl.SpireObs.dll`），零原生 DLL / P/Invoke / `System.IO` / `System.Net` / 外部进程调用，所有偏好存储均通过游戏官方 `ModStorage` 完成，并通过 `Sts2Rl.PeAudit` 规则 1–5 校验。
    - 内置 `SpireNetPredictionCache`（画面未变时复用结果并限制最多 4 推理线程）、`SpireNetCycleGuard`（拦截非战斗死循环）、`CoopYieldGuard`（联机高优先级队友动作让先）、`SaveLoadGuard`（单人/多人读档与重同步宽限期）与 `CharacterModelResolver`（单人选专精，联机按人数路由 `COOP_2P.snm` → `COOP.snm` → 专精）。
+5. **跨 Mod 共装与三仓对称兼容守卫（`Sts2AiAutoPlay` × `Sts2AiTeammate`）**
+   - 所有跨 Mod 常量、ABI 版本与共享内存状态统一收口于 `third_party/sts2-ai-core`：`SharedModContract`（ModId / HarmonyId / 词表与本地化路径）、`CoreApiVersion`（语义化主/次 ABI 版本）、`SharedSnmModelCache`（跨 Mod 共享只读 `COOP.snm` 实例与惰性 `.snm` 文件头探测）、`RunContext`（按 `RunState` 共享公开抽牌堆追踪）、幂等 `SpireObsBridge` 与异常隔离的 `HudExtensionRegistry`。
+   - 改动 `sts2-ai`、`sts2-ai-teammate` 或 `sts2-ai-core` 任意一仓时，均由 `check_cross_mod_compat.py`（本仓薄封装 `scripts/check_teammate_compat.py`）与三仓对称 CI 校验清单、静态 API 表面与下游测试；完整规范见 [CROSS_MOD_COMPAT.md](../third_party/sts2-ai-core/docs/CROSS_MOD_COMPAT.md)。
 
 ---
 
@@ -98,10 +101,14 @@ uv sync
 # 1. Python 单元测试（种子隔离 + 配置/脚本校验 + PyTorch ↔ .NET 9 数值对齐）
 cd python && python -m pytest -q && cd ..
 
-# 2. C# 单元测试
+# 2. C# 单元测试（核心 ABI 契约测试 + 推理与护栏测试）
+dotnet run --project third_party/sts2-ai-core/tests/Sts2Rl.Core.Tests/Sts2Rl.Core.Tests.csproj --configuration Release
 dotnet run --project tests/Sts2Rl.Tests/Sts2Rl.Tests.csproj --configuration Release
 
-# 3. 玩家端 Mod 编译、模型导出与 Workshop PE 自检
+# 3. 跨 Mod 兼容性校验（同级有 sts2-ai-teammate 时可加 --strict-submodule --build 联合编译并跑双份 PE 审计）
+python scripts/check_teammate_compat.py
+
+# 4. 玩家端 Mod 编译、模型导出与 Workshop PE 自检
 python scripts/package_player_mod.py
 ```
 
