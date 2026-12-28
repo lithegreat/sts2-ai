@@ -7,7 +7,8 @@ This page walks through every visual piece on screen so nothing feels mysterious
 - **Drag it anywhere**: Hold the **title bar** and move the panel wherever you like—it remembers the spot.
 - **Snap back to default**: **Double-click the title bar** to return to the top-right corner.
 - **Collapse / Expand**: Press ++f10++ or click the clasp on the right side of the header.
-- **Compact Mode**: Click **Compact** in the header to keep only the #1 suggestion visible; click **Full** to bring back the Top-5 list.
+- **Compact Mode**: Click **Compact** in the header to keep only the #1 suggestion visible; click **Full** to bring back the list.
+- **Number of Suggestions**: In the expanded panel, drag its **top or bottom edge** to show more or fewer suggestions (1–10, 5 by default, remembered). With fewer legal moves than that, only those are listed.
 - **Opacity**: Use the opacity button to fade the panel if you want less screen clutter.
 
 ## Two Visual Themes (Switch Live)

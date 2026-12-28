@@ -24,6 +24,7 @@
   "ModeTooltip.AutoCombat": "自动战斗：仅战斗自动打牌，其余由你决定 [F8]",
   "ModeTooltip.AutoFullRun": "全程托管：战斗、选路、奖励、商店、事件全自动 [F8]",
 
+  "ResizeTooltip": "上下拖动调整推荐条数",
   "StepButton": "走一步 [F7]",
   "StepTooltip": "立即让 AI 执行当前最优的 1 步操作 [F7]",
   "SpeedTooltip": "自动操作间隔：0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s（左键下一档 · 右键上一档 · F9 切换）",
@@ -53,7 +54,7 @@
   "RecHeading": "推荐操作",
   "RecHint": "点击即可执行",
   "RecRowTooltip": "{0} ({1:0.0}%) — 点击立即执行",
-  "FooterHint": "拖动标题移动 · 双击归位 · F7 走一步 · F8 模式 · F9 速度 · F10 折叠",
+  "FooterHint": "拖上下边缘调推荐条数 · F7 走一步 · F8 模式 · F9 速度 · F10 折叠",
 
   "StatusPaused": "已暂停（按 F8 切换模式 / F7 走一步）",
   "StatusWaiting": "等待下一步操作...",

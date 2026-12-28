@@ -199,6 +199,17 @@ internal static partial class Program
             && HudPreferencesCodec.Deserialize("{\"Style\":99}").Style == HudStyle.Spire
             && HudPreferencesCodec.Deserialize("{\"Style\":-3}").Style == HudStyle.Spire,
             "Explicit Spire or out-of-range HUD style values must sanitize to Spire.");
+
+        Assert(HudPreferencesCodec.Deserialize("{}").RecommendationCount == 5
+            && HudPreferencesCodec.Deserialize("{\"RecommendationCount\":0}").RecommendationCount == 1
+            && HudPreferencesCodec.Deserialize("{\"RecommendationCount\":99}").RecommendationCount == 10,
+            "Saved suggestion counts must default for old settings and stay within range.");
+        Assert(HudPreferences.ResizeRecommendationCount(5, shown: 3, steps: -1) == 2
+            && HudPreferences.ResizeRecommendationCount(5, shown: 3, steps: 1) == 5
+            && HudPreferences.ResizeRecommendationCount(5, shown: 3, steps: 0) == 5
+            && HudPreferences.ResizeRecommendationCount(5, shown: 5, steps: 20) == 10
+            && HudPreferences.ResizeRecommendationCount(5, shown: 5, steps: -20) == 1,
+            "Dragging an edge must change the visible rows without lowering the limit while growing.");
     }
 
     private static void HudLocalizationTest()

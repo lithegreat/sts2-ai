@@ -20,6 +20,9 @@ public sealed class HudPreferences
     public static readonly float[] DeltaThresholdPresets = { 0.1f, 0.3f, 0.5f, 1f, 2f, 5f };
     public const int DefaultDeltaThresholdIndex = 1; // 0.3
 
+    public const int DefaultRecommendationCount = 5;
+    public const int MaxRecommendationCount = 10;
+
     public bool HasCustomPosition { get; set; }
     public float PosX { get; set; }
     public float PosY { get; set; }
@@ -34,6 +37,24 @@ public sealed class HudPreferences
     public bool? ShowWinRateBadges { get; set; }
     public int DelayPresetIndex { get; set; } = DefaultDelayPresetIndex;
     public int DeltaThresholdIndex { get; set; } = DefaultDeltaThresholdIndex;
+    /// <summary>Most rows the expanded recommendation list shows.</summary>
+    public int RecommendationCount { get; set; } = DefaultRecommendationCount;
+
+    public static int NormalizeRecommendationCount(int count) => Math.Clamp(count, 1, MaxRecommendationCount);
+
+    /// <summary>
+    /// Row limit after dragging an edge by <paramref name="steps"/> rows (positive grows). Fewer actions than
+    /// the saved limit may be on screen, so growing never lowers it.
+    /// </summary>
+    public static int ResizeRecommendationCount(int saved, int shown, int steps)
+    {
+        if (steps == 0)
+        {
+            return saved;
+        }
+        int target = shown + steps;
+        return NormalizeRecommendationCount(steps > 0 ? Math.Max(saved, target) : target);
+    }
 
     public static HudStyle NormalizeStyle(HudStyle style) =>
         style == HudStyle.Classic ? HudStyle.Classic : HudStyle.Spire;
@@ -95,7 +116,8 @@ public sealed class HudPreferences
             ShowFloatingBadges = ShowFloatingBadges,
             ShowWinRateBadges = ShowWinRateBadges ?? ShowFloatingBadges,
             DelayPresetIndex = NormalizeDelayPresetIndex(DelayPresetIndex),
-            DeltaThresholdIndex = NormalizeDeltaThresholdIndex(DeltaThresholdIndex)
+            DeltaThresholdIndex = NormalizeDeltaThresholdIndex(DeltaThresholdIndex),
+            RecommendationCount = NormalizeRecommendationCount(RecommendationCount)
         };
     }
 }

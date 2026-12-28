@@ -24,6 +24,7 @@
   "ModeTooltip.AutoCombat": "自動戦闘：戦闘だけ自動でプレイ [F8]",
   "ModeTooltip.AutoFullRun": "全自動：戦闘・マップ・報酬・ショップ・イベント [F8]",
 
+  "ResizeTooltip": "上下にドラッグして提案の件数を変更",
   "StepButton": "1手実行 [F7]",
   "StepTooltip": "AI が今すぐ最善の1手を実行 [F7]",
   "SpeedTooltip": "自動操作の間隔：0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s（左クリック：次 · 右クリック：前 · F9）",
@@ -53,7 +54,7 @@
   "RecHeading": "おすすめ操作",
   "RecHint": "クリックで実行",
   "RecRowTooltip": "{0}（{1:0.0}%）— クリックで実行",
-  "FooterHint": "ドラッグで移動 · 2回クリックで戻す · F7 1手 · F8 モード · F9 速度 · F10 折りたたみ",
+  "FooterHint": "上下端ドラッグで件数 · F7 1手 · F8 モード · F9 速度 · F10 収納",
 
   "StatusPaused": "停止中（F8 モード切替 / F7 1手実行）",
   "StatusWaiting": "次の判断を待っています...",

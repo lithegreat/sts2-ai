@@ -24,6 +24,7 @@
   "ModeTooltip.AutoCombat": "자동 전투: 전투만 자동 진행 [F8]",
   "ModeTooltip.AutoFullRun": "완전 자동: 전투, 지도, 보상, 상점, 이벤트 [F8]",
 
+  "ResizeTooltip": "위아래로 끌어 추천 개수 조절",
   "StepButton": "한 수 [F7]",
   "StepTooltip": "AI가 지금 최선의 수를 한 번 실행 [F7]",
   "SpeedTooltip": "자동 실행 간격: 0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s (좌클릭 다음 · 우클릭 이전 · F9)",
@@ -53,7 +54,7 @@
   "RecHeading": "추천 행동",
   "RecHint": "클릭하여 실행",
   "RecRowTooltip": "{0} ({1:0.0}%) — 클릭하여 실행",
-  "FooterHint": "상단 드래그 · 더블클릭 복귀 · F7 한 수 · F8 모드 · F9 속도 · F10 접기",
+  "FooterHint": "위아래 끝 드래그: 개수 · F7 한 수 · F8 모드 · F9 속도 · F10 접기",
 
   "StatusPaused": "일시정지 (F8 모드 / F7 한 수)",
   "StatusWaiting": "다음 선택을 기다리는 중...",

@@ -24,6 +24,7 @@
   "ModeTooltip.AutoCombat": "Combat auto : joue les combats tout seul [F8]",
   "ModeTooltip.AutoFullRun": "Tout auto : combats, carte, récompenses, marchand et événements [F8]",
 
+  "ResizeTooltip": "Glissez vers le haut ou le bas pour changer le nombre de conseils",
   "StepButton": "Un coup [F7]",
   "StepTooltip": "L'IA joue maintenant le meilleur coup une fois [F7]",
   "SpeedTooltip": "Intervalle auto : 0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s (clic : suivant · clic droit : précédent · F9)",
@@ -53,7 +54,7 @@
   "RecHeading": "MEILLEURS COUPS",
   "RecHint": "Cliquer pour jouer",
   "RecRowTooltip": "{0} ({1:0.0}%) — Cliquer pour jouer",
-  "FooterHint": "Glisser l'en-tête · 2x clic : replacer · F7 Coup · F8 Mode · F9 Vitesse · F10 Replier",
+  "FooterHint": "Tirer bords : liste · F7 Coup · F8 Mode · F9 Vit. · F10 Plier",
 
   "StatusPaused": "En pause (F8 mode / F7 un coup)",
   "StatusWaiting": "En attente de la prochaine décision...",

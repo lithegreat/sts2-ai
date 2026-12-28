@@ -32,7 +32,11 @@ public sealed class AiModOverlay
     // Wider than the collapsed bar so the compact title bar fits mode, win rate and three buttons without resizing.
     private const float CompactWidth = 288f;
     private const float ViewportMargin = 14f;
-    private const int MaxRecommendations = 5;
+    private const int MaxRecommendations = HudPreferences.MaxRecommendationCount;
+    private const float ResizeGripHeight = 8f;
+    private const float RecommendationSpacing = 4f;
+    private const int FooterFontSize = 10;
+    private const int MinFooterFontSize = 8;
 
     private readonly CanvasLayer _layer;
     private readonly Control _badgeRoot;
@@ -115,6 +119,17 @@ public sealed class AiModOverlay
     private bool _isPreviewingOpacity;
     private float _currentAlpha = 1.0f;
     private Vector2 _dragGrabOffset;
+    private readonly Control _resizeTopHandle;
+    private readonly Control _resizeBottomHandle;
+    // -1 while dragging the top edge, 1 the bottom edge, 0 when not resizing.
+    private int _resizeEdge;
+    private float _resizeStartY;
+    private float _resizeStartTop;
+    private float _resizeStartBottom;
+    private float _resizeRowStep;
+    private int _resizeStartShown;
+    private int _resizeStartCount;
+    private (string, float, HudStyle) _footerFit;
 
     private AiModMode _currentMode = (AiModMode)(-1);
     private float _currentDelaySec = -1f;
@@ -477,9 +492,9 @@ public sealed class AiModOverlay
         _activeSection.AddChild(_recHeaderRow);
 
         var recListBox = new VBoxContainer();
-        recListBox.AddThemeConstantOverride("separation", 4);
+        recListBox.AddThemeConstantOverride("separation", (int)RecommendationSpacing);
         _extraRowsBox = new VBoxContainer();
-        _extraRowsBox.AddThemeConstantOverride("separation", 4);
+        _extraRowsBox.AddThemeConstantOverride("separation", (int)RecommendationSpacing);
         for (int i = 0; i < MaxRecommendations; i++)
         {
             var row = new ActionRowView(i + 1, actionId => ActionSelected?.Invoke(actionId));
@@ -500,7 +515,7 @@ public sealed class AiModOverlay
             ClipText = true,
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
         };
-        _footerLabel.AddThemeFontSizeOverride("font_size", 10);
+        _footerLabel.AddThemeFontSizeOverride("font_size", FooterFontSize);
         bodyBox.AddChild(_footerLabel);
 
         _bodyMargin.AddChild(bodyBox);
@@ -508,6 +523,9 @@ public sealed class AiModOverlay
         rootBox.AddChild(_bodyWell);
         _panel.AddChild(rootBox);
         _layer.AddChild(_panel);
+        // Added after the panel so that they take the mouse first at its edges.
+        _resizeTopHandle = CreateResizeHandle(edge: -1, s);
+        _resizeBottomHandle = CreateResizeHandle(edge: 1, s);
         parent.AddChild(_layer);
 
         ApplyLayoutMode();
@@ -565,6 +583,10 @@ public sealed class AiModOverlay
                 _isDragging = false;
                 UpdateDragVisuals();
             }
+            if (_resizeEdge != 0)
+            {
+                FinishResize();
+            }
             ClearBadges();
         }
         else
@@ -588,6 +610,10 @@ public sealed class AiModOverlay
         {
             FinishDrag();
         }
+        if (_resizeEdge != 0 && !Input.IsMouseButtonPressed(MouseButton.Left))
+        {
+            FinishResize();
+        }
 
         object? held = _targetedActions.Count > 0 ? SpireUiAnchors.HeldModel() : null;
         if (held != _heldModel)
@@ -607,6 +633,13 @@ public sealed class AiModOverlay
         {
             _panel.ResetSize();
         }
+        if (_resizeEdge < 0)
+        {
+            // The bottom edge stays put while the top one is dragged.
+            _panel.Position = new Vector2(_panel.Position.X, MathF.Max(8f, _resizeStartBottom - _panel.Size.Y));
+        }
+        PlaceResizeHandles();
+        FitFooterFont();
 
         Rect2 panelRect = _panel.GetGlobalRect();
         bool hovered = panelRect.HasPoint(_panel.GetGlobalMousePosition());
@@ -686,6 +719,8 @@ public sealed class AiModOverlay
         Theme? theme = HudTheme.GetPanelTheme(style, _activeLang);
         _panel.Theme = theme;
         _badgeRoot.Theme = theme;
+        _resizeTopHandle.Theme = theme;
+        _resizeBottomHandle.Theme = theme;
 
         _bodyWell.AddThemeStyleboxOverride("panel", HudTheme.CreateBodyWellStyle(style));
         Texture2D? rewardPanelTex = spire ? HudTheme.GetRewardPanelTexture() : null;
@@ -1072,6 +1107,7 @@ public sealed class AiModOverlay
                 bool isBest = actionId == pred.BestAction || (i == 0 && pred.BestAction < 0);
                 WinForecast? predicted = forecast != null && forecast.TryGetValue(actionId, out WinForecast d) ? d : null;
                 _actionRows[i].Bind(actionId, label, prob, isBest, s, predicted, _activeLang, style);
+                _actionRows[i].SetShown(i < _prefs.RecommendationCount);
                 if (preview)
                 {
                     _actionRows[i].SetInteractive(!blockStep, dimmed: true);
@@ -1422,6 +1458,8 @@ public sealed class AiModOverlay
         _deltaBtn.TooltipText = s.DeltaThresholdTooltip;
         _compactBtn.Text = s.CompactButton(_prefs.Compact);
         _compactBtn.TooltipText = s.CompactTooltip;
+        _resizeTopHandle.TooltipText = s.ResizeTooltip;
+        _resizeBottomHandle.TooltipText = s.ResizeTooltip;
 
         _recHeadingLabel.Text = s.RecHeading;
         _recHintLabel.Text = s.RecHint;
@@ -1507,6 +1545,117 @@ public sealed class AiModOverlay
         _panel.AddThemeStyleboxOverride("panel", HudTheme.CreateMainPanelStyle(style, accent, _isDragging, _prefs.Collapsed));
         _headerPanel.AddThemeStyleboxOverride("panel", HudTheme.CreateHeaderStyle(style, _isDragging, _prefs.Collapsed));
         ApplyPanelOpacity();
+    }
+
+    /// <summary>Shrinks the footer of longer languages until it fits on its one line.</summary>
+    private void FitFooterFont()
+    {
+        var fit = (_footerLabel.Text, _footerLabel.Size.X, ActiveStyle);
+        if (fit == _footerFit || !_footerLabel.IsVisibleInTree())
+        {
+            return;
+        }
+        _footerFit = fit;
+
+        Font font = _footerLabel.GetThemeFont("font");
+        int size = FooterFontSize;
+        while (size > MinFooterFontSize
+            && font.GetStringSize(_footerLabel.Text, HorizontalAlignment.Left, -1f, size).X > _footerLabel.Size.X)
+        {
+            size--;
+        }
+        _footerLabel.AddThemeFontSizeOverride("font_size", size);
+    }
+
+    private Control CreateResizeHandle(int edge, HudStrings strings)
+    {
+        var handle = new Control
+        {
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Stop,
+            MouseDefaultCursorShape = Control.CursorShape.Vsize,
+            TooltipText = strings.ResizeTooltip
+        };
+        handle.GuiInput += @event => OnResizeGuiInput(handle, edge, @event);
+        _layer.AddChild(handle);
+        return handle;
+    }
+
+    private void PlaceResizeHandles()
+    {
+        // Only the expanded list has a length to change.
+        bool resizable = !_prefs.Collapsed && !_prefs.Compact && _activeSection.Visible;
+        Rect2 rect = _panel.GetGlobalRect();
+        var size = new Vector2(rect.Size.X, ResizeGripHeight);
+        var half = new Vector2(0f, ResizeGripHeight / 2f);
+
+        _resizeTopHandle.Visible = resizable;
+        _resizeTopHandle.Size = size;
+        _resizeTopHandle.Position = rect.Position - half;
+        _resizeBottomHandle.Visible = resizable;
+        _resizeBottomHandle.Size = size;
+        _resizeBottomHandle.Position = new Vector2(
+            rect.Position.X,
+            rect.End.Y - HudTheme.GetPanelBottomInset(ActiveStyle, rect.Size.Y)) - half;
+    }
+
+    private void OnResizeGuiInput(Control handle, int edge, InputEvent @event)
+    {
+        if (@event is InputEventMouseButton { ButtonIndex: MouseButton.Left } mb)
+        {
+            if (mb.Pressed)
+            {
+                _resizeEdge = edge;
+                _resizeStartY = mb.GlobalPosition.Y;
+                _resizeStartTop = _panel.Position.Y;
+                _resizeStartBottom = _panel.Position.Y + _panel.Size.Y;
+                _resizeRowStep = MathF.Max(20f, _actionRows[0].Root.Size.Y + RecommendationSpacing);
+                _resizeStartShown = 0;
+                for (int i = 0; i < MaxRecommendations; i++)
+                {
+                    if (_actionRows[i].Root.Visible) _resizeStartShown++;
+                }
+                _resizeStartCount = _prefs.RecommendationCount;
+                ApplyPanelOpacity();
+            }
+            else if (_resizeEdge != 0)
+            {
+                FinishResize();
+            }
+            handle.AcceptEvent();
+        }
+        else if (@event is InputEventMouseMotion motion && _resizeEdge != 0)
+        {
+            int steps = (int)MathF.Round(_resizeEdge * (motion.GlobalPosition.Y - _resizeStartY) / _resizeRowStep);
+            int count = HudPreferences.ResizeRecommendationCount(_resizeStartCount, _resizeStartShown, steps);
+            if (count != _prefs.RecommendationCount)
+            {
+                _prefs.RecommendationCount = count;
+                for (int i = 0; i < MaxRecommendations; i++)
+                {
+                    _actionRows[i].SetShown(i < count);
+                }
+                _panel.ResetSize();
+            }
+            handle.AcceptEvent();
+        }
+    }
+
+    private void FinishResize()
+    {
+        _resizeEdge = 0;
+        if (MathF.Abs(_panel.Position.Y - _resizeStartTop) > 0.5f)
+        {
+            _prefs.HasCustomPosition = true;
+        }
+        SetClampedPanelPosition(_panel.Position.X, _panel.Position.Y);
+        if (_prefs.HasCustomPosition)
+        {
+            _prefs.PosX = _panel.Position.X;
+            _prefs.PosY = _panel.Position.Y;
+        }
+        ApplyPanelOpacity();
+        SavePreferences();
     }
 
     private void ResetPositionToDefault()
@@ -1652,7 +1801,7 @@ public sealed class AiModOverlay
         }
     }
 
-    private float TargetPanelAlpha => _isDragging || (_isPanelHovered && !_isPreviewingOpacity)
+    private float TargetPanelAlpha => _isDragging || _resizeEdge != 0 || (_isPanelHovered && !_isPreviewingOpacity)
         ? 1.0f
         : HudPreferences.GetOpacityAlpha(_prefs.OpacityLevel);
 
@@ -2008,6 +2157,7 @@ public sealed class AiModOverlay
         public void Bind(int actionId, string label, float probability, bool isTop, HudStrings strings,
             WinForecast? forecast, string language, HudStyle style)
         {
+            bool wasEmpty = _actionId < 0;
             _actionId = actionId;
             _interactive = true;
             _lastForecast = forecast;
@@ -2015,7 +2165,7 @@ public sealed class AiModOverlay
             Root.Modulate = Colors.White;
             // A row going interactive again under a resting cursor gets no MouseEntered, so look.
             bool hovered = Root.IsVisibleInTree() && Root.GetGlobalRect().HasPoint(Root.GetGlobalMousePosition());
-            bool styleDirty = !Root.Visible || _isTop != isTop || _isHovered != hovered
+            bool styleDirty = wasEmpty || _isTop != isTop || _isHovered != hovered
                 || _style != style || _language != language;
             _isTop = isTop;
             _isHovered = hovered;
@@ -2037,9 +2187,10 @@ public sealed class AiModOverlay
             {
                 PaintRowVisuals();
             }
-
-            Root.Visible = true;
         }
+
+        /// <summary>A bound row beyond the list length stays hidden, ready for the list to grow.</summary>
+        public void SetShown(bool shown) => Root.Visible = shown && _actionId >= 0;
 
         private void PaintRowVisuals()
         {

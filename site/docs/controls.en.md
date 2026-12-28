@@ -12,7 +12,7 @@ There are only four hotkeys to remember—and you can also click everything dire
 | ++f10++ | **Collapse / Expand** | Shrinks the panel down to a slim title bar showing only win rate. |
 
 !!! tip "You Can Click Any Suggestion"
-    See a move you like in the Top-5 list—whether #1 or #3? **Just click that row** and the AI plays it for you immediately.
+    See a move you like in the suggestion list—whether #1 or #3? **Just click that row** and the AI plays it for you immediately.
 
 ## Which Mode Should I Use?
 

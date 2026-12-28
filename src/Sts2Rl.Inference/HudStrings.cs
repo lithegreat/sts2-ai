@@ -58,6 +58,7 @@ public sealed class HudStrings
     public string CollapseTooltip => Text();
     public string CompactButton(bool compact) => Text(compact ? "CompactButtonOn" : "CompactButtonOff");
     public string CompactTooltip => Text();
+    public string ResizeTooltip => Text();
 
     // Modes.
     public string ModeBadgeTooltip => Text();

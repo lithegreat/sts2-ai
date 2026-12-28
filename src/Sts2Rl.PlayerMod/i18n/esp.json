@@ -24,6 +24,7 @@
   "ModeTooltip.AutoCombat": "Combate automático: juega los combates solo [F8]",
   "ModeTooltip.AutoFullRun": "Automático total: combate, mapa, recompensas, tienda y eventos [F8]",
 
+  "ResizeTooltip": "Arrastra arriba o abajo para cambiar el número de sugerencias",
   "StepButton": "Jugar [F7]",
   "StepTooltip": "La IA hace ahora la mejor jugada una vez [F7]",
   "SpeedTooltip": "Intervalo automático: 0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s (clic: siguiente · derecho: anterior · F9)",
@@ -53,7 +54,7 @@
   "RecHeading": "MEJORES JUGADAS",
   "RecHint": "Clic para jugar",
   "RecRowTooltip": "{0} ({1:0.0}%) — Clic para jugar",
-  "FooterHint": "Arrastra la barra · 2 clics recoloca · F7 Jugar · F8 Modo · F9 Vel. · F10 Plegar",
+  "FooterHint": "Arrastra bordes: lista · F7 Jugar · F8 Modo · F9 Vel. · F10 Plegar",
 
   "StatusPaused": "En pausa (F8 modo / F7 jugar)",
   "StatusWaiting": "Esperando la siguiente decisión...",

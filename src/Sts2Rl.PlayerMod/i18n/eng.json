@@ -24,6 +24,7 @@
   "ModeTooltip.AutoCombat": "Auto Combat: play fights automatically [F8]",
   "ModeTooltip.AutoFullRun": "Full Auto: play combat, map, rewards, shop & events [F8]",
 
+  "ResizeTooltip": "Drag up or down to change the number of suggestions",
   "StepButton": "Step [F7]",
   "StepTooltip": "Let the AI play the top move once right now [F7]",
   "SpeedTooltip": "Auto-play interval: 0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s (Left-click next · Right-click prev · F9)",
@@ -53,7 +54,7 @@
   "RecHeading": "TOP MOVES",
   "RecHint": "Click to play",
   "RecRowTooltip": "{0} ({1:0.0}%) — Click to play",
-  "FooterHint": "Drag header · 2xClick reset · F7 Step · F8 Mode · F9 Spd · F10 Fold",
+  "FooterHint": "Drag edges: list size · F7 Step · F8 Mode · F9 Spd · F10 Fold",
 
   "StatusPaused": "Paused (F8 mode / F7 step)",
   "StatusWaiting": "Waiting for next decision...",

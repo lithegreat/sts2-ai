@@ -285,6 +285,12 @@ internal static class HudTheme
         label.AddThemeConstantOverride("shadow_offset_y", 2);
     }
 
+    /// <summary>How far above the panel rectangle its visible bottom edge is drawn.</summary>
+    public static float GetPanelBottomInset(HudStyle style, float panelHeight) =>
+        // reward_panel.png is stretched over the panel; 44 of its 1435 rows, mostly shadow, lie below
+        // the middle of the torn bottom edge.
+        IsSpire(style) && _rewardPanelTex != null ? panelHeight * 44f / 1435f : 0f;
+
     public static StyleBox CreateMainPanelStyle(HudStyle style, Color modeAccent, bool isDragging, bool isCollapsed)
     {
         if (!IsSpire(style))

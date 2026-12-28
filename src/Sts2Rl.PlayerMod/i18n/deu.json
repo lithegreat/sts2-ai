@@ -24,6 +24,7 @@
   "ModeTooltip.AutoCombat": "Autokampf: Kämpfe automatisch spielen [F8]",
   "ModeTooltip.AutoFullRun": "Vollautomatik: Kampf, Karte, Beute, Laden und Ereignisse [F8]",
 
+  "ResizeTooltip": "Hoch oder runter ziehen, um die Anzahl der Vorschläge zu ändern",
   "StepButton": "Schritt [F7]",
   "StepTooltip": "Die KI spielt jetzt einmal den besten Zug [F7]",
   "SpeedTooltip": "Auto-Intervall: 0.10s / 0.25s / 0.45s / 0.80s / 1.50s / 2.50s (Linksklick weiter · Rechtsklick zurück · F9)",
@@ -53,7 +54,7 @@
   "RecHeading": "BESTE ZÜGE",
   "RecHint": "Klicken zum Spielen",
   "RecRowTooltip": "{0} ({1:0.0}%) — Klicken zum Spielen",
-  "FooterHint": "Leiste ziehen · Doppelklick Reset · F7 Schritt · F8 Modus · F9 Tempo · F10 Klappen",
+  "FooterHint": "Rand ziehen: Anzahl · F7 Schritt · F8 Modus · F9 Tempo · F10 Klappen",
 
   "StatusPaused": "Pausiert (F8 Modus / F7 Schritt)",
   "StatusWaiting": "Warte auf nächste Entscheidung...",
