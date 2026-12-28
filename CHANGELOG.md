@@ -10,6 +10,12 @@
 
 ## [Unreleased]
 
+### 开发者变更
+- `release.py`：改为先检查、归档、打包，成功后才打 tag 和推送。要求 CHANGELOG 版本小节、文档站同步、已推送且 CI 通过的 `main`（`--skip-git-checks` 仅跳过后者）。
+- 发版与合作模型发布先把权重、训练配置复制到 `artifacts/models/`，再从副本打包。
+- 生成训练配置时保存完整配置快照与未提交改动补丁（运行目录 `configs/`），试参数不必提交。
+- Python 依赖改由 `uv.lock` 固定，用 `uv sync` 安装。
+
 ## [0.3.4-rc.1] - 2026-12-28
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）

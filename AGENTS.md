@@ -15,7 +15,8 @@
    - 观测只允许包含玩家 UI 可见的白名单字段（经 `Sts2Rl.SpireObs` 与 `third_party/spirenet` 公平编码）；严禁读取或泄露 `Rng`、种子、抽牌堆顺序、未揭示事件、未来掉落、怪物内部状态或对象哈希/GUID。
 2. **PyTorch / 纯 .NET 9（`.snm`）数值强一致**
    - 凡涉及 SpireNet 架构升级（如 `v2.2` 专精控制模块）、帧编码、特征表或 `.snm` 权重格式的修改，必须同时保持 `python/sts2_export/export_spirenet.py`、`src/Sts2Rl.Inference/SpireNet/` 与 `src/Sts2Rl.SpireObs/` 一致，并通过 `test_spirenet_parity.py` 跨端对齐测试。
-   - 训练与模组的依赖方向固定：`python/sts2_rl`（训练）可引用 `python/sts2_export`（导出与发布清单）；`sts2_export` 与 `scripts/` 不得引用 `sts2_rl`，训练也不得写入 `dist/`。合作模型只经 `artifacts/coop_release.json` 交给打包脚本。
+   - 训练与模组的依赖方向固定：`python/sts2_rl`（训练）可引用 `python/sts2_export`（导出与发布清单）；`sts2_export` 与 `scripts/` 不得引用 `sts2_rl`，训练也不得写入 `dist/`。合作模型只经 `artifacts/coop_release.json` 交给打包脚本；发版时归档到 `artifacts/models/` 再打包。
+   - Python 依赖声明在 `python/pyproject.toml` 并由根目录 `uv.lock` 固定；改依赖后运行 `uv lock`。
 3. **种子域物理隔离**
    - 训练种子 `[0, 0x7FFFFFFF]` 与评估种子 `[0x80000000, 0xFFFFFFFF]` 严格互斥（见 `schemas/seed_domains_v1.json` 与 `python/sts2_rl/seeds.py`）；评估集不得进入训练采样。
 4. **运行环境与安全边界**
