@@ -510,8 +510,9 @@ public sealed class AiModOverlay
         // Below the recommendations, so that a banner coming and going never moves the row to click.
         bodyBox.AddChild(_alertBannerPanel);
 
-        // 2e-bis. Extension slot for add-on mods (e.g. Sts2AiTeammate); zero height when no extension is visible.
-        _extensionBox = new VBoxContainer();
+        // 2e-bis. Extension slot for add-on mods (e.g. Sts2AiTeammate); stays hidden when no extension is visible
+        // so bodyBox does not insert a trailing separation gap below the recommendation row in Compact mode.
+        _extensionBox = new VBoxContainer { Visible = false };
         _extensionBox.AddThemeConstantOverride("separation", 6);
         bodyBox.AddChild(_extensionBox);
 
@@ -636,6 +637,8 @@ public sealed class AiModOverlay
         {
             PlaceBadges();
         }
+
+        SyncExtensionBoxVisibility();
 
         // The panel does not shrink by itself once something in it is hidden, and wrapped banner text can
         // first be measured far too tall.
@@ -950,6 +953,29 @@ public sealed class AiModOverlay
         {
             _mountedExtensions.Remove(stale[i]);
         }
+        SyncExtensionBoxVisibility();
+    }
+
+    private void SyncExtensionBoxVisibility()
+    {
+        if (!GodotObject.IsInstanceValid(_extensionBox))
+        {
+            return;
+        }
+        bool anyVisible = false;
+        int count = _extensionBox.GetChildCount();
+        for (int i = 0; i < count; i++)
+        {
+            if (_extensionBox.GetChild(i) is CanvasItem ci && GodotObject.IsInstanceValid(ci) && ci.Visible)
+            {
+                anyVisible = true;
+                break;
+            }
+        }
+        if (_extensionBox.Visible != anyVisible)
+        {
+            _extensionBox.Visible = anyVisible;
+        }
     }
 
     private void ApplyHeaderRibbonCurve()
@@ -1000,6 +1026,7 @@ public sealed class AiModOverlay
         {
             ext.OnHostCompactChanged(_prefs.Compact);
         }
+        SyncExtensionBoxVisibility();
         _footerLabel.Visible = full;
 
         _panel.CustomMinimumSize = new Vector2(PanelWidth, 0);
