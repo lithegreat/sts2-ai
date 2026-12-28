@@ -16,6 +16,20 @@
 - 生成训练配置时保存完整配置快照与未提交改动补丁（运行目录 `configs/`），试参数不必提交。
 - Python 依赖改由 `uv.lock` 固定，用 `uv sync` 安装。
 
+## [0.3.4-rc.2] - 2026-12-28
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 新增对扩展插件 [STS2 AI 队友（`Sts2AiTeammate`）](https://github.com/lithegreat/sts2-ai-teammate) 的统一 HUD 集成支持：同时安装后共用同一个面板（含精简模式同步与双开安全保护），无需重复下载核心 DLL 或多人模型；未安装扩展插件时界面与体验零变化。
+
+**English**
+- Added unified HUD extension support for the [STS2 AI Teammate (`Sts2AiTeammate`)](https://github.com/lithegreat/sts2-ai-teammate) add-on: when installed together, both mods share a single HUD panel (including Compact mode sync and co-install safe hooks) with zero duplicate DLLs or models; zero visual change when used standalone.
+
+### 开发者变更
+- 共享核心抽离至独立子模块 `third_party/sts2-ai-core`（`lithegreat/sts2-ai-core`）：`Sts2Rl.Inference`、`Sts2Rl.SpireObs`（含 `HudTheme`、`InkFrame`、`HudExtensionRegistry`、`SpireUxBanHelper`、`CombatDecision.EnumerateForSeat`）、`Sts2Rl.PeAudit` 与 `third_party/spire-advisor`。
+- `SpireObsBridge` 新增幂等 `EnsureObsHooksInstalled()` 与多提供者 `RegisterRunContextProvider()`；`AiModOverlay` 挂载 `HudExtensionRegistry` 扩展槽并转发 `OnHostCompactChanged`。
+
 ## [0.3.4-rc.1] - 2026-12-28
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
