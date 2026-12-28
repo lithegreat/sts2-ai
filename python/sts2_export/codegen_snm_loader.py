@@ -1,7 +1,7 @@
 """Generate C# ``*Data`` classes and ``Load*()`` helpers for SpireNet ``.snm`` side-modules.
 
 Eliminates manual boilerplate copying between ``export_spirenet.py`` and
-``src/Sts2Rl.Inference/SpireNet/SpireNetModel.V22*.cs`` (and cuts token usage
+``third_party/sts2-ai-core/src/Sts2Rl.Inference/SpireNet/SpireNetModel.V22*.cs`` (and cuts token usage
 when porting new upstream SpireNet control/detail modules).
 
 Examples:
@@ -14,7 +14,7 @@ Examples:
         --module silent_control_v1 \\
         --dec-prefix sc1. \\
         --tensor-prefix silent_control_v1. \\
-        --output src/Sts2Rl.Inference/SpireNet/SpireNetModel.SilentV1.g.cs
+        --output third_party/sts2-ai-core/src/Sts2Rl.Inference/SpireNet/SpireNetModel.SilentV1.g.cs
 """
 from __future__ import annotations
 

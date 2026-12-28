@@ -160,7 +160,8 @@ def check_ux_guard_tables() -> list[str]:
     actual = UX_TABLES_OUTPUT.read_text(encoding="utf-8").replace("\r\n", "\n")
     if actual != expected:
         return [
-            "src/Sts2Rl.Inference/UxGuardTables.g.cs drifted from third_party/spire-advisor/server/ux_guard.py. "
+            f"{UX_TABLES_OUTPUT.relative_to(REPO_ROOT).as_posix()} drifted from "
+            f"{UX_GUARD_SOURCE.relative_to(REPO_ROOT).as_posix()}. "
             "Run: python -m sts2_export.codegen_ux_guard"
         ]
     return []
@@ -174,13 +175,13 @@ def check_linked_files() -> list[str]:
     for rel_up, link_rel in linked:
         up_path = ADVISOR_MOD / rel_up
         if not up_path.is_file():
-            issues.append(f"Linked upstream file missing: third_party/spire-advisor/mod/{rel_up}")
+            issues.append(f"Linked upstream file missing: {(ADVISOR_MOD / rel_up).relative_to(REPO_ROOT).as_posix()}")
         if not link_rel:
             issues.append(f"Linked <Compile Include='$(SpireAdvisorModDir){rel_up}'> missing Link attribute")
             continue
         local_dup = SPIRE_OBS_DIR / link_rel
         if local_dup.exists():
-            issues.append(f"Duplicate local file exists alongside linked upstream file: src/Sts2Rl.SpireObs/{link_rel}")
+            issues.append(f"Duplicate local file exists alongside linked upstream file: {local_dup.relative_to(REPO_ROOT).as_posix()}")
     return issues
 
 
@@ -197,11 +198,11 @@ def check_patches() -> list[str]:
             issues.append(f"File is both directly linked and patched: {patch.source}")
         up_path = ADVISOR_MOD / patch.source
         if not up_path.is_file():
-            issues.append(f"Patched upstream file missing: third_party/spire-advisor/mod/{patch.source}")
+            issues.append(f"Patched upstream file missing: {up_path.relative_to(REPO_ROOT).as_posix()}")
             continue
         local_dup = SPIRE_OBS_DIR / patch.link
         if local_dup.exists():
-            issues.append(f"Duplicate local file exists alongside patched upstream file: src/Sts2Rl.SpireObs/{patch.link}")
+            issues.append(f"Duplicate local file exists alongside patched upstream file: {local_dup.relative_to(REPO_ROOT).as_posix()}")
         try:
             patched = apply_patch_text(up_path.read_text(encoding="utf-8"), patch)
         except ValueError as exc:
@@ -244,7 +245,7 @@ def check_local_overrides() -> list[str]:
             leftovers = sorted(p.relative_to(SPIRE_OBS_DIR).as_posix() for p in local_root.rglob("*.cs"))
             if leftovers:
                 issues.append(
-                    f"Unexpected local override(s) under src/Sts2Rl.SpireObs/{sub}/ "
+                    f"Unexpected local override(s) under {local_root.relative_to(REPO_ROOT).as_posix()}/ "
                     f"(should be linked or patched via upstream_patches.xml): {leftovers}"
                 )
 
@@ -261,7 +262,7 @@ def check_local_overrides() -> list[str]:
             up_file = up_root / rel
             if up_file.is_file() and filecmp.cmp(local_file, up_file, shallow=False):
                 issues.append(
-                    f"Local override src/Sts2Rl.SpireObs/{sub}/{rel.as_posix()} is identical to upstream "
+                    f"Local override {local_file.relative_to(REPO_ROOT).as_posix()} is identical to upstream "
                     "and should be linked in Sts2Rl.SpireObs.csproj"
                 )
     return issues

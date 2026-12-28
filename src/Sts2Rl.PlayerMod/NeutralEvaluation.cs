@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Godot;
 using MegaCrit.Sts2.Core.Combat;
@@ -34,6 +35,7 @@ internal sealed class NeutralEvaluation
     private ulong _optionState;
     private readonly Dictionary<string, float> _wins = new(StringComparer.Ordinal);
     private (string[] Keys, Task<float[]> Task)? _optionJob;
+    private CancellationTokenSource? _optionCts;
     private string _lastError = string.Empty;
 
     /// <summary>
@@ -85,20 +87,27 @@ internal sealed class NeutralEvaluation
 
             if (state != _optionState)
             {
+                CancelOptionJob();
                 _optionState = state;
                 _wins.Clear();
-                _optionJob = null;
             }
             if (_optionJob is { Task.IsCompleted: true } option)
             {
                 _optionJob = null;
-                if (!option.Task.IsCompletedSuccessfully)
+                if (option.Task.IsCanceled)
                 {
-                    LogFailure(option.Task.Exception?.GetBaseException() ?? new TaskCanceledException(option.Task));
+                    // Superseded by a screen transition; leave cached wins untouched.
                 }
-                for (int i = 0; i < option.Keys.Length; i++)
+                else
                 {
-                    _wins[option.Keys[i]] = option.Task.IsCompletedSuccessfully ? option.Task.Result[i] : float.NaN;
+                    if (!option.Task.IsCompletedSuccessfully)
+                    {
+                        LogFailure(option.Task.Exception?.GetBaseException() ?? new TaskCanceledException(option.Task));
+                    }
+                    for (int i = 0; i < option.Keys.Length; i++)
+                    {
+                        _wins[option.Keys[i]] = option.Task.IsCompletedSuccessfully ? option.Task.Result[i] : float.NaN;
+                    }
                 }
             }
 
@@ -143,8 +152,20 @@ internal sealed class NeutralEvaluation
                 }
                 if (keys.Count > 0)
                 {
+                    CancelOptionJob();
+                    var cts = new CancellationTokenSource();
+                    CancellationToken ct = cts.Token;
+                    _optionCts = cts;
                     _optionJob = (keys.ToArray(), Task.Run(() =>
-                        frames.Select(f => model.Predict(SpireNetFrame.Parse(f)).WinProbability).ToArray()));
+                    {
+                        float[] results = new float[frames.Count];
+                        for (int i = 0; i < frames.Count; i++)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            results[i] = model.Predict(SpireNetFrame.Parse(frames[i])).WinProbability;
+                        }
+                        return results;
+                    }, ct));
                 }
             }
             return new View(current, state, Deltas(forecasts, current), combat);
@@ -168,14 +189,25 @@ internal sealed class NeutralEvaluation
     private static IEnumerable<WhatIfChange> Changes(ActionForecast forecast) =>
         forecast.Always is { } always ? forecast.Outcomes.Prepend(always) : forecast.Outcomes;
 
+    private void CancelOptionJob()
+    {
+        if (_optionCts != null)
+        {
+            try { _optionCts.Cancel(); } catch { }
+            _optionCts.Dispose();
+            _optionCts = null;
+        }
+        _optionJob = null;
+    }
+
     public void Reset()
     {
+        CancelOptionJob();
         _model = null;
         _current = null;
         _currentJob = null;
         _optionState = 0;
         _wins.Clear();
-        _optionJob = null;
     }
 
     // Rounded win rates on both sides, so the number on screen plus the delta is the one shown afterwards.

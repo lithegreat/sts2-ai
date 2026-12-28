@@ -1,11 +1,11 @@
-"""Generate C# ``UxGuardTables.g.cs`` directly from ``third_party/spire-advisor/server/ux_guard.py``.
+"""Generate C# ``UxGuardTables.g.cs`` directly from ``third_party/sts2-ai-core/third_party/spire-advisor/server/ux_guard.py``.
 
 Keeps pure-.NET 9 UXGuard constant tables (potion discard rules, event option keys,
 reward relic ordering sets, unsafe event options) strictly in sync with upstream
 SpireAdvisor without hand-copying string sets.
 
 Usage:
-    python -m sts2_export.codegen_ux_guard          # regenerate src/Sts2Rl.Inference/UxGuardTables.g.cs
+    python -m sts2_export.codegen_ux_guard          # regenerate third_party/sts2-ai-core/src/Sts2Rl.Inference/UxGuardTables.g.cs
     python -m sts2_export.codegen_ux_guard --check  # fail if generated output differs
 """
 from __future__ import annotations

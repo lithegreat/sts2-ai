@@ -88,7 +88,7 @@ public sealed class AiModOverlay
     private readonly Label _recHintLabel;
     private readonly Label _footerLabel;
     private readonly VBoxContainer _extensionBox;
-    private readonly Dictionary<string, Control> _mountedExtensions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (IHostHudExtension Extension, Control Control)> _mountedExtensions = new(StringComparer.Ordinal);
     private readonly ActionRowView[] _actionRows = new ActionRowView[MaxRecommendations];
 
     private readonly List<PanelContainer> _badgePool = new();
@@ -542,7 +542,11 @@ public sealed class AiModOverlay
         UpdateHeader(AiModMode.Advisor, 0.45f, s.StatusWaiting);
         SyncExtensions();
         HudExtensionRegistry.Changed += OnExtensionsChanged;
-        _layer.TreeExiting += () => HudExtensionRegistry.Changed -= OnExtensionsChanged;
+        _layer.TreeExiting += () =>
+        {
+            HudExtensionRegistry.Changed -= OnExtensionsChanged;
+            _mountedExtensions.Clear();
+        };
         ApplyStyle();
 
         try
@@ -756,7 +760,7 @@ public sealed class AiModOverlay
 
         foreach (IHostHudExtension ext in HudExtensionRegistry.Snapshot())
         {
-            ext.OnHostThemeChanged(style, _activeLang);
+            NotifyExtensionThemeSafe(ext, style, _activeLang);
         }
         _bodyMargin.AddThemeConstantOverride("margin_bottom", mBottom);
 
@@ -912,6 +916,30 @@ public sealed class AiModOverlay
         Callable.From(SyncExtensions).CallDeferred();
     }
 
+    private static void NotifyExtensionThemeSafe(IHostHudExtension ext, HudStyle style, string language)
+    {
+        try
+        {
+            ext.OnHostThemeChanged(style, language);
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"[Sts2AiAutoPlay] Extension '{ext.Id}' OnHostThemeChanged failed: {ex.Message}");
+        }
+    }
+
+    private static void NotifyExtensionCompactSafe(IHostHudExtension ext, bool compact)
+    {
+        try
+        {
+            ext.OnHostCompactChanged(compact);
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"[Sts2AiAutoPlay] Extension '{ext.Id}' OnHostCompactChanged failed: {ex.Message}");
+        }
+    }
+
     private void SyncExtensions()
     {
         if (!IsValid || !GodotObject.IsInstanceValid(_extensionBox))
@@ -924,27 +952,47 @@ public sealed class AiModOverlay
         {
             IHostHudExtension ext = current[i];
             liveIds.Add(ext.Id);
-            if (_mountedExtensions.TryGetValue(ext.Id, out Control? existing) && GodotObject.IsInstanceValid(existing))
+            if (_mountedExtensions.TryGetValue(ext.Id, out (IHostHudExtension Extension, Control Control) mounted)
+                && GodotObject.IsInstanceValid(mounted.Control))
             {
-                ext.OnHostThemeChanged(ActiveStyle, _activeLang);
-                ext.OnHostCompactChanged(_prefs.Compact);
+                if (ReferenceEquals(mounted.Extension, ext))
+                {
+                    NotifyExtensionThemeSafe(ext, ActiveStyle, _activeLang);
+                    NotifyExtensionCompactSafe(ext, _prefs.Compact);
+                    continue;
+                }
+                // Extension instance was hot-replaced under the same Id: tear down the old control cleanly.
+                mounted.Control.QueueFree();
+                _mountedExtensions.Remove(ext.Id);
+            }
+            Control? ctrl;
+            try
+            {
+                ctrl = ext.BuildControl();
+            }
+            catch (Exception ex)
+            {
+                GD.PrintErr($"[Sts2AiAutoPlay] Extension '{ext.Id}' BuildControl failed: {ex.Message}");
                 continue;
             }
-            Control ctrl = ext.BuildControl();
-            _mountedExtensions[ext.Id] = ctrl;
+            if (ctrl == null)
+            {
+                continue;
+            }
+            _mountedExtensions[ext.Id] = (ext, ctrl);
             _extensionBox.AddChild(ctrl);
-            ext.OnHostThemeChanged(ActiveStyle, _activeLang);
-            ext.OnHostCompactChanged(_prefs.Compact);
+            NotifyExtensionThemeSafe(ext, ActiveStyle, _activeLang);
+            NotifyExtensionCompactSafe(ext, _prefs.Compact);
         }
 
         var stale = new List<string>();
-        foreach (KeyValuePair<string, Control> kv in _mountedExtensions)
+        foreach (KeyValuePair<string, (IHostHudExtension Extension, Control Control)> kv in _mountedExtensions)
         {
             if (!liveIds.Contains(kv.Key))
             {
-                if (GodotObject.IsInstanceValid(kv.Value))
+                if (GodotObject.IsInstanceValid(kv.Value.Control))
                 {
-                    kv.Value.QueueFree();
+                    kv.Value.Control.QueueFree();
                 }
                 stale.Add(kv.Key);
             }
@@ -1024,7 +1072,7 @@ public sealed class AiModOverlay
 
         foreach (IHostHudExtension ext in HudExtensionRegistry.Snapshot())
         {
-            ext.OnHostCompactChanged(_prefs.Compact);
+            NotifyExtensionCompactSafe(ext, _prefs.Compact);
         }
         SyncExtensionBoxVisibility();
         _footerLabel.Visible = full;

@@ -299,3 +299,56 @@ def test_launch_local_coop_builds_expected_2p_and_4p_specs(tmp_path: Path) -> No
     if coop.IS_WSL:
         wsl_env = coop._with_wslenv({"SteamAppId": "2868840"}, base_wslenv="FOO/p")
         assert wsl_env["WSLENV"] == "FOO/p:SteamAppId"
+
+
+def test_check_teammate_compat_validates_host_and_catches_addon_drift(tmp_path: Path) -> None:
+    import check_teammate_compat as compat
+
+    assert compat.check_host_contracts(REPO_ROOT) == []
+    assert compat.semver_gte("0.3.4", "0.3.4")
+    assert compat.semver_gte("0.3.4", "0.3.4-rc.2")
+    assert not compat.semver_gte("0.3.4-rc.2", "0.3.4")
+
+    # Build a synthetic valid Teammate checkout and verify pass + targeted failure detection.
+    tm = tmp_path / "tm"
+    src = tm / "src/Sts2AiTeammate"
+    src.mkdir(parents=True)
+    host_manifest = json.loads((REPO_ROOT / "src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json").read_text(encoding="utf-8"))
+    (src / "Sts2AiTeammate.json").write_text(json.dumps({
+        "id": "Sts2AiTeammate",
+        "version": "0.1.1",
+        "min_game_version": host_manifest["min_game_version"],
+        "dependencies": [{"id": "Sts2AiAutoPlay", "min_version": host_manifest["version"]}],
+    }), encoding="utf-8")
+    (src / "Sts2AiTeammate.csproj").write_text(
+        "<Project><ItemGroup>"
+        '<ProjectReference Include="x\\Sts2Rl.Inference.csproj"><Private>false</Private></ProjectReference>'
+        '<ProjectReference Include="x\\Sts2Rl.SpireObs.csproj"><Private>false</Private></ProjectReference>'
+        "</ItemGroup></Project>",
+        encoding="utf-8",
+    )
+    (src / "AiTeammateMod.cs").write_text(
+        "EnsureObsHooksInstalled(); RegisterRunContextProvider(); HudExtensionRegistry.Register(this);",
+        encoding="utf-8",
+    )
+    errors, _ = compat.check_teammate_repo(tm, repo_root=REPO_ROOT)
+    assert errors == []
+
+    # Missing <Private>false</Private> or incompatible min_version must fail.
+    (src / "Sts2AiTeammate.csproj").write_text(
+        "<Project><ItemGroup>"
+        '<ProjectReference Include="x\\Sts2Rl.Inference.csproj" />'
+        '<ProjectReference Include="x\\Sts2Rl.SpireObs.csproj"><Private>false</Private></ProjectReference>'
+        "</ItemGroup></Project>",
+        encoding="utf-8",
+    )
+    (src / "Sts2AiTeammate.json").write_text(json.dumps({
+        "id": "Sts2AiTeammate",
+        "version": "0.1.1",
+        "min_game_version": host_manifest["min_game_version"],
+        "dependencies": [{"id": "Sts2AiAutoPlay", "min_version": "9.9.9"}],
+    }), encoding="utf-8")
+    bad_errors, _ = compat.check_teammate_repo(tm, repo_root=REPO_ROOT)
+    assert any("Version mismatch" in e for e in bad_errors)
+    assert any("Private>false" in e for e in bad_errors)
+

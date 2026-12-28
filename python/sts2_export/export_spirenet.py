@@ -172,7 +172,7 @@ def export_spirenet_checkpoint(
         if raw_mc.get(mod_flag, False):
             raise ValueError(
                 f"Checkpoint {checkpoint_path.name} enables '{mod_flag}', which is not yet supported by SNM1. "
-                "Port this module to export_spirenet.py and src/Sts2Rl.Inference/SpireNet/ before exporting."
+                "Port this module to export_spirenet.py and third_party/sts2-ai-core/src/Sts2Rl.Inference/SpireNet/ before exporting."
             )
 
     if int(extra.get("vocab_hash", vocab.hash)) != vocab.hash:

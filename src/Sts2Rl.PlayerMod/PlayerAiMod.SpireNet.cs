@@ -40,9 +40,6 @@ public static partial class PlayerAiMod
         public bool Unblocked { get; set; }
     }
 
-    private static readonly Dictionary<string, SpireNetModel> SnmCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<string, Task<SpireNetModel>> SnmLoads = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<string, string> SnmLoadErrors = new(StringComparer.OrdinalIgnoreCase);
     private static readonly SpireNetCycleGuard SpireCycleGuard = new();
     private static readonly SpireNetPredictionCache SpirePredictionCache = new();
     private static readonly CoopYieldGuard CoopYield = new();
@@ -82,11 +79,13 @@ public static partial class PlayerAiMod
 
             string? engLocJson = storage.ReadModFolderText("data/spirenet/fair-localization-eng.json");
 
-            // Resolve catalog hash from any bundled .snm model if present, else fall back to v0.114.0 catalog hash.
+            // Resolve catalog hash from any bundled .snm header without eagerly unpacking a full model on startup.
             int catalogHash = -1799481386;
-            if (TrySwitchSpireNetModel("IRONCLAD", wait: true) || TrySwitchSpireNetModel(null, wait: true))
+            int initialResetFlags = FrameSource.ResetFlags;
+            if (TryPeekAnyBundledSnmHeader(storage, out int headerCatalogHash, out int headerResetFlags))
             {
-                catalogHash = _activeSnm!.CatalogHash;
+                catalogHash = headerCatalogHash;
+                initialResetFlags = headerResetFlags;
             }
 
             if (!_spireHooksInstalled)
@@ -96,12 +95,8 @@ public static partial class PlayerAiMod
                 _spireHooksInstalled = true;
             }
 
-            _spireFrameSource = new FrameSource(spireVocabJson, catalogHash, engLocJson, FrameSource.ResetFlags);
+            _spireFrameSource = new FrameSource(spireVocabJson, catalogHash, engLocJson, initialResetFlags);
             _spireScanner = new Scanner(_spireFrameSource);
-            if (_activeSnm != null)
-            {
-                _spireFrameSource.SetResetFlags(_activeSnm.ResetFlags);
-            }
             GD.Print($"[Sts2AiAutoPlay] SpireNet pure-.NET engine ready (vocab=0x{unchecked((uint)_spireFrameSource.Vocab.Hash):X8}, rf={_spireFrameSource.EffectiveResetFlags}, drawHooks={DrawKnowledgeTracker.IsFullyInstalled})");
             DebugLog.Print("Debug logging is enabled");
         }
@@ -113,8 +108,74 @@ public static partial class PlayerAiMod
         }
     }
 
+    private static readonly string?[] KnownModelProbeKeys =
+        { "IRONCLAD", "SILENT", "DEFECT", "REGENT", "NECROBINDER", "FOOL", null };
+
+    private static bool TryResolveAnySnm(ModStorage storage, out string relPath, out bool fromUserData)
+    {
+        foreach (string? key in KnownModelProbeKeys)
+        {
+            (string? userPath, _) = CharacterModelResolver.ResolveSnm(name => storage.Exists(name), key);
+            if (!string.IsNullOrEmpty(userPath))
+            {
+                relPath = userPath;
+                fromUserData = true;
+                return true;
+            }
+            (string? modPath, _) = CharacterModelResolver.ResolveSnm(name => storage.ModFolderFileExists(name), key);
+            if (!string.IsNullOrEmpty(modPath))
+            {
+                relPath = modPath;
+                fromUserData = false;
+                return true;
+            }
+        }
+        (string? userCoop, _) = CharacterModelResolver.ResolveCoopSnm(name => storage.Exists(name), null);
+        if (!string.IsNullOrEmpty(userCoop))
+        {
+            relPath = userCoop;
+            fromUserData = true;
+            return true;
+        }
+        (string? modCoop, _) = CharacterModelResolver.ResolveCoopSnm(name => storage.ModFolderFileExists(name), null);
+        if (!string.IsNullOrEmpty(modCoop))
+        {
+            relPath = modCoop;
+            fromUserData = false;
+            return true;
+        }
+        relPath = string.Empty;
+        fromUserData = false;
+        return false;
+    }
+
+    private static bool TryPeekAnyBundledSnmHeader(ModStorage storage, out int catalogHash, out int resetFlags)
+    {
+        catalogHash = 0;
+        resetFlags = FrameSource.ResetFlags;
+        if (!TryResolveAnySnm(storage, out string relPath, out bool fromUserData))
+        {
+            return false;
+        }
+        byte[]? bytes = fromUserData ? storage.ReadBytes(relPath) : storage.ReadModFolderBytes(relPath);
+        if (bytes == null || !SharedSnmModelCache.TryPeekHeader(bytes, out SnmHeaderInfo header))
+        {
+            return false;
+        }
+        catalogHash = header.CatalogHash;
+        if (header.ResetFlags != 0)
+        {
+            resetFlags = header.ResetFlags;
+        }
+        return true;
+    }
+
     private static bool HasAnySpireNetModel(ModStorage storage)
     {
+        if (TryResolveAnySnm(storage, out _, out _))
+        {
+            return true;
+        }
         foreach (string entry in storage.ListModFolder())
         {
             if (entry.EndsWith(".snm", StringComparison.OrdinalIgnoreCase))
@@ -172,59 +233,37 @@ public static partial class PlayerAiMod
             return false;
         }
 
-        string cacheKey = (fromUserData ? "user:" : "mod:") + relPath;
+        string cacheKey = SharedSnmModelCache.MakeKey(ModId, fromUserData, relPath);
         if (_activeSnm != null && string.Equals(_activeSnmKey, cacheKey, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
-        if (SnmLoadErrors.TryGetValue(cacheKey, out string? cachedError))
+
+        long nowMs = Stopwatch.GetTimestamp() * 1000L / Stopwatch.Frequency;
+        SnmLoadState state = SharedSnmModelCache.TryGetOrStartLoad(
+            cacheKey,
+            () => fromUserData ? storage.ReadBytes(relPath) : storage.ReadModFolderBytes(relPath),
+            out SpireNetModel? cached,
+            out string loadErr,
+            wait: wait,
+            nowMs: nowMs);
+        if (state == SnmLoadState.Pending)
         {
-            _snmLoadError = cachedError;
             return false;
         }
-
-        try
+        if (state != SnmLoadState.Ready || cached == null)
         {
-            if (!SnmCache.TryGetValue(cacheKey, out SpireNetModel? cached))
-            {
-                if (!SnmLoads.TryGetValue(cacheKey, out Task<SpireNetModel>? load))
-                {
-                    byte[]? bytes = fromUserData
-                        ? storage.ReadBytes(relPath)
-                        : storage.ReadModFolderBytes(relPath);
-                    if (bytes == null || bytes.Length == 0)
-                    {
-                        _snmLoadError = $"Failed loading SpireNet {displayName}: empty model file";
-                        SnmLoadErrors[cacheKey] = _snmLoadError;
-                        GD.PrintErr($"[Sts2AiAutoPlay] {_snmLoadError}");
-                        return false;
-                    }
-                    load = Task.Run(() => SpireNetModel.LoadFromBytes(bytes));
-                    SnmLoads[cacheKey] = load;
-                }
-                if (!wait && !load.IsCompleted)
-                {
-                    return false;
-                }
-                SnmLoads.Remove(cacheKey);
-                cached = load.GetAwaiter().GetResult();
-                SnmCache[cacheKey] = cached;
-            }
-
-            _activeSnm = cached;
-            _activeSnmKey = cacheKey;
-            _activeSnmTag = $"SpireNet:{displayName}";
-            _spireFrameSource?.SetResetFlags(cached.ResetFlags);
-            GD.Print($"[Sts2AiAutoPlay] Active SpireNet model -> {displayName} (char={characterKey ?? "default"}, d={cached.DModel}, layers={cached.NLayers}, rf={cached.ResetFlags})");
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _snmLoadError = $"Failed loading SpireNet {displayName}: {ex.Message}";
-            SnmLoadErrors[cacheKey] = _snmLoadError;
+            _snmLoadError = $"Failed loading SpireNet {displayName}: {loadErr}";
             GD.PrintErr($"[Sts2AiAutoPlay] {_snmLoadError}");
             return false;
         }
+
+        _activeSnm = cached;
+        _activeSnmKey = cacheKey;
+        _activeSnmTag = $"SpireNet:{displayName}";
+        _spireFrameSource?.SetResetFlags(cached.ResetFlags);
+        GD.Print($"[Sts2AiAutoPlay] Active SpireNet model -> {displayName} (char={characterKey ?? "default"}, d={cached.DModel}, layers={cached.NLayers}, rf={cached.ResetFlags})");
+        return true;
     }
 
     private static void ResetSpireNetRunState()

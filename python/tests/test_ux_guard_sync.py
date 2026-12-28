@@ -1,14 +1,14 @@
 """Verify upstream SpireAdvisor reuse & anti-drift invariants:
-1. UxGuardTables.g.cs stays byte-for-byte synced with third_party/spire-advisor/server/ux_guard.py.
+1. UxGuardTables.g.cs stays byte-for-byte synced with third_party/sts2-ai-core/third_party/spire-advisor/server/ux_guard.py.
 2. Every upstream C# file linked by Sts2Rl.SpireObs.csproj exists and has no duplicate local copy.
-3. Every compile-time patch in src/Sts2Rl.SpireObs/upstream_patches.xml matches uniquely, has no duplicate
+3. Every compile-time patch in third_party/sts2-ai-core/src/Sts2Rl.SpireObs/upstream_patches.xml matches uniquely, has no duplicate
    local copy, and yields PE-audit-clean C# source.
-4. Every .cs file under third_party/spire-advisor/mod/HostSrc/ is linked, patched, or explicitly ignored.
+4. Every .cs file under third_party/sts2-ai-core/third_party/spire-advisor/mod/HostSrc/ is linked, patched, or explicitly ignored.
 5. No local override duplicates upstream (and HostSrc/ + Game/ have zero local override copies).
 6. Every remaining genuine local override + ux_guard.py matches its reviewed upstream SHA-256 baseline
-   in schemas/spirenet/spire_advisor_sync.json.
+   in third_party/sts2-ai-core/schemas/spirenet/spire_advisor_sync.json.
 7. GameAssemblies.PinnedVersion in SpireAdvisorShims.cs matches upstream GameAssemblies.cs.
-8. spire_advisor_sync.json integrated_commit matches third_party/spire-advisor HEAD.
+8. spire_advisor_sync.json integrated_commit matches third_party/sts2-ai-core/third_party/spire-advisor HEAD.
 """
 from __future__ import annotations
 

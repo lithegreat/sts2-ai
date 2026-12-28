@@ -33,8 +33,10 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Run Sts2Rl.Tests (Release)
-        run: dotnet run --project tests/Sts2Rl.Tests/Sts2Rl.Tests.csproj --configuration Release
+      - name: Run Sts2Rl.Tests & Core ABI Contract Tests (Release)
+        run: |
+          dotnet run --project third_party/sts2-ai-core/tests/Sts2Rl.Core.Tests/Sts2Rl.Core.Tests.csproj --configuration Release
+          dotnet run --project tests/Sts2Rl.Tests/Sts2Rl.Tests.csproj --configuration Release
 
   python-and-manifests:
     name: Python Tests & Manifest Validation
@@ -58,19 +60,34 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install test dependencies (CPU torch)
+      - name: Install test dependencies (pinned from uv.lock, CPU torch)
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install pytest numpy mkdocs-material mkdocs-static-i18n
-          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python - <<'PY'
+          import subprocess, sys, tomllib
+          from pathlib import Path
+
+          lock = tomllib.loads(Path("uv.lock").read_text(encoding="utf-8"))
+          pkgs = {p["name"]: p["version"] for p in lock["package"]}
+          pinned = [f"{k}=={pkgs[k]}" for k in ("pytest", "numpy", "mkdocs-material", "mkdocs-static-i18n")]
+          torch_ver = pkgs["torch"].split("+", 1)[0]
+          subprocess.run([sys.executable, "-m", "pip", "install", "--upgrade", "pip"], check=True)
+          subprocess.run([sys.executable, "-m", "pip", "install", *pinned], check=True)
+          subprocess.run(
+              [sys.executable, "-m", "pip", "install", f"torch=={torch_ver}",
+               "--index-url", "https://download.pytorch.org/whl/cpu"],
+              check=True,
+          )
+          PY
 
       # Parity tests are not run here: they need local model weights.
       - name: Run Python unit tests
         working-directory: python
         run: python -m pytest -q --ignore=tests/test_spirenet_parity.py
 
-      - name: Verify player docs sync and build MkDocs site
+      - name: Verify SpireAdvisor sync, cross-mod compatibility, player docs sync, and MkDocs build
         run: |
+          python scripts/sync_spire_advisor.py --check
+          python scripts/check_teammate_compat.py
           python scripts/sync_docs_site.py --check
           mkdocs build --strict
 

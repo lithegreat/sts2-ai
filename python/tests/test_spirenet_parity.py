@@ -472,9 +472,11 @@ V22_MODELS = [
 @pytest.mark.skipif(not (V22_DIR / V22_MODELS[0][1]).exists(), reason="Requires local v2.2 checkpoint")
 def test_export_does_not_depend_on_caller_localization_env(tmp_path: Path) -> None:
     """The packaging script sets no SPIREHOST_LOCALIZATION; its export must match a training-like one."""
+    from sts2_export import DEFAULT_LOC_JSON
+
     clean = {k: v for k, v in os.environ.items() if k not in ("SPIREHOST_LOCALIZATION", "SPIREHOST_GAME_DIR")}
     clean["PYTHONPATH"] = str(REPO_ROOT / "python")
-    loc = {**clean, "SPIREHOST_LOCALIZATION": str(REPO_ROOT / "schemas" / "spirenet" / "fair-localization-eng.json")}
+    loc = {**clean, "SPIREHOST_LOCALIZATION": str(DEFAULT_LOC_JSON)}
     outputs = []
     for name, env in (("clean", clean), ("loc", loc)):
         out = tmp_path / f"{name}.snm"
