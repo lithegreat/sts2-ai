@@ -99,11 +99,89 @@ def test_advisor_upstream_check_opens_deduped_release_and_commit_issues(
 def test_prerelease_stays_off_the_workshop_unless_asked(capsys: pytest.CaptureFixture[str]) -> None:
     import release
 
-    release.main(["--version", "9.9.9-rc.1", "--push", "--dry-run"])
+    release.main(["--version", "9.9.9-rc.1", "--push", "--dry-run", "--skip-git-checks"])
     default = capsys.readouterr().out
     assert not any(step in default for step in ("ModUploader", "sync_workshop_i18n", "visibility"))
-    release.main(["--version", "9.9.9-rc.1", "--push", "--dry-run", "--workshop"])
+    release.main(["--version", "9.9.9-rc.1", "--push", "--dry-run", "--skip-git-checks", "--workshop"])
     assert "ModUploader" in capsys.readouterr().out
+
+
+def test_release_requires_a_pushed_main_with_green_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    import release
+
+    state = {"branch": "main", "remote": "abc", "conclusion": "success"}
+
+    def fake_capture(command: list[str], **_kwargs) -> str:
+        if command[:2] == ["git", "rev-parse"]:
+            return state["branch"] if "--abbrev-ref" in command else "abc"
+        if command[:2] == ["git", "ls-remote"]:
+            return f"{state['remote']}\trefs/heads/main\n"
+        return json.dumps([{"status": "completed", "conclusion": state["conclusion"]}])
+
+    monkeypatch.setattr(release, "capture", fake_capture)
+    assert release.git_problems() == []
+    for key, bad, expected in (
+        ("conclusion", "failure", "CI"), ("remote", "def", "origin/main"), ("branch", "topic", "topic")
+    ):
+        state[key] = bad
+        assert expected in release.git_problems()[0]
+
+
+def test_failed_packaging_leaves_no_tag_and_restores_the_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import release
+    from release_common import ScriptError
+
+    manifest, workshop = tmp_path / "manifest.json", tmp_path / "workshop.json"
+    manifest.write_text('{"version": "1.0.0"}', encoding="utf-8")
+    workshop.write_text('{"visibility": "public"}', encoding="utf-8")
+    ran: list[list] = []
+    monkeypatch.setattr(release, "MANIFEST", manifest)
+    monkeypatch.setattr(release, "WORKSHOP_JSON", workshop)
+    monkeypatch.setattr(release, "capture", lambda *_args, **_kwargs: "")
+    monkeypatch.setattr(release, "run", lambda command, **_: ran.append(command))
+    monkeypatch.setattr(release, "release_note_problems", lambda _version: [])
+
+    def broken_build(*_args) -> None:
+        assert json.loads(manifest.read_text(encoding="utf-8"))["version"] == "9.9.9-rc.1"
+        raise ScriptError("build failed")
+
+    monkeypatch.setattr(release.package_player_mod, "package_archived_release", broken_build)
+    with pytest.raises(ScriptError, match="build failed"):
+        release.main(["--version", "9.9.9-rc.1", "--push", "--skip-git-checks"])
+    assert ran == []
+    assert manifest.read_text(encoding="utf-8") == '{"version": "1.0.0"}'
+
+
+def test_release_archives_the_models_it_ships(tmp_path: Path) -> None:
+    from sts2_export.model_release import archive_release, file_sha256, load_release
+
+    run_dir = tmp_path / "runs" / "coop"
+    (run_dir / "ckpt").mkdir(parents=True)
+    (run_dir / "configs").mkdir()
+    best = run_dir / "ckpt" / "best.pt"
+    best.write_bytes(b"released weights")
+    (run_dir / "configs" / "old.json").write_text("used", encoding="utf-8")
+    (run_dir / "configs" / "new.json").write_text("prepared later", encoding="utf-8")
+    (run_dir / "config_history.jsonl").write_text(
+        "".join(json.dumps({"event": "config_prepared", "t": t, "config_hash": name}) + "\n"
+                for t, name in ((0, "old"), (best.stat().st_mtime + 60, "new"))),
+        encoding="utf-8",
+    )
+    pin = tmp_path / "universal_release.json"
+    pin.write_text(json.dumps({"sha256": "pinned"}), encoding="utf-8")
+    release = {
+        "coop": {"checkpoint": str(best), "sha256": file_sha256(best), "updates": 7},
+        "coop_2p": None,
+    }
+
+    archived = archive_release(release, tmp_path / "models", "v1.0.0", pin)
+    best.write_bytes(b"the next best model")
+
+    copy = Path(load_release(archived, tmp_path, pin)["coop"]["checkpoint"])
+    assert copy.read_bytes() == b"released weights"
+    assert (copy.parent / "config.json").read_text(encoding="utf-8") == "used"
 
 
 @pytest.mark.parametrize("skipped", ["--no-workshop", "--no-i18n"])

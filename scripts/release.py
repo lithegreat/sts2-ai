@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Bump the version, tag, push, and publish to GitHub Releases and the Steam Workshop."""
+"""Check, package, tag, push, and publish to GitHub Releases and the Steam Workshop."""
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
+import sys
 import time
 from pathlib import Path
 
 import package_player_mod
+import sync_docs_site
 import sync_workshop_i18n
 from release_common import (
     IS_WINDOWS, IS_WSL, REPO_ROOT, ScriptError, capture, copy_files, make_zip, read_json, run, run_script,
@@ -21,6 +24,7 @@ CHANGELOG = REPO_ROOT / "CHANGELOG.md"
 WORKSHOP_DIR = package_player_mod.DEFAULT_WORKSHOP_DIR
 UPLOADER_PLACES = (".tools/sts2-mod-uploader", ".tools", "runtime/tools")
 RELEASE_WAIT_S = 600
+RELEASE_BRANCH = "main"
 
 
 def find_uploader(explicit: Path | None) -> Path:
@@ -67,9 +71,40 @@ def wait_for_release(tag: str) -> bool:
     return True
 
 
-def commit_and_tag(tag: str, change_note: str, has_changelog_entry: bool) -> None:
-    files = [MANIFEST, WORKSHOP_JSON, *([CHANGELOG] if has_changelog_entry else [])]
-    run(["git", "add", "--", *files])
+def release_note_problems(version: str) -> list[str]:
+    """The CHANGELOG section for this version, and player docs generated from the current CHANGELOG."""
+    text = CHANGELOG.read_text(encoding="utf-8-sig")
+    problems = []
+    if not re.search(rf"^## \[{re.escape(version)}\]", text, re.MULTILINE):
+        problems.append(f"CHANGELOG.md has no '## [{version}]' section.")
+    elif "-" not in version and version not in [
+        entry.version for entry in sync_docs_site.parse_player_changelog(text, max_releases=sys.maxsize)
+    ]:
+        problems.append(f"The CHANGELOG.md section for {version} has no player-facing 中文 / English notes.")
+    return problems + sync_docs_site.sync_docs_site(check_only=True)
+
+
+def git_problems() -> list[str]:
+    """Releases are cut from a pushed main whose CI run succeeded."""
+    branch = (capture(["git", "rev-parse", "--abbrev-ref", "HEAD"]) or "").strip()
+    if branch != RELEASE_BRANCH:
+        return [f"Releases are cut from '{RELEASE_BRANCH}', not '{branch}'."]
+    head = (capture(["git", "rev-parse", "HEAD"]) or "").strip()
+    remote = (capture(["git", "ls-remote", "origin", f"refs/heads/{RELEASE_BRANCH}"]) or "").split()
+    if not remote or remote[0] != head:
+        return [f"HEAD is not origin/{RELEASE_BRANCH}; push or pull first, then let CI run."]
+    listed = capture(["gh", "run", "list", "--workflow", "ci.yml", "--commit", head,
+                      "--limit", "1", "--json", "status,conclusion"])
+    runs = json.loads(listed) if listed else []
+    if not runs:
+        return ["No CI run found for HEAD (is gh installed and logged in?)."]
+    if runs[0]["conclusion"] != "success":
+        return [f"CI for HEAD has not succeeded ({runs[0]['conclusion'] or runs[0]['status']})."]
+    return []
+
+
+def commit_and_tag(tag: str, change_note: str) -> None:
+    run(["git", "add", "--", MANIFEST, WORKSHOP_JSON, CHANGELOG])
     if (capture(["git", "diff", "--cached", "--name-only"]) or "").strip():
         run(["git", "commit", "-m", f"chore(release): prepare {tag}"])
     message = f"Release {tag}\n\n{change_note}" if change_note else f"Release {tag}"
@@ -93,6 +128,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--debug", action="store_true", help="Publish a build with diagnostic logging.")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true")
+    parser.add_argument("--skip-git-checks", action="store_true",
+                        help=f"Release without checking the branch, origin/{RELEASE_BRANCH} and CI.")
     args = parser.parse_args(argv)
 
     version = args.version.removeprefix("v")
@@ -119,39 +156,63 @@ def main(argv: list[str] | None = None) -> None:
 
     existing_tag = (capture(["git", "tag", "-l", tag]) or "").strip()
     if existing_tag:
-        print(f"[WARN] Git tag '{tag}' already exists locally.")
+        # Resuming after a failed upload: package exactly the tagged commit again.
+        if capture(["git", "rev-list", "-n", "1", tag]) != capture(["git", "rev-parse", "HEAD"]):
+            raise ScriptError(f"Tag '{tag}' already exists on another commit; release a new version instead.")
+        print(f"[WARN] Git tag '{tag}' already exists on HEAD; resuming that release.")
     if not (args.allow_dirty or dry) and (capture(["git", "status", "--porcelain"]) or "").strip():
         raise ScriptError("Working tree is not clean. Commit or stash first (or use --dry-run / --allow-dirty).")
-    has_entry = CHANGELOG.is_file() and re.search(
-        rf"^## \[{re.escape(version)}\]", CHANGELOG.read_text(encoding="utf-8-sig"), re.MULTILINE
-    ) is not None
-    if not has_entry:
-        print(f"[WARN] CHANGELOG.md has no '## [{version}]' section; release notes fall back to the changeNote.")
+    if not existing_tag:
+        problems = release_note_problems(version)
+        if not args.skip_git_checks:
+            problems += git_problems()
+        if problems and not dry:
+            raise ScriptError("Release checks failed:\n  - " + "\n  - ".join(problems))
+        for problem in problems:
+            print(f"[DRY-RUN] Would stop: {problem}")
 
     manifest = read_json(MANIFEST)
     workshop = read_json(WORKSHOP_JSON)
+    originals = {path: path.read_bytes() for path in (MANIFEST, WORKSHOP_JSON)}
+    if touch_workshop:
+        previous_visibility = workshop["visibility"]
+        workshop["visibility"] = visibility
+        if args.change_note:
+            workshop["changeNote"] = args.change_note
     if dry:
         print(f"[DRY-RUN] Would bump the manifest version: {manifest['version']} -> {version}")
         if touch_workshop:
-            print(f"[DRY-RUN] Would set visibility: {workshop['visibility']} -> {visibility}")
+            print(f"[DRY-RUN] Would set visibility: {previous_visibility} -> {visibility}")
             if args.change_note:
                 print(f"[DRY-RUN] Would set changeNote -> {args.change_note}")
-    else:
+    elif not existing_tag:
         print(f"Manifest version: {manifest['version']} -> {version}")
         manifest["version"] = version
         write_json(MANIFEST, manifest)
         if touch_workshop:
             print(f"Workshop visibility: {visibility}")
-            workshop["visibility"] = visibility
-            if args.change_note:
-                workshop["changeNote"] = args.change_note
             write_json(WORKSHOP_JSON, workshop)
+
+    # Package before tagging: a failed build must not leave a published tag without its archive.
+    if args.package_upload or upload:
+        package_args = ["--dtype", args.dtype, *(["--debug"] if args.debug else [])]
+        if dry:
+            print("[DRY-RUN] Would archive the co-op models to artifacts/models and run "
+                  f"package_player_mod.py {' '.join(package_args)}")
+        else:
+            try:
+                package_player_mod.package_archived_release(tag, package_args)
+            except BaseException:
+                if not existing_tag:
+                    for path, content in originals.items():
+                        path.write_bytes(content)
+                raise
 
     if not existing_tag:
         if dry:
             print(f"[DRY-RUN] Would commit the version bump and create the annotated tag '{tag}'")
         else:
-            commit_and_tag(tag, args.change_note, has_entry)
+            commit_and_tag(tag, args.change_note)
 
     if not args.push:
         print(f"Next step: git push origin HEAD && git push origin {tag}")
@@ -160,13 +221,6 @@ def main(argv: list[str] | None = None) -> None:
     else:
         run(["git", "push", "origin", "HEAD"])
         run(["git", "push", "origin", tag])
-
-    if args.package_upload or upload:
-        package_args = ["--dtype", args.dtype, *(["--debug"] if args.debug else [])]
-        if dry:
-            print(f"[DRY-RUN] Would run package_player_mod.py {' '.join(package_args)}")
-        else:
-            package_player_mod.main(package_args)
 
     if args.package_upload:
         archive = REPO_ROOT / f"dist/Sts2AiAutoPlay-{tag}.zip"

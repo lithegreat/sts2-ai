@@ -13,7 +13,7 @@ from release_common import (
 )
 
 sys.path.insert(0, str(REPO_ROOT / "python"))
-from sts2_export.model_release import RELEASE_MANIFEST_NAME, load_release  # noqa: E402
+from sts2_export.model_release import RELEASE_MANIFEST_NAME, archive_release, load_release  # noqa: E402
 
 MOD_PROJECT = REPO_ROOT / "src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.csproj"
 AUDIT_PROJECT = REPO_ROOT / "src/Sts2Rl.PeAudit/Sts2Rl.PeAudit.csproj"
@@ -210,6 +210,16 @@ def released_coop_models(manifest: Path | None = None) -> dict:
         )
     except (OSError, ValueError) as exc:
         raise ScriptError(str(exc)) from None
+
+
+def package_archived_release(tag: str, package_args: list[str], release: dict | None = None) -> None:
+    """Package a published release from archived copies of its co-op models (``artifacts/models``)."""
+    try:
+        manifest = archive_release(release or released_coop_models(), data_path("artifacts") / "models", tag)
+    except (OSError, ValueError) as exc:
+        raise ScriptError(str(exc)) from None
+    print(f"Archived the release models: {manifest}")
+    main([*package_args, "--coop-manifest", str(manifest)])
 
 
 def export_coop_models(args: argparse.Namespace, models_dir: Path) -> None:

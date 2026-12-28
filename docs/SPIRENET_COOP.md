@@ -161,6 +161,7 @@ python -m sts2_rl.spirenet_coop_autopilot --eval-only --party-mode mixed --check
    - `2p` 模式：每次刷新最佳模型保存 `best_coop_2p_a10.pt`，导出 `best_COOP_2P.snm`，并更新发布清单。
    - 自动驾驶不写入 `dist/`。要在本地试玩新模型，运行 `python scripts/package_player_mod.py`。
    - 两种模式都还要求“打包选模”会选中这份新权重（例如胜过内置的通用权重），否则只留在运行目录；正式打包按下文“打包选模”规则重新导出。
+   - `best_coop_*.pt` 会被下一次最佳覆盖。发版脚本先把要发布的权重、当时的配置与 `config_history.jsonl` 复制到 `artifacts/models/<槽位>-u<步数>-<sha256>/`，并从该副本打包（见 [RELEASE.md](./RELEASE.md)）。`artifacts/` 不受 Git 跟踪，请另做异地备份。
 
 ---
 

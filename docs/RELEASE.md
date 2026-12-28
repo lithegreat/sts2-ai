@@ -1,6 +1,10 @@
 # 打包与发布指南
 
-发布脚本是跨平台 Python，在仓库根目录运行，Windows 与 WSL2 命令相同。需要 .NET SDK（见 `global.json`）、项目 `.venv`（导出模型用，脚本会自动找到）、`runtime/game` 中的游戏程序集；推送 GitHub 需要 `git` 与 `gh`。
+发布脚本是跨平台 Python，在仓库根目录运行，Windows 与 WSL2 命令相同。需要 .NET SDK（见 `global.json`）、项目 `.venv`（导出模型用，脚本会自动找到；用 `uv sync` 创建，见 [GUIDE.md](./GUIDE.md)）、`runtime/game` 中的游戏程序集；推送 GitHub 需要 `git` 与 `gh`。
+
+## 版本号
+
+[Sts2AiAutoPlay.json](../src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json) 的 `version` 是唯一版本来源，Git tag `vX.Y.Z` 与它一致，由 `release.py` 修改和创建，不手工改。按 [SemVer](https://semver.org/)：PATCH 为修复与性能优化；MINOR 为新功能、模型明显升级或提高最低游戏版本。已发布的 tag 不移动、不覆盖，出问题就发更高的版本号。
 
 ## 速查总览
 
@@ -38,20 +42,35 @@ python scripts/package_player_mod.py --debug
 
 ## 2. 发布新版本
 
+发版前：
+
+1. 在 `CHANGELOG.md` 写好 `## [X.Y.Z]` 小节（正式版须有面向玩家的中文和 English 说明）；更新工坊描述的“最近更新”与 `workshop/i18n/metadata.json` 各语言的 `changeNote`。
+2. 运行 `python scripts/sync_docs_site.py`，把生成的 `site/docs/changelog*.md` 一起提交。
+3. 推送 `main`，等 CI 通过。
+4. 建议先 `python scripts/package_player_mod.py` 进游戏实测，正式版之前先发一个 `-rc.N`。
+
 ```bash
-# 预览（不改文件、不推送、不上传）
+# 预览（不改文件、不推送、不上传；未通过的检查以 [DRY-RUN] Would stop 列出）
 python scripts/release.py --version 0.2.0 --push --dry-run
 
-# 全量发布：版本升级、Tag 与推送、打包、上传 ZIP、上传创意工坊、同步 10 国语言文案
+# 全量发布：检查、归档模型、打包、Tag 与推送、上传 ZIP、上传创意工坊、同步 10 国语言文案
 python scripts/release.py --version 0.2.0 --change-note "中文摘要 / English summary" --push
 ```
 
-发布前先写好 `CHANGELOG.md` 的版本小节并提交，工作区需干净。
+`release.py` 按以下顺序执行，任一步失败即停止：
+
+1. **检查**：工作区干净；`CHANGELOG.md` 有该版本小节；玩家文档站与 CHANGELOG 同步；当前分支是 `main`、与 `origin/main` 一致，且该提交的 CI 已通过。
+2. **归档模型**：把要发布的合作权重复制到 `artifacts/models/`（含当时的训练配置），发布清单为 `artifacts/models/releases/<tag>.json`。固定的 Universal 权重已由子模块版本化，不复制。
+3. **打包**：用归档副本构建并通过 PE 自检。失败时还原版本号改动，不产生 tag。
+4. **提交版本号、打 tag、推送、上传**。
+
+打 tag 之后失败（如上传中断）时，停在同一提交上用相同版本号重跑即可续发；tag 指向其他提交时脚本会拒绝，需换新版本号。
 
 常用参数（见 [release.py](../scripts/release.py)）：
 - `--no-package-upload` / `--no-workshop` / `--no-i18n`：跳过对应步骤。
 - `--mod-uploader <path>`：默认查找 PATH、`.tools/sts2-mod-uploader/`、`.tools/`、`runtime/tools/`。
 - `--allow-dirty`：允许工作区有未提交改动。
+- `--skip-git-checks`：跳过分支、`origin/main` 与 CI 检查（仅应急；CHANGELOG 与文档站检查不可跳过）。
 - **预发布版号（`0.2.0-rc.1`）默认只发 GitHub**：不上传工坊、不同步文案、不改 `workshop.json`。创意工坊只有一个条目，上传预发布版会把它改为 `friends_only`；确需如此时显式加 `--workshop` / `--i18n`。
 - 正式版号（`0.2.0`）默认全量发布，工坊可见性为 `public`。
 
@@ -109,4 +128,4 @@ python scripts/check_spirenet_and_release.py --dry-run
 python scripts/check_spirenet_and_release.py
 ```
 
-有达标的新权重时，发布 `coop-models-YYYYMMDD-HHmm` Tag，与 Mod 功能版本（`vX.Y.Z`）并行。
+有达标的新权重时，归档模型后发布 `coop-models-YYYYMMDD-HHmm` Tag，与 Mod 功能版本（`vX.Y.Z`）并行。
