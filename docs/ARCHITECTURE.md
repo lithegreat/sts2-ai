@@ -80,15 +80,10 @@
 - **Python**：`3.12`（`.venv`，仅训练与导出模型需要）
 - **GPU**：支持 CUDA 的 NVIDIA 显卡（仅多人训练需要）
 
-安装 Python 依赖（Windows PowerShell 示例）：
+安装 Python 依赖（版本由 `uv.lock` 固定，详见 [GUIDE.md](./GUIDE.md)）：
 
-```powershell
-py -3.12 -m venv .venv
-$env:PYTHONUTF8 = "1"
-$env:PYTHONIOENCODING = "utf-8"
-& .\.venv\Scripts\python.exe -m pip install --upgrade pip
-& .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
-& .\.venv\Scripts\python.exe -m pip install numpy pytest tensorboard
+```bash
+uv sync
 ```
 
 日常验证命令（激活 `.venv` 后）：

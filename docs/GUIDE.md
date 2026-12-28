@@ -76,16 +76,13 @@
 - .NET 9 SDK（`9.0.321`，仓库内 `global.json` 已锁定）
 - Python 3.12 与支持 CUDA 的 NVIDIA 显卡
 
-创建虚拟环境并安装依赖：
+安装依赖（[uv](https://docs.astral.sh/uv/) 按 `uv.lock` 创建仓库根目录的 `.venv`，Python 3.12 与 CUDA 版 PyTorch 会自动下载；Windows 与 WSL2 命令相同）：
 
-```powershell
-py -3.12 -m venv .venv
-$env:PYTHONUTF8 = "1"
-$env:PYTHONIOENCODING = "utf-8"
-& .\.venv\Scripts\python.exe -m pip install --upgrade pip
-& .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
-& .\.venv\Scripts\python.exe -m pip install numpy pytest tensorboard
+```bash
+uv sync
 ```
+
+依赖声明在 [python/pyproject.toml](../python/pyproject.toml)（开发与文档工具在根目录 `pyproject.toml`），修改后运行 `uv lock` 并提交 `uv.lock`。`uv sync` 会移除锁文件之外手动安装的包，训练运行期间不要执行。Windows 下建议设置 `PYTHONUTF8=1`。
 
 #### 第 2 步：运行测试，确认环境健康
 
