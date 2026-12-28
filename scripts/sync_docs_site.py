@@ -165,17 +165,23 @@ def check_consistency(repo_root: Path, generated_zh: str, generated_en: str) -> 
         if token not in generated_en:
             errors.append(f"CHANGELOG.md missing player-facing English section for v{version}")
 
+    def resolve_doc(filename: str) -> Path:
+        local = repo_root / "site/docs" / filename
+        if local.is_file():
+            return local
+        return repo_root / "third_party/sts2-ai-core/site/shared" / filename
+
     checks = [
         (
             repo_root / "src/Sts2Rl.PlayerMod/workshop/description.txt",
             WORKSHOP_WINRATE_EN_RE,
-            repo_root / "site/docs/win-rates.en.md",
+            resolve_doc("win-rates.en.md"),
             "English",
         ),
         (
             repo_root / "src/Sts2Rl.PlayerMod/workshop/i18n/description.schinese.txt",
             WORKSHOP_WINRATE_ZH_RE,
-            repo_root / "site/docs/win-rates.md",
+            resolve_doc("win-rates.md"),
             "Chinese",
         ),
     ]

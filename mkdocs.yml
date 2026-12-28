@@ -8,6 +8,9 @@ edit_uri: edit/main/site/docs/
 docs_dir: site/docs
 site_dir: dist/site
 
+hooks:
+  - third_party/sts2-ai-core/scripts/mkdocs_shared_docs.py
+
 theme:
   name: material
   language: zh

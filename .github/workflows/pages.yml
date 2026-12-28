@@ -39,6 +39,9 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.event.workflow_run.head_branch }}
 
+      - name: Checkout sts2-ai-core submodule
+        run: git submodule update --init third_party/sts2-ai-core
+
       - name: Setup Python 3.12
         uses: actions/setup-python@v5
         with:
