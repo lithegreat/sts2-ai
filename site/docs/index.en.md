@@ -82,4 +82,5 @@ Pick the style that fits your mood:
 
 - **Quick Start**: [Install & Setup](install.md) · [First Run (Controls & Modes)](controls.md)
 - **User Manual**: [Reading the Panel & Highlights](hud.md) · [Reading Win-Rate Numbers](win-rate-estimates.md) · [Playing Co-op with Friends](coop.md)
+- **AI Teammate Add-on**: [AI Teammate Guide](ai-teammate.md) (play co-op with 1–3 SpireNet AI teammates in one window)
 - **Reference & Help**: [AI Strength Guide](win-rates.md) · [FAQ & Troubleshooting](faq.md) · [Updates & Credits](changelog.md)
