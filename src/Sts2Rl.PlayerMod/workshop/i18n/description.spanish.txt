@@ -4,6 +4,8 @@ Un asistente de IA que puede sugerir jugadas o jugar automáticamente por ti. Su
 
 [b]Requiere la rama public-beta (juego v0.115.0 o posterior); la rama predeterminada no es compatible[/b]: en Steam, clic derecho en el juego → Propiedades → Betas y elige public-beta.
 
+[b]Por ahora solo se admite el modo Estándar[/b]: en Partida diaria, Terror, Incursión y Personalizada, el panel avisa de que las sugerencias pueden fallar.
+
 [hr][/hr]
 [h2]Características — Solo[/h2]
 [list]

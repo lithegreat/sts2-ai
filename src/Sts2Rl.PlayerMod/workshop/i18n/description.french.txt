@@ -4,6 +4,8 @@ Un assistant IA capable de suggérer des coups ou de jouer automatiquement à vo
 
 [b]Nécessite la branche public-beta (jeu v0.115.0 ou ultérieur) ; la branche par défaut n'est pas prise en charge[/b] : dans Steam, clic droit sur le jeu → Propriétés → Bêtas, puis choisissez public-beta.
 
+[b]Seul le mode Standard est pris en charge pour l'instant[/b] : en Défi quotidien, Effroi, Blitz et Partie personnalisée, le panneau signale que les conseils peuvent être peu fiables.
+
 [hr][/hr]
 [h2]Fonctionnalités — Solo[/h2]
 [list]

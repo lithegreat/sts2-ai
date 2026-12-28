@@ -64,6 +64,7 @@
   "StatusWaitingTeammate": "Attente d'un allié : {0} · {1} ({2:0.0}s) [F7 passer]",
   "WarnUnknownCards": "Cartes inconnues du modèle : {0}. Les conseils peuvent être peu fiables.",
   "StatusUnsupportedCharacter": "Personnage actuel non pris en charge",
+  "WarnNonStandardMode": "Les modes autres que Standard ne sont pas encore pris en charge. Conseils et taux de victoire peu fiables.",
 
   "Label.KindMap": "Carte",
   "Label.KindCombat": "Combat",

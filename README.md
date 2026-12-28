@@ -19,6 +19,7 @@ An in-game **AI advisor & auto-play mod (`Sts2AiAutoPlay`)** and open-source **m
 ## For Players
 
 - **Game Requirement**: Steam *Slay the Spire 2* on the **`public-beta` branch (`v0.115.0` or later)**.
+- **Game Modes**: Only Standard is supported for now. In Daily, Dread, Blitz and Custom runs the HUD warns that suggestions may be unreliable.
 - **Install**: Subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880), or run `Install_Sts2AiAutoPlay.bat` from a packaged release.
 - **In-Game Hotkeys**:
   - `F7`: Play the top recommended move once (or click any suggestion in the HUD)

@@ -108,6 +108,7 @@ public sealed class HudStrings
     public string StatusWaitingTeammate(string allyName, string actionLabel, float remainSec) =>
         Format(nameof(StatusWaitingTeammate), allyName, actionLabel, remainSec);
     public string WarnUnknownCards(string cardNames) => Format(nameof(WarnUnknownCards), cardNames);
+    public string WarnNonStandardMode => Text();
 
     /// <summary>Fixed words of the action list and decision kinds (<c>Label.*</c> entries).</summary>
     public string ActionLabel(string key) => Text("Label." + key);

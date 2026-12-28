@@ -4,6 +4,8 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
 
 [b]Requires the public-beta branch (game v0.115.0 or later); the default branch is not supported[/b]: right-click the game in Steam → Properties → Betas and select public-beta.
 
+[b]Only Standard mode is supported for now[/b]: in Daily, Dread, Blitz and Custom runs the panel warns that suggestions may be unreliable.
+
 [hr][/hr]
 [h2]Key Features — Solo[/h2]
 [list]

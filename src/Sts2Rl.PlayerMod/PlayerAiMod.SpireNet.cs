@@ -1045,6 +1045,7 @@ public static partial class PlayerAiMod
                 PredictedRemainingFloors = float.NaN,
                 PredictedPostHpRatio = float.NaN,
             };
+            (string autoBanner, bool autoBannerIsError) = WithModeWarning(run, strings, _pauseBanner, isError: true);
             _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
             _overlay?.UpdateSpireNetRecommendations(
                 scan.Decision,
@@ -1054,9 +1055,9 @@ public static partial class PlayerAiMod
                 scan.PlayerCount,
                 0.0,
                 _activeSnmTag,
-                _pauseBanner,
+                autoBanner,
                 showFloatingBadges: true,
-                alertIsError: true,
+                alertIsError: autoBannerIsError,
                 localSeat: scan.LocalSeat,
                 stateKey: neutral?.State ?? 0,
                 forecast: neutral?.Forecast,
@@ -1251,6 +1252,7 @@ public static partial class PlayerAiMod
             bannerText = bannerText.Length > 0 ? $"{bannerText}\n{warning}" : warning;
             bannerIsError = false;
         }
+        (bannerText, bannerIsError) = WithModeWarning(run, strings, bannerText, bannerIsError);
 
         // Let the HUD's Tags+ toggle control floating probability badges in all active modes (Advisor, AutoCombat, FullAuto).
         bool showBadges = true;
@@ -1400,6 +1402,18 @@ public static partial class PlayerAiMod
                 && tc.SeatVotes[localSeat] >= 0,
             _ => false,
         };
+    }
+
+    private static (string Text, bool IsError) WithModeWarning(RunState run, HudStrings strings, string banner, bool isError)
+    {
+        // A custom run can report GameMode.Standard.
+        bool standard = run.GameMode == GameMode.Standard && !run.IsCustomGame;
+        if (standard || (isError && banner.Length > 0))
+        {
+            return (banner, isError);
+        }
+        string warning = strings.WarnNonStandardMode;
+        return (banner.Length > 0 ? $"{banner}\n{warning}" : warning, false);
     }
 
     private static string FormatTeammateName(RunState run, int seat)

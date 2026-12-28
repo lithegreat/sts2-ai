@@ -64,6 +64,7 @@
   "StatusWaitingTeammate": "Esperando al aliado: {0} · {1} ({2:0.0}s) [F7 saltar]",
   "WarnUnknownCards": "Cartas desconocidas para el modelo: {0}. Los consejos pueden no ser fiables.",
   "StatusUnsupportedCharacter": "Personaje actual no compatible",
+  "WarnNonStandardMode": "Aún no se admiten modos distintos de Estándar. Las sugerencias y el porcentaje de victoria pueden fallar.",
 
   "Label.KindMap": "Mapa",
   "Label.KindCombat": "Combate",

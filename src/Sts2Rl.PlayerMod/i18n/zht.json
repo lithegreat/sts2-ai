@@ -64,6 +64,7 @@
   "StatusWaitingTeammate": "等隊友先出：{0} · {1} ({2:0.0}s) [F7 跳過]",
   "WarnUnknownCards": "模型未見過的牌：{0}。建議可能不可靠。",
   "StatusUnsupportedCharacter": "不支援目前角色",
+  "WarnNonStandardMode": "暫不支援標準模式以外的模式，建議和勝率可能不可靠。",
 
   "Label.KindMap": "地圖",
   "Label.KindCombat": "戰鬥",

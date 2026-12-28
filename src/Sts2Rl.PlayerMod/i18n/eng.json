@@ -64,6 +64,7 @@
   "StatusWaitingTeammate": "Waiting for ally: {0} · {1} ({2:0.0}s) [F7 skip]",
   "WarnUnknownCards": "Cards unknown to the model: {0}. Advice may be unreliable.",
   "StatusUnsupportedCharacter": "Current character is not supported",
+  "WarnNonStandardMode": "Modes other than Standard are not supported yet. Suggestions and win rates may be unreliable.",
 
   "Label.KindMap": "Map",
   "Label.KindCombat": "Combat",

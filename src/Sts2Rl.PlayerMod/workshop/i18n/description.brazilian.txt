@@ -4,6 +4,8 @@ Um assistente de IA que pode sugerir jogadas ou jogar automaticamente por você.
 
 [b]Requer a ramificação public-beta (jogo v0.115.0 ou mais recente); a ramificação padrão não é compatível[/b]: no Steam, clique com o botão direito no jogo → Propriedades → Betas e selecione public-beta.
 
+[b]Por enquanto, só o modo Padrão é suportado[/b]: em Partida Diária, Pesadelo, Blitz e Personalizado, o painel avisa que as sugestões podem falhar.
+
 [hr][/hr]
 [h2]Recursos — Solo[/h2]
 [list]

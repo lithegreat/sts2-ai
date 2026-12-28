@@ -64,6 +64,7 @@
   "StatusWaitingTeammate": "Warte auf Mitspieler: {0} · {1} ({2:0.0}s) [F7 überspringen]",
   "WarnUnknownCards": "Dem Modell unbekannte Karten: {0}. Empfehlungen evtl. unzuverlässig.",
   "StatusUnsupportedCharacter": "Aktueller Charakter wird nicht unterstützt",
+  "WarnNonStandardMode": "Andere Modi als Standard werden noch nicht unterstützt. Vorschläge und Siegchancen können unzuverlässig sein.",
 
   "Label.KindMap": "Karte",
   "Label.KindCombat": "Kampf",

@@ -59,6 +59,7 @@ When you pick up a targeted card or aim a potion, **every valid enemy or co-op t
 - **10 Languages**: Follows your game language automatically (English, Simplified/Traditional Chinese, German, French, Japanese, Korean, Brazilian Portuguese, Russian, and Spanish).
 - **Yellow Unknown-Card Banner**: If a game update or another mod adds cards the AI hasn't seen before, a yellow banner lists them by name. It's just an FYI—**auto-play keeps going**.
 - **Unsupported Characters**: Custom characters from other mods don't have a bundled model, so the HUD notes this and stays idle.
+- **Yellow Non-Standard-Mode Banner**: Modes other than Standard (Daily, Dread, Blitz, Custom) are not supported yet. The banner stays up in those modes; suggestions and auto-play still work, but may be unreliable, and so may the win rates.
 
 ## Next Step
 
