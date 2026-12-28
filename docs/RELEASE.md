@@ -63,7 +63,7 @@ gh release upload v0.2.0 dist/Sts2AiAutoPlay-v0.2.0.zip --clobber
 
 > 由于 `sts2.dll`、`GodotSharp.dll` 与本地模型权重不提交到 Git，GitHub Actions 只做测试、版本校验与发布说明；完整安装 ZIP 由本地脚本上传。
 
-**玩家说明书网页只随正式版更新**：[pages.yml](../.github/workflows/pages.yml) 在正式版 Tag 的 `release.yml` 成功后部署该 Tag 的内容；推送到 `main` 和预发布版都不会改动线上网页。发版间隙需要修补文档时手动部署，`ref` 填要发布的 Tag 或提交（留空即当前 `main`，会带上尚未发版的内容）：
+**玩家说明书网页只随正式版更新**：[pages.yml](../.github/workflows/pages.yml) 在正式版 Tag 的 `release.yml` 成功后部署该 Tag 的内容；推送到 `main` 和预发布版都不会改动线上网页。发版间隙需要修补文档时手动部署，`ref` 填要发布的 Tag 或完整 40 位提交 SHA（短 SHA 会检出失败；留空即当前 `main`，会带上尚未发版的内容）：
 
 ```bash
 gh workflow run pages.yml -f ref=<tag 或提交>
