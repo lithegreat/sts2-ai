@@ -4,6 +4,14 @@
 
 Automatically synced from the player-facing notes of the latest 5 stable releases in [CHANGELOG.md](https://github.com/lithegreat/sts2-ai/blob/main/CHANGELOG.md).
 
+## v0.3.4 (2026-12-28)
+
+- Updated co-op model (A10 blind eval, 400 games, 84.5% overall): 2P 65.6% (105/160; without Fool 71.6%, with Fool 52.9%) | 3P 93.0% (93/100; without Fool 96.0%, with Fool 90.0%) | 4P 100.0% (140/140).
+- Drag the top or bottom edge of the expanded panel to change how many suggestions it shows (1–10, 5 by default).
+- Modes other than Standard (Daily, Dread, Blitz, Custom) are not supported yet: the panel shows a yellow banner saying suggestions and win rates may be unreliable, and keeps working.
+- Added unified HUD extension support for the [STS2 AI Teammate (`Sts2AiTeammate`)](https://github.com/lithegreat/sts2-ai-teammate) add-on: when installed together, both mods share a single HUD panel with zero duplicate DLLs or models; zero visual change when used standalone.
+- Fixed auto-play repeatedly clicking the disabled Proceed button (tripping the 5-failure auto-pause) while waiting for teammates to advance after an Act Boss in co-op, and cleared stale "Teammate is acting, hold on." banners during screen transitions.
+
 ## v0.3.3 (2026-12-27)
 
 - The Workshop title now states Solo and Co-op support.
@@ -44,11 +52,6 @@ Automatically synced from the player-facing notes of the latest 5 stable release
 - The panel no longer empties while waiting for the next step; win rate and other figures stay visible.
 - Less stutter: the panel and badges only restyle when something changes, and models load in the background when you switch characters.
 - Much stronger co-op model (SpireNet-Universal) for 2–4 players. The co-op win rate and remaining floors are retrained for it, and co-op now shows per-option win rate changes too.
-
-## v0.2.2 (2026-12-25)
-
-- Much lower CPU usage: an unchanged screen (e.g. sitting on the map) is no longer re-inferred, and each inference uses at most 4 threads. AI decisions are unchanged.
-- Fixed co-op recommendations showing "self" when a potion or card targets a teammate: they now show the teammate's name.
 
 ## Credits
 

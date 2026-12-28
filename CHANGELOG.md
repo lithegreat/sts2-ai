@@ -10,11 +10,30 @@
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-28
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 联机合作模型更新（400 局 A10 盲测总胜率 84.5%）：2P 65.6%（105/160；不含愚者 71.6%，含愚者 52.9%）| 3P 93.0%（93/100；不含愚者 96.0%，含愚者 90.0%）| 4P 100.0%（140/140）。
+- 展开模式下可拖动面板上下边缘，调整显示的推荐条数（1–10 条，默认 5 条）。
+- 暂不支持标准模式以外的模式（每日挑战、恐惧、极速、自定模式）：面板会用黄色横幅提示建议和胜率可能不可靠，功能照常可用。
+- 新增对扩展插件 [STS2 AI 队友（`Sts2AiTeammate`）](https://github.com/lithegreat/sts2-ai-teammate) 的统一 HUD 集成支持：同时安装后共用同一个面板且零重复 DLL/模型，单独使用界面零变化。
+- 修复多人联机击败幕末 Boss 后等待队友过幕时反复点禁用“继续”按钮触发 5 次失败自动暂停的问题，以及战斗结束切到过渡态时残留“队友操作中，别急”横幅的问题。
+
+**English**
+- Updated co-op model (A10 blind eval, 400 games, 84.5% overall): 2P 65.6% (105/160; without Fool 71.6%, with Fool 52.9%) | 3P 93.0% (93/100; without Fool 96.0%, with Fool 90.0%) | 4P 100.0% (140/140).
+- Drag the top or bottom edge of the expanded panel to change how many suggestions it shows (1–10, 5 by default).
+- Modes other than Standard (Daily, Dread, Blitz, Custom) are not supported yet: the panel shows a yellow banner saying suggestions and win rates may be unreliable, and keeps working.
+- Added unified HUD extension support for the [STS2 AI Teammate (`Sts2AiTeammate`)](https://github.com/lithegreat/sts2-ai-teammate) add-on: when installed together, both mods share a single HUD panel with zero duplicate DLLs or models; zero visual change when used standalone.
+- Fixed auto-play repeatedly clicking the disabled Proceed button (tripping the 5-failure auto-pause) while waiting for teammates to advance after an Act Boss in co-op, and cleared stale "Teammate is acting, hold on." banners during screen transitions.
+
 ### 开发者变更
-- `release.py`：改为先检查、归档、打包，成功后才打 tag 和推送。要求 CHANGELOG 版本小节、文档站同步、已推送且 CI 通过的 `main`（`--skip-git-checks` 仅跳过后者）。
-- 发版与合作模型发布先把权重、训练配置复制到 `artifacts/models/`，再从副本打包。
-- 生成训练配置时保存完整配置快照与未提交改动补丁（运行目录 `configs/`），试参数不必提交。
-- Python 依赖改由 `uv.lock` 固定，用 `uv sync` 安装。
+- 联机模型：`spirenet_coop_universal_a10_all6` `u2168`（`best_coop_4p_a10.pt`，SHA-256 `ddf5eace…`，由 `artifacts/coop_release.json` 选定）。
+- 共享核心抽离至独立子模块 `third_party/sts2-ai-core`（`lithegreat/sts2-ai-core` @ `16f09eb`）：`Sts2Rl.Inference`、`Sts2Rl.SpireObs`（含 `HudTheme`、`InkFrame`、`HudExtensionRegistry`、`SpireUxBanHelper`、`CombatDecision.EnumerateForSeat`）、`Sts2Rl.PeAudit` 与 `third_party/spire-advisor`。
+- `ActionQueueActivityClassifier.IsWaitingForActChangeTeammates` 严格校验本机 `_readyPlayers[localSeat]` 后再等待队友过幕，避免普通多人奖励界面进入 `ScanState.Busy`；`AiModOverlay.SetDecisionTransition` 清理过期非错误预览横幅。
+- `release.py`：改为先检查、归档、打包，成功后才打 tag 和推送；要求 CHANGELOG 版本小节、文档站同步、已推送且 CI 通过的 `main`；预发布版号默认只发 GitHub。
+- 发版与合作模型发布先把权重、训练配置复制到 `artifacts/models/`，再从副本打包；生成训练配置时保存完整配置快照与未提交改动补丁；Python 依赖改由 `uv.lock` 固定。
 
 ## [0.3.4-rc.2] - 2026-12-28
 

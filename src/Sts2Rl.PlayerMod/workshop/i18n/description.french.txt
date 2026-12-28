@@ -56,18 +56,19 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 
 [hr][/hr]
 [h2]Mises à jour récentes[/h2]
+[b]v0.3.4[/b]
+[list]
+[*] Modèle coop mis à jour (évaluation à l'aveugle A10, 400 parties, 84,5 % au total) : 2J 65,6 % (sans Fou 71,6 %, avec Fou 52,9 %) | 3J 93,0 % | 4J 100,0 %.
+[*] Faites glisser le bord supérieur ou inférieur du panneau déplié pour choisir le nombre de suggestions (1–10, 5 par défaut) ; les modes hors Standard affichent une bannière d'avertissement.
+[*] Ajout de la prise en charge du HUD unifié pour l'extension [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI Teammate[/url].
+[*] Correction des clics répétés sur le bouton Continuer désactivé en attendant les alliés après un boss d'acte en coop, et effacement des anciennes bannières d'aperçu lors des transitions.
+[/list]
 [b]v0.3.3[/b]
 [list]
 [*] Correction de plusieurs blocages en coop (surtout à 4), dont l'état figé « Un allié joue » et l'absence de réaction quand un allié terminait le combat juste après votre sélection de cartes.
 [*] Pendant qu'un allié choisit des cartes en combat ou devrait jouer en premier, un aperçu grisé attend 10 s maximum ; [b]F7[/b] ou un clic sur une suggestion permet de passer.
 [*] Après un vote sur la carte, un événement partagé ou une relique de coffre, le jeu automatique attend sans recliquer, spammer les pings ni écraser votre choix ; les animations de vote ne le mettent plus en pause.
 [*] IA plus rapide et bien moins gourmande en mémoire.
-[/list]
-[b]v0.3.2[/b]
-[list]
-[*] Ajout du thème HUD [b]Tour[/b] inspiré de l'écran de récompenses de cartes (ruban parchemin courbé avec bouton de repli sur l'extrémité droite, double cadre de récompense avec fond sombre, barres turquoise/or, boutons hexagonaux et polices du jeu) tout en conservant l'interface [b]Classique[/b]. Les nouvelles installations démarrent en « Tour » tandis que les utilisateurs existants conservent « Classique » ; bascule en direct depuis l'en-tête.
-[*] Anticrénelage et finesse du tracé améliorés pour le cadre doré fait main sur les cartes inclinées et les coins.
-[*] Correction de la disparition du cadre doré et du badge de probabilité lors du glisser-déposer d'une carte en main.
 [/list]
 
 [hr][/hr]

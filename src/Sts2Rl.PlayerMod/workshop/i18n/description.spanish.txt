@@ -56,18 +56,19 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 
 [hr][/hr]
 [h2]Actualizaciones recientes[/h2]
+[b]v0.3.4[/b]
+[list]
+[*] Modelo cooperativo actualizado (evaluación ciega A10, 400 partidas, 84,5 % global): 2J 65,6 % (sin Bufón 71,6 %, con Bufón 52,9 %) | 3J 93,0 % | 4J 100,0 %.
+[*] Arrastra el borde superior o inferior del panel desplegado para cambiar cuántas sugerencias muestra (1–10, 5 por defecto); los modos no estándar muestran un aviso amarillo.
+[*] Añadida compatibilidad de HUD unificado para el complemento [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI Teammate[/url].
+[*] Corregidos los clics repetidos en el botón Continuar desactivado al esperar a los aliados tras un jefe de acto en cooperativo y las pancartas de vista previa atascadas en transiciones.
+[/list]
 [b]v0.3.3[/b]
 [list]
 [*] Corregidos varios bloqueos en cooperativo (sobre todo con 4), como quedarse en «Un aliado está actuando» o dejar de responder si un aliado terminaba el combate justo después de tu selección de cartas.
 [*] Mientras un aliado elige cartas en combate o debería jugar primero, una vista previa en gris espera 10 s como máximo; [b]F7[/b] o un clic en una sugerencia la salta.
 [*] Tras votar en el mapa, un evento compartido o una reliquia de cofre, el juego automático espera sin repetir clics, saturar de pings ni sobrescribir tu elección; las animaciones de votación ya no lo pausan.
 [*] IA más rápida y con mucho menos uso de memoria.
-[/list]
-[b]v0.3.2[/b]
-[list]
-[*] Añadido el tema de HUD [b]Torre[/b] al estilo de la pantalla de recompensas de cartas (cinta de pergamino curva con botón de plegado en el extremo derecho, marco doble de recompensa con fondo oscuro, filas turquesa/doradas, botones hexagonales y fuentes del juego) manteniendo la interfaz [b]Clásica[/b]. Los usuarios nuevos empiezan en «Torre» mientras que los existentes con ajustes guardados conservan «Clásico»; se puede cambiar al instante desde la cabecera.
-[*] Mejorado el antialiasing y la suavidad del marco dorado dibujado a mano en cartas giradas y esquinas.
-[*] Corregido que el marco y la etiqueta de probabilidad desaparecieran al arrastrar una carta de la mano.
 [/list]
 
 [hr][/hr]

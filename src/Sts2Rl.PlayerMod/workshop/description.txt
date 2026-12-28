@@ -54,18 +54,19 @@ If you like it, please give it a thumbs up.
 
 [hr][/hr]
 [h2]Recent Updates[/h2]
+[b]v0.3.4[/b]
+[list]
+[*] Updated co-op model (A10 blind eval, 400 games, 84.5% overall): 2P 65.6% (without Fool 71.6%, with Fool 52.9%) | 3P 93.0% | 4P 100.0%.
+[*] Drag the top or bottom edge of the expanded panel to change how many suggestions it shows (1–10, 5 by default); non-Standard modes (Daily, Dread, Blitz, Custom) now display a warning banner.
+[*] Added unified HUD extension support for the [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI Teammate[/url] add-on.
+[*] Fixed auto-play repeatedly clicking the disabled Proceed button while waiting for teammates after an Act Boss in co-op, and cleared stale preview banners during transitions.
+[/list]
 [b]v0.3.3[/b]
 [list]
 [*] Fixed several co-op hangs (especially with 4 players), including getting stuck on "Teammate is acting, hold on." and no longer responding after a teammate ended combat right after your card selection.
 [*] While a teammate chooses cards in combat or the AI suggests letting them go first, a greyed preview waits up to 10s; press [b]F7[/b] or click a suggestion to skip.
 [*] After voting on the map, a shared event or a treasure relic, auto-play waits quietly instead of re-clicking, spamming map pings or overriding your manual pick; it no longer pauses itself during vote animations.
 [*] Faster AI with much lower memory use.
-[/list]
-[b]v0.3.2[/b]
-[list]
-[*] Added a native Card Reward-styled [b]Spire[/b] HUD theme (curved parchment ribbon banner with right-ear collapse clasp, two-layer torn-edge reward frame & darkened backing, teal/gold reward rows, pointed hexagonal buttons, and localized game fonts) while preserving the original [b]Classic[/b] UI. Fresh installs default to Spire while existing users with saved settings stay on Classic; switch live anytime from the HUD header.
-[*] Improved hand-drawn highlight frame antialiasing and curve sampling density to eliminate jagged edges on rotated hand cards and rounded corners.
-[*] Fixed the highlight frame and probability tag disappearing while dragging a hand card.
 [/list]
 
 [hr][/hr]

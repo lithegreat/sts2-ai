@@ -2,51 +2,51 @@
   "english": {
     "title": "AI Helper & Auto-Play (Solo & Co-op)",
     "descriptionFile": "description.english.txt",
-    "changeNote": "- Fixed several co-op hangs, especially with 4 players\n- Greyed preview while a teammate chooses cards or should go first; waits up to 10s, F7 to skip\n- After voting in co-op, auto-play waits quietly: no re-clicking, map ping spam or overriding your manual pick\n- Faster AI with lower memory use"
+    "changeNote": "- Updated co-op model (A10 blind eval, 400 games, 84.5% overall: 2P 65.6%, 3P 93.0%, 4P 100.0%)\n- Drag the top/bottom edge of the expanded panel to resize suggestion count (1-10); added warning banner for non-Standard modes\n- Added unified HUD extension support for the STS2 AI Teammate add-on\n- Fixed co-op Act Boss transition waiting and stale preview banners"
   },
   "schinese": {
     "title": "AI 辅助与自动打牌（单人&联机）",
     "descriptionFile": "description.schinese.txt",
-    "changeNote": "- 修复多人联机（尤其 4 人房）多处卡住不再行动的问题\n- 队友选牌或建议让先时灰色预览，最多等 10 秒，按 F7 可跳过\n- 联机投票后静默等待队友，不再重复点击、刷地图 Ping 或覆盖你手动选的路线\n- AI 计算更快、内存占用更低"
+    "changeNote": "- 联机合作模型更新（A10 400 局盲测总胜率 84.5%：2P 65.6% / 3P 93.0% / 4P 100.0%）\n- 展开模式支持拖动面板上下边缘调整推荐条数（1–10 条）；非标准模式新增黄色提示横幅\n- 新增对扩展插件 STS2 AI 队友的统一 HUD 集成支持\n- 修复多人幕末 Boss 等待队友过幕反复点按钮触发自动暂停与过渡态残留横幅问题"
   },
   "tchinese": {
     "title": "AI 輔助與自動打牌（單人&連線）",
     "descriptionFile": "description.tchinese.txt",
-    "changeNote": "- 修復多人連線（尤其 4 人房）多處卡住不再行動的問題\n- 隊友選牌或建議讓先時灰色預覽，最多等 10 秒，按 F7 可跳過\n- 連線投票後靜默等待隊友，不再重複點擊、狂按地圖 Ping 或覆蓋你手動選的路線\n- AI 運算更快、記憶體佔用更低"
+    "changeNote": "- 連線合作模型更新（A10 400 局盲測總勝率 84.5%：2P 65.6% / 3P 93.0% / 4P 100.0%）\n- 展開模式支援拖曳面板上下邊緣調整推薦條數（1–10 條）；非標準模式新增黃色提示橫幅\n- 新增對擴充外掛 STS2 AI 隊友的統一 HUD 整合支援\n- 修復多人幕末 Boss 等待隊友過幕反覆點擊按鈕觸發自動暫停與過渡殘留橫幅問題"
   },
   "japanese": {
     "title": "AI アシスト＆自動プレイ（ソロ＆マルチ）",
     "descriptionFile": "description.japanese.txt",
-    "changeNote": "- マルチプレイ（特に4人）で進行が止まる複数の不具合を修正\n- 味方のカード選択中や味方を先に行動させる提案時はグレー表示で最大10秒待機（F7でスキップ）\n- マルチの投票後は静かに味方を待機し、連打・マップPing連発・手動で選んだルートの上書きをしないように\n- AIの計算が高速化し、メモリ使用量も削減"
+    "changeNote": "- マルチ協力モデルを更新（A10 400戦ブラインド評価・総合勝率 84.5%：2P 65.6% / 3P 93.0% / 4P 100.0%）\n- 展開中パネルの上下端ドラッグで提案数（1〜10件）を調整可能に；標準以外のモードに注意バナーを追加\n- アドオン STS2 AI Teammate 向けの統合 HUD 拡張に対応\n- マルチ章ボス撃破後の待機中に自動停止する不具合と遷移時の残留バナーを修正"
   },
   "koreana": {
     "title": "AI 도우미 & 자동 플레이 (싱글&멀티)",
     "descriptionFile": "description.koreana.txt",
-    "changeNote": "- 멀티플레이(특히 4인)에서 진행이 멈추는 여러 문제 수정\n- 동료가 카드를 고르거나 먼저 행동하길 권할 때 회색 미리보기로 최대 10초 대기(F7로 건너뛰기)\n- 멀티 투표 후에는 조용히 동료를 기다리며, 반복 클릭·지도 핑 도배·직접 고른 경로 덮어쓰기를 하지 않음\n- AI 계산이 더 빨라지고 메모리 사용량 감소"
+    "changeNote": "- 협동 모델 업데이트(A10 400판 블라인드 평가 84.5%: 2P 65.6% / 3P 93.0% / 4P 100.0%)\n- 펼친 패널 위아래 테두리 드래그로 추천 개수(1-10) 조절 지원 및 표준 외 모드 경고 배너 추가\n- 확장 애드온 STS2 AI Teammate 통합 HUD 지원 추가\n- 멀티 막 보스 처치 후 대기 중 자동 일시정지 문제와 전환 중 잔류 배너 수정"
   },
   "russian": {
     "title": "ИИ-помощник и автоигра (соло и кооп)",
     "descriptionFile": "description.russian.txt",
-    "changeNote": "- Исправлено несколько зависаний в кооперативе, особенно вчетвером\n- Пока союзник выбирает карты или должен ходить первым, показывается серый предпросмотр; ожидание до 10 с, F7 — пропустить\n- После голосования в кооперативе автоигра спокойно ждёт: без повторных кликов, спама пингами и смены вашего выбора\n- ИИ работает быстрее и занимает меньше памяти"
+    "changeNote": "- Обновлена кооп-модель (A10, 400 партий, 84,5% общий винрейт: 2P 65,6% / 3P 93,0% / 4P 100,0%)\n- Изменение числа советов (1-10) перетаскиванием верхнего/нижнего края панели; жёлтое предупреждение для нестандартных режимов\n- Поддержка единого HUD для дополнения STS2 AI Teammate\n- Исправлено ожидание перехода к следующему акту в коопе и зависание старого баннера предпросмотра"
   },
   "german": {
     "title": "KI-Helfer & Auto-Play (Solo & Koop)",
     "descriptionFile": "description.german.txt",
-    "changeNote": "- Mehrere Hänger im Koop behoben, besonders zu viert\n- Graue Vorschau, während ein Mitspieler Karten wählt oder zuerst spielen sollte; maximal 10 s Wartezeit, F7 überspringt\n- Nach einer Abstimmung im Koop wartet das Auto-Play still: kein erneutes Klicken, kein Ping-Spam, deine manuelle Wahl bleibt\n- Schnellere KI mit weniger Speicherverbrauch"
+    "changeNote": "- Koop-Modell aktualisiert (A10-Blindtest, 400 Partien, 84,5 % gesamt: 2P 65,6 % / 3P 93,0 % / 4P 100,0 %)\n- Anzahl der Vorschläge (1-10) durch Ziehen am oberen/unteren Panelrand änderbar; Warnbanner für Nicht-Standard-Modi\n- Einheitliche HUD-Unterstützung für das Add-on STS2 AI Teammate\n- Warten nach Akt-Boss im Koop und stehenbleibende Vorschau-Banner behoben"
   },
   "french": {
     "title": "Assistant IA & Auto-Play (Solo & Coop)",
     "descriptionFile": "description.french.txt",
-    "changeNote": "- Correction de plusieurs blocages en coop, surtout à 4 joueurs\n- Aperçu grisé pendant qu'un allié choisit des cartes ou devrait jouer en premier ; attente de 10 s maximum, F7 pour passer\n- Après un vote en coop, le jeu automatique attend sans recliquer, spammer les pings ni écraser votre choix manuel\n- IA plus rapide et moins gourmande en mémoire"
+    "changeNote": "- Modèle coop mis à jour (A10, 400 parties, 84,5 % au total : 2J 65,6 % / 3J 93,0 % / 4J 100,0 %)\n- Glissez le bord haut/bas du panneau pour ajuster le nombre de suggestions (1-10) ; avertissement dans les modes hors Standard\n- Prise en charge du HUD unifié pour l'extension STS2 AI Teammate\n- Correction de l'attente après un boss d'acte en coop et des bannières d'aperçu figées"
   },
   "spanish": {
     "title": "Asistente IA y Juego Automático (Solo y Cooperativo)",
     "descriptionFile": "description.spanish.txt",
-    "changeNote": "- Corregidos varios bloqueos en cooperativo, sobre todo con 4 jugadores\n- Vista previa en gris mientras un aliado elige cartas o debería jugar primero; espera máxima de 10 s, F7 para saltar\n- Tras votar en cooperativo, el juego automático espera sin repetir clics, saturar de pings ni sobrescribir tu elección manual\n- IA más rápida y con menor uso de memoria"
+    "changeNote": "- Modelo cooperativo actualizado (A10, 400 partidas, 84,5 % global: 2J 65,6 % / 3J 93,0 % / 4J 100,0 %)\n- Arrastra el borde superior/inferior del panel para ajustar el número de sugerencias (1-10); aviso en modos no estándar\n- Compatibilidad de HUD unificado para el complemento STS2 AI Teammate\n- Corregida la espera tras jefe de acto en cooperativo y las pancartas de vista previa atascadas"
   },
   "brazilian": {
     "title": "Assistente IA e Jogo Automático (Solo e Cooperativo)",
     "descriptionFile": "description.brazilian.txt",
-    "changeNote": "- Corrigidos vários travamentos no cooperativo, principalmente com 4 jogadores\n- Prévia em cinza enquanto um aliado escolhe cartas ou deveria jogar primeiro; espera de até 10 s, F7 para pular\n- Depois de votar no cooperativo, o jogo automático espera sem clicar de novo, lotar o mapa de pings ou trocar sua escolha manual\n- IA mais rápida e com menor uso de memória"
+    "changeNote": "- Modelo cooperativo atualizado (A10, 400 partidas, 84,5% geral: 2P 65,6% / 3P 93,0% / 4P 100,0%)\n- Arraste a borda superior/inferior do painel para ajustar a quantidade de sugestões (1-10); aviso para modos fora do Padrão\n- Suporte de HUD unificado para o complemento STS2 AI Teammate\n- Corrigida a espera após chefe de ato no cooperativo e banners de prévia presos"
   }
 }
