@@ -2,6 +2,14 @@
 
 和朋友组 2 人、3 人或 4 人局时，**你什么设置都不用改**！进房间后，本 Mod 会自动切换成专门的联机合作 AI，陪你一起默契配合。
 
+## 实机演示：多人联机 Boss 战
+
+<div class="video-embed">
+  <iframe src="https://player.bilibili.com/player.html?bvid=BV1bH2nzrEWs&amp;autoplay=0" title="杀戮尖塔2 多人联机AI模组 演示 - Boss战" allowfullscreen loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+</div>
+
+如果上方播放器无法加载，可以直接前往 B 站观看：[杀戮尖塔2 多人联机AI模组 演示 - Boss战](https://www.bilibili.com/video/BV1bH2nzrEWs/)。
+
 ## 它会帮你们做什么？
 
 - **只管你自己的手牌**：AI 会看到队友公开的手牌、状态和投票，但**绝对不会碰队友的操作**，悬浮角标也只画在你自己的牌和按钮上。

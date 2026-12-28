@@ -46,6 +46,7 @@
 [/list]
 
 [b]玩家使用說明書[/b]：[url=https://lithegreat.github.io/sts2-ai/]https://lithegreat.github.io/sts2-ai/[/url]
+[b]連線 Boss 戰演示影片（B站）[/b]：[url=https://www.bilibili.com/video/BV1bH2nzrEWs/]殺戮尖塔2 多人連線AI模組 演示 - Boss戰[/url]
 有任何問題或建議歡迎在留言區回饋，原始碼與更新紀錄見 GitHub：[url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
 
 如果喜歡請點讚支持。
