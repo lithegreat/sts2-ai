@@ -33,12 +33,6 @@ Reloading a solo or multiplayer run works cleanly—the AI clears stale screen i
 !!! tip "Want to take over a tough turn?"
     Just press ++f8++ to drop back to `ADV` (hints only) or `OFF` anytime, play it yourself, then switch back to auto when you're ready.
 
-## Want AI Bots as Your Co-op Teammates?
-
-If your friends aren't online—or you want to fill 1–2 extra seats in a hybrid lobby—pair this mod with our lightweight companion add-on **AI Teammate (`Sts2AiTeammate`)** to recruit 1–3 SpireNet AI teammates in a single window:
-
-👉 Read the dedicated chapter: [**AI Teammate Add-on Guide**](ai-teammate.md)
-
 ## Next Step
 
 👉 Curious how strong the AI actually is on each character and party size? Check out the [**AI Strength Guide**](win-rates.md).

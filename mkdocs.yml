@@ -68,8 +68,6 @@ plugins:
             看懂面板、角标与金圈: Reading the Panel & Highlights
             看懂选牌与商店收益: Reading Win-Rate Numbers
             和朋友联机怎么用: Playing Co-op with Friends
-            AI 魔王护（AI 队友扩展）: AI Teammate Add-on
-            AI 队友使用指南: AI Teammate Guide
             参考与帮助: Reference & Help
             AI 实力参考: AI Strength Guide
             常见问题与排查: FAQ & Troubleshooting
@@ -100,8 +98,6 @@ nav:
       - 看懂面板、角标与金圈: hud.md
       - 看懂选牌与商店收益: win-rate-estimates.md
       - 和朋友联机怎么用: coop.md
-  - AI 魔王护（AI 队友扩展）:
-      - AI 队友使用指南: ai-teammate.md
   - 参考与帮助:
       - AI 实力参考: win-rates.md
       - 常见问题与排查: faq.md

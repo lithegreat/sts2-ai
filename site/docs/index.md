@@ -83,5 +83,4 @@
 
 - **新手入门**：[安装与准备](install.md) · [第一局怎么用（按键与模式）](controls.md)
 - **使用说明书**：[看懂面板、角标与金圈](hud.md) · [看懂选牌与商店收益](win-rate-estimates.md) · [和朋友联机怎么用](coop.md)
-- **AI 魔王护（AI 队友扩展）**：[AI 队友使用指南](ai-teammate.md)（单窗口拉 1～3 名 AI 队友一起打联机）
 - **参考与帮助**：[AI 实力参考](win-rates.md) · [常见问题与排查](faq.md) · [更新记录与致谢](changelog.md)
