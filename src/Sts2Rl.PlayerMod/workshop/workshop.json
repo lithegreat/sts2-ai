@@ -1,7 +1,7 @@
 {
   "title": "AI 辅助与自动打牌（单人&联机） | AI Helper & Auto-Play (Solo & Co-op)",
   "visibility": "public",
-  "changeNote": "中文：\n- 修复多人联机（尤其 4 人房）多处卡住不再行动的问题\n- 队友选牌或建议让先时灰色预览，最多等 10 秒，按 F7 可跳过\n- 联机投票后静默等待队友，不再重复点击、刷地图 Ping 或覆盖你手动选的路线\n- AI 计算更快、内存占用更低\n\nEnglish:\n- Fixed several co-op hangs, especially with 4 players\n- Greyed preview while a teammate chooses cards or should go first; waits up to 10s, F7 to skip\n- After voting in co-op, auto-play waits quietly: no re-clicking, map ping spam or overriding your manual pick\n- Faster AI with lower memory use",
+  "changeNote": "Updated co-op model (84.5% A10), draggable HUD suggestion count, non-Standard warning banner, STS2 AI Teammate unified HUD support, and co-op Act Boss / reward screen fixes.",
   "tags": [
     "QoL"
   ],
