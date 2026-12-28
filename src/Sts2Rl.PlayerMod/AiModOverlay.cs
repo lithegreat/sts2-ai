@@ -12,6 +12,7 @@ using SpireHost.Driver;
 using Sts2Rl.Inference;
 using Sts2Rl.Inference.SpireNet;
 using Sts2Rl.SpireObs;
+using Sts2Rl.SpireObs.Ui;
 
 namespace Sts2AiAutoPlay;
 
