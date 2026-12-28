@@ -39,6 +39,7 @@
 [*] [b]F10[/b]: свернуть / развернуть панель
 [/list]
 
+[b]Руководство игрока (EN / ZH)[/b]: [url=https://lithegreat.github.io/sts2-ai/en/]https://lithegreat.github.io/sts2-ai/en/[/url]
 Отзывы и сообщения об ошибках приветствуются в комментариях. Исходный код и обновления: [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
 
 Если мод понравился, поддержите его лайком.

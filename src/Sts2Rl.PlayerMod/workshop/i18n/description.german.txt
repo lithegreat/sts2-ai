@@ -45,6 +45,7 @@ Ein KI-Assistent, der Züge vorschlägt oder automatisch für dich spielt. Einfa
 [*] [b]F10[/b]: Panel ein-/ausklappen
 [/list]
 
+[b]Benutzerhandbuch (EN / ZH)[/b]: [url=https://lithegreat.github.io/sts2-ai/en/]https://lithegreat.github.io/sts2-ai/en/[/url]
 Feedback und Fehlermeldungen sind in den Kommentaren willkommen. Quellcode & Updates: [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
 
 Wenn es dir gefällt, gib gern einen Daumen hoch.

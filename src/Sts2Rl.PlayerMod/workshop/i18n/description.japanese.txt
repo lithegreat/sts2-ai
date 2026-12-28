@@ -45,6 +45,7 @@
 [*] [b]F10[/b]：パネルの折りたたみ／展開
 [/list]
 
+[b]プレイヤー向け説明書（英語／中国語）[/b]：[url=https://lithegreat.github.io/sts2-ai/en/]https://lithegreat.github.io/sts2-ai/en/[/url]
 ご意見・不具合報告はコメント欄へどうぞ。ソースコード・更新履歴：[url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
 
 気に入ったら高評価で応援してください。

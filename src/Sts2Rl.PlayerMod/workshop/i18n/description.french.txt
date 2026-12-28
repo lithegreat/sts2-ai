@@ -45,6 +45,7 @@ Un assistant IA capable de suggérer des coups ou de jouer automatiquement à vo
 [*] [b]F10[/b] : replier / déplier le panneau
 [/list]
 
+[b]Guide du joueur (EN / ZH)[/b] : [url=https://lithegreat.github.io/sts2-ai/en/]https://lithegreat.github.io/sts2-ai/en/[/url]
 Vos retours et signalements de bugs sont les bienvenus en commentaire ! Code source & mises à jour : [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
 
 Si le mod vous plaît, soutenez-le avec un pouce bleu.

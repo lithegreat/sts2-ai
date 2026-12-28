@@ -45,6 +45,7 @@ Un asistente de IA que puede sugerir jugadas o jugar automáticamente por ti. Su
 [*] [b]F10[/b]: contraer / expandir el panel
 [/list]
 
+[b]Manual del jugador (EN / ZH)[/b]: [url=https://lithegreat.github.io/sts2-ai/en/]https://lithegreat.github.io/sts2-ai/en/[/url]
 Comentarios y reportes de errores son bienvenidos. Código fuente y actualizaciones: [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
 
 Si te gusta, apóyalo con un voto positivo.

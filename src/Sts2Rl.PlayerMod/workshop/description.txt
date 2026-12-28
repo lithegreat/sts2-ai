@@ -45,6 +45,7 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
 [*] [b]F10[/b]: Collapse or expand panel
 [/list]
 
+[b]Player Guide[/b]: [url=https://lithegreat.github.io/sts2-ai/en/]https://lithegreat.github.io/sts2-ai/en/[/url]
 Feedback and bug reports are welcome in the comments! Source code & updates: [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
 
 If you like it, please give it a thumbs up.

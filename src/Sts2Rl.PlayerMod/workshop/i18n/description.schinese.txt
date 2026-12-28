@@ -45,6 +45,7 @@
 [*] [b]F10[/b]：折叠 / 展开面板
 [/list]
 
+[b]玩家使用说明书[/b]：[url=https://lithegreat.github.io/sts2-ai/]https://lithegreat.github.io/sts2-ai/[/url]
 有问题或建议欢迎在评论区留言，源码与更新记录见 GitHub：[url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
 
 如果喜欢请点赞支持。

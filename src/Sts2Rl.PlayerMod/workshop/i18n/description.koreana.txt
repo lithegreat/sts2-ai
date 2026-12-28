@@ -45,6 +45,7 @@
 [*] [b]F10[/b]: 패널 접기 / 펼치기
 [/list]
 
+[b]플레이어 설명서 (영어/중국어)[/b]: [url=https://lithegreat.github.io/sts2-ai/en/]https://lithegreat.github.io/sts2-ai/en/[/url]
 피드백 및 버그 제보는 댓글로 남겨주세요. 소스 코드 및 업데이트: [url=https://github.com/lithegreat/sts2-ai]https://github.com/lithegreat/sts2-ai[/url]
 
 마음에 드셨다면 추천으로 응원해 주세요.
