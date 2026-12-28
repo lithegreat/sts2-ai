@@ -106,6 +106,28 @@ def test_prerelease_stays_off_the_workshop_unless_asked(capsys: pytest.CaptureFi
     assert "ModUploader" in capsys.readouterr().out
 
 
+def test_workshop_only_runs_upload_and_i18n_without_git(capsys: pytest.CaptureFixture[str]) -> None:
+    import release
+
+    release.main(["--workshop-only", "--dry-run"])
+    out = capsys.readouterr().out
+    assert "ModUploader.exe" in out
+    assert "sync_workshop_i18n.py" in out
+    assert "git push" not in out
+
+
+def test_find_wsl_cmd_exe_falls_back_to_mounted_drive(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import release_common
+
+    monkeypatch.setattr(release_common.shutil, "which", lambda _name: None)
+    cmd = tmp_path / "c" / "Windows" / "System32" / "cmd.exe"
+    cmd.parent.mkdir(parents=True)
+    cmd.write_bytes(b"")
+    assert release_common._find_wsl_cmd_exe(tmp_path) == cmd
+
+
 def test_release_requires_a_pushed_main_with_green_ci(monkeypatch: pytest.MonkeyPatch) -> None:
     import release
 
@@ -193,7 +215,7 @@ def test_release_stops_before_tagging_without_cmd_exe(monkeypatch: pytest.Monkey
         raise AssertionError("release went past the preflight")
 
     monkeypatch.setattr(release, "IS_WSL", True)
-    monkeypatch.setattr(release_common.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(release_common, "_find_wsl_cmd_exe", lambda: None)
     monkeypatch.setattr(release, "find_uploader", lambda _explicit: Path("ModUploader.exe"))
     for name in ("capture", "run", "write_json"):
         monkeypatch.setattr(release, name, must_not_run)

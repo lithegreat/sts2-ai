@@ -136,13 +136,27 @@ def copy_files(source: Path, target: Path) -> None:
             shutil.copyfile(file, destination)
 
 
+def _find_wsl_cmd_exe(mnt_root: Path = Path("/mnt")) -> Path | None:
+    """Locate cmd.exe on PATH or any mounted Windows drive when WSL interop PATH is stripped."""
+    on_path = shutil.which("cmd.exe")
+    if on_path:
+        return Path(on_path)
+    if mnt_root.is_dir():
+        for drive in sorted(mnt_root.iterdir()):
+            if len(drive.name) == 1 and drive.name.isalpha():
+                candidate = drive / "Windows" / "System32" / "cmd.exe"
+                if candidate.is_file():
+                    return candidate
+    return None
+
+
 def windows_temp_dir() -> Path:
     """The Windows %TEMP% folder as seen from WSL."""
-    cmd = shutil.which("cmd.exe")
+    cmd = _find_wsl_cmd_exe()
     if not cmd:
-        raise ScriptError("cmd.exe is not on PATH; enable Windows interop PATH in WSL")
+        raise ScriptError("cmd.exe not found on PATH or mounted Windows drives; enable Windows interop in WSL")
     # Start in a Windows-drive folder: cmd.exe rejects \\wsl.localhost working directories.
-    temp = capture([cmd, "/d", "/c", "echo %TEMP%"], cwd=Path(cmd).parent)
+    temp = capture([cmd, "/d", "/c", "echo %TEMP%"], cwd=cmd.parent)
     converted = capture(["wslpath", "-u", temp.strip()]) if temp else None
     if not converted:
         raise ScriptError("Could not locate the Windows %TEMP% folder through cmd.exe")

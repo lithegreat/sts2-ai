@@ -13,6 +13,7 @@
 | **只本地打包** | `python scripts/package_player_mod.py` | 否 | 否 | 否 |
 | **发预览版（默认只发 GitHub）** | `python scripts/release.py --version X.Y.Z-rc.N --change-note "..." --push` | 是 | 是 | 否 |
 | **只上传 GitHub** | `python scripts/release.py --version X.Y.Z --change-note "..." --push --no-workshop --no-i18n` | 是 | 是 | 否 |
+| **一键上传创意工坊（含 10 国文案）** | `python scripts/release.py --workshop-only` | 否 | 否 | 是 |
 | **只更新工坊文案** | `python scripts/sync_workshop_i18n.py` | 否 | 否 | 仅标题与描述 |
 | **一键全量发布** | `python scripts/release.py --version X.Y.Z --change-note "..." --push` | 是 | 是 | 是 |
 
@@ -94,7 +95,7 @@ gh workflow run pages.yml -f ref=<tag 或提交>
 
 上传需要正在运行并已登录的 **Windows** Steam 客户端：
 - Windows：脚本直接调用 `ModUploader.exe`。
-- WSL2：脚本把工作区和工具复制到 Windows `%TEMP%` 后调用，再把 `mod_id.txt` / `uploaded_content.txt` 拷回。定位 `%TEMP%` 需要 `PATH` 中有 `cmd.exe`（Windows 的 `System32` 目录），缺失时脚本在打 tag 前就报错退出。
+- WSL2：脚本把工作区和工具复制到 Windows `%TEMP%` 后调用，再把 `mod_id.txt` / `uploaded_content.txt` 拷回。定位 `%TEMP%` 优先从 `PATH` 查找 `cmd.exe`，缺失时自动扫描挂载的 Windows 盘 `Windows/System32/cmd.exe`，并在 `systemd-binfmt` 清空 `WSLInterop` 时自动经 `/init` 调用。
 - 纯 Linux：只能打包和发 GitHub Release，需加 `--no-workshop --no-i18n`。
 
 单独同步文案：`python scripts/sync_workshop_i18n.py`，支持 `--dry-run`（任何平台可用）与 `--languages schinese,english`。

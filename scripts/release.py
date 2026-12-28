@@ -114,9 +114,11 @@ def commit_and_tag(tag: str, change_note: str) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True, help="SemVer, e.g. 0.2.0 or 0.2.0-rc.1.")
+    parser.add_argument("--version", help="SemVer, e.g. 0.2.0 or 0.2.0-rc.1 (optional with --workshop-only).")
     parser.add_argument("--change-note", default="")
     parser.add_argument("--push", action="store_true", help="Push the branch and tag (triggers release.yml).")
+    parser.add_argument("--workshop-only", action="store_true",
+                        help="Only upload the existing Workshop workspace and sync 10-language i18n (no git/tag/GitHub steps).")
     parser.add_argument("--no-package-upload", dest="package_upload", action="store_false",
                         help="Do not zip the mod or upload it to the GitHub Release.")
     parser.add_argument("--workshop", action=argparse.BooleanOptionalAction,
@@ -132,14 +134,23 @@ def main(argv: list[str] | None = None) -> None:
                         help=f"Release without checking the branch, origin/{RELEASE_BRANCH} and CI.")
     args = parser.parse_args(argv)
 
-    version = args.version.removeprefix("v")
+    manifest = read_json(MANIFEST)
+    workshop = read_json(WORKSHOP_JSON)
+    raw_version = args.version or (manifest["version"] if args.workshop_only else None)
+    if not raw_version:
+        raise ScriptError("--version is required unless --workshop-only is set.")
+    version = raw_version.removeprefix("v")
     if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", version):
-        raise ScriptError(f"Invalid SemVer version '{args.version}'. Expected 0.2.0 or 0.2.0-rc.1")
+        raise ScriptError(f"Invalid SemVer version '{raw_version}'. Expected 0.2.0 or 0.2.0-rc.1")
     tag = f"v{version}"
     # Pre-releases are GitHub-only unless asked: uploading one makes the single Workshop item friends_only.
     prerelease = "-" in version
-    upload = not prerelease if args.workshop is None else args.workshop
-    sync_i18n = not prerelease if args.i18n is None else args.i18n
+    if args.workshop_only:
+        upload = True if args.workshop is None else args.workshop
+        sync_i18n = True if args.i18n is None else args.i18n
+    else:
+        upload = not prerelease if args.workshop is None else args.workshop
+        sync_i18n = not prerelease if args.i18n is None else args.i18n
     touch_workshop = upload or not prerelease
     visibility = "friends_only" if prerelease else "public"
     dry = args.dry_run
@@ -150,9 +161,30 @@ def main(argv: list[str] | None = None) -> None:
         if (upload or sync_i18n) and not (IS_WINDOWS or IS_WSL):
             raise ScriptError("Workshop steps need Windows or WSL; pass --no-workshop --no-i18n.")
         if (upload or sync_i18n) and IS_WSL:
-            windows_temp_dir()  # needs cmd.exe on PATH
+            windows_temp_dir()  # needs Windows interop (cmd.exe on PATH or mounted Windows drive)
         if upload:
             uploader = find_uploader(args.mod_uploader)
+
+    if args.workshop_only:
+        if upload:
+            if not dry and not (WORKSHOP_DIR / "workshop.json").is_file():
+                package_player_mod.main(["--dtype", args.dtype, *(["--debug"] if args.debug else [])])
+            if dry:
+                print(f"[DRY-RUN] Would run: ModUploader.exe upload -w {WORKSHOP_DIR}")
+            else:
+                staged = read_json(WORKSHOP_DIR / "workshop.json")
+                note = args.change_note or workshop.get("changeNote", "")
+                staged.update(title=workshop["title"], visibility=visibility,
+                              changeNote=versioned_change_note(version, note))
+                write_json(WORKSHOP_DIR / "workshop.json", staged)
+                upload_workshop(uploader, WORKSHOP_DIR)
+                print("Workshop upload completed.")
+        if sync_i18n:
+            if dry:
+                print("[DRY-RUN] Would run sync_workshop_i18n.py")
+            else:
+                sync_workshop_i18n.main(["--change-note", args.change_note] if args.change_note else [])
+        return
 
     existing_tag = (capture(["git", "tag", "-l", tag]) or "").strip()
     if existing_tag:
@@ -171,8 +203,6 @@ def main(argv: list[str] | None = None) -> None:
         for problem in problems:
             print(f"[DRY-RUN] Would stop: {problem}")
 
-    manifest = read_json(MANIFEST)
-    workshop = read_json(WORKSHOP_JSON)
     originals = {path: path.read_bytes() for path in (MANIFEST, WORKSHOP_JSON)}
     if touch_workshop:
         previous_visibility = workshop["visibility"]
