@@ -29,7 +29,7 @@
    - 上游 `HostSrc/` 全部 `.cs` 文件须 100% 纳入受控清单（直链 / 补丁 / `ignored_hostsrc_files`）；仅允许真正深度分叉的覆写保留本地文件，并与其对应上游文件及 `server/ux_guard.py` 一起在 `schemas/spirenet/spire_advisor_sync.json` 记录 SHA-256 基线，改动后通过 `python scripts/sync_spire_advisor.py --check` 与 `test_ux_guard_sync.py` 校验 0 漂移。
 6. **文档与代码同步**
    - 凡新增模块、改动架构/协议/导出格式、增删 CLI 参数或变更用户可见行为，必须在同一任务中及时更新 `README.md`、`README.zh-CN.md`、`docs/` 下对应分类文档（索引见 `docs/README.md`）与 `AGENTS.md`（保持 `AGENTS.md` 渐进式披露的精简结构）。
-   - **玩家说明书网页（`site/docs/`，MkDocs Material + GitHub Pages）**是面向普通玩家使用教程的**唯一数据源**（`docs/GUIDE.md` 只保留开发/训练快速入口并链向 `site/docs/`）。变更玩家可见功能或内置模型胜率时，须同步更新 `site/docs/` 下的中英文页面；`site/docs/changelog*.md` 由 `python scripts/sync_docs_site.py` 从根目录 `CHANGELOG.md` 的“面向玩家”小节自动生成，CI 与发版前用 `python scripts/sync_docs_site.py --check` 和 `mkdocs build --strict` 校验零漂移。
+   - **玩家说明书网页（`site/docs/`，MkDocs Material + GitHub Pages）**是面向普通玩家使用教程的**唯一数据源**（`docs/GUIDE.md` 只保留开发/训练快速入口并链向 `site/docs/`）。变更玩家可见功能或内置模型胜率时，须同步更新 `site/docs/` 下的中英文页面；线上网页只随正式版发布部署（推送 `main` 和预发布版不会更新，见 `docs/RELEASE.md`）；`site/docs/changelog*.md` 由 `python scripts/sync_docs_site.py` 从根目录 `CHANGELOG.md` 的“面向玩家”小节自动生成，CI 与发版前用 `python scripts/sync_docs_site.py --check` 和 `mkdocs build --strict` 校验零漂移。
    - 创意工坊描述（`src/Sts2Rl.PlayerMod/workshop/description.txt` 与 `src/Sts2Rl.PlayerMod/workshop/i18n/` 下全部语言文件）分两处维护（默认的 `description.txt` 只用英文，内容与 `description.english.txt` 一致），改动须同步到全部语言，并在需要时通过 `scripts/sync_workshop_i18n.py` 校验/同步：
      - “主要功能”与胜率：只在有重要功能改变或内置模型胜率改变时于同一任务中更新；小型提示、修复（含性能、稳定性修复）不写入。
      - “最近更新”小节（开源致谢之前，前后用 `[hr][/hr]` 分隔）：每次更新时写入更新说明（含修复），只保留最近两个版本，取自 `CHANGELOG.md` 的面向玩家部分。

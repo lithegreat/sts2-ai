@@ -8,7 +8,7 @@
 
 | 文档 | 内容简介 |
 |---|---|
-| [在线玩家教程（GitHub Pages）](https://lithegreat.github.io/sts2-ai/) | 基于 **MkDocs Material** 的双语 Markdown 文档站点（源文档位于 [site/docs/](../site/docs/)，配置见 [mkdocs.yml](../mkdocs.yml)，由 [.github/workflows/pages.yml](../.github/workflows/pages.yml) 自动构建发布）。 |
+| [在线玩家教程（GitHub Pages）](https://lithegreat.github.io/sts2-ai/) | 基于 **MkDocs Material** 的双语 Markdown 文档站点（源文档位于 [site/docs/](../site/docs/)，配置见 [mkdocs.yml](../mkdocs.yml)，由 [.github/workflows/pages.yml](../.github/workflows/pages.yml) 在正式版发布后自动构建部署）。 |
 | [上手指南（GUIDE.md）](./GUIDE.md) | 开发者与训练快速入口（环境准备、测试、多人合作训练与打包速览）；面向玩家的安装/按键/面板/联机说明统一见上方 GitHub Pages（`site/docs/`）。 |
 
 ---
