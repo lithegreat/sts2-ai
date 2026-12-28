@@ -16,7 +16,7 @@ sys.path.insert(0, str(REPO_ROOT / "python"))
 from sts2_export.model_release import RELEASE_MANIFEST_NAME, archive_release, load_release  # noqa: E402
 
 MOD_PROJECT = REPO_ROOT / "src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.csproj"
-AUDIT_PROJECT = REPO_ROOT / "src/Sts2Rl.PeAudit/Sts2Rl.PeAudit.csproj"
+AUDIT_PROJECT = REPO_ROOT / "third_party/sts2-ai-core/src/Sts2Rl.PeAudit/Sts2Rl.PeAudit.csproj"
 WORKSHOP_TEMPLATE_DIR = REPO_ROOT / "src/Sts2Rl.PlayerMod/workshop"
 DEFAULT_OUT_DIR = REPO_ROOT / "dist/Sts2AiAutoPlay"
 DEFAULT_WORKSHOP_DIR = REPO_ROOT / "dist/Sts2AiAutoPlay_Workshop"

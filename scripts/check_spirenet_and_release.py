@@ -12,7 +12,7 @@ from release_common import (
 )
 
 UPSTREAM_FILE = REPO_ROOT / "schemas/spirenet/upstream_release.json"
-ADVISOR_SYNC_FILE = REPO_ROOT / "schemas/spirenet/spire_advisor_sync.json"
+ADVISOR_SYNC_FILE = REPO_ROOT / "third_party/sts2-ai-core/schemas/spirenet/spire_advisor_sync.json"
 STATE_FILE = REPO_ROOT / "artifacts/release_state.json"
 LOG_DIR = REPO_ROOT / "artifacts/logs"
 

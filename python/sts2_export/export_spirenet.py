@@ -71,6 +71,7 @@ def _find_spire_server_dir(explicit: str | None) -> Path:
     repo_root = Path(__file__).resolve().parents[2]
     candidates = [
         repo_root / "third_party" / "spirenet" / "py",
+        repo_root / "third_party" / "sts2-ai-core" / "third_party" / "spire-advisor" / "server",
         repo_root / "third_party" / "spire-advisor" / "server",
         repo_root / ".tools" / "spire-advisor" / "server",
     ]
@@ -88,6 +89,7 @@ def _find_vocab_dir(explicit: str | None, server_dir: Path) -> Path:
     repo_root = Path(__file__).resolve().parents[2]
     candidates = [
         server_dir.parent / "vocab",
+        repo_root / "third_party" / "sts2-ai-core" / "third_party" / "spire-advisor" / "vocab",
         repo_root / "third_party" / "spire-advisor" / "vocab",
         repo_root / ".tools" / "spire-advisor" / "vocab",
         server_dir.parent / "host" / "vocab",

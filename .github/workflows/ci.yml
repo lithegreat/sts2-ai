@@ -25,6 +25,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Checkout sts2-ai-core submodule
+        run: git submodule update --init --depth 1 third_party/sts2-ai-core
+
       - name: Setup .NET SDK (from global.json)
         uses: actions/setup-dotnet@v4
         with:
@@ -44,9 +47,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Checkout SpireNet & SpireAdvisor submodules
+      - name: Checkout SpireNet & sts2-ai-core submodules
         run: |
-          git submodule update --init --depth 1 third_party/spirenet third_party/spire-advisor
+          git submodule update --init --depth 1 third_party/spirenet
+          git submodule update --init --recursive --depth 1 third_party/sts2-ai-core
           git -C third_party/spirenet apply ../../patches/spirenet-seat-distil-local.patch
 
       - name: Setup Python 3.12

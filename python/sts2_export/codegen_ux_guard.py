@@ -16,8 +16,9 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SOURCE = REPO_ROOT / "third_party" / "spire-advisor" / "server" / "ux_guard.py"
-DEFAULT_OUTPUT = REPO_ROOT / "src" / "Sts2Rl.Inference" / "UxGuardTables.g.cs"
+CORE_ROOT = REPO_ROOT / "third_party" / "sts2-ai-core"
+DEFAULT_SOURCE = CORE_ROOT / "third_party" / "spire-advisor" / "server" / "ux_guard.py"
+DEFAULT_OUTPUT = CORE_ROOT / "src" / "Sts2Rl.Inference" / "UxGuardTables.g.cs"
 
 # (upstream python constant name, C# property name, StringComparer name)
 EXPORTED_SETS: tuple[tuple[str, str, str], ...] = (

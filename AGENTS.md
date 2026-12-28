@@ -14,7 +14,7 @@
 1. **严格 POMDP（零隐藏状态泄漏）**
    - 观测只允许包含玩家 UI 可见的白名单字段（经 `Sts2Rl.SpireObs` 与 `third_party/spirenet` 公平编码）；严禁读取或泄露 `Rng`、种子、抽牌堆顺序、未揭示事件、未来掉落、怪物内部状态或对象哈希/GUID。
 2. **PyTorch / 纯 .NET 9（`.snm`）数值强一致**
-   - 凡涉及 SpireNet 架构升级（如 `v2.2` 专精控制模块）、帧编码、特征表或 `.snm` 权重格式的修改，必须同时保持 `python/sts2_export/export_spirenet.py`、`src/Sts2Rl.Inference/SpireNet/` 与 `src/Sts2Rl.SpireObs/` 一致，并通过 `test_spirenet_parity.py` 跨端对齐测试。
+   - 凡涉及 SpireNet 架构升级（如 `v2.2` 专精控制模块）、帧编码、特征表或 `.snm` 权重格式的修改，必须同时保持 `python/sts2_export/export_spirenet.py` 与共享核心子模块 `third_party/sts2-ai-core/`（`src/Sts2Rl.Inference/SpireNet/` 与 `src/Sts2Rl.SpireObs/`）一致，并通过 `test_spirenet_parity.py` 跨端对齐测试。
    - 训练与模组的依赖方向固定：`python/sts2_rl`（训练）可引用 `python/sts2_export`（导出与发布清单）；`sts2_export` 与 `scripts/` 不得引用 `sts2_rl`，训练也不得写入 `dist/`。合作模型只经 `artifacts/coop_release.json` 交给打包脚本；发版时归档到 `artifacts/models/` 再打包。
    - Python 依赖声明在 `python/pyproject.toml` 并由根目录 `uv.lock` 固定；改依赖后运行 `uv lock`。
 3. **种子域物理隔离**
@@ -25,9 +25,10 @@
    - 定时任务只用 GitHub Actions（`.github/workflows/`）；不要在本机创建计划任务、cron 或常驻服务。多人模型发布依赖本地权重，手动运行脚本。
    - 玩家端 Mod 必须保持纯托管 .NET 9（零原生 DLL / P/Invoke / `System.IO` / `System.Net` / 进程调用，全部读写经 `ModStorage`），并保证 `package_player_mod.py` 的 Steam Workshop 规则 1–5 PE 自检（`src/Sts2Rl.PeAudit`）通过。
    - 严禁向游戏原始安装目录或用户个人 Steam 存档写入任何测试/训练文件。
-5. **上游最小化复用与防漂移（`third_party/spire-advisor`）**
-   - 复用上游代码严格遵循优先级：**`.csproj` 直接链接编译 > 代码生成（如 `codegen_ux_guard.py`） > 编译期精确锚点补丁（`UpstreamPatch.targets` + `upstream_patches.xml`，新增辅助逻辑放 `Support/` 或 `partial class`） > 本地完整覆写**；严禁为微小改动整份拷贝上游文件（`src/Sts2Rl.SpireObs/{HostSrc,Game}/` 禁止保留本地副本）。
-   - 上游 `HostSrc/` 全部 `.cs` 文件须 100% 纳入受控清单（直链 / 补丁 / `ignored_hostsrc_files`）；仅允许真正深度分叉的覆写保留本地文件，并与其对应上游文件及 `server/ux_guard.py` 一起在 `schemas/spirenet/spire_advisor_sync.json` 记录 SHA-256 基线，改动后通过 `python scripts/sync_spire_advisor.py --check` 与 `test_ux_guard_sync.py` 校验 0 漂移。
+5. **共享核心库与上游最小化复用（`third_party/sts2-ai-core` + `spire-advisor`）**
+   - `Sts2Rl.Inference`、`Sts2Rl.SpireObs`、`Sts2Rl.PeAudit`、`schemas/spirenet/{vocab.json,fair-localization-eng.json,spire_advisor_sync.json}` 与 `third_party/spire-advisor` 统一由独立共享核心仓库 `third_party/sts2-ai-core`（`lithegreat/sts2-ai-core`）维护，供 `sts2-ai` 与 `sts2-ai-teammate` 共同复用。
+   - 复用上游 `spire-advisor` 代码严格遵循优先级：**`.csproj` 直接链接编译 > 代码生成（如 `codegen_ux_guard.py`） > 编译期精确锚点补丁（`UpstreamPatch.targets` + `upstream_patches.xml`，新增辅助逻辑放 `Support/` 或 `partial class`） > 本地完整覆写**；严禁为微小改动整份拷贝上游文件。
+   - 上游 `HostSrc/` 全部 `.cs` 文件须 100% 纳入受控清单（直链 / 补丁 / `ignored_hostsrc_files`）；仅允许真正深度分叉的覆写保留本地文件，并与其对应上游文件及 `server/ux_guard.py` 一起在 `third_party/sts2-ai-core/schemas/spirenet/spire_advisor_sync.json` 记录 SHA-256 基线，改动后通过 `python scripts/sync_spire_advisor.py --check` 与 `test_ux_guard_sync.py` 校验 0 漂移。
 6. **文档与代码同步**
    - 凡新增模块、改动架构/协议/导出格式、增删 CLI 参数或变更用户可见行为，必须在同一任务中及时更新 `README.md`、`README.zh-CN.md`、`docs/` 下对应分类文档（索引见 `docs/README.md`）与 `AGENTS.md`（保持 `AGENTS.md` 渐进式披露的精简结构）。
    - **玩家说明书网页（`site/docs/`，MkDocs Material + GitHub Pages）**是面向普通玩家使用教程的**唯一数据源**（`docs/GUIDE.md` 只保留开发/训练快速入口并链向 `site/docs/`）。变更玩家可见功能或内置模型胜率时，须同步更新 `site/docs/` 下的中英文页面；线上网页只随正式版发布部署（推送 `main` 和预发布版不会更新，见 `docs/RELEASE.md`）；`site/docs/changelog*.md` 由 `python scripts/sync_docs_site.py` 从根目录 `CHANGELOG.md` 的“面向玩家”小节自动生成，CI 与发版前用 `python scripts/sync_docs_site.py --check` 和 `mkdocs build --strict` 校验零漂移。

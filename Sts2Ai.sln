@@ -5,9 +5,9 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72D-47B6-A68D-7590B98EB39B}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sts2Rl.Inference", "src\Sts2Rl.Inference\Sts2Rl.Inference.csproj", "{37FBCF0B-A608-4D5A-880B-C52A549FA2AC}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sts2Rl.Inference", "third_party\sts2-ai-core\src\Sts2Rl.Inference\Sts2Rl.Inference.csproj", "{37FBCF0B-A608-4D5A-880B-C52A549FA2AC}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sts2Rl.SpireObs", "src\Sts2Rl.SpireObs\Sts2Rl.SpireObs.csproj", "{94734716-E511-444F-8004-363CD99514AA}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sts2Rl.SpireObs", "third_party\sts2-ai-core\src\Sts2Rl.SpireObs\Sts2Rl.SpireObs.csproj", "{94734716-E511-444F-8004-363CD99514AA}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sts2AiAutoPlay", "src\Sts2Rl.PlayerMod\Sts2AiAutoPlay.csproj", "{E6CEBE98-CEB9-4155-AB87-40CDF39CB1F6}"
 EndProject
@@ -15,7 +15,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sts2Rl.WorkshopI18n", "src\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sts2Rl.Tests", "tests\Sts2Rl.Tests\Sts2Rl.Tests.csproj", "{CA47D5C1-FE4C-4BF5-B4E9-0174585C4FA7}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sts2Rl.PeAudit", "src\Sts2Rl.PeAudit\Sts2Rl.PeAudit.csproj", "{37B0F85C-930D-46DE-8993-41CFADB1789B}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sts2Rl.PeAudit", "third_party\sts2-ai-core\src\Sts2Rl.PeAudit\Sts2Rl.PeAudit.csproj", "{37B0F85C-930D-46DE-8993-41CFADB1789B}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

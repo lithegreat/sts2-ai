@@ -28,14 +28,15 @@ from sts2_export.codegen_ux_guard import DEFAULT_OUTPUT as UX_TABLES_OUTPUT  # n
 from sts2_export.codegen_ux_guard import DEFAULT_SOURCE as UX_GUARD_SOURCE  # noqa: E402
 from sts2_export.codegen_ux_guard import generate_cs as generate_ux_tables_cs  # noqa: E402
 
-ADVISOR_DIR = REPO_ROOT / "third_party" / "spire-advisor"
+CORE_ROOT = REPO_ROOT / "third_party" / "sts2-ai-core"
+ADVISOR_DIR = CORE_ROOT / "third_party" / "spire-advisor"
 ADVISOR_MOD = ADVISOR_DIR / "mod"
-SPIRE_OBS_DIR = REPO_ROOT / "src" / "Sts2Rl.SpireObs"
+SPIRE_OBS_DIR = CORE_ROOT / "src" / "Sts2Rl.SpireObs"
 SPIRE_OBS_CSPROJ = SPIRE_OBS_DIR / "Sts2Rl.SpireObs.csproj"
 PATCH_SPEC_PATH = SPIRE_OBS_DIR / "upstream_patches.xml"
 SHIMS_PATH = SPIRE_OBS_DIR / "Support" / "SpireAdvisorShims.cs"
 UPSTREAM_GAME_ASSEMBLIES = ADVISOR_MOD / "HostSrc" / "SpireHost.Core" / "Boot" / "GameAssemblies.cs"
-SYNC_MANIFEST_PATH = REPO_ROOT / "schemas" / "spirenet" / "spire_advisor_sync.json"
+SYNC_MANIFEST_PATH = CORE_ROOT / "schemas" / "spirenet" / "spire_advisor_sync.json"
 
 # Source-level screen for Steam Workshop PE rules 1-5 on compile-time patched upstream files.
 BANNED_PATCHED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (

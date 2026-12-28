@@ -57,6 +57,9 @@ jobs:
           ref: ${{ steps.meta.outputs.tag }}
           fetch-depth: 0
 
+      - name: Checkout sts2-ai-core submodule
+        run: git submodule update --init --depth 1 third_party/sts2-ai-core
+
       - name: Verify manifest version matches tag
         run: |
           python - <<'PY'

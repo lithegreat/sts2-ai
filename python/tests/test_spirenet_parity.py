@@ -16,7 +16,7 @@ from sts2_export.export_spirenet import INT8_TENSORS, export_spirenet_checkpoint
 from sts2_export.model_release import UNIVERSAL_MANIFEST
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_ADVISOR_SUBMODULE = REPO_ROOT / "third_party" / "spire-advisor"
+_ADVISOR_SUBMODULE = REPO_ROOT / "third_party" / "sts2-ai-core" / "third_party" / "spire-advisor"
 _ADVISOR_ROOT = _ADVISOR_SUBMODULE if (_ADVISOR_SUBMODULE / "server").exists() else (REPO_ROOT / ".tools" / "spire-advisor")
 SPIRE_SERVER = _ADVISOR_ROOT / "server"
 SPIRE_VOCAB = _ADVISOR_ROOT / "vocab"

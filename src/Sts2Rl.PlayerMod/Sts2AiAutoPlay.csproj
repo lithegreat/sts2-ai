@@ -19,15 +19,15 @@
     <DefineConstants Condition="'$(DebugLog)' == 'true'">$(DefineConstants);DEBUG_LOG</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\Sts2Rl.Inference\Sts2Rl.Inference.csproj" />
-    <ProjectReference Include="..\Sts2Rl.SpireObs\Sts2Rl.SpireObs.csproj" />
+    <ProjectReference Include="..\..\third_party\sts2-ai-core\src\Sts2Rl.Inference\Sts2Rl.Inference.csproj" />
+    <ProjectReference Include="..\..\third_party\sts2-ai-core\src\Sts2Rl.SpireObs\Sts2Rl.SpireObs.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Sts2AiAutoPlay.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\..\schemas\spirenet\vocab.json" Link="data\spirenet\vocab.json" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\..\schemas\spirenet\fair-localization-eng.json" Link="data\spirenet\fair-localization-eng.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\third_party\sts2-ai-core\schemas\spirenet\vocab.json" Link="data\spirenet\vocab.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\third_party\sts2-ai-core\schemas\spirenet\fair-localization-eng.json" Link="data\spirenet\fair-localization-eng.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="i18n\*.json" Link="data\i18n\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
