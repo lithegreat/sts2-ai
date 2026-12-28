@@ -108,6 +108,10 @@ python -m sts2_rl.runtime_overrides --run-dir ../artifacts/runs/spirenet_coop_2p
 ```
 
 > 注：`rewards.*` 与网络/词表结构字段被白名单严格禁止热改，以保护 Value Head 标定；如需修改奖励，请通过 `--reward-preset` 开启新的 Phase 接力微调。
+
+### 配置留档：试参数不必提交
+
+每次生成训练配置时，运行目录会留下 `configs/<config_hash>.json`（合并后的完整配置）和 `configs/diff-<hash>.patch`（当时未提交的改动，有改动才写；不含未跟踪文件和子模块），`manifest.json` 与 `config_history.jsonl` 记录对应路径。因此只需在结论明确时提交（评估确认变好、模型要发布、训练阶段切换）。临时实验配置可放在 `artifacts/experiments/`（不受 Git 跟踪），用 `--policy-preset <路径>` 指定。
 - `--run-name` / `--run-root`：运行名称与根目录（默认仓库内的 `artifacts/runs`）。
 - `--ascension`：目标进阶等级（默认 `10`）。
 - `--lr`：学习率（默认 `2.6e-5`）。

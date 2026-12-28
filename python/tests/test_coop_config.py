@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from sts2_rl import coop_config
 from sts2_rl.coop_config import (
     PROFILE_PRESET_MAP,
     apply_dot_overrides,
@@ -174,3 +175,26 @@ def test_write_run_manifest_and_config_history(tmp_path: Path) -> None:
     hist = (run_dir / "config_history.jsonl").read_text(encoding="utf-8").strip().splitlines()
     assert len(hist) == 1
     assert json.loads(hist[0])["config_hash"] == m["config_hash"]
+
+
+def test_run_manifest_keeps_every_config_and_uncommitted_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    presets = {"profile": "lite"}
+
+    def write(p_hard: float) -> dict:
+        cfg = {"hard_case": {"p_hard": p_hard}}
+        path = write_run_manifest(
+            tmp_path, cfg=cfg, presets=presets, init_checkpoint=None, overrides=[], v22_graft=False
+        )
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    monkeypatch.setattr(coop_config, "_git_diff", lambda: b"-old\n+new\n")
+    first = write(0.1)
+    monkeypatch.setattr(coop_config, "_git_diff", lambda: b"")
+    second = write(0.2)
+
+    saved = [json.loads((tmp_path / m["config_snapshot"]).read_text(encoding="utf-8")) for m in (first, second)]
+    assert [cfg["hard_case"]["p_hard"] for cfg in saved] == [0.1, 0.2]
+    assert (tmp_path / first["git_diff"]).read_bytes() == b"-old\n+new\n"
+    assert second["git_diff"] == ""

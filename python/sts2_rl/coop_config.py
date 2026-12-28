@@ -7,7 +7,7 @@ Eliminates editing Python source code to tweak training parameters:
 
 All three layers merge cleanly into a ``spire.train`` config dict, support validated dot-path CLI
 ``--override key.path=value`` patches, and record an immutable provenance snapshot in
-``<run_dir>/manifest.json`` + append-only ``<run_dir>/config_history.jsonl``.
+``<run_dir>/manifest.json`` + ``<run_dir>/configs/`` + append-only ``<run_dir>/config_history.jsonl``.
 """
 from __future__ import annotations
 
@@ -127,6 +127,21 @@ def _git_head_sha() -> str:
         return "unknown"
 
 
+def _git_diff() -> bytes:
+    """Uncommitted changes to tracked files. Submodules are left out: theirs come from ``patches/``."""
+    try:
+        res = subprocess.run(
+            ["git", "diff", "HEAD", "--ignore-submodules=all"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        return res.stdout if res.returncode == 0 else b""
+    except (OSError, subprocess.SubprocessError):
+        return b""
+
+
 def config_sha256(cfg: Mapping[str, Any]) -> str:
     blob = json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()[:16]
@@ -142,14 +157,27 @@ def write_run_manifest(
     v22_graft: bool,
     auto_tune_targets: Mapping[str, Any] | None = None,
 ) -> Path:
-    """Write ``manifest.json`` and append a config snapshot entry to ``config_history.jsonl``."""
+    """Write ``manifest.json`` and append an entry to ``config_history.jsonl``.
+
+    The merged config is kept in ``configs/<hash>.json``, with any uncommitted changes as a patch next to it,
+    so that a run can be reproduced without committing every tweak first.
+    """
     run_dir.mkdir(parents=True, exist_ok=True)
     now_iso = time.strftime("%Y-%m-%dT%H:%M:%S")
     cfg_hash = config_sha256(cfg)
+    snapshot = f"configs/{cfg_hash}.json"
+    (run_dir / "configs").mkdir(exist_ok=True)
+    (run_dir / snapshot).write_text(json.dumps(cfg, indent=2, sort_keys=True), encoding="utf-8")
+    diff = _git_diff()
+    diff_file = f"configs/diff-{hashlib.sha256(diff).hexdigest()[:16]}.patch" if diff else ""
+    if diff:
+        (run_dir / diff_file).write_bytes(diff)
     manifest: dict[str, Any] = {
         "updated_at": now_iso,
         "git_sha": _git_head_sha(),
+        "git_diff": diff_file,
         "config_hash": cfg_hash,
+        "config_snapshot": snapshot,
         "presets": dict(presets),
         "init_checkpoint": str(init_checkpoint) if init_checkpoint is not None else "",
         "v22_graft": bool(v22_graft),
@@ -167,6 +195,7 @@ def write_run_manifest(
         "ts": now_iso,
         "event": "config_prepared",
         "git_sha": manifest["git_sha"],
+        "git_diff": diff_file,
         "config_hash": cfg_hash,
         "presets": dict(presets),
         "cli_overrides": list(overrides),
