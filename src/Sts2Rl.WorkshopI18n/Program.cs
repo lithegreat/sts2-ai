@@ -44,6 +44,7 @@ internal static class Program
         uint appId = DefaultAppId;
         string? languagesArg = null;
         string? changeNoteOverride = null;
+        bool noChangeNote = false;
         string? version = null;
         bool dryRun = false;
 
@@ -68,6 +69,9 @@ internal static class Program
                     break;
                 case "--change-note":
                     changeNoteOverride = RequireNext(args, ref i, "--change-note");
+                    break;
+                case "--no-change-note":
+                    noChangeNote = true;
                     break;
                 case "--version":
                     version = RequireNext(args, ref i, "--version");
@@ -161,12 +165,16 @@ internal static class Program
                 hasErrors = true;
                 continue;
             }
-            string changeNote = !string.IsNullOrWhiteSpace(changeNoteOverride)
-                ? changeNoteOverride
-                : (entry.ChangeNote ?? "");
-            if (version != null && changeNote.Split('\n')[0].Trim() != $"v{version}")
+            string changeNote = "";
+            if (!noChangeNote)
             {
-                changeNote = $"v{version}\n{changeNote}".TrimEnd();
+                changeNote = !string.IsNullOrWhiteSpace(changeNoteOverride)
+                    ? changeNoteOverride
+                    : (entry.ChangeNote ?? "");
+                if (version != null && changeNote.Split('\n')[0].Trim() != $"v{version}")
+                {
+                    changeNote = $"v{version}\n{changeNote}".TrimEnd();
+                }
             }
             prepared.Add((lang, title, desc, changeNote));
             Console.WriteLine($"[OK] {lang,-10} title={titleBytes,3}B  desc={descBytes,4}B  \"{title}\"");
@@ -357,6 +365,7 @@ internal static class Program
             "  --app-id <id>            Steam AppID (default: 2868840)\n" +
             "  --languages <l1,l2,...>  Comma-separated Steam API language codes to sync\n" +
             "  --change-note <text>     Override changeNote for submitted updates\n" +
+            "  --no-change-note         Submit an empty changeNote (ignores metadata.json and --version)\n" +
             "  --version <x.y.z>        Mod version, added as the first line of each changeNote\n" +
             "  --dry-run                Validate metadata & UTF-8 byte limits without calling Steam");
     }

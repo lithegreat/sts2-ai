@@ -40,6 +40,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--i18n-dir", type=Path, default=DEFAULT_I18N_DIR)
     parser.add_argument("--languages", help="Comma-separated Steam language codes, e.g. schinese,english.")
     parser.add_argument("--change-note")
+    parser.add_argument("--no-change-note", action="store_true", help="Submit an empty changeNote.")
     parser.add_argument("--app-id", default="2868840")
     parser.add_argument("--configuration", choices=("Debug", "Release"), default="Release")
     parser.add_argument("--dry-run", action="store_true")
@@ -59,6 +60,8 @@ def main(argv: list[str] | None = None) -> None:
                             ("--change-note", args.change_note)):
             if value:
                 options += [flag, value]
+        if args.no_change_note:
+            options.append("--no-change-note")
         return [*executable, *options, *(["--dry-run"] if args.dry_run else [])]
 
     i18n_dir, mod_id_file = args.i18n_dir.resolve(), args.mod_id_file.resolve()
