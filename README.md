@@ -61,6 +61,6 @@ Browse the full categorized index in **[docs/README.md](./docs/README.md)**:
 
 ## Credits & License
 
-- **SpireNet & spire-advisor (`YuuLuo`, MIT License)**: Pretrained solo models, fair observation encoder, and headless training host are derived from [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet) and [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor). See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
-- **SpireNet-Universal (`plebrother`, MIT License)**: The built-in co-op weights come from [plebrother/spirenet-universal](https://github.com/plebrother/spirenet-universal), pinned in [schemas/spirenet/universal_release.json](./schemas/spirenet/universal_release.json).
+- **SpireNet & spire-advisor (`YuuLuo`, MIT License)**: Solo model weights come from [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet); the fair observation encoder, .NET inference engine and headless training host are derived from it and [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor). See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+- **SpireNet-Universal (`plebrother`, MIT License)**: The built-in co-op model is this project's further fine-tune of [plebrother/spirenet-universal](https://github.com/plebrother/spirenet-universal); the base weights are pinned in [schemas/spirenet/universal_release.json](./schemas/spirenet/universal_release.json) and used when no local fine-tune has been released.
 - **License**: Copyright (C) 2026 Hengsheng Li, licensed under [GPL-3.0-or-later](./LICENSE) (third-party SpireNet components remain MIT; game data belongs to the owners of Slay the Spire 2).

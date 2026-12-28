@@ -18,7 +18,7 @@
 
 [h2]Возможности (мультиплеер)[/h2]
 [list]
-[*] [b]Автовыбор кооп-модели[/b]: в кооперативе (2–4 игрока) включается SpireNet-Universal (винрейт команды, этажи, изменения по вариантам).
+[*] [b]Автовыбор кооп-модели[/b]: в кооперативе (2–4 игрока) включается дообученная SpireNet-Universal (винрейт команды, этажи, изменения по вариантам).
 [*] [b]Только ваше место[/b]: читает видимые карты, статусы и голоса союзников, управляет только вашим местом и ставит метки на ваших элементах.
 [*] [b]Ожидание и костры[/b]: лечение союзников у костра и ожидание важных карт поддержки (10 с или F7).
 [*] [b]Save & Load[/b]: корректно восстанавливается после загрузки сохранения.
@@ -67,6 +67,7 @@
 [hr][/hr]
 [h2]Благодарности[/h2]
 [list]
-[*] Встроенные веса моделей и код наблюдений основаны на [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] и [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] от YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
-[*] Кооперативная модель — [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] от plebrother (MIT License).
+[*] Веса персонажей взяты из [url=https://github.com/YuuLuo/spirenet]SpireNet[/url]; код наблюдений и вывода основан на SpireNet и [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] от YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
+[*] Кооп-модель — наше дообучение [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] от plebrother (MIT License).
+[*] Мод открыт под GPL-3.0-or-later; сторонние части остаются под MIT.
 [/list]

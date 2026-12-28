@@ -62,6 +62,6 @@ PYTHONPATH=python .venv/bin/python -m sts2_rl.coop_outcome_monitor
 
 ## 致谢与许可协议
 
-- **SpireNet & spire-advisor（`YuuLuo`，MIT 协议）**：单人预训练模型、公平观测编码层与无头训练宿主衍生自 [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet) 与 [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor)，完整声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
-- **SpireNet-Universal（`plebrother`，MIT 协议）**：内置多人合作权重来自 [plebrother/spirenet-universal](https://github.com/plebrother/spirenet-universal)，版本固定在 [schemas/spirenet/universal_release.json](./schemas/spirenet/universal_release.json)。
+- **SpireNet & spire-advisor（`YuuLuo`，MIT 协议）**：单人模型权重来自 [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet)；公平观测编码层、.NET 推理引擎与无头训练宿主衍生自它和 [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor)，完整声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
+- **SpireNet-Universal（`plebrother`，MIT 协议）**：内置多人合作模型由本项目在 [plebrother/spirenet-universal](https://github.com/plebrother/spirenet-universal) 基础上继续微调；基础权重版本固定在 [schemas/spirenet/universal_release.json](./schemas/spirenet/universal_release.json)，没有发布本地微调模型时直接使用。
 - **许可协议**：Copyright (C) 2026 Hengsheng Li，按 [GPL-3.0-or-later](./LICENSE) 开源（第三方 SpireNet 组件保留 MIT 协议，游戏数据归《杀戮尖塔 2》权利人所有）。

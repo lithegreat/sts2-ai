@@ -24,7 +24,7 @@
 
 [h2]주요 기능 (멀티플레이)[/h2]
 [list]
-[*] [b]협동 모델 자동 전환[/b]: 멀티플레이(2~4인)에서는 협동 모델 SpireNet-Universal로 자동 전환됩니다. 협동에서도 팀 승률, 남은 층수, 내 선택지별 승률 변화를 표시합니다.
+[*] [b]협동 모델 자동 전환[/b]: 멀티플레이(2~4인)에서는 협동 모델(SpireNet-Universal 기반 미세 조정)로 자동 전환됩니다. 협동에서도 팀 승률, 남은 층수, 내 선택지별 승률 변화를 표시합니다.
 [*] [b]본인 좌석만 조작 & 팀 정보 인식[/b]: 팀원의 공개 손패·상태·투표(지도/이벤트/보물)를 읽되 조작과 확률 배지는 내 카드와 버튼에만 표시됩니다.
 [*] [b]협동 대기 & 휴식처 지원[/b]: 휴식처에서 서로 회복하며 팀원의 지원 카드를 먼저 기다립니다(10초 시간 초과 / F7로 건너뛰기).
 [*] [b]저장/불러오기 복원[/b]: 솔로 및 멀티플레이 저장/불러오기 후에도 멈추지 않고 자연스럽게 복구됩니다.
@@ -73,6 +73,7 @@
 [hr][/hr]
 [h2]크레딧[/h2]
 [list]
-[*] 내장 모델 가중치와 관측 코드는 YuuLuo의 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 및 [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url](MIT License, Copyright (c) 2026 YuuLuo)를 기반으로 합니다.
-[*] 협동 모델은 plebrother의 [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url](MIT License)입니다.
+[*] 캐릭터 모델 가중치는 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url]에서 가져왔으며, 관측 및 추론 코드는 SpireNet과 [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url]를 기반으로 합니다. 제작 YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
+[*] 협동 모델은 plebrother의 [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url](MIT License)을 본 프로젝트에서 추가로 미세 조정한 것입니다.
+[*] 이 모드는 GPL-3.0-or-later로 공개되며, 위의 서드파티 부분은 MIT 라이선스를 유지합니다.
 [/list]

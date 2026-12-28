@@ -24,7 +24,7 @@ Un asistente de IA que puede sugerir jugadas o jugar automáticamente por ti. Su
 
 [h2]Características — Cooperativo / Multijugador[/h2]
 [list]
-[*] [b]Cambio automático a modelo coop[/b]: en multijugador (2 a 4 jugadores) carga automáticamente el modelo cooperativo SpireNet-Universal. En cooperativo también se muestran la victoria del equipo, los pisos restantes y el cambio de cada una de tus opciones.
+[*] [b]Cambio automático a modelo coop[/b]: en multijugador (2 a 4 jugadores) carga automáticamente el modelo cooperativo (afinado a partir de SpireNet-Universal). En cooperativo también se muestran la victoria del equipo, los pisos restantes y el cambio de cada una de tus opciones.
 [*] [b]Solo tu asiento y visión de equipo[/b]: lee manos visibles, estados y votaciones (mapa / evento / tesoro) de aliados, controlando únicamente tu asiento y mostrando insignias solo en tus cartas y botones.
 [*] [b]Espera de apoyo y fogatas[/b]: coopera con curaciones en fogata y espera cartas de apoyo aliadas (límite de 10 s o F7 para omitir).
 [*] [b]Tolerancia a Save & Load[/b]: se recupera limpiamente tras guardar/cargar en solo y multijugador.
@@ -73,6 +73,7 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 [hr][/hr]
 [h2]Créditos[/h2]
 [list]
-[*] Los pesos incluidos y el código de observación derivan de [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] y [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] de YuuLuo (Licencia MIT, Copyright (c) 2026 YuuLuo).
-[*] El modelo cooperativo es [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] de plebrother (Licencia MIT).
+[*] Los pesos de los personajes proceden de [url=https://github.com/YuuLuo/spirenet]SpireNet[/url]; el código de observación e inferencia deriva de SpireNet y [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url], de YuuLuo (Licencia MIT, Copyright (c) 2026 YuuLuo).
+[*] El modelo cooperativo es nuestro ajuste fino de [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] de plebrother (Licencia MIT).
+[*] Este mod es de código abierto bajo GPL-3.0-or-later; las partes de terceros anteriores siguen bajo MIT.
 [/list]

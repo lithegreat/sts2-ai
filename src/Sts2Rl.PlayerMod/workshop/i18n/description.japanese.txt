@@ -24,7 +24,7 @@
 
 [h2]主な機能（マルチプレイ）[/h2]
 [list]
-[*] [b]協力モデル自動切替[/b]：マルチプレイ（2〜4人）では自動で協力プレイ用モデル SpireNet-Universal に切り替わります。協力プレイでもチームの勝率、残り階層、自分の各選択肢の勝率変化を表示します。
+[*] [b]協力モデル自動切替[/b]：マルチプレイ（2〜4人）では自動で協力プレイ用モデル（SpireNet-Universal を追加調整）に切り替わります。協力プレイでもチームの勝率、残り階層、自分の各選択肢の勝率変化を表示します。
 [*] [b]自分の席のみ操作・味方情報認識[/b]：味方の公開手札・ステータス・投票（マップ／イベント／宝箱）を読み取りつつ、操作と確率バッジは自分のカードとボタンのみに限定。
 [*] [b]連携待機＆休憩所サポート[/b]：休憩所で互いに回復し、味方が優先度の高い支援カードを出すまで待機（10 秒タイムアウト／F7 でスキップ可能）。
 [*] [b]セーブ＆ロード対応[/b]：ソロ・マルチともにセーブ＆ロード後に自動で復帰し、停止しません。
@@ -73,6 +73,7 @@
 [hr][/hr]
 [h2]クレジット[/h2]
 [list]
-[*] 同梱のモデル重みと観測コードは YuuLuo 氏の [url=https://github.com/YuuLuo/spirenet]SpireNet[/url]および [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url]（MIT License, Copyright (c) 2026 YuuLuo）に基づいています。
-[*] 協力プレイ用モデルは plebrother 氏の [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url]（MIT License）です。
+[*] キャラクターのモデル重みは [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 由来、観測・推論コードは SpireNet と [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] に基づいています。作者は YuuLuo 氏です（MIT License, Copyright (c) 2026 YuuLuo）。
+[*] 協力プレイ用モデルは、plebrother 氏の [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url]（MIT License）を本プロジェクトで追加調整したものです。
+[*] 本 Mod は GPL-3.0-or-later で公開しています。上記のサードパーティ部分は MIT License のままです。
 [/list]

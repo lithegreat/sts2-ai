@@ -52,8 +52,8 @@ Automatically synced from the player-facing notes of the latest 5 stable release
 
 ## Credits
 
-- Solo character AI and screen-reading code are derived from [SpireNet](https://github.com/YuuLuo/spirenet) and [spire-advisor](https://github.com/YuuLuo/spire-advisor) by YuuLuo (MIT License).
-- Co-op AI is [SpireNet-Universal](https://github.com/plebrother/spirenet-universal) by plebrother (MIT License).
+- Character weights come from [SpireNet](https://github.com/YuuLuo/spirenet); the observation and inference code is derived from SpireNet and [spire-advisor](https://github.com/YuuLuo/spire-advisor), by YuuLuo (MIT License).
+- The co-op AI is this project's further fine-tune of [SpireNet-Universal](https://github.com/plebrother/spirenet-universal) by plebrother (MIT License).
 - Open source under [GPL-3.0-or-later](https://github.com/lithegreat/sts2-ai/blob/main/LICENSE). Game assets belong to the owners of Slay the Spire 2.
 
 If this helper made your runs more fun, consider giving it a thumbs up on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880)!

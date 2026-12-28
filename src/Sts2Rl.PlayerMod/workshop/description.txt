@@ -24,7 +24,7 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
 
 [h2]Key Features — Co-op / Multiplayer[/h2]
 [list]
-[*] [b]Automatic Co-op Model Routing[/b]: Switches to the co-op model SpireNet-Universal automatically in multiplayer (2–4 players). Co-op also shows the team's win rate, remaining floors and how each of your options changes the win rate.
+[*] [b]Automatic Co-op Model Routing[/b]: Switches to the co-op model (fine-tuned from SpireNet-Universal) automatically in multiplayer (2–4 players). Co-op also shows the team's win rate, remaining floors and how each of your options changes the win rate.
 [*] [b]Local Seat Only & Team Awareness[/b]: Reads teammate visible hands, statuses, and map/event/treasure votes while controlling only your own seat and rendering floating badges solely on your cards and buttons.
 [*] [b]Co-op Yield & Campfire Support[/b]: Cooperates on campfire heals and waits briefly when teammates have high-priority support cards to play (10s timeout, or press F7 to skip).
 [*] [b]Save & Load Resilience[/b]: Recovers cleanly after solo or multiplayer Save & Load without getting stuck.
@@ -71,6 +71,7 @@ If you like it, please give it a thumbs up.
 [hr][/hr]
 [h2]Credits[/h2]
 [list]
-[*] Bundled character weights and observation code are derived from [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] and [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] by YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
-[*] The co-op model is [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] by plebrother (MIT License).
+[*] Character weights come from [url=https://github.com/YuuLuo/spirenet]SpireNet[/url]; the observation and inference code is derived from SpireNet and [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url], by YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
+[*] The co-op model is our further fine-tune of [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] by plebrother (MIT License).
+[*] This mod is open source under GPL-3.0-or-later; the third-party parts above remain MIT.
 [/list]

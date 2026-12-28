@@ -24,7 +24,7 @@ Un assistant IA capable de suggérer des coups ou de jouer automatiquement à vo
 
 [h2]Fonctionnalités — Coop / Multijoueur[/h2]
 [list]
-[*] [b]Sélection auto du modèle coop[/b] : charge automatiquement le modèle coopératif SpireNet-Universal en multijoueur (2 à 4 joueurs). En coop aussi, le taux de victoire de l'équipe, les étages restants et la variation de chacune de vos options sont affichés.
+[*] [b]Sélection auto du modèle coop[/b] : charge automatiquement le modèle coopératif (affiné à partir de SpireNet-Universal) en multijoueur (2 à 4 joueurs). En coop aussi, le taux de victoire de l'équipe, les étages restants et la variation de chacune de vos options sont affichés.
 [*] [b]Siège local uniquement & vision d'équipe[/b] : lit les mains visibles, statuts et votes (carte / événement / trésor) des alliés, tout en ne contrôlant que votre siège et en filtrant les badges sur vos propres cartes/boutons.
 [*] [b]Attente de soutien & feux de camp[/b] : gère les soins au feu de camp et attend les cartes de soutien des alliés (délai de 10 s ou F7 pour passer).
 [*] [b]Résilience Save & Load[/b] : reprend proprement après une sauvegarde/rechargement en solo comme en multijoueur.
@@ -73,6 +73,7 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 [hr][/hr]
 [h2]Crédits[/h2]
 [list]
-[*] Les poids de modèles et le code d'observation inclus sont dérivés de [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] et [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] par YuuLuo (licence MIT, Copyright (c) 2026 YuuLuo).
-[*] Le modèle coopératif est [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] de plebrother (licence MIT).
+[*] Les poids des personnages proviennent de [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] ; le code d'observation et d'inférence dérive de SpireNet et de [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url], par YuuLuo (licence MIT, Copyright (c) 2026 YuuLuo).
+[*] Le modèle coopératif est notre affinage de [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] de plebrother (licence MIT).
+[*] Ce mod est publié sous GPL-3.0-or-later ; les parties tierces ci-dessus restent sous licence MIT.
 [/list]

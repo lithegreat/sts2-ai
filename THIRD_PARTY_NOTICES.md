@@ -2,7 +2,7 @@
 
 Sts2AiAutoPlay is licensed under GPL-3.0-or-later (see `LICENSE`). It includes components and exported model weights derived from the following MIT-licensed open-source projects, which remain under the MIT License:
 
-## SpireNet-Universal (built-in co-op weights, exported as `models/COOP.snm`)
+## SpireNet-Universal (base of the built-in co-op weights, fine-tuned further by this project and exported as `models/COOP.snm`)
 
 - Upstream repository: https://github.com/plebrother/spirenet-universal (derived from SpireNet's released checkpoints)
 - License: MIT License

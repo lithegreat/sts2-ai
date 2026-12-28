@@ -117,8 +117,8 @@ def render_changelog_page(entries: list[ReleaseNote], lang: str) -> str:
         parts.extend([
             "## 感谢这些开源项目",
             "",
-            "- 单人角色 AI 和界面读取方案源自开源项目 [SpireNet](https://github.com/YuuLuo/spirenet) 与 [spire-advisor](https://github.com/YuuLuo/spire-advisor)（作者 YuuLuo，MIT 协议）。",
-            "- 联机合作 AI 为 plebrother 开源的 [SpireNet-Universal](https://github.com/plebrother/spirenet-universal)（MIT 协议）。",
+            "- 角色模型权重来自开源项目 [SpireNet](https://github.com/YuuLuo/spirenet)；界面读取与推理代码源自 SpireNet 与 [spire-advisor](https://github.com/YuuLuo/spire-advisor)（作者 YuuLuo，MIT 协议）。",
+            "- 联机合作 AI 由本项目在 plebrother 开源的 [SpireNet-Universal](https://github.com/plebrother/spirenet-universal)（MIT 协议）基础上继续微调。",
             f"- 本项目按 [GPL-3.0-or-later]({GITHUB_REPO}/blob/main/LICENSE) 开源；游戏本身与美术素材归《杀戮尖塔 2》官方权利人所有。",
             "",
             f"如果这个小助手帮到了你，欢迎去 [Steam 创意工坊]({WORKSHOP_URL}) 点个赞！",
@@ -143,8 +143,8 @@ def render_changelog_page(entries: list[ReleaseNote], lang: str) -> str:
     parts.extend([
         "## Credits",
         "",
-        "- Solo character AI and screen-reading code are derived from [SpireNet](https://github.com/YuuLuo/spirenet) and [spire-advisor](https://github.com/YuuLuo/spire-advisor) by YuuLuo (MIT License).",
-        "- Co-op AI is [SpireNet-Universal](https://github.com/plebrother/spirenet-universal) by plebrother (MIT License).",
+        "- Character weights come from [SpireNet](https://github.com/YuuLuo/spirenet); the observation and inference code is derived from SpireNet and [spire-advisor](https://github.com/YuuLuo/spire-advisor), by YuuLuo (MIT License).",
+        "- The co-op AI is this project's further fine-tune of [SpireNet-Universal](https://github.com/plebrother/spirenet-universal) by plebrother (MIT License).",
         f"- Open source under [GPL-3.0-or-later]({GITHUB_REPO}/blob/main/LICENSE). Game assets belong to the owners of Slay the Spire 2.",
         "",
         f"If this helper made your runs more fun, consider giving it a thumbs up on the [Steam Workshop]({WORKSHOP_URL})!",
