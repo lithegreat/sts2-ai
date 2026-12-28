@@ -675,6 +675,14 @@ public sealed class AiModOverlay
         // Choosing a Mend target reads as a transition, so the held item's targets stay.
         _screenAnchors.Clear();
         RenderBadges();
+        if (_preview)
+        {
+            _preview = false;
+            if (_bannerStyleIsError != true)
+            {
+                _alertBannerPanel.Visible = false;
+            }
+        }
         if (_activeSection.Visible)
         {
             _metaLabel.Text = status;
