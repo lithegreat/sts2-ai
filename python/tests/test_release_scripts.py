@@ -334,6 +334,15 @@ def test_check_teammate_compat_validates_host_and_catches_addon_drift(tmp_path: 
     errors, _ = compat.check_teammate_repo(tm, repo_root=REPO_ROOT)
     assert errors == []
 
+    # Referencing a non-existent core API symbol must be caught statically.
+    (src / "AiTeammateMod.cs").write_text(
+        "EnsureObsHooksInstalled(); RegisterRunContextProvider(); HudExtensionRegistry.Register(this); "
+        "SpireObsBridge.DeletedMethodName();",
+        encoding="utf-8",
+    )
+    api_errors, _ = compat.check_teammate_repo(tm, repo_root=REPO_ROOT)
+    assert any("DeletedMethodName" in e for e in api_errors)
+
     # Missing <Private>false</Private> or incompatible min_version must fail.
     (src / "Sts2AiTeammate.csproj").write_text(
         "<Project><ItemGroup>"

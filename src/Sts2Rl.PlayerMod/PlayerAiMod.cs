@@ -19,7 +19,7 @@ namespace Sts2AiAutoPlay;
 [ModInitializer(nameof(Init))]
 public static partial class PlayerAiMod
 {
-    public const string ModId = "Sts2AiAutoPlay";
+    public const string ModId = SharedModContract.AutoPlayModId;
     private const int MaxConsecutiveFailures = 5;
 
     private static readonly FailureCircuitBreaker CircuitBreaker = new(MaxConsecutiveFailures);

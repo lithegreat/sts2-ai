@@ -71,16 +71,16 @@ public static partial class PlayerAiMod
     {
         try
         {
-            string? spireVocabJson = storage.ReadModFolderText("data/spirenet/vocab.json");
+            string? spireVocabJson = storage.ReadModFolderText(SharedModContract.VocabAssetPath);
             if (string.IsNullOrWhiteSpace(spireVocabJson))
             {
                 return;
             }
 
-            string? engLocJson = storage.ReadModFolderText("data/spirenet/fair-localization-eng.json");
+            string? engLocJson = storage.ReadModFolderText(SharedModContract.EnglishLocalizationAssetPath);
 
             // Resolve catalog hash from any bundled .snm header without eagerly unpacking a full model on startup.
-            int catalogHash = -1799481386;
+            int catalogHash = SharedModContract.DefaultCatalogHash;
             int initialResetFlags = FrameSource.ResetFlags;
             if (TryPeekAnyBundledSnmHeader(storage, out int headerCatalogHash, out int headerResetFlags))
             {
@@ -91,7 +91,7 @@ public static partial class PlayerAiMod
             if (!_spireHooksInstalled)
             {
                 SpireAdvisor.SpireObsBridge.RegisterRunContextProvider(ModId, () => _spireScanner?.Context);
-                SpireAdvisor.SpireObsBridge.EnsureObsHooksInstalled("sts2rl.spireobs.capture");
+                SpireAdvisor.SpireObsBridge.EnsureObsHooksInstalled(SharedModContract.SharedObsHarmonyId);
                 _spireHooksInstalled = true;
             }
 

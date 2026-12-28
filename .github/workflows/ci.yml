@@ -84,10 +84,17 @@ jobs:
         working-directory: python
         run: python -m pytest -q --ignore=tests/test_spirenet_parity.py
 
+      - name: Checkout sibling Sts2AiTeammate for cross-mod compatibility check
+        uses: actions/checkout@v4
+        with:
+          repository: lithegreat/sts2-ai-teammate
+          path: _teammate_compat
+          fetch-depth: 1
+
       - name: Verify SpireAdvisor sync, cross-mod compatibility, player docs sync, and MkDocs build
         run: |
           python scripts/sync_spire_advisor.py --check
-          python scripts/check_teammate_compat.py
+          python scripts/check_teammate_compat.py --teammate-repo _teammate_compat
           python scripts/sync_docs_site.py --check
           mkdocs build --strict
 
