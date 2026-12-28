@@ -916,12 +916,14 @@ public sealed class AiModOverlay
             if (_mountedExtensions.TryGetValue(ext.Id, out Control? existing) && GodotObject.IsInstanceValid(existing))
             {
                 ext.OnHostThemeChanged(ActiveStyle, _activeLang);
+                ext.OnHostCompactChanged(_prefs.Compact);
                 continue;
             }
             Control ctrl = ext.BuildControl();
             _mountedExtensions[ext.Id] = ctrl;
             _extensionBox.AddChild(ctrl);
             ext.OnHostThemeChanged(ActiveStyle, _activeLang);
+            ext.OnHostCompactChanged(_prefs.Compact);
         }
 
         var stale = new List<string>();
@@ -985,6 +987,11 @@ public sealed class AiModOverlay
         _metaLabel.Visible = full;
         _recHeaderRow.Visible = full;
         _extraRowsBox.Visible = full;
+
+        foreach (IHostHudExtension ext in HudExtensionRegistry.Snapshot())
+        {
+            ext.OnHostCompactChanged(_prefs.Compact);
+        }
         _footerLabel.Visible = full;
 
         _panel.CustomMinimumSize = new Vector2(PanelWidth, 0);
