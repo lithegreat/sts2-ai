@@ -87,6 +87,8 @@ public sealed class AiModOverlay
     private readonly Label _recHeadingLabel;
     private readonly Label _recHintLabel;
     private readonly Label _footerLabel;
+    private readonly VBoxContainer _extensionBox;
+    private readonly Dictionary<string, Control> _mountedExtensions = new(StringComparer.Ordinal);
     private readonly ActionRowView[] _actionRows = new ActionRowView[MaxRecommendations];
 
     private readonly List<PanelContainer> _badgePool = new();
@@ -508,6 +510,11 @@ public sealed class AiModOverlay
         // Below the recommendations, so that a banner coming and going never moves the row to click.
         bodyBox.AddChild(_alertBannerPanel);
 
+        // 2e-bis. Extension slot for add-on mods (e.g. Sts2AiTeammate); zero height when no extension is visible.
+        _extensionBox = new VBoxContainer();
+        _extensionBox.AddThemeConstantOverride("separation", 6);
+        bodyBox.AddChild(_extensionBox);
+
         // 2f. Subtle hotkey footer.
         _footerLabel = new Label
         {
@@ -532,6 +539,9 @@ public sealed class AiModOverlay
         ApplyLayoutMode();
         ApplyPanelOpacity();
         UpdateHeader(AiModMode.Advisor, 0.45f, s.StatusWaiting);
+        SyncExtensions();
+        HudExtensionRegistry.Changed += OnExtensionsChanged;
+        _layer.TreeExiting += () => HudExtensionRegistry.Changed -= OnExtensionsChanged;
         ApplyStyle();
 
         try
@@ -732,6 +742,11 @@ public sealed class AiModOverlay
         _bodyMargin.AddThemeConstantOverride("margin_left", mLeft);
         _bodyMargin.AddThemeConstantOverride("margin_right", mRight);
         _bodyMargin.AddThemeConstantOverride("margin_top", mTop);
+
+        foreach (IHostHudExtension ext in HudExtensionRegistry.Snapshot())
+        {
+            ext.OnHostThemeChanged(style, _activeLang);
+        }
         _bodyMargin.AddThemeConstantOverride("margin_bottom", mBottom);
 
         _gripLabel.Text = "::";
@@ -877,11 +892,60 @@ public sealed class AiModOverlay
         }
     }
 
+    private void OnExtensionsChanged()
+    {
+        if (!IsValid)
+        {
+            return;
+        }
+        Callable.From(SyncExtensions).CallDeferred();
+    }
+
+    private void SyncExtensions()
+    {
+        if (!IsValid || !GodotObject.IsInstanceValid(_extensionBox))
+        {
+            return;
+        }
+        IHostHudExtension[] current = HudExtensionRegistry.Snapshot();
+        var liveIds = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < current.Length; i++)
+        {
+            IHostHudExtension ext = current[i];
+            liveIds.Add(ext.Id);
+            if (_mountedExtensions.TryGetValue(ext.Id, out Control? existing) && GodotObject.IsInstanceValid(existing))
+            {
+                ext.OnHostThemeChanged(ActiveStyle, _activeLang);
+                continue;
+            }
+            Control ctrl = ext.BuildControl();
+            _mountedExtensions[ext.Id] = ctrl;
+            _extensionBox.AddChild(ctrl);
+            ext.OnHostThemeChanged(ActiveStyle, _activeLang);
+        }
+
+        var stale = new List<string>();
+        foreach (KeyValuePair<string, Control> kv in _mountedExtensions)
+        {
+            if (!liveIds.Contains(kv.Key))
+            {
+                if (GodotObject.IsInstanceValid(kv.Value))
+                {
+                    kv.Value.QueueFree();
+                }
+                stale.Add(kv.Key);
+            }
+        }
+        for (int i = 0; i < stale.Count; i++)
+        {
+            _mountedExtensions.Remove(stale[i]);
+        }
+    }
+
     private void ApplyHeaderRibbonCurve()
     {
         if (!IsValid) return;
 
-        bool curved = ActiveStyle == HudStyle.Spire && HudTheme.HasRewardBannerTexture;
         ReadOnlySpan<Control> rowItems =
         [
             _dotCenter,
@@ -891,48 +955,13 @@ public sealed class AiModOverlay
             _compactBtn
         ];
 
-        if (!curved)
-        {
-            foreach (Control item in rowItems)
-            {
-                item.Rotation = 0f;
-                item.PivotOffset = Vector2.Zero;
-            }
-            _collapseBtn.Rotation = 0f;
-            _collapseBtn.PivotOffset = Vector2.Zero;
-            return;
-        }
-
-        Vector2 headerSize = _headerPanel.Size;
-        if (headerSize.X <= 1f || headerSize.Y <= 1f)
-        {
-            return;
-        }
-
-        foreach (Control item in rowItems)
-        {
-            if (!item.Visible)
-            {
-                continue;
-            }
-            Vector2 sz = item.Size;
-            float centerX = item.Position.X + sz.X * 0.5f;
-            (float centerY, float angle) = HudTheme.EvaluateRibbonCurve(centerX, headerSize, _prefs.Collapsed);
-            item.PivotOffset = sz * 0.5f;
-            item.Rotation = angle;
-            item.Position = new Vector2(item.Position.X, centerY - sz.Y * 0.5f);
-        }
-
-        if (_collapseBtn.GetParent() == _headerEarOverlay)
-        {
-            Vector2 earBtnSize = _collapseBtn.GetCombinedMinimumSize();
-            earBtnSize = new Vector2(MathF.Max(20f, earBtnSize.X), MathF.Max(20f, earBtnSize.Y));
-            _collapseBtn.Size = earBtnSize;
-            (Vector2 earCenter, float earAngle) = HudTheme.EvaluateRibbonRightEar(headerSize, _prefs.Collapsed);
-            _collapseBtn.PivotOffset = earBtnSize * 0.5f;
-            _collapseBtn.Rotation = earAngle;
-            _collapseBtn.Position = earCenter - earBtnSize * 0.5f;
-        }
+        HudTheme.ApplyRibbonHeaderLayout(
+            _headerPanel,
+            rowItems,
+            ActiveStyle,
+            _prefs.Collapsed,
+            _collapseBtn,
+            _headerEarOverlay);
     }
 
     private float PanelWidth => _prefs.Collapsed ? NarrowWidth : _prefs.Compact ? CompactWidth : ExpandedWidth;
