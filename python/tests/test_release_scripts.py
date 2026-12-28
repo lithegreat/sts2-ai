@@ -96,6 +96,16 @@ def test_advisor_upstream_check_opens_deduped_release_and_commit_issues(
     ]
 
 
+def test_prerelease_stays_off_the_workshop_unless_asked(capsys: pytest.CaptureFixture[str]) -> None:
+    import release
+
+    release.main(["--version", "9.9.9-rc.1", "--push", "--dry-run"])
+    default = capsys.readouterr().out
+    assert not any(step in default for step in ("ModUploader", "sync_workshop_i18n", "visibility"))
+    release.main(["--version", "9.9.9-rc.1", "--push", "--dry-run", "--workshop"])
+    assert "ModUploader" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("skipped", ["--no-workshop", "--no-i18n"])
 def test_release_stops_before_tagging_without_cmd_exe(monkeypatch: pytest.MonkeyPatch, skipped: str) -> None:
     import release

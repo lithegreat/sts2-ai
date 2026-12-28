@@ -84,8 +84,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--push", action="store_true", help="Push the branch and tag (triggers release.yml).")
     parser.add_argument("--no-package-upload", dest="package_upload", action="store_false",
                         help="Do not zip the mod or upload it to the GitHub Release.")
-    parser.add_argument("--no-workshop", dest="upload_workshop", action="store_false")
-    parser.add_argument("--no-i18n", dest="sync_i18n", action="store_false")
+    parser.add_argument("--workshop", action=argparse.BooleanOptionalAction,
+                        help="Upload to the Steam Workshop (default: stable versions only).")
+    parser.add_argument("--i18n", action=argparse.BooleanOptionalAction,
+                        help="Sync the Workshop titles and descriptions (default: stable versions only).")
     parser.add_argument("--mod-uploader", type=Path)
     parser.add_argument("--dtype", choices=("int8", "fp16", "fp32"), default="int8")
     parser.add_argument("--debug", action="store_true", help="Publish a build with diagnostic logging.")
@@ -97,17 +99,22 @@ def main(argv: list[str] | None = None) -> None:
     if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", version):
         raise ScriptError(f"Invalid SemVer version '{args.version}'. Expected 0.2.0 or 0.2.0-rc.1")
     tag = f"v{version}"
-    visibility = "friends_only" if "-" in version else "public"
+    # Pre-releases are GitHub-only unless asked: uploading one makes the single Workshop item friends_only.
+    prerelease = "-" in version
+    upload = not prerelease if args.workshop is None else args.workshop
+    sync_i18n = not prerelease if args.i18n is None else args.i18n
+    touch_workshop = upload or not prerelease
+    visibility = "friends_only" if prerelease else "public"
     dry = args.dry_run
 
     # Fail before anything is tagged or pushed if a later Windows-only step cannot run.
     uploader = None
     if not dry:
-        if (args.upload_workshop or args.sync_i18n) and not (IS_WINDOWS or IS_WSL):
+        if (upload or sync_i18n) and not (IS_WINDOWS or IS_WSL):
             raise ScriptError("Workshop steps need Windows or WSL; pass --no-workshop --no-i18n.")
-        if (args.upload_workshop or args.sync_i18n) and IS_WSL:
+        if (upload or sync_i18n) and IS_WSL:
             windows_temp_dir()  # needs cmd.exe on PATH
-        if args.upload_workshop:
+        if upload:
             uploader = find_uploader(args.mod_uploader)
 
     existing_tag = (capture(["git", "tag", "-l", tag]) or "").strip()
@@ -125,17 +132,20 @@ def main(argv: list[str] | None = None) -> None:
     workshop = read_json(WORKSHOP_JSON)
     if dry:
         print(f"[DRY-RUN] Would bump the manifest version: {manifest['version']} -> {version}")
-        print(f"[DRY-RUN] Would set visibility: {workshop['visibility']} -> {visibility}")
-        if args.change_note:
-            print(f"[DRY-RUN] Would set changeNote -> {args.change_note}")
+        if touch_workshop:
+            print(f"[DRY-RUN] Would set visibility: {workshop['visibility']} -> {visibility}")
+            if args.change_note:
+                print(f"[DRY-RUN] Would set changeNote -> {args.change_note}")
     else:
-        print(f"Manifest version: {manifest['version']} -> {version}; Workshop visibility: {visibility}")
+        print(f"Manifest version: {manifest['version']} -> {version}")
         manifest["version"] = version
         write_json(MANIFEST, manifest)
-        workshop["visibility"] = visibility
-        if args.change_note:
-            workshop["changeNote"] = args.change_note
-        write_json(WORKSHOP_JSON, workshop)
+        if touch_workshop:
+            print(f"Workshop visibility: {visibility}")
+            workshop["visibility"] = visibility
+            if args.change_note:
+                workshop["changeNote"] = args.change_note
+            write_json(WORKSHOP_JSON, workshop)
 
     if not existing_tag:
         if dry:
@@ -151,7 +161,7 @@ def main(argv: list[str] | None = None) -> None:
         run(["git", "push", "origin", "HEAD"])
         run(["git", "push", "origin", tag])
 
-    if args.package_upload or args.upload_workshop:
+    if args.package_upload or upload:
         package_args = ["--dtype", args.dtype, *(["--debug"] if args.debug else [])]
         if dry:
             print(f"[DRY-RUN] Would run package_player_mod.py {' '.join(package_args)}")
@@ -172,7 +182,7 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"[INFO] GitHub Release '{tag}' does not exist yet. After pushing the tag run:")
                 print(f'  gh release upload {tag} "{archive}" --clobber')
 
-    if args.upload_workshop:
+    if upload:
         if dry:
             print(f"[DRY-RUN] Would run: ModUploader.exe upload -w {WORKSHOP_DIR}")
         else:
@@ -184,7 +194,7 @@ def main(argv: list[str] | None = None) -> None:
             upload_workshop(uploader, WORKSHOP_DIR)
             print("Workshop upload completed.")
 
-    if args.sync_i18n:
+    if sync_i18n:
         if dry:
             print("[DRY-RUN] Would run sync_workshop_i18n.py")
         else:

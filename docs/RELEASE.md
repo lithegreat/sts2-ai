@@ -7,6 +7,7 @@
 | 目标 | 命令 | 改版本 / 打 Tag | 推送 GitHub / Release | 上传创意工坊 |
 |---|---|---|---|---|
 | **只本地打包** | `python scripts/package_player_mod.py` | 否 | 否 | 否 |
+| **发预览版（默认只发 GitHub）** | `python scripts/release.py --version X.Y.Z-rc.N --change-note "..." --push` | 是 | 是 | 否 |
 | **只上传 GitHub** | `python scripts/release.py --version X.Y.Z --change-note "..." --push --no-workshop --no-i18n` | 是 | 是 | 否 |
 | **只更新工坊文案** | `python scripts/sync_workshop_i18n.py` | 否 | 否 | 仅标题与描述 |
 | **一键全量发布** | `python scripts/release.py --version X.Y.Z --change-note "..." --push` | 是 | 是 | 是 |
@@ -51,7 +52,8 @@ python scripts/release.py --version 0.2.0 --change-note "中文摘要 / English 
 - `--no-package-upload` / `--no-workshop` / `--no-i18n`：跳过对应步骤。
 - `--mod-uploader <path>`：默认查找 PATH、`.tools/sts2-mod-uploader/`、`.tools/`、`runtime/tools/`。
 - `--allow-dirty`：允许工作区有未提交改动。
-- 正式版号（`0.2.0`）工坊可见性为 `public`，预发布版号（`0.2.0-rc.1`）为 `friends_only`。
+- **预发布版号（`0.2.0-rc.1`）默认只发 GitHub**：不上传工坊、不同步文案、不改 `workshop.json`。创意工坊只有一个条目，上传预发布版会把它改为 `friends_only`；确需如此时显式加 `--workshop` / `--i18n`。
+- 正式版号（`0.2.0`）默认全量发布，工坊可见性为 `public`。
 
 带 `--push` 时，脚本会等待 [release.yml](../.github/workflows/release.yml) 建好 GitHub Release（最多 10 分钟）再上传 ZIP。补传 ZIP：
 
