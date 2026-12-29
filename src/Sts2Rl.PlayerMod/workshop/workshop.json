@@ -1,7 +1,7 @@
 {
   "title": "AI 辅助与自动打牌（单人&联机） | AI Helper & Auto-Play (Solo & Co-op)",
   "visibility": "public",
-  "changeNote": "Updated co-op model (84.5% A10), draggable HUD suggestion count, non-Standard warning banner, STS2 AI Teammate unified HUD support, and co-op Act Boss / reward screen fixes.",
+  "changeNote": "Updated co-op model (84.5% A10, mean floor 44.78), lazy character loading & shared co-op model cache with STS2 AI Teammate, Compact mode layout & callback isolation fixes, and STS2 AI Teammate Workshop intro.",
   "tags": [
     "QoL"
   ],
