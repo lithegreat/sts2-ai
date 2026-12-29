@@ -675,13 +675,12 @@ public sealed class AiModOverlay
             PlaceBadges();
         }
 
-        SyncExtensionBoxVisibility();
-
         // The panel does not shrink by itself once something in it is hidden, and wrapped banner text can
-        // first be measured far too tall. Check periodically rather than traversing min-sizes every frame.
+        // first be measured far too tall. Check periodically rather than traversing min-sizes/children every frame.
         if (_resizeEdge != 0 || nowMs - _lastPanelShrinkCheckMs >= 120)
         {
             _lastPanelShrinkCheckMs = nowMs;
+            SyncExtensionBoxVisibility();
             Vector2 excess = _panel.Size - _panel.GetCombinedMinimumSize();
             if (excess.X > 0.5f || excess.Y > 0.5f)
             {

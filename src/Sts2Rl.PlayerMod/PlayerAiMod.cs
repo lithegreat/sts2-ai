@@ -111,6 +111,7 @@ public static partial class PlayerAiMod
         _stepOnceRequested = false;
         _pendingManualActionId = -1;
         _pauseBanner = string.Empty;
+        _hasIdleCombatFp = false;
         CircuitBreaker.Reset();
         SaveLoadTracker.ClearSavedAutoPause();
         if (_mode == AiModMode.Off)

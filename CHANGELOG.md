@@ -8,6 +8,23 @@
 - **面向玩家（Steam 创意工坊公开评论 / ChangeNote）**：通俗易懂的中英双语更新摘要，可直接复制粘贴到创意工坊评论区。
 - **开发者变更**：技术改动与验证说明。
 
+## [0.3.6] - 2026-12-29
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 精简模式下也可拖动面板上下边缘调整推荐条数（1–10 条，默认仍为 1 条，与完整模式分别记忆）。
+- 性能优化：减少悬浮角标每帧布局重算与场景树遍历，盘面未变时跳过冗余 HUD/胜率预测重建与重复战斗状态扫描，关闭模式不再每帧空转；同时优化纯 .NET 推理引擎内部投影批处理，4 人合作模型单次推理延迟降低约 10%。
+
+**English**
+- Compact mode now lets you drag the top or bottom edge to change how many suggestions it shows (1–10, still 1 by default, remembered separately from the full panel).
+- Performance improvements: eliminated per-frame floating badge layout resets and ancestor tree walks, skipped redundant HUD/What-If forecast rebuilds and repeated combat state scans while the screen is unchanged, removed per-frame idle work in Off mode, and batched core .NET inference projections (~10% faster 4P co-op forward passes).
+
+### 开发者变更
+- 升级共享核心子模块 `third_party/sts2-ai-core` 至 `5ed8194`：`CoreApiVersion` 升至 `1.2`；新增零 Hook `CombatStateFingerprint`（读取 `player.MaxEnergy`）；`HudPreferences` 新增 `CompactRecommendationCount` / `ActiveRecommendationCount`；`SpireNetModel.Forward` 去重并批量化 `link_own` / `link_rel`、批量化 `phi_var` 与动作评分头（`act_refs` / `act_score1`）并池化 `ctxTerm`；`SpireUiAnchors.TryLocate` 按 `ConditionalWeakTable` 缓存滚动裁剪父节点。
+- 玩家端 Mod：`PlayerAiMod.SpireNet.cs` 接入 `CombatStateFingerprint` 在静止战斗盘面下快路径跳过重复 `Scan`；`AiModOverlay.cs` 将 `badge.ResetSize()` 移至 `RenderBadges()` 并缓存角标尺寸、降频每帧语言/收缩检查（含 `SyncExtensionBoxVisibility()`）与脏检查 `PlaceResizeHandles()`、在 `UpdateSpireNetRecommendations` 按状态签名跳过未变更帧的 UI 重建；`NeutralEvaluation.cs` 缓存已完成的 `Collect`/`Deltas`、暴露 `HasPendingWork` 并在不可见时跳过 What-If 批量推理；`PlayerAiMod.cs` 消除 `AiModMode.Off` 下的每帧重复清理并复位 `_hasIdleCombatFp`。
+- 新增只读脚本 `scripts/check_release_needed.py`，按各仓库最新正式版 tag 以来的改动判断两个 Mod 是否需要发版；CI 将结果写入运行摘要。
+
 ## [0.3.6-rc.1] - 2026-12-29
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）

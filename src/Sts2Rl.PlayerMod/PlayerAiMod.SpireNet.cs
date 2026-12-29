@@ -23,9 +23,11 @@ using SpireAdvisor.Advisor;
 using SpireAdvisor.Decisions;
 using SpireAdvisor.Game;
 using SpireHost.Driver;
+using SpireHost.Driver.Combat;
 using SpireHost.Obs.Schema;
 using Sts2Rl.Inference;
 using Sts2Rl.Inference.SpireNet;
+using Sts2Rl.SpireObs;
 
 namespace Sts2AiAutoPlay;
 
@@ -62,6 +64,10 @@ public static partial class PlayerAiMod
     private static ulong _lastSpireDispatchedHash;
     private static int _lastSpireDispatchedAction = -1;
     private static long _lastSpireDispatchedAtMs;
+    private static bool _hasIdleCombatFp;
+    private static ulong _idleCombatFp;
+    private static bool _idleCombatYielding;
+    private static long _idleCombatLastYieldRefreshMs;
     private static RewardsSet? _trackedRewardsSet;
     private static CardReward? _lastViewedCardReward;
     private static List<CardCreationResult>? _lastViewedCardRewardOptions;
@@ -273,6 +279,10 @@ public static partial class PlayerAiMod
         _lastSpireDispatchedHash = 0;
         _lastSpireDispatchedAction = -1;
         _lastSpireDispatchedAtMs = 0;
+        _hasIdleCombatFp = false;
+        _idleCombatFp = 0;
+        _idleCombatYielding = false;
+        _idleCombatLastYieldRefreshMs = 0;
         _trackedRewardsSet = null;
         _lastViewedCardReward = null;
         _lastViewedCardRewardOptions = null;
@@ -1001,8 +1011,40 @@ public static partial class PlayerAiMod
             return true;
         }
 
-        ScanResult scan;
         bool enableCoopYieldScan = isMultiplayer && GuardOptions.Enabled;
+        CombatManager? activeCm = CombatManager.Instance;
+        RunManager? activeRm = RunManager.Instance;
+        CombatState? activeCs = null;
+        bool inQuiescentCombat = activeCm != null
+            && activeRm != null
+            && activeCm.IsInProgress
+            && CombatReadiness.Engine(activeCm, activeRm, out activeCs) == NotReady.Ready
+            && activeCs != null;
+        ulong combatFp = 0;
+        if (inQuiescentCombat)
+        {
+            combatFp = ComputeLocalCombatFastKey(activeCm!, activeRm!, run, activeCs!, _spireScanner.Episode, _activeSnm, enableCoopYieldScan);
+            long curNowMs = clock.ElapsedMilliseconds;
+            bool canFastSkip = _hasIdleCombatFp
+                && combatFp == _idleCombatFp
+                && !_stepOnceRequested
+                && !Neutral.HasPendingWork
+                && (_mode == AiModMode.Advisor
+                    || SaveLoadTracker.IsInSettleGrace(curNowMs)
+                    || actionTimer.Elapsed.TotalSeconds < delaySec
+                    || (_idleCombatYielding && curNowMs - _idleCombatLastYieldRefreshMs < 1000));
+            if (canFastSkip)
+            {
+                _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
+                return true;
+            }
+        }
+        else
+        {
+            _hasIdleCombatFp = false;
+        }
+
+        ScanResult scan;
         try
         {
             long scanStart = Stopwatch.GetTimestamp();
@@ -1011,6 +1053,7 @@ public static partial class PlayerAiMod
         }
         catch (Exception ex)
         {
+            _hasIdleCombatFp = false;
             _overlay?.UpdateHeader(_mode, delaySec, string.Empty);
             _overlay?.SetDecisionTransition($"Scan wait: {ex.Message}");
             return true;
@@ -1018,11 +1061,13 @@ public static partial class PlayerAiMod
 
         if (scan.State == ScanState.NoRun)
         {
+            _hasIdleCombatFp = false;
             return true;
         }
 
         if (scan.State == ScanState.Busy)
         {
+            _hasIdleCombatFp = false;
             if (_mode == AiModMode.AutoFullRun
                 && !SaveLoadTracker.IsInSettleGrace(clock.ElapsedMilliseconds)
                 && actionTimer.Elapsed.TotalSeconds >= delaySec
@@ -1121,6 +1166,7 @@ public static partial class PlayerAiMod
 
         if (scan.State != ScanState.Ask || scan.Decision.Actions.Count == 0)
         {
+            _hasIdleCombatFp = false;
             return true;
         }
 
@@ -1353,6 +1399,7 @@ public static partial class PlayerAiMod
             && scan.Decision.Actions[chosen].Seat == scan.LocalSeat
             && (stepNow || allowAutoDispatch))
         {
+            _hasIdleCombatFp = false;
             _stepOnceRequested = false;
             _pendingManualActionId = -1;
             actionTimer.Restart();
@@ -1379,8 +1426,39 @@ public static partial class PlayerAiMod
             }
             await ExecuteSpireNetActionAsync(scan.Decision, chosen, scan.LocalSeat, genBefore);
         }
+        else if (inQuiescentCombat && !scan.Preview && scan.Decision.Kind == DecisionKind.Combat)
+        {
+            _hasIdleCombatFp = true;
+            _idleCombatFp = combatFp;
+            _idleCombatYielding = shouldYieldToTeammate;
+            _idleCombatLastYieldRefreshMs = nowMs;
+        }
+        else
+        {
+            _hasIdleCombatFp = false;
+        }
 
         return true;
+    }
+
+    private static ulong ComputeLocalCombatFastKey(
+        CombatManager cm,
+        RunManager rm,
+        RunState run,
+        CombatState cs,
+        int episode,
+        SpireNetModel model,
+        bool enableCoopYield)
+    {
+        ulong h = CombatStateFingerprint.ComputeCombatState(cm, rm, run, cs);
+        h ^= CombatStateFingerprint.ComputeLocalCombatUiOverlayState(rm) * 1099511628211UL;
+        h ^= unchecked((uint)episode) * 0x9E3779B97F4A7C15UL;
+        h ^= unchecked((uint)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(model));
+        if (enableCoopYield)
+        {
+            h ^= 0x517CC1B727220A95UL;
+        }
+        return h;
     }
 
     private static bool IsCoopSharedVoteDecision(Decision decision, bool isMultiplayer)

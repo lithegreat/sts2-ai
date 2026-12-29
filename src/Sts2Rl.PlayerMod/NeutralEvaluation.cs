@@ -44,6 +44,8 @@ internal sealed class NeutralEvaluation
     private (ulong State, DecisionKind Kind, int ActionCount, int WinCount, SpireNetPrediction? Current) _cachedDeltasKey;
     private Dictionary<int, WinForecast>? _cachedDeltas;
 
+    public bool HasPendingWork => _currentJob != null || _optionJob != null;
+
     /// <summary>
     /// Null in combat with nothing to forecast, where the screen's own evaluation applies, or if the evaluation failed.
     /// </summary>

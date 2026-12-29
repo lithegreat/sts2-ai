@@ -4,6 +4,11 @@
 
 Automatically synced from the player-facing notes of the latest 5 stable releases in [CHANGELOG.md](https://github.com/lithegreat/sts2-ai/blob/main/CHANGELOG.md).
 
+## v0.3.6 (2026-12-29)
+
+- Compact mode now lets you drag the top or bottom edge to change how many suggestions it shows (1–10, still 1 by default, remembered separately from the full panel).
+- Performance improvements: eliminated per-frame floating badge layout resets and ancestor tree walks, skipped redundant HUD/What-If forecast rebuilds and repeated combat state scans while the screen is unchanged, removed per-frame idle work in Off mode, and batched core .NET inference projections (~10% faster 4P co-op forward passes).
+
 ## v0.3.5 (2026-12-29)
 
 - Updated co-op model (A10 blind eval, 400 games, 84.5% overall, mean floor 44.78): 2P 65.6% (105/160) | 3P 95.0% (95/100) | 4P 98.6% (138/140).
@@ -32,17 +37,6 @@ Automatically synced from the player-facing notes of the latest 5 stable release
 
 - Added a native *Slay the Spire 2* Card Reward / Rewards-styled **Spire** HUD theme (using the game's curved parchment ribbon banner with right-ear collapse clasp, two-layer torn-edge reward frame & darkened backing, teal/gold reward rows, pointed hexagonal buttons, and localized game fonts) while preserving the original **Classic** theme; fresh installs default to Spire while existing users with saved settings stay on Classic after updating, and you can switch live anytime from the HUD header (`Spire` / `Classic`, saved automatically).
 - Improved hand-drawn highlight frame antialiasing and curve sampling density to eliminate jagged edges on rotated cards and rounded corners, and fixed the highlight frame and badge disappearing while dragging a hand card.
-
-## v0.3.1 (2026-12-27)
-
-- The top recommended action (card, button, map node, shop item, potion, etc.) is now circled in a hand-drawn gold ink stroke; hand card frames are occluded naturally by overlapping cards on top, and recommended potion discards mark the potion bar icon in red.
-- Picking up a targeted card or aiming a potion now shows AI probabilities on each enemy or co-op teammate with the best target highlighted; co-op rest sites support recommending and executing Mend on teammates (teammates are tagged only while choosing whom to Mend).
-- Updated co-op model (A10 blind eval, 400 games, 82.0% overall): 2P 60.6% (97/160; without Fool 67.9%, with Fool 45.1%) | 3P 91.0% (91/100; without Fool 96.0%, with Fool 86.0%) | 4P 100.0% (140/140; without Fool 100.0%, with Fool 100.0%).
-- Fixed the panel and tags disappearing while a co-op teammate is acting: they now keep updating in greyed preview mode with a "teammate is acting" note while auto-play waits, and concurrent co-op card selection prompts no longer shadow each other.
-- Teammate notes and alerts now show below the recommendations so click targets stay put; fixed the panel sometimes not shrinking back after a note disappears.
-- Fixed full-belt potion swapping on reward screens with full swap (discard + acquire) win rate change forecasts, and tightened pointless potion-discard filtering across reward, shop, and event screens (preserving Belt Buckle, Delicate Frond, Petrified Toad, and Entropic Brew exemptions and preventing immediate discard of potions bought on the same shop visit).
-- Fixed highlight frame and tag offsets on treasure chest relics and fixed the potion popup's drink tag covering the discard button.
-- Added safe guaranteed poison-lethal instant EndTurn, Fiddle × Gambling Chip 0-discard safeguard, Dolly's Mirror anti-Curse copy ban, and post-relic 1-step pre-inference for skipped card rewards.
 
 ## Credits
 
