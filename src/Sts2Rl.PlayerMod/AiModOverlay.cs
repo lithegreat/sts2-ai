@@ -106,9 +106,36 @@ public sealed class AiModOverlay
     private bool _preview;
     // Look last applied to each pooled badge (-1 = none): theme overrides re-shape text even when unchanged.
     private readonly List<int> _badgeTiers = new();
+    private readonly List<Vector2> _badgeSizes = new();
     private StyleBox _badgeStyleTop;
     private StyleBox _badgeStyleSecondary;
     private StyleBox _badgeStyleLow;
+
+    private ulong _lastLangPollMs;
+    private ulong _lastPanelShrinkCheckMs;
+    private ulong _lastAnchorCollectMs;
+    private Rect2 _lastHandlePanelRect;
+    private bool _lastHandleResizable;
+    private bool _handleStateValid;
+
+    private SpireNetPrediction? _lastRecPred;
+    private ulong _lastRecStateKey;
+    private DecisionKind _lastRecKind;
+    private int _lastRecActionCount;
+    private int _lastRecFloor;
+    private string _lastRecBanner = string.Empty;
+    private bool _lastRecBannerIsError;
+    private bool _lastRecPreview;
+    private bool _lastRecPreviewAllowsStep;
+    private IReadOnlyDictionary<int, WinForecast>? _lastRecForecast;
+    private bool _lastRecShowBadges;
+    private bool _lastRecShowWinBadges;
+    private HudStyle _lastRecStyle;
+    private string _lastRecLang = string.Empty;
+    private int _lastRecCount;
+    private bool _lastRecCollapsed;
+    private bool _lastRecCompact;
+    private string _lastRecModelTag = string.Empty;
 
     private const string SettingsFileName = "hud_settings.json";
 
@@ -569,6 +596,7 @@ public sealed class AiModOverlay
     public bool IsValid => GodotObject.IsInstanceValid(_layer);
 
     private bool ShowWinRateBadges => _prefs.ShowWinRateBadges ?? _prefs.ShowFloatingBadges;
+    public bool NeedsWinForecasts => IsValid && ((!_prefs.Collapsed && !_prefs.Compact) || ShowWinRateBadges);
 
     public int SavedDelayPresetIndex => _prefs.DelayPresetIndex;
 
@@ -620,7 +648,12 @@ public sealed class AiModOverlay
     {
         if (!IsValid || !_layer.Visible) return;
 
-        SyncLanguageIfNeeded();
+        ulong nowMs = Time.GetTicksMsec();
+        if (nowMs - _lastLangPollMs >= 500)
+        {
+            _lastLangPollMs = nowMs;
+            SyncLanguageIfNeeded();
+        }
 
         if (_isDragging && !Input.IsMouseButtonPressed(MouseButton.Left))
         {
@@ -645,11 +678,15 @@ public sealed class AiModOverlay
         SyncExtensionBoxVisibility();
 
         // The panel does not shrink by itself once something in it is hidden, and wrapped banner text can
-        // first be measured far too tall.
-        Vector2 excess = _panel.Size - _panel.GetCombinedMinimumSize();
-        if (excess.X > 0.5f || excess.Y > 0.5f)
+        // first be measured far too tall. Check periodically rather than traversing min-sizes every frame.
+        if (_resizeEdge != 0 || nowMs - _lastPanelShrinkCheckMs >= 120)
         {
-            _panel.ResetSize();
+            _lastPanelShrinkCheckMs = nowMs;
+            Vector2 excess = _panel.Size - _panel.GetCombinedMinimumSize();
+            if (excess.X > 0.5f || excess.Y > 0.5f)
+            {
+                _panel.ResetSize();
+            }
         }
         if (_resizeEdge < 0)
         {
@@ -679,6 +716,7 @@ public sealed class AiModOverlay
     public void SetDecisionTransition(string status)
     {
         if (!IsValid) return;
+        _lastRecPred = null;
         // Choosing a Mend target reads as a transition, so the held item's targets stay.
         _screenAnchors.Clear();
         RenderBadges();
@@ -1052,6 +1090,8 @@ public sealed class AiModOverlay
 
     private void ApplyLayoutMode()
     {
+        _lastRecPred = null;
+        _handleStateValid = false;
         bool full = !_prefs.Compact;
         bool spire = ActiveStyle == HudStyle.Spire;
         // Spire ribbon drops the "AI Copilot" title & grip so the parchment banner stays clean and uncluttered.
@@ -1145,6 +1185,82 @@ public sealed class AiModOverlay
         if (!IsValid) return;
 
         SyncLanguageIfNeeded();
+        HudStyle style = ActiveStyle;
+        bool showBadgesNow = showFloatingBadges && (_prefs.ShowFloatingBadges || ShowWinRateBadges);
+        bool unchanged = _activeSection.Visible
+            && ReferenceEquals(pred, _lastRecPred)
+            && stateKey == _lastRecStateKey
+            && decision.Kind == _lastRecKind
+            && decision.Actions.Count == _lastRecActionCount
+            && totalFloor == _lastRecFloor
+            && string.Equals(alertBanner, _lastRecBanner, StringComparison.Ordinal)
+            && alertIsError == _lastRecBannerIsError
+            && preview == _lastRecPreview
+            && previewAllowsStep == _lastRecPreviewAllowsStep
+            && ReferenceEquals(forecast, _lastRecForecast)
+            && showBadgesNow == _lastRecShowBadges
+            && ShowWinRateBadges == _lastRecShowWinBadges
+            && style == _lastRecStyle
+            && string.Equals(_activeLang, _lastRecLang, StringComparison.Ordinal)
+            && _prefs.ActiveRecommendationCount == _lastRecCount
+            && _prefs.Collapsed == _lastRecCollapsed
+            && _prefs.Compact == _lastRecCompact
+            && string.Equals(modelTag, _lastRecModelTag, StringComparison.Ordinal);
+
+        if (unchanged)
+        {
+            if (!showBadgesNow)
+            {
+                return;
+            }
+            // Refresh floating anchor controls at a reduced cadence (or immediately if an anchor control vanished)
+            // instead of running full scene-tree searches every 150ms while the player is thinking.
+            ulong nowMs = Time.GetTicksMsec();
+            bool anyInvalid = false;
+            for (int i = 0; i < _screenAnchors.Count; i++)
+            {
+                Control ctrl = _screenAnchors[i].Control;
+                if (!GodotObject.IsInstanceValid(ctrl) || !ctrl.IsVisibleInTree())
+                {
+                    anyInvalid = true;
+                    break;
+                }
+            }
+            if (!anyInvalid && nowMs - _lastAnchorCollectMs < 450)
+            {
+                return;
+            }
+            _lastAnchorCollectMs = nowMs;
+            int effSeat = localSeat >= 0 ? localSeat : (decision.ActingSeat >= 0 ? decision.ActingSeat : -1);
+            _screenAnchors.Clear();
+            _screenAnchors.AddRange(
+                SpireUiAnchors.Collect(decision, pred.Probabilities, pred.BestAction, effSeat, forecast));
+            _targetedActions.Clear();
+            _targetedActions.AddRange(
+                SpireUiAnchors.CollectTargeted(decision, pred.Probabilities, effSeat, forecast));
+            RenderBadges();
+            return;
+        }
+
+        _lastRecPred = pred;
+        _lastRecStateKey = stateKey;
+        _lastRecKind = decision.Kind;
+        _lastRecActionCount = decision.Actions.Count;
+        _lastRecFloor = totalFloor;
+        _lastRecBanner = alertBanner;
+        _lastRecBannerIsError = alertIsError;
+        _lastRecPreview = preview;
+        _lastRecPreviewAllowsStep = previewAllowsStep;
+        _lastRecForecast = forecast;
+        _lastRecShowBadges = showBadgesNow;
+        _lastRecShowWinBadges = ShowWinRateBadges;
+        _lastRecStyle = style;
+        _lastRecLang = _activeLang;
+        _lastRecCount = _prefs.ActiveRecommendationCount;
+        _lastRecCollapsed = _prefs.Collapsed;
+        _lastRecCompact = _prefs.Compact;
+        _lastRecModelTag = modelTag;
+
         HudStrings s = HudLocalization.For(_activeLang);
 
         bool wasActive = _activeSection.Visible;
@@ -1171,7 +1287,6 @@ public sealed class AiModOverlay
         }
 
         // Forced single-action steps skip inference (NaN value): keep the last real evaluation.
-        HudStyle style = ActiveStyle;
         bool evaluated = float.IsFinite(pred.Value);
         if (evaluated)
         {
@@ -1227,39 +1342,43 @@ public sealed class AiModOverlay
         _metaLabel.Text = $"{Labels.Kind(decision.Kind)} · {s.FormatFloorShort(totalFloor)}{mpPart}{modelPart}{latencyPart}";
         _metaLabel.TooltipText = _metaLabel.Text;
 
-        List<(int ActionId, float Probability)> top = TopActions(pred.Probabilities, MaxRecommendations);
-        for (int i = 0; i < MaxRecommendations; i++)
+        if (!_prefs.Collapsed)
         {
-            if (i < top.Count && top[i].ActionId < decision.Actions.Count)
+            List<(int ActionId, float Probability)> top = TopActions(pred.Probabilities, MaxRecommendations);
+            for (int i = 0; i < MaxRecommendations; i++)
             {
-                (int actionId, float prob) = top[i];
-                string label = Labels.Of(decision, actionId);
-                bool isBest = actionId == pred.BestAction || (i == 0 && pred.BestAction < 0);
-                WinForecast? predicted = forecast != null && forecast.TryGetValue(actionId, out WinForecast d) ? d : null;
-                _actionRows[i].Bind(actionId, label, prob, isBest, s, predicted, _activeLang, style);
-                if (preview)
+                if (i < top.Count && top[i].ActionId < decision.Actions.Count)
                 {
-                    _actionRows[i].SetInteractive(!blockStep, dimmed: true);
+                    (int actionId, float prob) = top[i];
+                    string label = Labels.Of(decision, actionId);
+                    bool isBest = actionId == pred.BestAction || (i == 0 && pred.BestAction < 0);
+                    WinForecast? predicted = forecast != null && forecast.TryGetValue(actionId, out WinForecast d) ? d : null;
+                    _actionRows[i].Bind(actionId, label, prob, isBest, s, predicted, _activeLang, style);
+                    if (preview)
+                    {
+                        _actionRows[i].SetInteractive(!blockStep, dimmed: true);
+                    }
+                }
+                else
+                {
+                    _actionRows[i].HideRow();
                 }
             }
-            else
-            {
-                _actionRows[i].HideRow();
-            }
+            ApplyRecommendationCount();
         }
-        ApplyRecommendationCount();
 
         if (!wasActive)
         {
             Callable.From(ResetAndClampLayout).CallDeferred();
         }
 
-        if (!showFloatingBadges || (!_prefs.ShowFloatingBadges && !ShowWinRateBadges))
+        if (!showBadgesNow)
         {
             ClearBadges();
             return;
         }
 
+        _lastAnchorCollectMs = Time.GetTicksMsec();
         int effectiveSeat = localSeat >= 0 ? localSeat : (decision.ActingSeat >= 0 ? decision.ActingSeat : -1);
         _screenAnchors.Clear();
         _screenAnchors.AddRange(
@@ -1318,6 +1437,10 @@ public sealed class AiModOverlay
                     "font_color",
                     HudTheme.GetFloatingBadgeTextColor(ActiveStyle, rec.IsTop, rec.Probability, _preview));
             }
+            // Resize once per content update instead of forcing layout invalidation every frame in PlaceBadges.
+            badge.ResetSize();
+            Vector2 badgeSize = badge.GetCombinedMinimumSize();
+            _badgeSizes[i] = new Vector2(MathF.Max(46f, badgeSize.X), MathF.Max(22f, badgeSize.Y));
         }
         PlaceBadges();
     }
@@ -1339,11 +1462,9 @@ public sealed class AiModOverlay
             }
 
             SpireUiAnchor rec = _badgeAnchors[i];
-            // Pooled controls keep their largest size unless told to shrink back to the current content.
-            badge.ResetSize();
-            Vector2 badgeSize = badge.GetCombinedMinimumSize();
-            float bw = MathF.Max(46f, badgeSize.X);
-            float bh = MathF.Max(22f, badgeSize.Y);
+            Vector2 sz = _badgeSizes[i];
+            float bw = sz.X;
+            float bh = sz.Y;
             if (rec.IsTop && _prefs.ShowFloatingBadges)
             {
                 PlaceFrame(frames++, rec, rect, pulse);
@@ -1446,6 +1567,7 @@ public sealed class AiModOverlay
     public void ClearRecommendations(string status)
     {
         if (!IsValid) return;
+        _lastRecPred = null;
 
         bool wasActive = _activeSection.Visible;
         _activeSection.Visible = false;
@@ -1482,6 +1604,7 @@ public sealed class AiModOverlay
     public void ResetEvaluation()
     {
         if (!IsValid) return;
+        _lastRecPred = null;
         Color primary = HudTheme.GetTextPrimary(ActiveStyle);
         _kpiWin.SetValue("-", primary);
         _kpiValue.SetValue("-", primary);
@@ -1716,6 +1839,14 @@ public sealed class AiModOverlay
         // A collapsed panel has no list to change.
         bool resizable = !_prefs.Collapsed && _activeSection.Visible;
         Rect2 rect = _panel.GetGlobalRect();
+        if (_handleStateValid && resizable == _lastHandleResizable && rect.IsEqualApprox(_lastHandlePanelRect))
+        {
+            return;
+        }
+        _handleStateValid = true;
+        _lastHandleResizable = resizable;
+        _lastHandlePanelRect = rect;
+
         var size = new Vector2(rect.Size.X, ResizeGripHeight);
         var half = new Vector2(0f, ResizeGripHeight / 2f);
 
@@ -2022,6 +2153,7 @@ public sealed class AiModOverlay
             _badgeRoot.AddChild(badge);
             _badgePool.Add(badge);
             _badgeTiers.Add(-1);
+            _badgeSizes.Add(new Vector2(46f, 22f));
         }
     }
 

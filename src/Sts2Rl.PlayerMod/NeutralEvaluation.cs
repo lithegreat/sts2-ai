@@ -38,11 +38,17 @@ internal sealed class NeutralEvaluation
     private CancellationTokenSource? _optionCts;
     private string _lastError = string.Empty;
 
+    private (ulong State, DecisionKind Kind, int ActionCount) _cachedForecastKey;
+    private List<ActionForecast>? _cachedForecasts;
+    private bool _allOptionsResolved;
+    private (ulong State, DecisionKind Kind, int ActionCount, int WinCount, SpireNetPrediction? Current) _cachedDeltasKey;
+    private Dictionary<int, WinForecast>? _cachedDeltas;
+
     /// <summary>
     /// Null in combat with nothing to forecast, where the screen's own evaluation applies, or if the evaluation failed.
     /// </summary>
     public View? Tick(FrameSource source, SpireNetModel model, Decision screen, RunState run, Player player,
-        int localSeat, int episodeId, int stepId)
+        int localSeat, int episodeId, int stepId, bool collectForecasts = true)
     {
         bool combat = CombatManager.Instance?.IsInProgress == true;
         if ((combat && screen.Kind != DecisionKind.Combat) || screen.Episode == null)
@@ -56,9 +62,17 @@ internal sealed class NeutralEvaluation
                 Reset();
                 _model = model;
             }
-            if (combat && DeckWhatIf.Collect(screen, run, player, localSeat).Count == 0)
+            if (combat)
             {
-                return null;
+                if (!collectForecasts)
+                {
+                    return null;
+                }
+                List<ActionForecast> combatForecasts = DeckWhatIf.Collect(screen, run, player, localSeat);
+                if (combatForecasts.Count == 0)
+                {
+                    return null;
+                }
             }
             // Outside combat choices are compared on the map decision, in combat on the combat screen itself.
             Decision neutral = combat ? screen : DeckWhatIf.NeutralDecision(run, player, localSeat, screen.Episode);
@@ -90,6 +104,9 @@ internal sealed class NeutralEvaluation
                 CancelOptionJob();
                 _optionState = state;
                 _wins.Clear();
+                _cachedForecasts = null;
+                _allOptionsResolved = false;
+                _cachedDeltas = null;
             }
             if (_optionJob is { Task.IsCompleted: true } option)
             {
@@ -111,14 +128,28 @@ internal sealed class NeutralEvaluation
                 }
             }
 
-            // Without a win probability there is nothing to compare.
-            if (current != null && !float.IsFinite(current.WinProbability))
+            // Without a win probability there is nothing to compare, and skip What-If work when hidden.
+            if (!collectForecasts || (current != null && !float.IsFinite(current.WinProbability)))
             {
                 return new View(current, state, null, combat);
             }
 
-            List<ActionForecast> forecasts = DeckWhatIf.Collect(screen, run, player, localSeat);
-            if (_optionJob == null)
+            var forecastKey = (state, screen.Kind, screen.Actions.Count);
+            List<ActionForecast> forecasts;
+            if (!combat && _cachedForecasts != null && _cachedForecastKey == forecastKey)
+            {
+                forecasts = _cachedForecasts;
+            }
+            else
+            {
+                forecasts = DeckWhatIf.Collect(screen, run, player, localSeat);
+                _cachedForecastKey = forecastKey;
+                _cachedForecasts = forecasts;
+                _allOptionsResolved = false;
+                _cachedDeltas = null;
+            }
+
+            if (_optionJob == null && !_allOptionsResolved)
             {
                 var keys = new List<string>(BatchSize);
                 var frames = new List<byte[]>(BatchSize);
@@ -167,8 +198,19 @@ internal sealed class NeutralEvaluation
                         return results;
                     }, ct));
                 }
+                else
+                {
+                    _allOptionsResolved = true;
+                }
             }
-            return new View(current, state, Deltas(forecasts, current), combat);
+
+            var deltasKey = (state, screen.Kind, screen.Actions.Count, _wins.Count, current);
+            if (_cachedDeltasKey != deltasKey)
+            {
+                _cachedDeltasKey = deltasKey;
+                _cachedDeltas = Deltas(forecasts, current);
+            }
+            return new View(current, state, _cachedDeltas, combat);
         }
         catch (Exception ex)
         {
@@ -208,6 +250,9 @@ internal sealed class NeutralEvaluation
         _currentJob = null;
         _optionState = 0;
         _wins.Clear();
+        _cachedForecasts = null;
+        _allOptionsResolved = false;
+        _cachedDeltas = null;
     }
 
     // Rounded win rates on both sides, so the number on screen plus the delta is the one shown afterwards.

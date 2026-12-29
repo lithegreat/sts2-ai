@@ -39,6 +39,9 @@ public static partial class PlayerAiMod
     private static bool _stepOnceRequested;
     private static int _pendingManualActionId = -1;
     private static bool _wasInRun;
+    private static bool _offHudApplied;
+    private static float _offLastDelaySec = -1f;
+    private static string _offLastStatus = string.Empty;
 
     private static bool _prevF7;
     private static bool _prevF8;
@@ -276,6 +279,7 @@ public static partial class PlayerAiMod
                 if (_wasInRun)
                 {
                     _wasInRun = false;
+                    _offHudApplied = false;
                     _activeCharacterKey = string.Empty;
                     _stepOnceRequested = false;
                     _pendingManualActionId = -1;
@@ -319,12 +323,21 @@ public static partial class PlayerAiMod
             {
                 _stepOnceRequested = false;
                 _pendingManualActionId = -1;
-                _overlay?.ResetWinDelta();
-                _overlay?.UpdateHeader(_mode, delaySec, strings.StatusPaused);
-                _overlay?.ClearRecommendations(strings.StatusPaused);
+                if (!_offHudApplied
+                    || MathF.Abs(_offLastDelaySec - delaySec) > 0.001f
+                    || !string.Equals(_offLastStatus, strings.StatusPaused, StringComparison.Ordinal))
+                {
+                    _offHudApplied = true;
+                    _offLastDelaySec = delaySec;
+                    _offLastStatus = strings.StatusPaused;
+                    _overlay?.ResetWinDelta();
+                    _overlay?.UpdateHeader(_mode, delaySec, strings.StatusPaused);
+                    _overlay?.ClearRecommendations(strings.StatusPaused);
+                }
                 continue;
             }
 
+            _offHudApplied = false;
             _wasInRun = true;
 
             if (HandleSaveLoadLifecycle(clock.ElapsedMilliseconds, delaySec, strings))

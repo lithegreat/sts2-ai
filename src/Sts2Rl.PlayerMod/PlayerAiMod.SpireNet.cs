@@ -1050,8 +1050,9 @@ public static partial class PlayerAiMod
         Assist.CurrentSelection = scan.Selection;
 
         // Runs for single-action screens too: after a choice often only "Proceed" is left.
+        bool collectForecasts = _overlay == null || _overlay.NeedsWinForecasts;
         NeutralEvaluation.View? neutral = Neutral.Tick(_spireFrameSource, _activeSnm, scan.Decision, run, localPlayer,
-            scan.LocalSeat, _spireScanner.Episode, _spireStepId);
+            scan.LocalSeat, _spireScanner.Episode, _spireStepId, collectForecasts);
 
         bool isInCombatDecision = scan.Decision.Kind == DecisionKind.Combat
             || (scan.Decision.Kind == DecisionKind.CardSelect && CombatManager.Instance?.IsInProgress == true);
