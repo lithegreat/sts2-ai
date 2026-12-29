@@ -4,6 +4,13 @@
 
 Automatically synced from the player-facing notes of the latest 5 stable releases in [CHANGELOG.md](https://github.com/lithegreat/sts2-ai/blob/main/CHANGELOG.md).
 
+## v0.4.0 (2026-12-29)
+
+- **Updated co-op model (A10 blind eval, 400 games, 85.2% overall, mean floor 44.73)**: 2P 70.6% (113/160) | 3P 90.0% (90/100) | 4P 98.6% (138/140).
+- **In-game Settings window & Card/Relic Blacklist**: Open the same Settings window either from the HUD header (`Set`) during a run or from the game's native Settings screen (`AI Helper Settings`, including on the main menu). Search and toggle any vanilla or third-party modded card/relic by localized name or ID (such as shop Circlets or double-edged mod relics), or right-click an offer row in Top Moves to quick-blacklist it.
+- **Configurable blacklist scope**: Switch between "Permanent only" (shop, rewards, card rewards, treasure, Ancient relic offers, bundles, Dolly's Mirror duplication, and non-combat picks) and "Include combat picks" (also blocks temporary in-combat Choose-a-Card offers like Discovery). Starts empty by default, never blocks playing/removing/upgrading/discarding owned cards, and falls back safely when every option on a mandatory screen is blacklisted.
+- Automatically synced with the `Sts2AiTeammate` companion add-on via shared core storage; added all 10 Steam Workshop language tags and updated demo video links.
+
 ## v0.3.6 (2026-12-29)
 
 - Compact mode now lets you drag the top or bottom edge to change how many suggestions it shows (1–10, still 1 by default, remembered separately from the full panel).
@@ -32,11 +39,6 @@ Automatically synced from the player-facing notes of the latest 5 stable release
 - After voting on the map, a shared event or a treasure relic, auto-play now waits quietly instead of re-clicking, spamming map pings, switching its vote or overriding your manual pick.
 - Auto-play no longer pauses itself by clicking disabled buttons during split-vote and treasure rock-paper-scissors animations.
 - Faster and lighter AI: the bundled models use less than half the loading memory, and each in-combat prediction is about 40% faster.
-
-## v0.3.2 (2026-12-27)
-
-- Added a native *Slay the Spire 2* Card Reward / Rewards-styled **Spire** HUD theme (using the game's curved parchment ribbon banner with right-ear collapse clasp, two-layer torn-edge reward frame & darkened backing, teal/gold reward rows, pointed hexagonal buttons, and localized game fonts) while preserving the original **Classic** theme; fresh installs default to Spire while existing users with saved settings stay on Classic after updating, and you can switch live anytime from the HUD header (`Spire` / `Classic`, saved automatically).
-- Improved hand-drawn highlight frame antialiasing and curve sampling density to eliminate jagged edges on rotated cards and rounded corners, and fixed the highlight frame and badge disappearing while dragging a hand card.
 
 ## Credits
 

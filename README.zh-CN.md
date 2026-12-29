@@ -20,7 +20,7 @@
 - **游戏版本要求**：Steam 版《杀戮尖塔 2》需切换至 **`public-beta` 分支（`v0.115.0` 及以上）**。
 - **游戏模式**：目前只支持标准模式。在每日挑战、恐惧、极速与自定模式中，面板会提示建议可能不可靠。
 - **安装方式**：直接前往 [Steam 创意工坊订阅](https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880)，或下载发布包运行 `Install_Sts2AiAutoPlay.bat`。
-- **实机演示**：[杀戮尖塔2 多人联机AI模组 演示 - Boss战（B站）](https://www.bilibili.com/video/BV1bH2nzrEWs/)
+- **实机演示**：[《杀戮尖塔 2》开源 AI 助手 & AI 队友实机演示（B站）](https://www.bilibili.com/video/BV1zC2uzoEEx/)
 - **常用热键**：
   - `F7`：立刻执行当前排名第一的推荐操作（也可以直接点击面板中的任意推荐项）
   - `F8`：切换模式（`暂停` / `军师提示` / `自动战斗` / `全程托管`）

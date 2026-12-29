@@ -1,9 +1,19 @@
 {
   "title": "AI 辅助与自动打牌（单人&联机） | AI Helper & Auto-Play (Solo & Co-op)",
   "visibility": "public",
-  "changeNote": "Updated co-op model (84.5% A10, mean floor 44.78), lazy character loading & shared co-op model cache with STS2 AI Teammate, Compact mode layout & callback isolation fixes, and STS2 AI Teammate Workshop intro.",
+  "changeNote": "Updated co-op model (85.2% A10, mean floor 44.73: 2P 70.6%, 3P 90.0%, 4P 98.6%), added in-game Settings window & card/relic acquisition blacklist with quick right-click ban and Sts2AiTeammate sync, and added all 10 Workshop language tags.",
   "tags": [
-    "QoL"
+    "QoL",
+    "English",
+    "Simplified Chinese",
+    "Traditional Chinese",
+    "French",
+    "German",
+    "Japanese",
+    "Korean",
+    "Portuguese - Brazil",
+    "Russian",
+    "Spanish - Spain"
   ],
   "dependencies": [],
   "contentDescriptors": []

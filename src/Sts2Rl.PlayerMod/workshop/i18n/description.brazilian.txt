@@ -34,10 +34,10 @@ Um assistente de IA que pode sugerir jogadas ou jogar automaticamente por você.
 [h2]Taxas de vitória em avaliação cega A10[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, média 91.8%)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Multijogador (A10, avaliação cega, COOP.snm, 400 partidas, 84.5% geral)[/b]:
-  — [b]2P[/b] 65.6% (105/160; sem Fool [b]71.6%[/b], com Fool [b]52.9%[/b])
-  — [b]3P[/b] 93.0% (93/100; sem Fool [b]96.0%[/b], com Fool [b]90.0%[/b])
-  — [b]4P[/b] 100.0% (140/140; sem Fool [b]100.0%[/b], com Fool [b]100.0%[/b])
+[*] [b]Multijogador (A10, avaliação cega, COOP.snm, 400 partidas, 85.2% geral)[/b]:
+  — [b]2P[/b] 70.6% (113/160, andar médio 43.44)
+  — [b]3P[/b] 90.0% (90/100, andar médio 44.52)
+  — [b]4P[/b] 98.6% (138/140, andar médio 46.36)
 [/list]
 
 [h2]Atalhos[/h2]
@@ -57,17 +57,17 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 
 [hr][/hr]
 [h2]Atualizações recentes[/h2]
+[b]v0.4.0[/b]
+[list]
+[*] Modelo cooperativo atualizado (avaliação cega A10, 400 partidas, 85.2% geral, andar médio 44.73): 2P 70.6% (113/160) | 3P 90.0% (90/100) | 4P 98.6% (138/140).
+[*] Janela de configurações no jogo e lista negra de cartas/relíquias: abra pelo cabeçalho do HUD ou pelas configurações nativas (inclusive no menu principal); pesquise ou clique com o botão direito em uma sugestão para bloquear rapidamente.
+[*] Escopo configurável («apenas permanentes» / «incluir escolhas em combate»). Vazia por padrão, nunca bloqueia cartas já possuídas e faz fallback seguro se todas as opções obrigatórias estiverem bloqueadas.
+[*] Sincronizado com [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url]; adicionadas as 10 tags de idioma da Oficina.
+[/list]
 [b]v0.3.6[/b]
 [list]
 [*] O modo compacto agora também permite arrastar a borda superior ou inferior para alterar quantas sugestões exibe (1–10, padrão 1, salvo separadamente do painel completo).
 [*] Melhorias de desempenho: eliminados recálculos de selos e varreduras da árvore por quadro, reconstruções redundantes de HUD/What-If e varreduras repetidas de combate ignoradas quando a tela não muda, trabalho ocioso no modo Desligado removido e projeções .NET agrupadas (~10% mais rápido no coop 4J).
-[/list]
-[b]v0.3.5[/b]
-[list]
-[*] Modelo cooperativo atualizado (avaliação cega A10, 400 partidas, 84,5% no geral, andar médio 44,78): 2P 65,6% (105/160) | 3P 95,0% (95/100) | 4P 98,6% (138/140).
-[*] Inicialização mais rápida e menos memória: não pré-carrega mais o modelo do Couraçado para outros personagens e compartilha o modelo cooperativo e o rastreamento da pilha com [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url].
-[*] Corrigido um espaço em branco extra no modo compacto, isoladas as extensões HUD e cancelados cálculos antigos em segundo plano ao trocar de tela.
-[*] Adicionada apresentação do [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url] nos 10 idiomas da Oficina.
 [/list]
 
 [hr][/hr]

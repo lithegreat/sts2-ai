@@ -8,6 +8,27 @@
 - **面向玩家（Steam 创意工坊公开评论 / ChangeNote）**：通俗易懂的中英双语更新摘要，可直接复制粘贴到创意工坊评论区。
 - **开发者变更**：技术改动与验证说明。
 
+## [0.4.0] - 2026-12-29
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- **联机合作模型更新（400 局 A10 盲测总胜率 85.2%，均层 44.73）**：2P 70.6%（113/160）| 3P 90.0%（90/100）| 4P 98.6%（138/140）。
+- **新增游戏内设置界面与卡牌/遗物黑名单**：支持在局内点击面板顶栏的 `设置` 按钮，或在游戏原生“设置”界面点击 `AI 助手设置` 打开同一套设置窗口（主菜单开局前即可预设）；支持按名称或 ID 搜索全量原版与第三方 Mod 卡牌/遗物并一键拉黑（例如商店里的头环 Circlet 或带副作用的 Mod 遗物），也支持在推荐列表上右键快捷拉黑。
+- **黑名单生效范围可切换**：可在“仅永久获取（商店、奖励、选牌奖励、宝箱、古神遗物、卡包、多莉镜复制及非战斗选牌）”与“含战斗临时选牌（如发现类三选一）”之间切换；黑名单默认为空，绝不屏蔽已持有卡牌的打出、移除、升级或弃牌，且必选项全命中时自动回退防卡死。
+- 与扩展插件 `Sts2AiTeammate` 同步共享同一份黑名单配置；补充创意工坊 10 国语言标签并更新实机介绍视频链接。
+
+**English**
+- **Updated co-op model (A10 blind eval, 400 games, 85.2% overall, mean floor 44.73)**: 2P 70.6% (113/160) | 3P 90.0% (90/100) | 4P 98.6% (138/140).
+- **In-game Settings window & Card/Relic Blacklist**: Open the same Settings window either from the HUD header (`Set`) during a run or from the game's native Settings screen (`AI Helper Settings`, including on the main menu). Search and toggle any vanilla or third-party modded card/relic by localized name or ID (such as shop Circlets or double-edged mod relics), or right-click an offer row in Top Moves to quick-blacklist it.
+- **Configurable blacklist scope**: Switch between "Permanent only" (shop, rewards, card rewards, treasure, Ancient relic offers, bundles, Dolly's Mirror duplication, and non-combat picks) and "Include combat picks" (also blocks temporary in-combat Choose-a-Card offers like Discovery). Starts empty by default, never blocks playing/removing/upgrading/discarding owned cards, and falls back safely when every option on a mandatory screen is blacklisted.
+- Automatically synced with the `Sts2AiTeammate` companion add-on via shared core storage; added all 10 Steam Workshop language tags and updated demo video links.
+
+### 开发者变更
+- 联机模型：`coop-u2919-b2e090b4fdbc`（`best_coop_4p_a10.pt`，SHA-256 `0ccf1815…`，由 `release.py` 锁定并校验 parity）。
+- 升级共享核心子模块 `third_party/sts2-ai-core` 至 `5f4340a`（更新 `site/shared/coop.md` 实机演示视频链接与 `site/shared/win-rates*.md` `u2919` 胜率；保留 `0.4.0-rc.1` 引入的 `CoreApiVersion` `1.3` 与黑名单契约）。
+- 创意工坊 `workshop.json` 补齐 10 个官方语言标签；同步更新全部 10 国语言工坊描述（胜率、最近更新与 ChangeNote）及 `README.zh-CN.md`、`site/docs/index.md` 演示视频链接。
+
 ## [0.4.0-rc.1] - 2026-12-29
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）

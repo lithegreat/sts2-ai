@@ -34,10 +34,10 @@ Ein KI-Assistent, der Züge vorschlägt oder automatisch für dich spielt. Einfa
 [h2]A10-Blindtest-Siegquoten[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% avg)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Mehrspieler (A10, Blindtest, COOP.snm, 400 Spiele, 84.5% gesamt)[/b]:
-  — [b]2P[/b] 65.6% (105/160; ohne Fool [b]71.6%[/b], mit Fool [b]52.9%[/b])
-  — [b]3P[/b] 93.0% (93/100; ohne Fool [b]96.0%[/b], mit Fool [b]90.0%[/b])
-  — [b]4P[/b] 100.0% (140/140; ohne Fool [b]100.0%[/b], mit Fool [b]100.0%[/b])
+[*] [b]Mehrspieler (A10, Blindtest, COOP.snm, 400 Spiele, 85.2% gesamt)[/b]:
+  — [b]2P[/b] 70.6% (113/160, Ø Etage 43.44)
+  — [b]3P[/b] 90.0% (90/100, Ø Etage 44.52)
+  — [b]4P[/b] 98.6% (138/140, Ø Etage 46.36)
 [/list]
 
 [h2]Hotkeys[/h2]
@@ -57,17 +57,17 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 
 [hr][/hr]
 [h2]Neueste Updates[/h2]
+[b]v0.4.0[/b]
+[list]
+[*] Koop-Modell aktualisiert (A10-Blindtest, 400 Spiele, 85.2% gesamt, Ø Etage 44.73): 2P 70.6% (113/160) | 3P 90.0% (90/100) | 4P 98.6% (138/140).
+[*] Einstellungsfenster im Spiel & Karten-/Relikt-Sperrliste: über die HUD-Kopfzeile oder die Spieleinstellungen (auch im Hauptmenü) öffnen; per Suche oder Rechtsklick auf einen Vorschlag schnell sperren.
+[*] Umschaltbarer Geltungsbereich („nur dauerhaft“ / „inkl. Kampfauswahl“). Standardmäßig leer, blockiert nie das Ausspielen/Entfernen/Aufwerten/Abwerfen eigener Karten und fällt bei Pflichtauswahlen sicher zurück.
+[*] Mit [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url] synchronisiert; alle 10 Workshop-Sprachtags hinzugefügt.
+[/list]
 [b]v0.3.6[/b]
 [list]
 [*] Im Kompaktmodus lässt sich die Anzahl der Vorschläge jetzt ebenfalls per Ziehen am oberen oder unteren Rand anpassen (1–10, Standard 1, getrennt vom Vollmodus gespeichert).
 [*] Leistungsverbesserungen: Neuberechnungen von Badges und Baumtraversierungen pro Frame entfernt, redundante HUD-/What-If-Neuaufbauten und wiederholte Kampfscans bei unverändertem Bildschirm übersprungen, Leerlauf im Modus Aus entfernt und .NET-Inferenz gebündelt (~10 % schnellerer 4P-Koop-Durchlauf).
-[/list]
-[b]v0.3.5[/b]
-[list]
-[*] Koop-Modell aktualisiert (A10-Blindtest, 400 Partien, 84,5 % gesamt, Ø Etage 44,78): 2P 65,6 % (105/160) | 3P 95,0 % (95/100) | 4P 98,6 % (138/140).
-[*] Schnellerer Start und weniger Speicherverbrauch: kein Vorladen des Eisenpanzer-Modells bei anderen Charakteren; teilt sich Koop-Modell und Nachziehstapel-Tracking mit [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url].
-[*] Zusätzlichen Leerraum unten im Kompaktmodus behoben, HUD-Erweiterungs-Callbacks isoliert und veraltete Hintergrundberechnungen bei Bildschirmwechseln abgebrochen.
-[*] Kurzvorstellung von [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url] in allen 10 Workshop-Sprachen ergänzt.
 [/list]
 
 [hr][/hr]

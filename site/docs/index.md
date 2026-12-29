@@ -10,10 +10,18 @@
 
 [前往 Steam 创意工坊订阅](https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880){ .md-button .md-button--primary }
 [3 分钟安装入门](install.md){ .md-button }
-[联机 Boss 战演示（B站）](https://www.bilibili.com/video/BV1bH2nzrEWs/){ .md-button }
+[实机介绍视频（B站）](https://www.bilibili.com/video/BV1zC2uzoEEx/){ .md-button }
 
 !!! warning "开始前的小提醒"
     请先在 Steam 里把游戏切换到 **`public-beta` 测试分支（`v0.115.0` 或更新版本）**，正式版目前无法加载本 Mod。具体操作见[安装与准备](install.md)。
+
+## 实机介绍视频
+
+<div class="video-embed">
+  <iframe src="https://player.bilibili.com/player.html?bvid=BV1zC2uzoEEx&amp;autoplay=0" title="《杀戮尖塔 2》开源 AI 助手 &amp; AI 队友实机演示" allowfullscreen loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+</div>
+
+如果上方播放器无法加载，可以直接前往 B 站观看：[《杀戮尖塔 2》开源 AI 助手 & AI 队友实机演示](https://www.bilibili.com/video/BV1zC2uzoEEx/)。
 
 ## 3 分钟快速上手
 
