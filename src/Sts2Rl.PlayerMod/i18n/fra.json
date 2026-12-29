@@ -8,7 +8,7 @@
   "CollapseTooltip": "Replier / déplier le panneau [F10]",
   "CompactButtonOn": "Plus",
   "CompactButtonOff": "Mini",
-  "CompactTooltip": "Mode compact : meilleur coup uniquement",
+  "CompactTooltip": "Mode compact : meilleur coup seul par défaut",
 
   "ModeBadgeTooltip": "Clic : changer de mode, clic droit : revenir [F8]",
   "ModeShort.Off": "Pause",

@@ -8,7 +8,7 @@
   "CollapseTooltip": "パネルの折りたたみ／展開 [F10]",
   "CompactButtonOn": "詳細",
   "CompactButtonOff": "簡易",
-  "CompactTooltip": "簡易モード：一番おすすめの操作だけ表示",
+  "CompactTooltip": "簡易モード：初期設定では一番おすすめの操作だけ表示",
 
   "ModeBadgeTooltip": "クリックでモード切替、右クリックで戻る [F8]",
   "ModeShort.Off": "停止",

@@ -8,7 +8,7 @@
   "CollapseTooltip": "Panel ein-/ausklappen [F10]",
   "CompactButtonOn": "Mehr",
   "CompactButtonOff": "Mini",
-  "CompactTooltip": "Kompaktmodus: nur den besten Zug anzeigen",
+  "CompactTooltip": "Kompaktmodus: standardmäßig nur der beste Zug",
 
   "ModeBadgeTooltip": "Klicken: Modus wechseln, Rechtsklick: zurück [F8]",
   "ModeShort.Off": "Aus",

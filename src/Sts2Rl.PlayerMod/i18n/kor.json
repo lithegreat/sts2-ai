@@ -8,7 +8,7 @@
   "CollapseTooltip": "패널 접기 / 펼치기 [F10]",
   "CompactButtonOn": "전체",
   "CompactButtonOff": "간소",
-  "CompactTooltip": "간소 모드: 최우선 추천 행동만 표시",
+  "CompactTooltip": "간소 모드: 기본적으로 최우선 추천 행동만 표시",
 
   "ModeBadgeTooltip": "클릭하면 모드 전환, 우클릭은 이전 모드 [F8]",
   "ModeShort.Off": "정지",

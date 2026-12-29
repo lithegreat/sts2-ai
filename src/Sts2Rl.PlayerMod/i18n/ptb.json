@@ -8,7 +8,7 @@
   "CollapseTooltip": "Recolher / expandir o painel [F10]",
   "CompactButtonOn": "Mais",
   "CompactButtonOff": "Mini",
-  "CompactTooltip": "Modo compacto: mostrar só a melhor jogada",
+  "CompactTooltip": "Modo compacto: por padrão, só a melhor jogada",
 
   "ModeBadgeTooltip": "Clique para mudar de modo, botão direito volta [F8]",
   "ModeShort.Off": "Pausa",

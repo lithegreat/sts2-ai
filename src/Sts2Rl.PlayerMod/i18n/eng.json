@@ -8,7 +8,7 @@
   "CollapseTooltip": "Collapse / Expand HUD [F10]",
   "CompactButtonOn": "More",
   "CompactButtonOff": "Mini",
-  "CompactTooltip": "Compact mode: show the top move only",
+  "CompactTooltip": "Compact mode: top move only by default",
 
   "ModeBadgeTooltip": "Click to switch mode, right-click to go back [F8]",
   "ModeShort.Off": "OFF",

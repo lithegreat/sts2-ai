@@ -8,7 +8,7 @@
   "CollapseTooltip": "Свернуть / развернуть панель [F10]",
   "CompactButtonOn": "Всё",
   "CompactButtonOff": "Мини",
-  "CompactTooltip": "Компактный режим: только лучший ход",
+  "CompactTooltip": "Компактный режим: по умолчанию только лучший ход",
 
   "ModeBadgeTooltip": "Щелчок — сменить режим, правый — назад [F8]",
   "ModeShort.Off": "Пауза",

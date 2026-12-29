@@ -10,6 +10,18 @@
 
 ## [Unreleased]
 
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 精简模式下也可拖动面板上下边缘调整推荐条数（1–10 条，默认仍为 1 条，与完整模式分别记忆）。
+
+**English**
+- Compact mode now lets you drag the top or bottom edge to change how many suggestions it shows (1–10, still 1 by default, remembered separately from the full panel).
+
+### 开发者变更
+- `HudPreferences`（共享核心）新增 `CompactRecommendationCount` / `ActiveRecommendationCount`。
+- 新增只读脚本 `scripts/check_release_needed.py`，按各仓库最新正式版 tag 以来的改动判断两个 Mod 是否需要发版；CI 将结果写入运行摘要。
+
 ## [0.3.5] - 2026-12-29
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）

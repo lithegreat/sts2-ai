@@ -210,6 +210,12 @@ internal static partial class Program
             && HudPreferences.ResizeRecommendationCount(5, shown: 5, steps: 20) == 10
             && HudPreferences.ResizeRecommendationCount(5, shown: 5, steps: -20) == 1,
             "Dragging an edge must change the visible rows without lowering the limit while growing.");
+        HudPreferences compact = HudPreferencesCodec.Deserialize("{\"Compact\":true,\"RecommendationCount\":7}");
+        Assert(compact.ActiveRecommendationCount == 1, "Compact mode must show the top row only until dragged.");
+        compact.ActiveRecommendationCount = 3;
+        HudPreferences restored = HudPreferencesCodec.Deserialize(HudPreferencesCodec.Serialize(compact));
+        Assert(restored.CompactRecommendationCount == 3 && restored.RecommendationCount == 7,
+            "Each mode must keep its own suggestion count.");
     }
 
     private static void HudLocalizationTest()

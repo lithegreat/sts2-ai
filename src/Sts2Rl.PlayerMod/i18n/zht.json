@@ -8,7 +8,7 @@
   "CollapseTooltip": "折疊 / 展開面板 [F10]",
   "CompactButtonOn": "完整",
   "CompactButtonOff": "精簡",
-  "CompactTooltip": "精簡模式：只顯示排名第一的推薦操作",
+  "CompactTooltip": "精簡模式：預設只顯示排名第一的推薦操作",
 
   "ModeBadgeTooltip": "點擊切換模式，右鍵反向 [F8]",
   "ModeShort.Off": "暫停",

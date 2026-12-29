@@ -24,7 +24,7 @@ namespace Sts2AiAutoPlay;
 /// 3) Structured KPI telemetry cards (Win %, Value, Est.HP, +Floors) &amp; dynamic Guard/Alert banner,
 /// 4) Clickable Top-5 recommended action rows with probability fill bars,
 /// 5) Tiered floating probability badges projected onto on-screen cards/buttons/map nodes.
-/// Compact mode reduces the body to the top recommendation row (plus status and alert banners).
+/// Compact mode reduces the body to the recommendation rows, only the top one by default (plus status and alert banners).
 /// </summary>
 public sealed class AiModOverlay
 {
@@ -1068,7 +1068,7 @@ public sealed class AiModOverlay
         _kpiRow.Visible = full;
         _metaLabel.Visible = full;
         _recHeaderRow.Visible = full;
-        _extraRowsBox.Visible = full;
+        ApplyRecommendationCount();
 
         foreach (IHostHudExtension ext in HudExtensionRegistry.Snapshot())
         {
@@ -1079,6 +1079,16 @@ public sealed class AiModOverlay
 
         _panel.CustomMinimumSize = new Vector2(PanelWidth, 0);
         Callable.From(ApplyHeaderRibbonCurve).CallDeferred();
+    }
+
+    private void ApplyRecommendationCount()
+    {
+        for (int i = 0; i < MaxRecommendations; i++)
+        {
+            _actionRows[i].SetShown(i < _prefs.ActiveRecommendationCount);
+        }
+        // An empty box would still add a separation gap below the top row.
+        _extraRowsBox.Visible = _actionRows[1].Root.Visible;
     }
 
     public void UpdateHeader(AiModMode mode, float delaySec, string status)
@@ -1227,7 +1237,6 @@ public sealed class AiModOverlay
                 bool isBest = actionId == pred.BestAction || (i == 0 && pred.BestAction < 0);
                 WinForecast? predicted = forecast != null && forecast.TryGetValue(actionId, out WinForecast d) ? d : null;
                 _actionRows[i].Bind(actionId, label, prob, isBest, s, predicted, _activeLang, style);
-                _actionRows[i].SetShown(i < _prefs.RecommendationCount);
                 if (preview)
                 {
                     _actionRows[i].SetInteractive(!blockStep, dimmed: true);
@@ -1238,6 +1247,7 @@ public sealed class AiModOverlay
                 _actionRows[i].HideRow();
             }
         }
+        ApplyRecommendationCount();
 
         if (!wasActive)
         {
@@ -1703,8 +1713,8 @@ public sealed class AiModOverlay
 
     private void PlaceResizeHandles()
     {
-        // Only the expanded list has a length to change.
-        bool resizable = !_prefs.Collapsed && !_prefs.Compact && _activeSection.Visible;
+        // A collapsed panel has no list to change.
+        bool resizable = !_prefs.Collapsed && _activeSection.Visible;
         Rect2 rect = _panel.GetGlobalRect();
         var size = new Vector2(rect.Size.X, ResizeGripHeight);
         var half = new Vector2(0f, ResizeGripHeight / 2f);
@@ -1735,7 +1745,7 @@ public sealed class AiModOverlay
                 {
                     if (_actionRows[i].Root.Visible) _resizeStartShown++;
                 }
-                _resizeStartCount = _prefs.RecommendationCount;
+                _resizeStartCount = _prefs.ActiveRecommendationCount;
                 ApplyPanelOpacity();
             }
             else if (_resizeEdge != 0)
@@ -1748,13 +1758,10 @@ public sealed class AiModOverlay
         {
             int steps = (int)MathF.Round(_resizeEdge * (motion.GlobalPosition.Y - _resizeStartY) / _resizeRowStep);
             int count = HudPreferences.ResizeRecommendationCount(_resizeStartCount, _resizeStartShown, steps);
-            if (count != _prefs.RecommendationCount)
+            if (count != _prefs.ActiveRecommendationCount)
             {
-                _prefs.RecommendationCount = count;
-                for (int i = 0; i < MaxRecommendations; i++)
-                {
-                    _actionRows[i].SetShown(i < count);
-                }
+                _prefs.ActiveRecommendationCount = count;
+                ApplyRecommendationCount();
                 _panel.ResetSize();
             }
             handle.AcceptEvent();
