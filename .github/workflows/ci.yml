@@ -48,11 +48,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # release tags for check_release_needed.py
 
       - name: Checkout SpireNet & sts2-ai-core submodules
         run: |
           git submodule update --init --depth 1 third_party/spirenet
-          git submodule update --init --recursive --depth 1 third_party/sts2-ai-core
+          git submodule update --init --recursive third_party/sts2-ai-core
 
       - name: Setup Python 3.12
         uses: actions/setup-python@v5
@@ -88,7 +90,10 @@ jobs:
         with:
           repository: lithegreat/sts2-ai-teammate
           path: _teammate_compat
-          fetch-depth: 1
+          fetch-depth: 0
+
+      - name: Report whether a release is needed
+        run: python scripts/check_release_needed.py --teammate-repo _teammate_compat | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Verify SpireAdvisor sync, cross-mod compatibility, player docs sync, and MkDocs build
         run: |

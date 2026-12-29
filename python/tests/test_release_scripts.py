@@ -179,6 +179,18 @@ def test_failed_packaging_leaves_no_tag_and_restores_the_version(
     assert lock.read_text(encoding="utf-8") == '{"coop": null}'
 
 
+def test_release_needed_verdict_ignores_moves_and_flags_removed_public_api() -> None:
+    from check_release_needed import PAGE_ONLY, RELEASE, REVIEW, SKIP, removed_public_lines, verdict
+
+    diff = "--- a/A.cs\n+++ b/A.cs\n-    public const int Rows = 5;\n-    public void Moved();\n-    int hidden;\n" \
+        "+    public const int Rows = 1;\n+    public void Moved();\n+    public int Added;\n"
+    assert removed_public_lines(diff) == ["public const int Rows = 5;"]
+    assert verdict(["a"], ["b"], ["c"]) == RELEASE
+    assert verdict([], ["b"], ["c"]) == REVIEW
+    assert verdict([], ["b"], []) == PAGE_ONLY
+    assert verdict([], [], []) == SKIP
+
+
 def test_release_only_ships_a_newer_stored_model_after_confirmation(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

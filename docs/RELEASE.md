@@ -19,6 +19,18 @@
 
 [Sts2AiAutoPlay.json](../src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json) 的 `version` 是唯一版本来源，Git tag `vX.Y.Z` 与它一致，由 `release.py` 修改和创建，不手工改。按 [SemVer](https://semver.org/)：PATCH 为修复与性能优化；MINOR 为新功能、模型明显升级或提高最低游戏版本。已发布的 tag 不移动、不覆盖，出问题就发更高的版本号。
 
+## 是否需要发版
+
+```bash
+python scripts/check_release_needed.py [--teammate-repo <路径>]
+```
+
+只读脚本，对比两个仓库各自最新的正式版 tag（含未提交改动），分别给出“需要发版 / 只需更新创意工坊页面 / 需要人工确认 / 不需要发版”。CI 会把结果写入运行摘要，不会自动发版。
+
+- 按文件路径判断，偏保守：只改注释也会报“需要发版”。新增打包输入时须同步脚本里的路径清单。
+- 队友 Mod 不打包核心库，所以另外检查核心库中删除或改写的 `public` 声明；接口成员等不带 `public` 关键字的改动查不出来。
+- 查不出未入库的单人权重（`.tools/`）变化和游戏更新导致的补丁失效。
+
 ## 速查总览
 
 | 目标 | 命令 | 改版本 / 打 Tag | 推送 GitHub / Release | 上传创意工坊 |
