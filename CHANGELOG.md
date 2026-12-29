@@ -10,6 +10,28 @@
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-29
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- 联机合作模型更新（400 局 A10 盲测总胜率 84.5%，均层 44.78）：2P 65.6%（105/160）| 3P 95.0%（95/100）| 4P 98.6%（138/140）。
+- 启动更快、内存更省：游戏启动时不再预加载未游玩的铁甲战士模型，且与扩展插件 [STS2 AI 队友（`Sts2AiTeammate`）](https://github.com/lithegreat/sts2-ai-teammate) 同装时支持共享同一份内存中的多人模型与同局抽牌堆追踪。
+- 修复精简模式下未安装扩展插件时面板底部多出一条空白间距的问题，并加固扩展 HUD 异常隔离与切屏后台计算及时取消。
+- 创意工坊描述（全部 10 种语言）新增 `STS2 AI 队友` 扩展插件简介。
+
+**English**
+- Updated co-op model (A10 blind eval, 400 games, 84.5% overall, mean floor 44.78): 2P 65.6% (105/160) | 3P 95.0% (95/100) | 4P 98.6% (138/140).
+- Faster startup and lower memory usage: no longer eagerly loads the Ironclad model at game launch when playing other characters, and shares the in-memory co-op model and per-run draw-pile tracking when co-installed with [STS2 AI Teammate (`Sts2AiTeammate`)](https://github.com/lithegreat/sts2-ai-teammate).
+- Fixed an extra blank gap at the bottom of the HUD in Compact mode when no HUD extension is visible, isolated extension callbacks against exceptions, and canceled stale background What-If evaluation batches on screen transitions.
+- Added a brief introduction to the `STS2 AI Teammate` companion add-on across all 10 Workshop languages.
+
+### 开发者变更
+- 联机模型：`spirenet_coop_universal_a10_all6` `u2647`（`best_coop_4p_a10.pt`，SHA-256 `4b5a150f…`，由 `artifacts/coop_release.json` 选定）。
+- 升级共享核心子模块 `third_party/sts2-ai-core` 至 `e995d59`（含 `CoreApiVersion` v1.1、`SharedModContract`、`SharedSnmModelCache`、`RunContext` 同局共享 `DrawPileKnowledge`、`SpireObsBridge` / `HudExtensionRegistry` 异常隔离与 `Sts2Rl.Core.Tests` 反射 ABI 契约测试）。
+- 玩家端 Mod：`PlayerAiMod.SpireNet.cs` 接入 `SharedSnmModelCache` 与惰性文件头探测；`AiModOverlay.cs` 隐藏空扩展槽、隔离扩展回调异常并支持同 `Id` 扩展热替换；`NeutralEvaluation.cs` 接入 `CancellationTokenSource` 及时中止过期 What-If 批次。
+- 接入双向跨 Mod 兼容性门禁 `scripts/check_teammate_compat.py`（支持 `--build` 双仓联合编译与 PE 审计）并接入 `ci.yml`；`release.py` 支持 `--workshop-only` 与 WSL `cmd.exe` 自动探测。
+
 ## [0.3.5-rc.1] - 2026-12-28
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）

@@ -4,6 +4,13 @@
 
 Automatically synced from the player-facing notes of the latest 5 stable releases in [CHANGELOG.md](https://github.com/lithegreat/sts2-ai/blob/main/CHANGELOG.md).
 
+## v0.3.5 (2026-12-29)
+
+- Updated co-op model (A10 blind eval, 400 games, 84.5% overall, mean floor 44.78): 2P 65.6% (105/160) | 3P 95.0% (95/100) | 4P 98.6% (138/140).
+- Faster startup and lower memory usage: no longer eagerly loads the Ironclad model at game launch when playing other characters, and shares the in-memory co-op model and per-run draw-pile tracking when co-installed with [STS2 AI Teammate (`Sts2AiTeammate`)](https://github.com/lithegreat/sts2-ai-teammate).
+- Fixed an extra blank gap at the bottom of the HUD in Compact mode when no HUD extension is visible, isolated extension callbacks against exceptions, and canceled stale background What-If evaluation batches on screen transitions.
+- Added a brief introduction to the `STS2 AI Teammate` companion add-on across all 10 Workshop languages.
+
 ## v0.3.4 (2026-12-28)
 
 - Updated co-op model (A10 blind eval, 400 games, 84.5% overall): 2P 65.6% (105/160; without Fool 71.6%, with Fool 52.9%) | 3P 93.0% (93/100; without Fool 96.0%, with Fool 90.0%) | 4P 100.0% (140/140).
@@ -36,22 +43,6 @@ Automatically synced from the player-facing notes of the latest 5 stable release
 - Fixed full-belt potion swapping on reward screens with full swap (discard + acquire) win rate change forecasts, and tightened pointless potion-discard filtering across reward, shop, and event screens (preserving Belt Buckle, Delicate Frond, Petrified Toad, and Entropic Brew exemptions and preventing immediate discard of potions bought on the same shop visit).
 - Fixed highlight frame and tag offsets on treasure chest relics and fixed the potion popup's drink tag covering the discard button.
 - Added safe guaranteed poison-lethal instant EndTurn, Fiddle × Gambling Chip 0-discard safeguard, Dolly's Mirror anti-Curse copy ban, and post-relic 1-step pre-inference for skipped card rewards.
-
-## v0.3.0 (2026-12-26)
-
-- Options on card rewards, shop, treasure, ancient events and rest sites show the estimated win rate change as a signed percentage: cards, relics, potions, removal, upgrades, enchantments, transforms (expected value), discarding a potion (also in combat), healing, reroll (expected value), and the other rest site actions such as lifting, kindling, cooking ("best") and cloning. Skip/leave is tagged "base", the point the other changes are measured from. "best" marks removal, smithing and cooking values that assume the best cards; "avg" marks the reroll and transform averages. Relics with a pickup effect show none.
-- Outside combat the win rate no longer counts choices not yet made, so current win rate plus an option's change is usually what you see afterwards.
-- Win rate tags and probability tags have separate switches; clickable buttons have their own color, unlike read-only figures.
-- How likely the AI is to use a potion shows under its icon and next to the popup's use/throw button.
-- Fixed upgrade and removal screens tagging only one Strike or Defend, tags jumping to another card on hover, and tags piling up at the top after scrolling.
-- The win rate now shows how much the latest step changed it (win rate, value and HP colors follow the local stock market convention; green up, red down in English).
-- The smallest win rate change to show is adjustable on the panel (default 0.3 points).
-- The panel now warns you and lists the names when it sees cards the model does not know (new game cards or cards from other mods).
-- Playing an unsupported custom character (solo or co-op) now shows "Current character is not supported" instead of waiting forever.
-- Fixed errors logged while loading a saved run ("Continue").
-- The panel no longer empties while waiting for the next step; win rate and other figures stay visible.
-- Less stutter: the panel and badges only restyle when something changes, and models load in the background when you switch characters.
-- Much stronger co-op model (SpireNet-Universal) for 2–4 players. The co-op win rate and remaining floors are retrained for it, and co-op now shows per-option win rate changes too.
 
 ## Credits
 

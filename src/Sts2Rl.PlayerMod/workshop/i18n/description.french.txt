@@ -28,6 +28,7 @@ Un assistant IA capable de suggérer des coups ou de jouer automatiquement à vo
 [*] [b]Siège local uniquement & vision d'équipe[/b] : lit les mains visibles, statuts et votes (carte / événement / trésor) des alliés, tout en ne contrôlant que votre siège et en filtrant les badges sur vos propres cartes/boutons.
 [*] [b]Attente de soutien & feux de camp[/b] : gère les soins au feu de camp et attend les cartes de soutien des alliés (délai de 10 s ou F7 pour passer).
 [*] [b]Résilience Save & Load[/b] : reprend proprement après une sauvegarde/rechargement en solo comme en multijoueur.
+[*] [b]Extension complémentaire — [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI Teammate[/url][/b] : jouez en coop avec 1 à 3 coéquipiers IA dans une seule fenêtre ou avec des amis ; partage le même panneau HUD lorsqu'ils sont installés ensemble.
 [/list]
 
 [h2]Taux de victoire en évaluation à l'aveugle A10[/h2]
@@ -56,19 +57,19 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 
 [hr][/hr]
 [h2]Mises à jour récentes[/h2]
+[b]v0.3.5[/b]
+[list]
+[*] Modèle coop mis à jour (évaluation à l'aveugle A10, 400 parties, 84,5 % au total, étage moy. 44,78) : 2J 65,6 % (105/160) | 3J 95,0 % (95/100) | 4J 98,6 % (138/140).
+[*] Démarrage plus rapide et moins de mémoire : ne précharge plus le modèle Ironclad pour les autres personnages et partage le modèle coop en mémoire et le suivi de pioche avec [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI Teammate[/url].
+[*] Correction d'un espace vide en bas du HUD en mode compact, isolation des rappels d'extensions et annulation des calculs obsolètes lors des transitions d'écran.
+[*] Présentation de [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI Teammate[/url] ajoutée dans les 10 langues du Workshop.
+[/list]
 [b]v0.3.4[/b]
 [list]
 [*] Modèle coop mis à jour (évaluation à l'aveugle A10, 400 parties, 84,5 % au total) : 2J 65,6 % (sans Fou 71,6 %, avec Fou 52,9 %) | 3J 93,0 % | 4J 100,0 %.
 [*] Faites glisser le bord supérieur ou inférieur du panneau déplié pour choisir le nombre de suggestions (1–10, 5 par défaut) ; les modes hors Standard affichent une bannière d'avertissement.
 [*] Ajout de la prise en charge du HUD unifié pour l'extension [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI Teammate[/url].
 [*] Correction des clics répétés sur le bouton Continuer désactivé en attendant les alliés après un boss d'acte en coop, et effacement des anciennes bannières d'aperçu lors des transitions.
-[/list]
-[b]v0.3.3[/b]
-[list]
-[*] Correction de plusieurs blocages en coop (surtout à 4), dont l'état figé « Un allié joue » et l'absence de réaction quand un allié terminait le combat juste après votre sélection de cartes.
-[*] Pendant qu'un allié choisit des cartes en combat ou devrait jouer en premier, un aperçu grisé attend 10 s maximum ; [b]F7[/b] ou un clic sur une suggestion permet de passer.
-[*] Après un vote sur la carte, un événement partagé ou une relique de coffre, le jeu automatique attend sans recliquer, spammer les pings ni écraser votre choix ; les animations de vote ne le mettent plus en pause.
-[*] IA plus rapide et bien moins gourmande en mémoire.
 [/list]
 
 [hr][/hr]
