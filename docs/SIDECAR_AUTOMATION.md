@@ -9,19 +9,39 @@
 
 ### 1.1 为什么不直接使用 ONNX Runtime
 
-使用 `Microsoft.ML.OnnxRuntime` 虽然能做到通用计算图零手写算子，但会引入原生 C++ 运行时库（`onnxruntime.dll` / `libonnxruntime.so`）和 P/Invoke 调用，直接违反 Steam 创意工坊纯托管安全规则（由 `src/Sts2Rl.PeAudit/Program.cs` 强制校验），且跨平台打包体积膨胀。
+使用 `Microsoft.ML.OnnxRuntime` 虽然能做到通用计算图零手写算子，但会引入原生 C++ 运行时库（`onnxruntime.dll` / `libonnxruntime.so`）和 P/Invoke 调用，直接违反 Steam 创意工坊纯托管安全规则（由 `third_party/sts2-ai-core/src/Sts2Rl.PeAudit/Program.cs` 强制校验），且跨平台打包体积膨胀。
 
-因此玩家端必须坚持 **纯 .NET 9 + SIMD（`src/Sts2Rl.Inference/TensorOps.cs`）+ `.snm`** 路线。
+因此玩家端必须坚持 **纯 .NET 9 + SIMD（`third_party/sts2-ai-core/src/Sts2Rl.Inference/TensorOps.cs`）+ `.snm`** 路线。
 
 ### 1.2 当前真正的维护瓶颈
 
-对照 `src/Sts2Rl.Inference/SpireNet/SpireNetModel.Forward.cs` 与上游 `third_party/spirenet/py/spire/` 可见，仓库中的模型代码自然分成三层：
+对照 `third_party/sts2-ai-core/src/Sts2Rl.Inference/SpireNet/SpireNetModel.Forward.cs` 与上游 `third_party/spirenet/py/spire/` 可见，仓库中的模型代码自然分成三层：
 
 | 层次 | 代码位置 | 变更频率 | 维护现状 |
 |---|---|---|---|
 | **主干网络（Backbone）** | `SpireNetModel.Forward.cs`（Entity Embedding → `phi_var` → `phi_kid` → FiLM Transformer → Heads） | 很低 | 已高度优化（SIMD + 4 线程 tiled GEMM），无需改动 |
 | **特色控制模块（Sidecar Modules）** | `SpireNetModel.V22*.cs`（如 `silent_control_v1/v2`、`ironclad_control_v1/v2`、`necro_control_v1/v2`、`coop_control_v1/v2`、`draw_top_select_v1` 等） | **高（每次上游大版本都会新增）** | `codegen_snm_loader.py` 已可生成部分加载样板，但核心特征工程与前向逻辑仍需人工逐行翻译 Python → C# |
 | **模型外部护栏（UX / Coop Guards）** | `PlayerUxGuard.cs`、`CoopYieldGuard.cs`、`SpireNetCycleGuard.cs` | 低–中 | 代码量小、贴近游戏交互；已由 `codegen_ux_guard.py` 生成常量表 + `sync_spire_advisor.py --check` 防漂移，维持现状即可 |
+
+### 1.3 参考方案：SpireMate 整网生成 C#（不采用）
+
+[SpireMate](https://github.com/SupaNeko/SpireMate)（MIT）同样做到了无 Python、无原生库推理：构建期用 `torch.jit.trace` 追踪**整个网络**（`tools/managed/export.py`），逐算子生成 C#，权重另存为 safetensors。它面向 SpireNet `v2.1`。
+
+不整体切换的原因：
+
+- 需要重写推理层，影响 `.snm` 只换权重即可更新的流程、`coop_models.lock.json` 固定版本和与队友 Mod 的共享接口；
+- 生成代码按设计内嵌权重校验和，换权重要重新编译；
+- 逐元素张量运行时预计慢于现有 SIMD 主干（未实测），其发布包为 F32 权重（约 476 MiB，含 7 个模型）；
+- 直接使用 `System.IO` 等，不符合本仓库 Mod 规则；
+- 观测预处理与护栏仍需手写，整图追踪解决不了。
+
+**`torch.jit.trace` 对 `v2.2` 不可直接使用**（`v2.2` IRONCLAD 实测，合成输入，沿用 SpireMate 的布尔运算补丁；未跑它的 C# 生成步骤）：
+
+- 能完成追踪，示例尺寸下与 eager 输出一致（SILENT 同样如此）；
+- token 数跨到另一个 `token_buckets` 补齐桶时，图执行报 `shape '[28, 1]' is invalid`（调用栈指向 `tactical_mech.py` 的 `map_dp_init`），说明追踪时的尺寸被写死；`freeze` 后的图直接段错误；
+- 上游代码中有 27 处位置触发 `TracerWarning`（其中 16 处在 `ironclad_control_v1/v2`），包括 26 次“张量转 Python 布尔值”和 8 次“遍历张量”警告，这些分支或循环会按示例输入固定下来。
+
+可借鉴之处：逐算子翻译、遇到未知算子立即失败的转换器写法，以及其算子映射表（可作为白名单起点，复用时保留 MIT 署名）。
 
 ---
 
@@ -49,7 +69,7 @@
 | 维度 | 方案 A（推荐）：`.snm` 内嵌精简 IR + 纯托管解释器 | 方案 B（备选）：`torch.export` → 构建期 AOT 生成 `.g.cs` |
 |---|---|---|
 | **导出前端** | Python 端在 **CPU + `B=1`** 下用 `torch.export` 捕获新模块的 `aten` 图（动态维度 `T / Nk / Nv / A`），做常量折叠与 CUDA `sink` 消除 | 相同 |
-| **产物形态** | 紧凑指令流 + 权重/查表写入 `.snm` 的 `sidecars` 段 | 直接生成 `src/Sts2Rl.Inference/SpireNet/SpireNetModel.<Mod>.g.cs` |
+| **产物形态** | 紧凑指令流 + 权重/查表写入 `.snm` 的 `sidecars` 段 | 直接生成 `third_party/sts2-ai-core/src/Sts2Rl.Inference/SpireNet/SpireNetModel.<Mod>.g.cs` |
 | **C# 运行时** | 单一纯托管执行器 `SidecarIrRunner.cs`（复用 `TensorOps.cs` 与帧级 `TensorArena`） | 编译为普通静态 C# 方法 |
 | **跟进 `v2.3` / `v3.x` 成本** | **最低（最接近 ONNX）**：未引入新算子时 **C# 零改动**；配置钩子 → 导出 `.snm` → 跑 `test_spirenet_parity.py` 即完成 | **很低**：运行代码生成 → 挂载钩子 → 跑 parity 测试 |
 | **创意工坊 PE 合规** | 100% 纯托管（无原生 DLL、无 P/Invoke、无 `System.Reflection.Emit`） | 100% 纯托管 |
@@ -81,18 +101,19 @@ Sidecar 模块不需要实现完整 ONNX 算子库，只需覆盖特征聚合与
 > **核心原则**：现有已验证通过的 `v2.2` 手写模块（`SpireNetModel.V22*.cs`）**全部保留不动**，新旧管线并行共存，零回归风险。
 
 ### Phase 0：算子与可导出性摸底（无业务代码改动）
-1. 编写一次性分析脚本，在现有 Python `.venv` 中对代表性上游模块（`silent_control_v1`、`ironclad_control_v2`、`draw_top_select_v1`、`coop_control_v2`）执行 `torch.export`（CPU、`B=1`、动态维度 `T / Nk / Nv / A`）。
+1. 编写一次性分析脚本，在现有 Python `.venv` 中对代表性上游模块（`silent_control_v1`、`ironclad_control_v2`、`draw_top_select_v1`、`coop_control_v2`）执行 `torch.export`（CPU、`B=1`、动态维度 `T / Nk / Nv / A`）。不用 `torch.jit.trace`（见 1.3 节，它会静默写死分支与尺寸）；`torch.export` 遇到数据相关分支通常直接报错，但尚未在上述模块上验证。
 2. 统计并冻结：
    - 完整 `aten` 算子白名单；
-   - 是否存在依赖运行期张量值的 Python `if` 分支及对应改写方式；
+   - 依赖运行期张量值的 Python `if` 分支与张量遍历清单及对应改写方式（1.3 节的警告表明现有模块中确实存在）；
    - 空分段（`Nk=0` / `Nv=0` / `A=0`）时的导出行为。
 
 ### Phase 1：最小原型与同帧 Parity 闭环
 1. 定义 `.snm` Sidecar IR 二进制段格式（版本号向后兼容现有 `.snm` 读取器）。
-2. 在 `python/sts2_export/` 实现最小 IR 导出器（含常量折叠、dtype 规整与 CUDA `sink` 退化检查）。
-3. 在 `src/Sts2Rl.Inference/SpireNet/` 实现纯托管 `SidecarIrRunner.cs` 与基于 `ArrayPool<T>` 的帧级 `TensorArena`。
+2. 在 `python/sts2_export/` 实现最小 IR 导出器（含常量折叠、dtype 规整与 CUDA `sink` 退化检查）；遇到白名单之外的算子立即失败。
+3. 在 `third_party/sts2-ai-core/src/Sts2Rl.Inference/SpireNet/` 实现纯托管 `SidecarIrRunner.cs` 与基于 `ArrayPool<T>` 的帧级 `TensorArena`。
 4. 用 Phase 0 选定的 2–3 个 `v2.2` 模块作为黄金基准，对比 **PyTorch ↔ 手写 C# ↔ Sidecar IR** 三端输出：
    - 验证最大浮点误差满足 `python/tests/test_spirenet_parity.py` 阈值；
+   - 输入须与导出时的示例尺寸不同，跨多个 `token_buckets` 桶并包含空分段，避免尺寸写死漏检；
    - 验证单帧推理延迟与每帧堆分配（目标：稳态零额外 GC 压力）；
    - 验证 `python scripts/package_player_mod.py` 的 `Sts2Rl.PeAudit` 0 违规通过。
 
