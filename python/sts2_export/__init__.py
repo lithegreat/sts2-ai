@@ -1,4 +1,4 @@
-"""Model export and release tooling for the player mod. Never imports the training package ``sts2_rl``."""
+"""Model export and release tooling for the player mod."""
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

@@ -53,7 +53,6 @@ jobs:
         run: |
           git submodule update --init --depth 1 third_party/spirenet
           git submodule update --init --recursive --depth 1 third_party/sts2-ai-core
-          git -C third_party/spirenet apply ../../patches/spirenet-seat-distil-local.patch
 
       - name: Setup Python 3.12
         uses: actions/setup-python@v5

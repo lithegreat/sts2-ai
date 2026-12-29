@@ -9,11 +9,11 @@ import sys
 from pathlib import Path
 
 from release_common import (
-    REPO_ROOT, ScriptError, data_path, python_env, run, run_script, venv_python,
+    REPO_ROOT, ScriptError, model_store, python_env, read_json, run, run_script, venv_python,
 )
 
 sys.path.insert(0, str(REPO_ROOT / "python"))
-from sts2_export.model_release import RELEASE_MANIFEST_NAME, archive_release, load_release  # noqa: E402
+from sts2_export.model_release import LOCK_FILE, locked_models  # noqa: E402
 
 MOD_PROJECT = REPO_ROOT / "src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.csproj"
 AUDIT_PROJECT = REPO_ROOT / "third_party/sts2-ai-core/src/Sts2Rl.PeAudit/Sts2Rl.PeAudit.csproj"
@@ -199,41 +199,24 @@ def export_solo_models(args: argparse.Namespace, models_dir: Path) -> None:
         export_snm(WEIGHTS_DIR / "ironclad-4m-ema.pt", models_dir, "IRONCLAD", args.dtype)
 
 
-def released_coop_models(manifest: Path | None = None) -> dict:
-    """What ``sts2_rl.coop_gate`` released, else the pinned universal weights."""
-    if manifest is not None and not manifest.is_file():
-        raise ScriptError(f"Release manifest not found: {manifest}")
+def released_coop_models(lock: dict | None = None) -> dict:
+    """Files of the locked models, from the training repository's model store."""
     try:
-        return load_release(
-            manifest or data_path(f"artifacts/{RELEASE_MANIFEST_NAME}"),
-            data_path("third_party/spirenet-universal/weights"),
-        )
+        return locked_models(model_store(), read_json(LOCK_FILE) if lock is None else lock)
     except (OSError, ValueError) as exc:
         raise ScriptError(str(exc)) from None
 
 
-def package_archived_release(tag: str, package_args: list[str], release: dict | None = None) -> None:
-    """Package a published release from archived copies of its co-op models (``artifacts/models``)."""
-    try:
-        manifest = archive_release(release or released_coop_models(), data_path("artifacts") / "models", tag)
-    except (OSError, ValueError) as exc:
-        raise ScriptError(str(exc)) from None
-    print(f"Archived the release models: {manifest}")
-    main([*package_args, "--coop-manifest", str(manifest)])
-
-
-def export_coop_models(args: argparse.Namespace, models_dir: Path) -> None:
-    """COOP.snm (3P/4P) and COOP_2P.snm; without explicit paths the released models are used."""
+def export_coop_models(args: argparse.Namespace, models_dir: Path, lock: dict | None = None) -> None:
+    """COOP.snm (3P/4P) and COOP_2P.snm; without explicit paths the locked models are used."""
     chosen = {"coop": args.coop_checkpoint, "coop_2p": args.coop_2p_checkpoint}
-    heads: dict[str, str] = {}  # only for released checkpoints, not explicitly given ones
+    heads: dict[str, Path] = {}  # only for locked checkpoints, not explicitly given ones
     if None in chosen.values():
-        release = released_coop_models(args.coop_manifest)
-        for note in release["notes"]:
-            print(f"  [WARN] {note}")
+        release = released_coop_models(lock)
         for slot, path in chosen.items():
-            if path is None and release.get(slot):
-                chosen[slot] = Path(release[slot]["checkpoint"])
-                if head := release[slot].get("outcome_head"):
+            if path is None and release[slot]:
+                chosen[slot] = release[slot]["checkpoint"]
+                if head := release[slot]["outcome_head"]:
                     heads[slot] = head
     for slot, name in (("coop", "COOP"), ("coop_2p", "COOP_2P")):
         checkpoint = chosen[slot]
@@ -284,15 +267,14 @@ def audit_workshop(workshop_dir: Path) -> None:
     run(["dotnet", "run", "--project", AUDIT_PROJECT, "-c", "Release", "--", content])
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, lock: dict | None = None) -> None:
+    """``lock`` replaces the committed model lock (used before a release has written it)."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spirenet-dir", type=Path, help="Folder of per-character checkpoints.")
     parser.add_argument("--spirenet-checkpoint", type=Path, help="Export only this single-character checkpoint.")
     parser.add_argument("--spirenet-character", default="IRONCLAD")
     parser.add_argument("--coop-checkpoint", type=Path)
     parser.add_argument("--coop-2p-checkpoint", type=Path)
-    parser.add_argument("--coop-manifest", type=Path,
-                        help=f"Release manifest written by training (default: artifacts/{RELEASE_MANIFEST_NAME}).")
     parser.add_argument("--skip-coop-model", action="store_true")
     parser.add_argument("--dtype", choices=("int8", "fp16", "fp32"), default="int8")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
@@ -316,7 +298,7 @@ def main(argv: list[str] | None = None) -> None:
             stale.unlink()
     export_solo_models(args, models_dir)
     if not args.skip_coop_model:
-        export_coop_models(args, models_dir)
+        export_coop_models(args, models_dir, lock)
 
     print("[3/5] Generating the one-click installer and README...")
     write_installer(out_dir)

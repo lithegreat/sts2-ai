@@ -1,10 +1,10 @@
 [project]
 name = "sts2-rl"
 version = "0.2.0"
-description = "SpireNet single-player .snm exporter and multiplayer co-op RL fine-tuning toolkit for Slay the Spire 2"
+description = "SpireNet .snm exporter and release tooling for the Slay the Spire 2 AI mod"
 requires-python = ">=3.12"
 license = "GPL-3.0-or-later"
-dependencies = ["numpy>=2.0", "torch>=2.7", "tensorboard>=2.15"]
+dependencies = ["numpy>=2.0", "torch>=2.7"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

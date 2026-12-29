@@ -89,7 +89,7 @@ Sidecar 模块不需要实现完整 ONNX 算子库，只需覆盖特征聚合与
 
 ### Phase 1：最小原型与同帧 Parity 闭环
 1. 定义 `.snm` Sidecar IR 二进制段格式（版本号向后兼容现有 `.snm` 读取器）。
-2. 在 `python/sts2_rl/` 实现最小 IR 导出器（含常量折叠、dtype 规整与 CUDA `sink` 退化检查）。
+2. 在 `python/sts2_export/` 实现最小 IR 导出器（含常量折叠、dtype 规整与 CUDA `sink` 退化检查）。
 3. 在 `src/Sts2Rl.Inference/SpireNet/` 实现纯托管 `SidecarIrRunner.cs` 与基于 `ArrayPool<T>` 的帧级 `TensorArena`。
 4. 用 Phase 0 选定的 2–3 个 `v2.2` 模块作为黄金基准，对比 **PyTorch ↔ 手写 C# ↔ Sidecar IR** 三端输出：
    - 验证最大浮点误差满足 `python/tests/test_spirenet_parity.py` 阈值；

@@ -8,8 +8,9 @@ import json
 
 import package_player_mod
 from release_common import (
-    REPO_ROOT, ScriptError, capture, make_zip, read_json, run, run_script, write_json,
+    REPO_ROOT, ScriptError, capture, make_zip, model_store, read_json, run, run_script, write_json,
 )
+from sts2_export.model_release import LOCK_FILE, select_models
 
 UPSTREAM_FILE = REPO_ROOT / "schemas/spirenet/upstream_release.json"
 ADVISOR_SYNC_FILE = REPO_ROOT / "third_party/sts2-ai-core/schemas/spirenet/spire_advisor_sync.json"
@@ -172,10 +173,12 @@ def main(argv: list[str] | None = None) -> None:
     if advisor:
         check_advisor_upstream(advisor)
 
-    # The co-op checkpoints packaging will ship, with their own blind-eval records.
-    release = package_player_mod.released_coop_models()
-    for note in release["notes"]:
-        log(f"[WARN] {note}")
+    # The newest stored co-op models, with their own blind-eval records.
+    try:
+        lock = select_models(model_store(), read_json(LOCK_FILE))
+    except (OSError, ValueError) as exc:
+        raise ScriptError(str(exc)) from None
+    release = {slot: entry and {**entry["eval"], "sha256": entry["sha256"]} for slot, entry in lock.items()}
     hashes: dict[str, str] = {}
     ready: dict[str, bool] = {}
     previous = read_json(STATE_FILE) if STATE_FILE.is_file() else {}
@@ -202,7 +205,7 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     log("Packaging Sts2AiAutoPlay with the latest co-op models...")
-    package_player_mod.package_archived_release(tag, [], release)
+    package_player_mod.main([], lock)
     make_zip(package_player_mod.DEFAULT_OUT_DIR, archive)
 
     if not args.skip_github_release:

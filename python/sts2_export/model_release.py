@@ -1,24 +1,22 @@
-"""Co-op models handed from training to the mod.
+"""Co-op models the mod ships, read from the local model store of the training repository.
 
-``sts2_rl.coop_gate`` writes the release manifest; packaging and release scripts only read it.
-Without one they ship the pinned universal checkpoint. Releases archive what they ship.
+The training repository (``lithegreat/sts2-ai-research``) writes one directory per model into its
+``models/`` folder, each with a ``card.json``. ``schemas/spirenet/coop_models.lock.json`` pins which of
+them are shipped; only ``scripts/release.py`` changes it.
 """
 from __future__ import annotations
 
 import hashlib
 import json
-import os
-import shutil
 from pathlib import Path
 from typing import Any
 
-from . import REPO_ROOT
+from . import DEFAULT_LOC_JSON, REPO_ROOT
 
-# Third-party universal co-op checkpoint, pinned with its blind eval.
-UNIVERSAL_MANIFEST = REPO_ROOT / "schemas" / "spirenet" / "universal_release.json"
-RELEASE_MANIFEST_NAME = "coop_release.json"
+LOCK_FILE = REPO_ROOT / "schemas" / "spirenet" / "coop_models.lock.json"
 SLOTS = ("coop", "coop_2p")
-REFRESH_HINT = "run `python -m sts2_rl.coop_gate` again"
+CARD = "card.json"
+CARD_FORMAT = 1
 
 
 def file_sha256(path: str | Path) -> str:
@@ -26,109 +24,76 @@ def file_sha256(path: str | Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def pinned_universal(weights_dir: Path, manifest: Path = UNIVERSAL_MANIFEST) -> tuple[Path, dict[str, Any]]:
-    """The pinned universal checkpoint and its eval record. A missing or altered file is an error,
-    so that packaging cannot silently fall back to weaker models. When the manifest pins a refitted
-    outcome head (a file next to it), the record carries its path as ``outcome_head``."""
-    pinned = json.loads(manifest.read_text(encoding="utf-8"))
-    checkpoint = weights_dir / pinned["file"]
-    if not checkpoint.is_file():
-        raise FileNotFoundError(
-            f"Missing pinned universal co-op weights {checkpoint}: "
-            "run `git submodule update --init third_party/spirenet-universal`"
-        )
-    record = dict(pinned["eval"])
-    files = [(checkpoint, pinned["sha256"])]
-    if head := pinned.get("outcome_head"):
-        record["outcome_head"] = str(manifest.parent / head["file"])
-        files.append((manifest.parent / head["file"], head["sha256"]))
-    for path, sha256 in files:
-        digest = file_sha256(path)
-        if digest != sha256:
-            raise ValueError(f"{path}: sha256 {digest} does not match {manifest.name} ({sha256})")
-    return checkpoint, record
-
-
-def archive_release(
-    release: dict[str, Any], archive_root: Path, tag: str, manifest: Path = UNIVERSAL_MANIFEST
-) -> Path:
-    """Copy the models about to ship out of the run folders, where training overwrites them.
-
-    Returns ``releases/<tag>.json``, a release manifest pointing at the copies so that exactly they
-    get packaged. The pinned universal weights are already versioned and stay where they are.
-    """
-    pin = json.loads(manifest.read_text(encoding="utf-8"))["sha256"]
-    archived: dict[str, Any] = {**release, "universal_sha256": pin}
-    for slot in SLOTS:
-        entry = release.get(slot)
-        if not entry or entry["sha256"] == pin:
-            continue
-        source = Path(entry["checkpoint"])
-        folder = archive_root / f"{slot}-u{entry.get('updates', 0)}-{entry['sha256'][:12]}"
-        folder.mkdir(parents=True, exist_ok=True)
-        copy = folder / source.name
-        if not copy.is_file():
-            tmp = copy.with_name(copy.name + ".tmp")
-            shutil.copyfile(source, tmp)
-            if file_sha256(tmp) != entry["sha256"]:
-                tmp.unlink()
-                raise ValueError(f"{source} changed while it was being archived; {REFRESH_HINT}")
-            _archive_training_config(source, folder)
-            os.replace(tmp, copy)
-        archived[slot] = {**entry, "checkpoint": str(copy)}
-        if head := entry.get("outcome_head"):
-            head_copy = folder / Path(head).name
-            shutil.copyfile(head, head_copy)
-            archived[slot]["outcome_head"] = str(head_copy)
-    out = archive_root / "releases" / f"{tag}.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(archived, indent=2) + "\n", encoding="utf-8")
-    return out
-
-
-def _archive_training_config(checkpoint: Path, folder: Path) -> None:
-    """The run's config history, plus the snapshot that was in effect when the checkpoint was saved."""
-    run_dir = checkpoint.parent.parent
-    history = run_dir / "config_history.jsonl"
-    if not history.is_file():
-        return
-    shutil.copyfile(history, folder / history.name)
-    saved_at = checkpoint.stat().st_mtime
-    prepared: dict[str, Any] = {}
-    for line in history.read_text(encoding="utf-8", errors="ignore").splitlines():
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if record.get("event") == "config_prepared" and record.get("t", 0) <= saved_at:
-            prepared = record
-    for name, saved_as in (
-        (f"configs/{prepared.get('config_hash')}.json", "config.json"),
-        (prepared.get("git_diff"), "uncommitted.patch"),
-    ):
-        if name and (run_dir / name).is_file():
-            shutil.copyfile(run_dir / name, folder / saved_as)
-
-
-def load_release(path: Path, weights_dir: Path, manifest: Path = UNIVERSAL_MANIFEST) -> dict[str, Any]:
-    """The models to ship: ``{"coop": entry | None, "coop_2p": entry | None, "notes": [...]}``.
-
-    A manifest that no longer matches its checkpoints or the universal pin is an error.
-    """
+def read_card(store: Path, name: str) -> dict[str, Any]:
+    path = store / name / CARD
     if not path.is_file():
-        checkpoint, record = pinned_universal(weights_dir, manifest)
-        note = f"no training release manifest at {path}, shipping the pinned universal weights; {REFRESH_HINT}"
-        entry = {**record, "checkpoint": str(checkpoint), "sha256": file_sha256(checkpoint)}
-        return {"coop": entry, "coop_2p": None, "notes": [note]}
-    release = json.loads(path.read_text(encoding="utf-8"))
-    pin = json.loads(manifest.read_text(encoding="utf-8"))["sha256"]
-    if release.get("universal_sha256") != pin:
-        raise ValueError(f"{path} was selected against another {manifest.name}; {REFRESH_HINT}")
+        raise FileNotFoundError(f"Model '{name}' is not in the model store {store} (set STS2_MODEL_STORE?)")
+    card = json.loads(path.read_text(encoding="utf-8"))
+    if card.get("format") != CARD_FORMAT or card.get("name") != name or card.get("slot") not in SLOTS:
+        raise ValueError(f"{path}: not a format {CARD_FORMAT} model card for '{name}'")
+    return card
+
+
+def _entry(card: dict[str, Any]) -> dict[str, Any]:
+    entry = {"name": card["name"], "sha256": card["checkpoint"]["sha256"], "eval": card["eval"]}
+    if head := card.get("outcome_head"):
+        entry["outcome_head_sha256"] = head["sha256"]
+    return entry
+
+
+def select_models(store: Path, lock: dict[str, Any], names: list[str] | None = None) -> dict[str, Any]:
+    """The lock a release would write: the newest model per slot, or ``lock`` with the named models put in.
+
+    A 2P model is left out when the co-op model scores at least as high in 2P.
+    """
+    if names:
+        cards = [read_card(store, name) for name in names]
+    else:
+        stored = [read_card(store, path.parent.name) for path in store.glob(f"*/{CARD}")
+                  if not path.parent.name.startswith(".")]
+        if not stored:
+            raise FileNotFoundError(f"No models in the model store {store} (set STS2_MODEL_STORE?)")
+        cards = sorted(stored, key=lambda card: card["created"])
+    selected = {slot: lock.get(slot) for slot in SLOTS}
+    for card in cards:
+        selected[card["slot"]] = _entry(card)
+    for slot, entry in selected.items():
+        if not entry or entry == lock.get(slot):
+            continue
+        if read_card(store, entry["name"]).get("localization_sha256") != file_sha256(DEFAULT_LOC_JSON):
+            raise ValueError(
+                f"{entry['name']} was trained with other localisation tables than third_party/sts2-ai-core has; "
+                "align the sts2-ai-core commits of the two repositories"
+            )
+    coop, pair = selected["coop"], selected["coop_2p"]
+    fallback = ((coop or {}).get("eval", {}).get("by_party") or {}).get("2p")
+    if pair and fallback and fallback["win_rate"] >= pair["eval"]["win_rate"]:
+        selected["coop_2p"] = None
+    return selected
+
+
+def locked_models(store: Path, lock: dict[str, Any]) -> dict[str, Any]:
+    """Files of the locked models: ``{slot: {"checkpoint", "outcome_head", ...lock entry} | None}``.
+
+    Anything missing or altered is an error, so packaging cannot silently ship other weights.
+    """
+    models: dict[str, Any] = {}
     for slot in SLOTS:
-        entry = release.get(slot)
+        entry = lock.get(slot)
+        models[slot] = None
         if not entry:
             continue
-        checkpoint = Path(entry["checkpoint"])
-        if not checkpoint.is_file() or file_sha256(checkpoint) != entry["sha256"]:
-            raise ValueError(f"{path}: {checkpoint} is missing or has changed; {REFRESH_HINT}")
-    return release
+        card = read_card(store, entry["name"])
+        files = {"checkpoint": (card["checkpoint"]["file"], entry["sha256"])}
+        if "outcome_head_sha256" in entry:
+            files["outcome_head"] = (card["outcome_head"]["file"], entry["outcome_head_sha256"])
+        resolved: dict[str, Any] = {**entry, "outcome_head": None}
+        for key, (file, sha256) in files.items():
+            path = store / entry["name"] / file
+            if not path.is_file() or file_sha256(path) != sha256:
+                raise ValueError(f"{path} is missing or does not match {LOCK_FILE.name}")
+            resolved[key] = path
+        models[slot] = resolved
+    if not models["coop"]:
+        raise ValueError(f"{LOCK_FILE.name} locks no co-op model")
+    return models

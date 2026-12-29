@@ -1,0 +1,35 @@
+{
+  "coop": {
+    "name": "coop-u2647-4b5a150f2e80",
+    "sha256": "2686b1f28ec886e1f8dca209d636ccdffff729d052e1915f1bd0ef21b626aab8",
+    "eval": {
+      "updates": 2647,
+      "ascension": 10,
+      "games": 400,
+      "wins": 338,
+      "win_rate": 0.845,
+      "mean_floor": 44.78,
+      "by_party": {
+        "2p": {
+          "games": 160,
+          "wins": 105,
+          "win_rate": 0.6562,
+          "mean_floor": 42.99
+        },
+        "3p": {
+          "games": 100,
+          "wins": 95,
+          "win_rate": 0.95,
+          "mean_floor": 45.49
+        },
+        "4p": {
+          "games": 140,
+          "wins": 138,
+          "win_rate": 0.9857,
+          "mean_floor": 46.33
+        }
+      }
+    }
+  },
+  "coop_2p": null
+}

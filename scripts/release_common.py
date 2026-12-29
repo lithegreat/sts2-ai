@@ -78,17 +78,24 @@ def capture(command: list[Any], *, cwd: Path = REPO_ROOT, env: dict[str, str] | 
     return done.stdout if done.returncode == 0 else None
 
 
+def main_checkout() -> Path:
+    """The primary checkout, also when called from a git worktree."""
+    common = capture(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"])
+    return Path(common.strip()).parent if common else REPO_ROOT
+
+
 def data_path(relative: str) -> Path:
     """An untracked path (venv, run artifacts); git worktrees fall back to the main checkout."""
     local = REPO_ROOT / relative
     if local.exists():
         return local
-    common = capture(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"])
-    if common:
-        main = Path(common.strip()).parent / relative
-        if main.exists():
-            return main
-    return local
+    main = main_checkout() / relative
+    return main if main.exists() else local
+
+
+def model_store() -> Path:
+    """``models/`` of the training repository, by default checked out next to this one."""
+    return Path(os.environ.get("STS2_MODEL_STORE") or main_checkout().parent / "sts2-ai-research" / "models")
 
 
 def venv_python() -> str:

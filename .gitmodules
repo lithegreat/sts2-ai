@@ -2,9 +2,6 @@
 	path = third_party/spirenet
 	url = https://github.com/lithegreat/spirenet.git
 	branch = sts2-ai
-[submodule "third_party/spirenet-universal"]
-	path = third_party/spirenet-universal
-	url = https://github.com/plebrother/spirenet-universal.git
 [submodule "third_party/sts2-ai-core"]
 	path = third_party/sts2-ai-core
 	url = https://github.com/lithegreat/sts2-ai-core.git

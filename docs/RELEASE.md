@@ -1,6 +1,19 @@
 # 打包与发布指南
 
-发布脚本是跨平台 Python，在仓库根目录运行，Windows 与 WSL2 命令相同。需要 .NET SDK（见 `global.json`）、项目 `.venv`（导出模型用，脚本会自动找到；用 `uv sync` 创建，见 [GUIDE.md](./GUIDE.md)）、`runtime/game` 中的游戏程序集；推送 GitHub 需要 `git` 与 `gh`。
+发布脚本是跨平台 Python，在仓库根目录运行，Windows 与 WSL2 命令相同。需要 .NET SDK（见 `global.json`）、项目 `.venv`（导出模型用，脚本会自动找到；用 `uv sync` 创建）、本地合作模型库（见下节）、子模块 `third_party/spirenet` 及其 SpireHost 构建生成的 `host/vocab/catalog.json`、`runtime/game` 中的游戏程序集；推送 GitHub 需要 `git` 与 `gh`。
+
+## 合作模型从哪里来
+
+训练在独立仓库 [sts2-ai-research](https://github.com/lithegreat/sts2-ai-research) 进行。过盲评门槛的新最佳模型会自动存进它的 `models/`（不受 Git 跟踪，请另做备份）。本仓库默认从并列目录 `../sts2-ai-research/models` 读取，可用环境变量 `STS2_MODEL_STORE` 指定其他位置。
+
+[coop_models.lock.json](../schemas/spirenet/coop_models.lock.json) 记录随包发布的模型（名称、SHA-256、盲测成绩）。打包只认它：库中缺少对应条目或哈希不符时直接报错。只有 `release.py` 改它：
+
+- 默认取库中最新模型；与 lock 不同时列出新旧成绩，输入 `y` 才换。
+- `--model <名称>`（可重复，分别指定 COOP / COOP_2P）指定或回滚到某个条目；`--keep-model` 沿用 lock。
+- 换模型时先写 lock 并运行 `test_spirenet_locked_coop_parity`，失败则还原并停止。
+- 工坊描述各语言的标题胜率须与 lock 中模型一致，`site/docs/` 胜率页须与工坊描述一致，否则打 tag 前停止。
+- 恢复已打 tag 的发版时只用该提交的 lock。
+- 合作模型与合作胜率头均不入本仓库；单人专精权重仍取自 `.tools/spirenet-weights/`。
 
 ## 版本号
 
@@ -23,13 +36,10 @@
 
 ```bash
 # 编译 Release、导出 6 个单人 + 多人 (.snm)、生成安装包与 Workshop 工作区，并运行 PE 规则 1–5 自检
-# 需要子模块里的固定通用合作权重：git submodule update --init third_party/spirenet-universal
 python scripts/package_player_mod.py
 
-# 可选：指定权重目录或合作检查点
+# 可选：指定权重目录或合作检查点（合作模型默认按 coop_models.lock.json 从模型库读取）
 python scripts/package_player_mod.py --spirenet-dir .tools/spirenet-weights/v2.2 --coop-checkpoint <path/to/best_coop_4p_a10.pt>
-# 默认读取训练端写出的 artifacts/coop_release.json（python -m sts2_rl.coop_gate 生成），没有时使用固定的 Universal 权重；
-# 清单与权重不一致会报错。可用 --coop-manifest <path> 指定其他清单
 
 # 可选：带诊断日志的调试构建（写入 godot.log）；release.py 也接受 --debug，正式发布不要加
 python scripts/package_player_mod.py --debug
@@ -55,16 +65,16 @@ python scripts/package_player_mod.py --debug
 # 预览（不改文件、不推送、不上传；未通过的检查以 [DRY-RUN] Would stop 列出）
 python scripts/release.py --version 0.2.0 --push --dry-run
 
-# 全量发布：检查、归档模型、打包、Tag 与推送、上传 ZIP、上传创意工坊、同步 10 国语言文案
+# 全量发布：检查、确认并校验模型、打包、Tag 与推送、上传 ZIP、上传创意工坊、同步 10 国语言文案
 python scripts/release.py --version 0.2.0 --change-note "中文摘要 / English summary" --push
 ```
 
 `release.py` 按以下顺序执行，任一步失败即停止：
 
 1. **检查**：工作区干净；`CHANGELOG.md` 有该版本小节；玩家文档站与 CHANGELOG 同步；当前分支是 `main`、与 `origin/main` 一致，且该提交的 CI 已通过。
-2. **归档模型**：把要发布的合作权重复制到 `artifacts/models/`（含当时的训练配置），发布清单为 `artifacts/models/releases/<tag>.json`。固定的 Universal 权重已由子模块版本化，不复制。
-3. **打包**：用归档副本构建并通过 PE 自检。失败时还原版本号改动，不产生 tag。
-4. **提交版本号、打 tag、推送、上传**。
+2. **选择模型**：按上文规则确认要发布的合作模型，并检查文档胜率。
+3. **校验与打包**：换了模型时写 lock 并跑 parity，然后打包并通过 PE 自检。失败时还原版本号与 lock 改动，不产生 tag。
+4. **提交版本号与 lock、打 tag、推送、上传**。
 
 打 tag 之后失败（如上传中断）时，停在同一提交上用相同版本号重跑即可续发；tag 指向其他提交时脚本会拒绝，需换新版本号。
 
@@ -130,4 +140,4 @@ python scripts/check_spirenet_and_release.py --dry-run
 python scripts/check_spirenet_and_release.py
 ```
 
-有达标的新权重时，归档模型后发布 `coop-models-YYYYMMDD-HHmm` Tag，与 Mod 功能版本（`vX.Y.Z`）并行。
+有达标的新权重时，用库中最新模型打包并发布 `coop-models-YYYYMMDD-HHmm` Tag，与 Mod 功能版本（`vX.Y.Z`）并行；它不改 lock。

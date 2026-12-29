@@ -1,12 +1,12 @@
 **English** | [简体中文](./README.zh-CN.md)
 
-# STS2 AI Assistant & Co-op RL (`sts2-rl`)
+# STS2 AI Assistant
 
 [![Steam Workshop Subscribers](https://img.shields.io/steam/subscriptions/3858623880?style=flat-square&logo=steam&label=subscribers)](https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880)
 [![Steam Workshop Favorites](https://img.shields.io/steam/favorites/3858623880?style=flat-square&logo=steam&label=favorites)](https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880)
 [![Steam Workshop Views](https://img.shields.io/steam/views/3858623880?style=flat-square&logo=steam&label=views)](https://steamcommunity.com/sharedfiles/filedetails/?id=3858623880)
 
-An in-game **AI advisor & auto-play mod (`Sts2AiAutoPlay`)** and open-source **multiplayer co-op AI training pipeline** for **Slay the Spire 2**.
+An in-game **AI advisor & auto-play mod (`Sts2AiAutoPlay`)** for **Slay the Spire 2**.
 
 ## Highlights
 
@@ -14,7 +14,6 @@ An in-game **AI advisor & auto-play mod (`Sts2AiAutoPlay`)** and open-source **m
 - **Multiplayer Co-op Support (2P / 3P / 4P)**: Automatically switches to co-op models in multiplayer, reads visible teammate hands, status, and votes, controls only your own seat, and briefly yields when a teammate has a better setup move.
 - **Zero Setup for Players**: Runs locally inside the game—no Python, GPU, or external tools needed. Includes a draggable 10-language HUD with live-switchable Spire (game-art) and Classic UI themes, compact mode, floating card/button badges, and save/load safety guards.
 - **Fair Play Only**: Uses only information visible on screen. Never reads RNG, draw-pile order, unrevealed events, or future drops.
-- **Open-Source Co-op Training & Live Dashboard**: Includes an automated co-op training loop, strict blind evaluation, and a live browser dashboard for 2P / 3P / 4P runs.
 
 ## For Players
 
@@ -29,9 +28,9 @@ An in-game **AI advisor & auto-play mod (`Sts2AiAutoPlay`)** and open-source **m
 
 Full player walkthrough & FAQ: **[GitHub Pages Player Guide](https://lithegreat.github.io/sts2-ai/)** (MkDocs source: [`site/docs/`](site/docs/)) · **[docs/GUIDE.md](./docs/GUIDE.md)**.
 
-## For Developers & Trainers
+## For Developers
 
-Requires Windows 11 or WSL2, `.NET 9 SDK` (`global.json`), Python 3.12 (`.venv`), and an NVIDIA GPU for training.
+Requires Windows 11 or WSL2, `.NET 9 SDK` (`global.json`) and Python 3.12 (`.venv`). Multiplayer co-op models are trained in [lithegreat/sts2-ai-research](https://github.com/lithegreat/sts2-ai-research); see [docs/RELEASE.md](./docs/RELEASE.md) for how a release picks them up.
 
 ```bash
 # Run tests
@@ -40,12 +39,6 @@ dotnet run --project tests/Sts2Rl.Tests/Sts2Rl.Tests.csproj --configuration Rele
 
 # Build & package the player mod
 python scripts/package_player_mod.py
-
-# Launch co-op training & live browser monitor (http://127.0.0.1:8765/)
-PYTHONPATH=python .venv/bin/python -m sts2_rl.coop_monitor --port 8765
-
-# Monitor a refit of the co-op win-rate head (http://127.0.0.1:8766/, see docs/SPIRENET_COOP.md)
-PYTHONPATH=python .venv/bin/python -m sts2_rl.coop_outcome_monitor
 ```
 
 ## Documentation
@@ -54,13 +47,11 @@ Browse the full categorized index in **[docs/README.md](./docs/README.md)**:
 
 - **Player & Quickstart Guide**: [docs/GUIDE.md](./docs/GUIDE.md)
 - **Architecture & Project Layout**: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
-- **Multiplayer Co-op Training & Benchmarks**: [docs/SPIRENET_COOP.md](./docs/SPIRENET_COOP.md)
-- **Live Training Monitor & TensorBoard**: [docs/MONITORING.md](./docs/MONITORING.md)
 - **Packaging & Release Guide**: [docs/RELEASE.md](./docs/RELEASE.md)
 - **AI Agent Instructions**: [AGENTS.md](./AGENTS.md)
 
 ## Credits & License
 
-- **SpireNet & spire-advisor (`YuuLuo`, MIT License)**: Solo model weights come from [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet); the fair observation encoder, .NET inference engine and headless training host are derived from it and [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor). See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
-- **SpireNet-Universal (`plebrother`, MIT License)**: The built-in co-op model is this project's further fine-tune of [plebrother/spirenet-universal](https://github.com/plebrother/spirenet-universal); the base weights are pinned in [schemas/spirenet/universal_release.json](./schemas/spirenet/universal_release.json) and used when no local fine-tune has been released.
+- **SpireNet & spire-advisor (`YuuLuo`, MIT License)**: Solo model weights come from [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet); the fair observation encoder and .NET inference engine are derived from it and [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor). See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+- **SpireNet-Universal (`plebrother`, MIT License)**: The built-in co-op model is this project's further fine-tune of [plebrother/spirenet-universal](https://github.com/plebrother/spirenet-universal).
 - **License**: Copyright (C) 2026 Hengsheng Li, licensed under [GPL-3.0-or-later](./LICENSE) (third-party SpireNet components remain MIT; game data belongs to the owners of Slay the Spire 2).

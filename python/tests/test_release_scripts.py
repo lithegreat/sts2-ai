@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+from argparse import Namespace
 from pathlib import Path
 
 import pytest
@@ -33,12 +34,6 @@ def test_repository_has_no_machine_specific_paths() -> None:
             if MACHINE_PATH.search(line):
                 found.append(f"{name}:{number}: {line.strip()[:100]}")
     assert not found, "\n".join(found)
-
-
-def test_mod_side_does_not_depend_on_the_training_package() -> None:
-    importing = re.compile(r"^\s*(?:from|import)\s+sts2_rl\b|[\"']sts2_rl\.", re.MULTILINE)
-    files = [*(REPO_ROOT / "scripts").glob("*.py"), *(REPO_ROOT / "python" / "sts2_export").glob("*.py")]
-    assert not [path.name for path in files if importing.search(path.read_text(encoding="utf-8"))]
 
 
 def test_upstream_check_opens_one_issue_per_new_release(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -156,54 +151,92 @@ def test_failed_packaging_leaves_no_tag_and_restores_the_version(
     from release_common import ScriptError
 
     manifest, workshop = tmp_path / "manifest.json", tmp_path / "workshop.json"
+    lock = tmp_path / "coop_models.lock.json"
     manifest.write_text('{"version": "1.0.0"}', encoding="utf-8")
     workshop.write_text('{"visibility": "public"}', encoding="utf-8")
+    lock.write_text('{"coop": null}', encoding="utf-8")
     ran: list[list] = []
     monkeypatch.setattr(release, "MANIFEST", manifest)
     monkeypatch.setattr(release, "WORKSHOP_JSON", workshop)
+    monkeypatch.setattr(release, "LOCK_FILE", lock)
     monkeypatch.setattr(release, "capture", lambda *_args, **_kwargs: "")
     monkeypatch.setattr(release, "run", lambda command, **_: ran.append(command))
     monkeypatch.setattr(release, "release_note_problems", lambda _version: [])
+    monkeypatch.setattr(release, "choose_models", lambda _args: ({"coop": None}, {"coop": "newer"}))
+    monkeypatch.setattr(release, "model_doc_problems", lambda _models: [])
+    monkeypatch.setattr(release, "verify_models", lambda _models: None)
 
     def broken_build(*_args) -> None:
         assert json.loads(manifest.read_text(encoding="utf-8"))["version"] == "9.9.9-rc.1"
+        assert json.loads(lock.read_text(encoding="utf-8")) == {"coop": "newer"}
         raise ScriptError("build failed")
 
-    monkeypatch.setattr(release.package_player_mod, "package_archived_release", broken_build)
+    monkeypatch.setattr(release.package_player_mod, "main", broken_build)
     with pytest.raises(ScriptError, match="build failed"):
         release.main(["--version", "9.9.9-rc.1", "--push", "--skip-git-checks"])
     assert ran == []
     assert manifest.read_text(encoding="utf-8") == '{"version": "1.0.0"}'
+    assert lock.read_text(encoding="utf-8") == '{"coop": null}'
 
 
-def test_release_archives_the_models_it_ships(tmp_path: Path) -> None:
-    from sts2_export.model_release import archive_release, file_sha256, load_release
+def test_release_only_ships_a_newer_stored_model_after_confirmation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import release
+    from release_common import ScriptError
+    from sts2_export import DEFAULT_LOC_JSON
+    from sts2_export.model_release import file_sha256, locked_models, select_models
 
-    run_dir = tmp_path / "runs" / "coop"
-    (run_dir / "ckpt").mkdir(parents=True)
-    (run_dir / "configs").mkdir()
-    best = run_dir / "ckpt" / "best.pt"
-    best.write_bytes(b"released weights")
-    (run_dir / "configs" / "old.json").write_text("used", encoding="utf-8")
-    (run_dir / "configs" / "new.json").write_text("prepared later", encoding="utf-8")
-    (run_dir / "config_history.jsonl").write_text(
-        "".join(json.dumps({"event": "config_prepared", "t": t, "config_hash": name}) + "\n"
-                for t, name in ((0, "old"), (best.stat().st_mtime + 60, "new"))),
-        encoding="utf-8",
-    )
-    pin = tmp_path / "universal_release.json"
-    pin.write_text(json.dumps({"sha256": "pinned"}), encoding="utf-8")
-    release = {
-        "coop": {"checkpoint": str(best), "sha256": file_sha256(best), "updates": 7},
-        "coop_2p": None,
-    }
+    def add(name: str, slot: str, created: int, wr: float, pair_wr: float = 0.6, **card: object) -> None:
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "best.pt").write_bytes(name.encode())
+        (folder / "card.json").write_text(json.dumps({
+            "format": 1, "name": name, "slot": slot, "created": created,
+            "checkpoint": {"file": "best.pt", "sha256": file_sha256(folder / "best.pt")},
+            "eval": {"ascension": 10, "games": 400, "wins": 1, "win_rate": wr, "mean_floor": 40.0,
+                     "by_party": {"2p": {"win_rate": pair_wr}}},
+            "localization_sha256": file_sha256(DEFAULT_LOC_JSON), **card,
+        }), encoding="utf-8")
 
-    archived = archive_release(release, tmp_path / "models", "v1.0.0", pin)
-    best.write_bytes(b"the next best model")
+    add("coop-a", "coop", 1, 0.8)
+    add("coop_2p-a", "coop_2p", 2, 0.7)
+    old = select_models(tmp_path, {})
+    assert (old["coop"]["name"], old["coop_2p"]["name"]) == ("coop-a", "coop_2p-a")
+    add("coop-b", "coop", 3, 0.9, pair_wr=0.75)
+    new = select_models(tmp_path, old)
+    assert new["coop"]["name"] == "coop-b" and new["coop_2p"] is None  # the newer COOP is better at 2P
+    assert select_models(tmp_path, new, ["coop-a"])["coop"]["name"] == "coop-a"
 
-    copy = Path(load_release(archived, tmp_path, pin)["coop"]["checkpoint"])
-    assert copy.read_bytes() == b"released weights"
-    assert (copy.parent / "config.json").read_text(encoding="utf-8") == "used"
+    lock = tmp_path / "lock.json"
+    lock.write_text(json.dumps(old), encoding="utf-8")
+    monkeypatch.setattr(release, "LOCK_FILE", lock)
+    monkeypatch.setattr(release, "model_store", lambda: tmp_path)
+    args = Namespace(keep_model=False, model=None, dry_run=False)
+    for answer in ("", "n"):
+        monkeypatch.setattr("builtins.input", lambda _prompt: answer)
+        with pytest.raises(ScriptError, match="--keep-model"):
+            release.choose_models(args)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "y")
+    assert release.choose_models(args) == (old, new)
+    args.keep_model = True
+    assert release.choose_models(args) == (old, old)
+
+    add("coop-c", "coop", 4, 0.95, localization_sha256="other")
+    with pytest.raises(ValueError, match="localisation"):
+        select_models(tmp_path, old)
+    assert locked_models(tmp_path, old)["coop"]["checkpoint"] == tmp_path / "coop-a" / "best.pt"
+    (tmp_path / "coop-a" / "best.pt").write_bytes(b"altered")
+    with pytest.raises(ValueError, match="does not match"):
+        locked_models(tmp_path, old)
+
+
+def test_export_enables_multiseat_outcome_heads_after_refit() -> None:
+    from sts2_export.export_spirenet import has_multiseat_outcome_heads
+
+    assert has_multiseat_outcome_heads({}) is True
+    assert has_multiseat_outcome_heads({"universal": True}) is False
+    assert has_multiseat_outcome_heads({"universal": True, "multiseat_outcome_heads_refit": True}) is True
 
 
 @pytest.mark.parametrize("skipped", ["--no-workshop", "--no-i18n"])

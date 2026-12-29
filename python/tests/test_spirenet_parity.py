@@ -13,9 +13,12 @@ import pytest
 import torch
 
 from sts2_export.export_spirenet import INT8_TENSORS, export_spirenet_checkpoint, quantize_int8_rows
-from sts2_export.model_release import UNIVERSAL_MANIFEST
+from sts2_export.model_release import LOCK_FILE, locked_models
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+from release_common import model_store  # noqa: E402
 _ADVISOR_SUBMODULE = REPO_ROOT / "third_party" / "sts2-ai-core" / "third_party" / "spire-advisor"
 _ADVISOR_ROOT = _ADVISOR_SUBMODULE if (_ADVISOR_SUBMODULE / "server").exists() else (REPO_ROOT / ".tools" / "spire-advisor")
 SPIRE_SERVER = _ADVISOR_ROOT / "server"
@@ -298,21 +301,42 @@ def test_spirenet_v21_all_six_roles_parity(
     ("IRONCLAD", "IRONCLAD-S49-v41954-ema.pt"),
     ("SILENT", "SILENT-S35v3-v133333-ema.pt"),
     ("DEFECT", "DEFECT-S48-v31332-ema.pt"),
-    # the pinned co-op weights (an absolute path replaces V21_DIR)
-    ("REGENT", str(REPO_ROOT / "third_party/spirenet-universal/weights/UNIVERSAL-distill-u3734-291M-ema.pt")),
 ])
 def test_spirenet_multiplayer_coop_parity(tmp_path: Path, character: str, ckpt_name: str) -> None:
-    """Verify 2-seat and 3-seat co-op TEAM-view frames (including multiseat_intent_missing & acting_seat=1)
-    achieve exact numerical parity between PyTorch SpireNet and pure-.NET SpireNetModel."""
     ckpt_path = V21_DIR / ckpt_name
     if not ckpt_path.exists():
         pytest.skip(f"Missing {ckpt_name}")
+    _assert_coop_parity(tmp_path, character, ckpt_path, None, SPIRE_SERVER, SPIRE_VOCAB)
 
-    if str(SPIRE_SERVER) not in sys.path:
-        sys.path.insert(0, str(SPIRE_SERVER))
-    tests_dir = SPIRE_SERVER / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
+
+def test_spirenet_locked_coop_parity(tmp_path: Path) -> None:
+    """The co-op models in coop_models.lock.json; ``scripts/release.py`` runs this before shipping a new one."""
+    spirenet = REPO_ROOT / "third_party" / "spirenet"
+    try:
+        models = locked_models(model_store(), json.loads(LOCK_FILE.read_text(encoding="utf-8")))
+        if not (spirenet / "host" / "vocab" / "vocab.json").is_file():
+            raise FileNotFoundError("third_party/spirenet is not checked out")
+    except FileNotFoundError as exc:
+        if os.environ.get("STS2_REQUIRE_PARITY"):
+            raise
+        pytest.skip(str(exc))
+    for slot, model in models.items():
+        if model:
+            (tmp_path / slot).mkdir()
+            _assert_coop_parity(tmp_path / slot, "REGENT", model["checkpoint"], model["outcome_head"],
+                                spirenet / "py", spirenet / "host" / "vocab")
+
+
+def _assert_coop_parity(
+    tmp_path: Path, character: str, ckpt_path: Path, head_path: Path | None, server_dir: Path, vocab_dir: Path
+) -> None:
+    """Verify 2-seat and 3-seat co-op TEAM-view frames (including multiseat_intent_missing & acting_seat=1)
+    achieve exact numerical parity between PyTorch SpireNet and pure-.NET SpireNetModel."""
+    for name in [name for name in sys.modules if name in ("spire", "test_server") or name.startswith("spire.")]:
+        del sys.modules[name]
+    # The frame packer lives in spire-advisor's tests; `spire` itself must come from ``server_dir``.
+    for path in (SPIRE_SERVER / "tests", server_dir):
+        sys.path.insert(0, str(path))
 
     from spire import schema as S
     from spire.model import ModelConfig, SpireNet
@@ -323,24 +347,20 @@ def test_spirenet_multiplayer_coop_parity(tmp_path: Path, character: str, ckpt_n
 
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     extra = ckpt["extra"]
-    head_path = None
-    if extra.get("universal"):  # ships with the refitted win / floors head pinned next to the manifest
-        pinned = json.loads(UNIVERSAL_MANIFEST.read_text(encoding="utf-8"))
-        head_path = UNIVERSAL_MANIFEST.parent / pinned["outcome_head"]["file"]
 
     snm_path = tmp_path / f"{character}_coop_fp32.snm"
     export_spirenet_checkpoint(
         ckpt_path,
         snm_path,
         dtype="fp32",
-        spire_server_dir=str(SPIRE_SERVER),
-        vocab_dir=str(SPIRE_VOCAB),
+        spire_server_dir=str(server_dir),
+        vocab_dir=str(vocab_dir),
         character=character,
         outcome_head=head_path,
     )
 
-    vocab = Vocab.load(SPIRE_VOCAB / "vocab.json")
-    catalog = Catalog.load(SPIRE_VOCAB / "catalog.json", vocab)
+    vocab = Vocab.load(vocab_dir / "vocab.json")
+    catalog = Catalog.load(vocab_dir / "catalog.json", vocab)
     mc = ModelConfig.from_dict(extra["model_config"])
     tok_fields = {f.name for f in TokenizerConfig.__dataclass_fields__.values()}
     tc_kw = {

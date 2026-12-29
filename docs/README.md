@@ -24,16 +24,9 @@
 
 ---
 
-## 3. 多人合作训练与监控（Co-op Training & Monitoring）
+## 3. 打包与发布（Packaging & Release）
 
-| 文档 | 内容简介 |
-|---|---|
-| [多人合作微调与评估（SPIRENET_COOP.md）](./SPIRENET_COOP.md) | SpireNet 19M 2P / 3P / 4P A10 微调、WSL2 76 环境 Linux `epoll` 与零磁盘内存权重同步、全 6 角色 12 控制模块热嫁接、窄窗 SWA、RLOO 聚簇分叉、两阶段早停盲测与训练 A/B 对比。 |
-| [实时训练监控指南（MONITORING.md）](./MONITORING.md) | 2P / 3P / 4P 实时中文 Web 作战大屏（`coop_monitor.py`）、TensorBoard 桥接（`spirenet_tb_bridge.py`）与 Steam 好友状态展示（`steam_presence.py`）。 |
-
----
-
-## 4. 打包与发布（Packaging & Release）
+多人合作训练与监控的文档在 [sts2-ai-research](https://github.com/lithegreat/sts2-ai-research)。
 
 | 文档 | 内容简介 |
 |---|---|

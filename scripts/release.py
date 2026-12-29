@@ -14,9 +14,12 @@ import package_player_mod
 import sync_docs_site
 import sync_workshop_i18n
 from release_common import (
-    IS_WINDOWS, IS_WSL, REPO_ROOT, ScriptError, capture, copy_files, make_zip, read_json, run, run_script,
-    versioned_change_note, windows_path, windows_stage, windows_temp_dir, write_json,
+    IS_WINDOWS, IS_WSL, REPO_ROOT, ScriptError, capture, copy_files, make_zip, model_store, python_env, read_json,
+    run, run_script, venv_python, versioned_change_note, windows_path, windows_stage, windows_temp_dir, write_json,
 )
+
+sys.path.insert(0, str(REPO_ROOT / "python"))
+from sts2_export.model_release import LOCK_FILE, SLOTS, select_models  # noqa: E402
 
 MANIFEST = REPO_ROOT / "src/Sts2Rl.PlayerMod/Sts2AiAutoPlay.json"
 WORKSHOP_JSON = REPO_ROOT / "src/Sts2Rl.PlayerMod/workshop/workshop.json"
@@ -84,6 +87,67 @@ def release_note_problems(version: str) -> list[str]:
     return problems + sync_docs_site.sync_docs_site(check_only=True)
 
 
+def describe_model(entry: dict | None) -> str:
+    if not entry:
+        return "none"
+    record = entry["eval"]
+    parties = " ".join(f"{party.upper()} {result['win_rate']:.1%}"
+                       for party, result in sorted((record.get("by_party") or {}).items()))
+    return (f"{entry['name']}: A{record.get('ascension', '?')} {record['win_rate']:.1%} "
+            f"({record['wins']}/{record['games']}, floor {record['mean_floor']:.1f}) {parties}").rstrip()
+
+
+def choose_models(args: argparse.Namespace) -> tuple[dict, dict]:
+    """(locked now, to be shipped). A newer stored model only replaces the lock after confirmation."""
+    lock = read_json(LOCK_FILE)
+    if args.keep_model:
+        return lock, lock
+    try:
+        chosen = select_models(model_store(), lock, args.model)
+    except (OSError, ValueError) as exc:
+        problem = f"{exc}\nPass --keep-model to ship the locked models."
+        if not args.dry_run:
+            raise ScriptError(problem) from None
+        print(f"[DRY-RUN] Would stop: {problem}")
+        return lock, lock
+    changed = [slot for slot in SLOTS if chosen.get(slot) != lock.get(slot)]
+    for slot in changed:
+        old, new = lock.get(slot), chosen.get(slot)
+        print(f"New {slot} model\n  current: {describe_model(old)}\n  new:     {describe_model(new)}")
+        if old and new and any(old["eval"].get(key) != new["eval"].get(key) for key in ("ascension", "games")):
+            print("  [WARN] Different evaluation panels; the two results are not directly comparable.")
+    if changed and not args.model and not args.dry_run:
+        try:
+            answer = input("Ship the new model(s)? [y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            raise ScriptError("Stopped. Pass --keep-model to ship the locked models, or --model <name>.")
+    return lock, chosen
+
+
+def model_doc_problems(models: dict) -> list[str]:
+    """The Workshop headline in every language has to state the shipped co-op model's win rate."""
+    rate = f"{models['coop']['eval']['win_rate']:.1%}"
+    workshop = package_player_mod.WORKSHOP_TEMPLATE_DIR
+    stale = [
+        path.relative_to(REPO_ROOT).as_posix()
+        for path in (workshop / "description.txt", *sorted(workshop.glob("i18n/description.*.txt")))
+        if not any("COOP.snm" in line and rate in line for line in path.read_text(encoding="utf-8-sig").splitlines())
+    ]
+    if not stale:
+        return []
+    return [f"The co-op model's {rate} win rate is missing from {', '.join(stale)}; "
+            "update these and the site/docs win-rate pages."]
+
+
+def verify_models(models: dict) -> None:
+    """The model files match the lock and, after a change, the .NET engine reproduces PyTorch on them."""
+    package_player_mod.released_coop_models(models)
+    run([venv_python(), "-m", "pytest", "-q", "tests/test_spirenet_parity.py", "-k", "locked_coop"],
+        cwd=REPO_ROOT / "python", env={**python_env(), "STS2_REQUIRE_PARITY": "1"})
+
+
 def git_problems() -> list[str]:
     """Releases are cut from a pushed main whose CI run succeeded."""
     branch = (capture(["git", "rev-parse", "--abbrev-ref", "HEAD"]) or "").strip()
@@ -104,7 +168,7 @@ def git_problems() -> list[str]:
 
 
 def commit_and_tag(tag: str, change_note: str) -> None:
-    run(["git", "add", "--", MANIFEST, WORKSHOP_JSON, CHANGELOG])
+    run(["git", "add", "--", MANIFEST, WORKSHOP_JSON, CHANGELOG, LOCK_FILE])
     if (capture(["git", "diff", "--cached", "--name-only"]) or "").strip():
         run(["git", "commit", "-m", f"chore(release): prepare {tag}"])
     message = f"Release {tag}\n\n{change_note}" if change_note else f"Release {tag}"
@@ -126,6 +190,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--i18n", action=argparse.BooleanOptionalAction,
                         help="Sync the Workshop titles and descriptions (default: stable versions only).")
     parser.add_argument("--mod-uploader", type=Path)
+    model = parser.add_mutually_exclusive_group()
+    model.add_argument("--model", action="append",
+                       help="Ship this entry of the training repository's model store (repeat for COOP and COOP_2P; "
+                            "default: the newest, after confirmation).")
+    model.add_argument("--keep-model", action="store_true", help="Ship the models that are already locked.")
     parser.add_argument("--dtype", choices=("int8", "fp16", "fp32"), default="int8")
     parser.add_argument("--debug", action="store_true", help="Publish a build with diagnostic logging.")
     parser.add_argument("--dry-run", action="store_true")
@@ -203,7 +272,18 @@ def main(argv: list[str] | None = None) -> None:
         for problem in problems:
             print(f"[DRY-RUN] Would stop: {problem}")
 
-    originals = {path: path.read_bytes() for path in (MANIFEST, WORKSHOP_JSON)}
+    if existing_tag:
+        if args.model:
+            raise ScriptError(f"Tag '{tag}' already pins its models; release a new version to change them.")
+        previous = models = read_json(LOCK_FILE)
+    else:
+        previous, models = choose_models(args)
+        for problem in model_doc_problems(models):
+            if not dry:
+                raise ScriptError(problem)
+            print(f"[DRY-RUN] Would stop: {problem}")
+
+    originals = {path: path.read_bytes() for path in (MANIFEST, WORKSHOP_JSON, LOCK_FILE)}
     if touch_workshop:
         previous_visibility = workshop["visibility"]
         workshop["visibility"] = visibility
@@ -223,20 +303,26 @@ def main(argv: list[str] | None = None) -> None:
             print(f"Workshop visibility: {visibility}")
             write_json(WORKSHOP_JSON, workshop)
 
-    # Package before tagging: a failed build must not leave a published tag without its archive.
-    if args.package_upload or upload:
-        package_args = ["--dtype", args.dtype, *(["--debug"] if args.debug else [])]
-        if dry:
-            print("[DRY-RUN] Would archive the co-op models to artifacts/models and run "
-                  f"package_player_mod.py {' '.join(package_args)}")
-        else:
-            try:
-                package_player_mod.package_archived_release(tag, package_args)
-            except BaseException:
-                if not existing_tag:
-                    for path, content in originals.items():
-                        path.write_bytes(content)
-                raise
+    # Verify and package before tagging: a failed build must not leave a published tag without its archive.
+    package_args = ["--dtype", args.dtype, *(["--debug"] if args.debug else [])]
+    packaging = args.package_upload or upload
+    if dry:
+        if models != previous:
+            print(f"[DRY-RUN] Would write {LOCK_FILE.name} and run the parity test on the new model")
+        if packaging:
+            print(f"[DRY-RUN] Would run package_player_mod.py {' '.join(package_args)}")
+    else:
+        try:
+            if models != previous:
+                write_json(LOCK_FILE, models)
+                verify_models(models)
+            if packaging:
+                package_player_mod.main(package_args)
+        except BaseException:
+            if not existing_tag:
+                for path, content in originals.items():
+                    path.write_bytes(content)
+            raise
 
     if not existing_tag:
         if dry:
