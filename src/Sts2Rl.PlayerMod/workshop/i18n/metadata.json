@@ -2,51 +2,51 @@
   "english": {
     "title": "AI Helper & Auto-Play (Solo & Co-op)",
     "descriptionFile": "description.english.txt",
-    "changeNote": "- Updated co-op model (A10 blind eval, 400 games, 84.5% overall, mean floor 44.78: 2P 65.6%, 3P 95.0%, 4P 98.6%)\n- Faster startup & lower memory: lazy-loads character models and shares the in-memory co-op model and draw-pile tracking with STS2 AI Teammate\n- Fixed extra blank gap in Compact mode, isolated HUD extension callbacks, and canceled stale What-If evaluations on screen transitions\n- Added STS2 AI Teammate introduction across all 10 Workshop languages"
+    "changeNote": "- Compact mode now lets you drag the top or bottom edge to change how many suggestions it shows (1–10, default 1, remembered separately from the full panel)\n- Performance improvements: eliminated per-frame badge layout resets and tree walks, skipped redundant HUD/What-If rebuilds and repeated combat scans when unchanged, removed idle work in Off mode, and batched core .NET inference projections (~10% faster 4P co-op forward passes)"
   },
   "schinese": {
     "title": "AI 辅助与自动打牌（单人&联机）",
     "descriptionFile": "description.schinese.txt",
-    "changeNote": "- 联机合作模型更新（A10 400 局盲测总胜率 84.5%，均层 44.78：2P 65.6% / 3P 95.0% / 4P 98.6%）\n- 启动更快、内存更省：不再预加载未游玩的铁甲战士模型，与 STS2 AI 队友同装时共享内存模型与同局抽牌堆追踪\n- 修复精简模式底部空白间距，加固扩展 HUD 异常隔离并及时取消过期后台评估\n- 创意工坊 10 国语言描述新增 STS2 AI 队友扩展插件简介"
+    "changeNote": "- 精简模式下也可拖动面板上下边缘调整推荐条数（1–10 条，默认仍为 1 条，与完整模式分别记忆）\n- 性能优化：减少悬浮角标每帧布局重算与场景树遍历，盘面未变时跳过冗余 HUD/胜率预测重建与重复战斗状态扫描，关闭模式不再每帧空转；优化纯 .NET 推理引擎批处理，4 人合作模型单次推理延迟降低约 10%"
   },
   "tchinese": {
     "title": "AI 輔助與自動打牌（單人&連線）",
     "descriptionFile": "description.tchinese.txt",
-    "changeNote": "- 連線合作模型更新（A10 400 局盲測總勝率 84.5%，均層 44.78：2P 65.6% / 3P 95.0% / 4P 98.6%）\n- 啟動更快、記憶體更省：不再預載未遊玩的鐵衛士模型，與 STS2 AI 隊友同裝時共用記憶體模型與同局抽牌堆追蹤\n- 修復精簡模式底部空白間距，強化擴充 HUD 例外隔離並及時取消過期背景評估\n- 創意工坊 10 國語言描述新增 STS2 AI 隊友擴充外掛簡介"
+    "changeNote": "- 精簡模式下也可拖曳面板上下邊緣調整推薦條數（1–10 條，預設仍為 1 條，與完整模式分別記憶）\n- 效能最佳化：減少懸浮角標每幀版面重算與場景樹走訪，盤面未變時跳過冗餘 HUD/勝率預測重建與重複戰鬥狀態掃描，關閉模式不再每幀空轉；最佳化純 .NET 推論引擎批次處理，4 人合作模型單次推論延遲降低約 10%"
   },
   "japanese": {
     "title": "AI アシスト＆自動プレイ（ソロ＆マルチ）",
     "descriptionFile": "description.japanese.txt",
-    "changeNote": "- マルチ協力モデルを更新（A10 400戦ブラインド評価・総合勝率 84.5%、平均階層 44.78：2P 65.6% / 3P 95.0% / 4P 98.6%）\n- 起動高速化と省メモリ化：未選択キャラの先行読込を廃止し、STS2 AI Teammate 同時導入時は協力モデルと山札追跡を共有\n- コンパクト表示下部の余白を修正し、HUD 拡張の例外隔離と画面遷移時の古いバックグラウンド計算キャンセルを強化\n- 10 言語のワークショップ説明に STS2 AI Teammate の紹介を追加"
+    "changeNote": "- コンパクトモードでもパネルの上下端をドラッグして提案数（1〜10件、初期値1件、通常表示と別記憶）を変更可能に\n- パフォーマンス改善：バッジ再計算/ツリー走査を削減し、未変化時の冗長な HUD・勝率予測再構築と重複スキャンをスキップ、オフ時の空転排除、4 人協力モデルの推論遅延を約 10% 短縮"
   },
   "koreana": {
     "title": "AI 도우미 & 자동 플레이 (싱글&멀티)",
     "descriptionFile": "description.koreana.txt",
-    "changeNote": "- 협동 모델 업데이트(A10 400판 블라인드 평가 84.5%, 평균 층 44.78: 2P 65.6% / 3P 95.0% / 4P 98.6%)\n- 빠른 시작 및 메모리 절감: 미사용 캐릭터 모델 선로딩 제거, STS2 AI Teammate 동시 설치 시 메모리 모델 및 뽑을 카드 더미 추적 공유\n- 컴팩트 모드 하단 빈 여백 수정, HUD 확장 예외 격리 및 화면 전환 시 오래된 백그라운드 계산 취소\n- 10개 언어 창작마당 설명에 STS2 AI Teammate 소개 추가"
+    "changeNote": "- 컴팩트 모드에서도 패널 상하 가장자리를 드래그해 추천 개수(1~10개, 기본 1개, 일반 모드와 별도 저장) 조절 가능\n- 성능 개선: 매 프레임 배지 재계산/트리 탐색 제거, 미변경 시 중복 HUD·승률 예측 재구성 및 전투 스캔 스킵, 끔 모드 유휴 작업 제거, 4인 협동 추론 지연 약 10% 단축"
   },
   "russian": {
     "title": "ИИ-помощник и автоигра (соло и кооп)",
     "descriptionFile": "description.russian.txt",
-    "changeNote": "- Обновлена кооп-модель (A10, 400 партий, 84,5%, ср. этаж 44,78: 2P 65,6% / 3P 95,0% / 4P 98,6%)\n- Быстрее запуск и меньше памяти: ленивая загрузка моделей и общая кооп-модель / отслеживание колоды с STS2 AI Teammate\n- Исправлен лишний отступ в компактном режиме, усилена изоляция ошибок расширений HUD и отмена устаревших расчётов при смене экрана\n- Добавлено описание STS2 AI Teammate во все 10 языков мастерской"
+    "changeNote": "- В компактном режиме можно тянуть верхний/нижний край панели для смены числа подсказок (1–10, по умолчанию 1, отдельно от полного режима)\n- Оптимизация: убраны покадровые пересчёты бейджей и обходы дерева, пропуск лишних пересборок HUD/прогнозов и повторных сканов боя, нет холостой работы в Off, инференс 4P кооп-модели ускорен ~на 10%"
   },
   "german": {
     "title": "KI-Helfer & Auto-Play (Solo & Koop)",
     "descriptionFile": "description.german.txt",
-    "changeNote": "- Koop-Modell aktualisiert (A10-Blindtest, 400 Partien, 84,5 % gesamt, Ø Etage 44,78: 2P 65,6 % / 3P 95,0 % / 4P 98,6 %)\n- Schnellerer Start & weniger Speicher: kein Vorladen ungenutzter Modelle; teilt Koop-Modell und Nachziehstapel-Tracking mit STS2 AI Teammate\n- Extra-Abstand im Kompaktmodus behoben, HUD-Erweiterungen isoliert und veraltete Hintergrundberechnungen bei Bildschirmwechseln abgebrochen\n- Kurzvorstellung von STS2 AI Teammate in allen 10 Workshop-Sprachen ergänzt"
+    "changeNote": "- Im Kompaktmodus lässt sich die Vorschlagsanzahl per Ziehen am oberen/unteren Rand anpassen (1–10, Standard 1, getrennt gespeichert)\n- Leistung: Badge-Neuberechnungen/Baumtraversierungen pro Frame entfernt, redundante HUD-/What-If-Neuaufbauten und Kampfscans übersprungen, kein Leerlauf bei Aus, ~10 % schnellere 4P-Koop-Inferenz"
   },
   "french": {
     "title": "Assistant IA & Auto-Play (Solo & Coop)",
     "descriptionFile": "description.french.txt",
-    "changeNote": "- Modèle coop mis à jour (A10, 400 parties, 84,5 %, étage moy. 44,78 : 2J 65,6 % / 3J 95,0 % / 4J 98,6 %)\n- Démarrage plus rapide et moins de mémoire : chargement paresseux des modèles et partage du modèle coop et du suivi de pioche avec STS2 AI Teammate\n- Correction d'un espace vide en mode compact, isolation des extensions HUD et annulation des calculs obsolètes lors des transitions\n- Présentation de STS2 AI Teammate ajoutée dans les 10 langues du Workshop"
+    "changeNote": "- Mode compact : faites glisser le bord haut/bas pour régler le nombre de suggestions (1–10, 1 par défaut, mémorisé séparément)\n- Performances : suppression des recalculs de badges/parcours par image, saut des reconstructions HUD/What-If et scans redondants, plus d'inactivité en mode Off, inférence coop 4J ~10 % plus rapide"
   },
   "spanish": {
     "title": "Asistente IA y Juego Automático (Solo y Cooperativo)",
     "descriptionFile": "description.spanish.txt",
-    "changeNote": "- Modelo cooperativo actualizado (A10, 400 partidas, 84,5 %, piso medio 44,78: 2P 65,6 % / 3P 95,0 % / 4P 98,6 %)\n- Inicio más rápido y menos memoria: carga diferida de modelos y uso compartido del modelo coop y seguimiento de mazo con STS2 AI Teammate\n- Corregido espacio en blanco en modo compacto, aislamiento de extensiones HUD y cancelación de cálculos obsoletos al cambiar de pantalla\n- Añadida presentación de STS2 AI Teammate en los 10 idiomas del Workshop"
+    "changeNote": "- Modo compacto: arrastra el borde superior/inferior para cambiar el número de sugerencias (1–10, 1 por defecto, recordado por separado)\n- Rendimiento: sin recálculos de insignias ni recorridos por fotograma, se omiten reconstrucciones HUD/What-If y escaneos redundantes, sin trabajo inactivo en Off, inferencia coop 4J ~10 % más rápida"
   },
   "brazilian": {
     "title": "Assistente IA e Jogo Automático (Solo e Cooperativo)",
     "descriptionFile": "description.brazilian.txt",
-    "changeNote": "- Modelo cooperativo atualizado (A10, 400 partidas, 84,5%, andar médio 44,78: 2P 65,6% / 3P 95,0% / 4P 98,6%)\n- Inicialização mais rápida e menos memória: carregamento sob demanda e compartilhamento do modelo coop e rastreamento da pilha com STS2 AI Teammate\n- Corrigido espaço em branco no modo compacto, isolamento de extensões HUD e cancelamento de cálculos antigos ao trocar de tela\n- Adicionada apresentação do STS2 AI Teammate nos 10 idiomas da Oficina"
+    "changeNote": "- Modo compacto: arraste a borda superior/inferior para mudar o número de sugestões (1–10, padrão 1, salvo separadamente)\n- Desempenho: sem recálculos de selos/varreduras por quadro, pula reconstruções HUD/What-If e scans redundantes, sem trabalho ocioso no modo Off, inferência coop 4J ~10% mais rápida"
   }
 }

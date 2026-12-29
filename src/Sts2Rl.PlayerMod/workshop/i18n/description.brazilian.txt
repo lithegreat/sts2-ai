@@ -57,19 +57,17 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 
 [hr][/hr]
 [h2]Atualizações recentes[/h2]
+[b]v0.3.6[/b]
+[list]
+[*] O modo compacto agora também permite arrastar a borda superior ou inferior para alterar quantas sugestões exibe (1–10, padrão 1, salvo separadamente do painel completo).
+[*] Melhorias de desempenho: eliminados recálculos de selos e varreduras da árvore por quadro, reconstruções redundantes de HUD/What-If e varreduras repetidas de combate ignoradas quando a tela não muda, trabalho ocioso no modo Desligado removido e projeções .NET agrupadas (~10% mais rápido no coop 4J).
+[/list]
 [b]v0.3.5[/b]
 [list]
 [*] Modelo cooperativo atualizado (avaliação cega A10, 400 partidas, 84,5% no geral, andar médio 44,78): 2P 65,6% (105/160) | 3P 95,0% (95/100) | 4P 98,6% (138/140).
 [*] Inicialização mais rápida e menos memória: não pré-carrega mais o modelo do Couraçado para outros personagens e compartilha o modelo cooperativo e o rastreamento da pilha com [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url].
 [*] Corrigido um espaço em branco extra no modo compacto, isoladas as extensões HUD e cancelados cálculos antigos em segundo plano ao trocar de tela.
 [*] Adicionada apresentação do [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url] nos 10 idiomas da Oficina.
-[/list]
-[b]v0.3.4[/b]
-[list]
-[*] Modelo cooperativo atualizado (avaliação cega A10, 400 partidas, 84,5% no geral): 2P 65,6% (sem Bobo 71,6%, com Bobo 52,9%) | 3P 93,0% | 4P 100,0%.
-[*] Arraste a borda superior ou inferior do painel expandido para alterar quantas sugestões aparecem (1–10, padrão 5); modos fora do Padrão exibem um aviso amarelo.
-[*] Adicionado suporte de HUD unificado para o complemento [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url].
-[*] Corrigidos cliques repetidos no botão Prosseguir desativado ao aguardar aliados após um chefe de ato no cooperativo e banners de prévia presos durante transições.
 [/list]
 
 [hr][/hr]

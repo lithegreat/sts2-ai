@@ -57,19 +57,17 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 
 [hr][/hr]
 [h2]Actualizaciones recientes[/h2]
+[b]v0.3.6[/b]
+[list]
+[*] El modo compacto ahora también permite arrastrar el borde superior o inferior para cambiar cuántas sugerencias muestra (1–10, 1 por defecto, recordado por separado del panel completo).
+[*] Mejoras de rendimiento: se eliminaron los recálculos de insignias y recorridos del árbol por fotograma, se omiten reconstrucciones redundantes del HUD/What-If y escaneos repetidos cuando la pantalla no cambia, se quitó trabajo inactivo en modo Off y se agruparon proyecciones .NET (~10 % más rápido en coop 4J).
+[/list]
 [b]v0.3.5[/b]
 [list]
 [*] Modelo cooperativo actualizado (evaluación ciega A10, 400 partidas, 84,5 % global, piso medio 44,78): 2J 65,6 % (105/160) | 3J 95,0 % (95/100) | 4J 98,6 % (138/140).
 [*] Inicio más rápido y menos memoria: ya no precarga el modelo del Blindado al jugar otros personajes y comparte el modelo cooperativo y el seguimiento de mazo con [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url].
 [*] Corregido un espacio en blanco extra en el modo compacto, aisladas las extensiones HUD y cancelados los cálculos obsoletos al cambiar de pantalla.
 [*] Añadida presentación de [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url] en los 10 idiomas del Workshop.
-[/list]
-[b]v0.3.4[/b]
-[list]
-[*] Modelo cooperativo actualizado (evaluación ciega A10, 400 partidas, 84,5 % global): 2J 65,6 % (sin Bufón 71,6 %, con Bufón 52,9 %) | 3J 93,0 % | 4J 100,0 %.
-[*] Arrastra el borde superior o inferior del panel desplegado para cambiar cuántas sugerencias muestra (1–10, 5 por defecto); los modos no estándar muestran un aviso amarillo.
-[*] Añadida compatibilidad de HUD unificado para el complemento [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url].
-[*] Corregidos los clics repetidos en el botón Continuar desactivado al esperar a los aliados tras un jefe de acto en cooperativo y las pancartas de vista previa atascadas en transiciones.
 [/list]
 
 [hr][/hr]
