@@ -54,7 +54,10 @@ public static partial class PlayerAiMod
         {
             _storage = ModStorage.For(ModId);
             Labels.Translate = key => HudLocalization.Current.ActionLabel(key);
+            LoadBlacklist(_storage);
+            SharedAcquisitionBlacklist.Changed += OnBlacklistChanged;
             InitSpireNetSubsystem(_storage);
+            GameSettingsHook.Install();
             bool hasSpireNet = _spireScanner != null && (_activeSnm != null || HasAnySpireNetModel(_storage));
             if (!hasSpireNet)
             {
@@ -119,6 +122,49 @@ public static partial class PlayerAiMod
             _overlay?.ClearBadges();
         }
         GD.Print($"[Sts2AiAutoPlay] Mode -> {_mode}");
+    }
+
+    internal static void LoadBlacklist(ModStorage storage)
+    {
+        try
+        {
+            string? json = storage.Exists(SharedModContract.BlacklistFileName)
+                ? storage.ReadText(SharedModContract.BlacklistFileName)
+                : null;
+            SharedAcquisitionBlacklist.Update(AcquisitionBlacklistCodec.Deserialize(json));
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"[Sts2AiAutoPlay] Failed to load blacklist: {ex.Message}");
+            SharedAcquisitionBlacklist.Update(new AcquisitionBlacklist());
+        }
+    }
+
+    internal static void SaveBlacklist(AcquisitionBlacklist blacklist)
+    {
+        AcquisitionBlacklist clean = blacklist.Sanitize();
+        SharedAcquisitionBlacklist.Update(clean);
+        try
+        {
+            ModStorage storage = _storage ?? ModStorage.For(ModId);
+            storage.WriteText(SharedModContract.BlacklistFileName, AcquisitionBlacklistCodec.Serialize(clean));
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"[Sts2AiAutoPlay] Failed to save blacklist: {ex.Message}");
+        }
+    }
+
+    internal static ModStorage ActiveStorage => _storage ?? ModStorage.For(ModId);
+
+    internal static HudStyle ActiveHudStyle => _overlay?.ActiveStyle ?? AiModOverlay.ReadSavedStyle(ActiveStorage);
+
+    internal static SpireHost.Obs.Vocab.VocabSet? ActiveVocab => _spireFrameSource?.Vocab;
+
+    private static void OnBlacklistChanged(AcquisitionBlacklist _)
+    {
+        _hasIdleCombatFp = false;
+        _overlay?.RefreshBlacklistUi();
     }
 
     private static SaveLoadSnapshot CaptureSaveLoadSnapshot()

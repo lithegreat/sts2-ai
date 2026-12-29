@@ -352,7 +352,13 @@ public static partial class PlayerAiMod
                 return false;
             }
             byte[] preBytes = _spireFrameSource.Encode(preDecision, _spireScanner.Episode, _spireStepId, 0);
-            SpireNetPrediction prePred = _activeSnm.Predict(SpireNetFrame.Parse(preBytes));
+            List<int> preBlacklist = SpireUxBanHelper.CollectBlacklistBans(
+                preDecision,
+                localSeat,
+                inCombat: false,
+                SharedAcquisitionBlacklist.Current);
+            int[] preBans = SpireNetCycleGuard.FilterExtraBans(preBlacklist, preDecision.Actions.Count);
+            SpireNetPrediction prePred = _activeSnm.Predict(SpireNetFrame.Parse(preBytes), preBans);
             if (prePred.BestAction < 0 || prePred.BestAction >= preDecision.Actions.Count)
             {
                 return false;
@@ -594,6 +600,21 @@ public static partial class PlayerAiMod
             }
         }
 
+        // 1b. User-configured card/relic acquisition blacklist (respects Scope and falls back when all options are banned).
+        bool inCombat = CombatManager.Instance?.IsInProgress == true;
+        List<int> blacklistBans = SpireUxBanHelper.CollectBlacklistBans(
+            decision,
+            localSeat,
+            inCombat,
+            SharedAcquisitionBlacklist.Current);
+        for (int i = 0; i < blacklistBans.Count; i++)
+        {
+            if (!bans.Contains(blacklistBans[i]))
+            {
+                bans.Add(blacklistBans[i]);
+            }
+        }
+
         if (!GuardOptions.Enabled)
         {
             return bans;
@@ -612,6 +633,11 @@ public static partial class PlayerAiMod
             var rewardInfos = new List<RewardActionInfo>(n);
             for (int i = 0; i < n; i++)
             {
+                if (blacklistBans.Contains(i))
+                {
+                    // Never let a blacklisted RelicReward block claiming Gold or CardReward.
+                    continue;
+                }
                 LegalAction a = decision.Actions[i];
                 if (a.Seat != localSeat || a.Verb != Verb.ChooseOption || a.Source.Kind != RefKind.Reward)
                 {

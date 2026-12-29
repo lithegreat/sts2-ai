@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
@@ -51,6 +52,7 @@ public sealed class AiModOverlay
     private readonly Label _titleLabel;
     private readonly PanelContainer _modeBadgePanel;
     private readonly Label _modeBadgeLabel;
+    private readonly Button _settingsBtn;
     private readonly Button _styleBtn;
     private readonly Button _opacityBtn;
     private readonly Button _compactBtn;
@@ -172,7 +174,10 @@ public sealed class AiModOverlay
     private bool _lastShowingFloor;
     private readonly WinRateDelta _winDelta = new();
 
-    private HudStyle ActiveStyle => _prefs.Style ?? HudStyle.Spire;
+    internal HudStyle ActiveStyle => _prefs.Style ?? HudStyle.Spire;
+
+    internal static HudStyle ReadSavedStyle(ModStorage storage)
+        => LoadPreferences(storage).Style ?? HudStyle.Spire;
 
     public event Action? ModeCycleRequested;
     public event Action<AiModMode>? ModeSelected;
@@ -298,6 +303,16 @@ public sealed class AiModOverlay
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
         _headerRow.AddChild(headerSpacer);
+
+        _settingsBtn = new Button
+        {
+            Text = s.SettingsButton,
+            CustomMinimumSize = new Vector2(36, 22),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            TooltipText = s.SettingsTooltip
+        };
+        _settingsBtn.Pressed += ToggleSettingsPanel;
+        _headerRow.AddChild(_settingsBtn);
 
         _styleBtn = new Button
         {
@@ -527,7 +542,7 @@ public sealed class AiModOverlay
         _extraRowsBox.AddThemeConstantOverride("separation", (int)RecommendationSpacing);
         for (int i = 0; i < MaxRecommendations; i++)
         {
-            var row = new ActionRowView(i + 1, actionId => ActionSelected?.Invoke(actionId));
+            var row = new ActionRowView(i + 1, actionId => ActionSelected?.Invoke(actionId), QuickBanFromRow);
             _actionRows[i] = row;
             (i == 0 ? recListBox : _extraRowsBox).AddChild(row.Root);
         }
@@ -813,11 +828,15 @@ public sealed class AiModOverlay
         HudTheme.ApplyLabelEmphasis(_modeBadgeLabel, style, _activeLang, bold: true, outlineSize: spire ? 3 : 0, bannerTone: spire);
 
         int headerBtnSize = spire ? 11 : 10;
+        _settingsBtn.Text = s.SettingsButton;
+        _settingsBtn.TooltipText = s.SettingsTooltip;
+        HudTheme.ApplyHeaderButtonStyle(_settingsBtn, style, fontSize: headerBtnSize, padX: 5, padY: 2);
         _styleBtn.Text = s.StyleButton(style);
         _styleBtn.TooltipText = s.StyleTooltip;
         HudTheme.ApplyHeaderButtonStyle(_styleBtn, style, fontSize: headerBtnSize, padX: 5, padY: 2);
         HudTheme.ApplyHeaderButtonStyle(_opacityBtn, style, fontSize: headerBtnSize, padX: 5, padY: 2);
         HudTheme.ApplyHeaderButtonStyle(_compactBtn, style, fontSize: headerBtnSize, padX: 5, padY: 2);
+        SettingsOverlayPanel.NotifyThemeChanged(style, _activeLang);
         HudTheme.ApplyCollapseButtonStyle(_collapseBtn, style);
         bool pinToEar = spire && HudTheme.HasRewardBannerTexture;
         Node desiredCollapseParent = pinToEar ? _headerEarOverlay : _headerRow;
@@ -1071,6 +1090,7 @@ public sealed class AiModOverlay
         [
             _dotCenter,
             _modeBadgePanel,
+            _settingsBtn,
             _styleBtn,
             _opacityBtn,
             _compactBtn
@@ -1096,6 +1116,7 @@ public sealed class AiModOverlay
         // Spire ribbon drops the "AI Copilot" title & grip so the parchment banner stays clean and uncluttered.
         _gripLabel.Visible = !spire;
         _titleLabel.Visible = !spire && (full || _prefs.Collapsed);
+        _settingsBtn.Visible = full && !_prefs.Collapsed;
         _styleBtn.Visible = full && !_prefs.Collapsed;
         _compactBtn.Visible = !_prefs.Collapsed;
         _compactBtn.Text = HudLocalization.For(_activeLang).CompactButton(_prefs.Compact);
@@ -1343,6 +1364,8 @@ public sealed class AiModOverlay
 
         if (!_prefs.Collapsed)
         {
+            bool inCombatNow = CombatManager.Instance?.IsInProgress == true;
+            BlacklistScope activeScope = SharedAcquisitionBlacklist.Current.Scope;
             List<(int ActionId, float Probability)> top = TopActions(pred.Probabilities, MaxRecommendations);
             for (int i = 0; i < MaxRecommendations; i++)
             {
@@ -1352,7 +1375,11 @@ public sealed class AiModOverlay
                     string label = Labels.Of(decision, actionId);
                     bool isBest = actionId == pred.BestAction || (i == 0 && pred.BestAction < 0);
                     WinForecast? predicted = forecast != null && forecast.TryGetValue(actionId, out WinForecast d) ? d : null;
-                    _actionRows[i].Bind(actionId, label, prob, isBest, s, predicted, _activeLang, style);
+                    (BlacklistItemKind Kind, string Id)? quickBan = SpireUxBanHelper.TryGetQuickBanTarget(
+                        decision, actionId, inCombatNow, activeScope, out BlacklistItemKind banKind, out string banId, out _)
+                        ? (banKind, banId)
+                        : null;
+                    _actionRows[i].Bind(actionId, label, prob, isBest, s, predicted, _activeLang, style, quickBan);
                     if (preview)
                     {
                         _actionRows[i].SetInteractive(!blockStep, dimmed: true);
@@ -1692,6 +1719,8 @@ public sealed class AiModOverlay
         _headerPanel.TooltipText = s.HeaderDragTooltip;
         _titleLabel.Text = s.Title;
         _modeBadgePanel.TooltipText = s.ModeBadgeTooltip;
+        _settingsBtn.Text = s.SettingsButton;
+        _settingsBtn.TooltipText = s.SettingsTooltip;
         _styleBtn.Text = s.StyleButton(ActiveStyle);
         _styleBtn.TooltipText = s.StyleTooltip;
         _opacityBtn.TooltipText = s.OpacityTooltip;
@@ -1718,6 +1747,41 @@ public sealed class AiModOverlay
         _footerLabel.Text = s.FooterHint;
         RefreshCompactBadgeText();
         ApplyStyle();
+    }
+
+    public void RefreshBlacklistUi()
+    {
+        if (!IsValid)
+        {
+            return;
+        }
+        Callable.From(() =>
+        {
+            if (!IsValid)
+            {
+                return;
+            }
+            _lastRecPred = null;
+        }).CallDeferred();
+    }
+
+    private void ToggleSettingsPanel()
+    {
+        Node? root = _layer.GetTree()?.Root ?? _layer.GetParent();
+        if (root != null)
+        {
+            SettingsOverlayPanel.Toggle(root, ActiveStyle, _activeLang);
+        }
+    }
+
+    private static void QuickBanFromRow(BlacklistItemKind kind, string id)
+    {
+        AcquisitionBlacklist updated = SharedAcquisitionBlacklist.Current.Clone();
+        if (updated.SetBanned(kind, id, true))
+        {
+            PlayerAiMod.SaveBlacklist(updated);
+            GD.Print($"[Sts2AiAutoPlay] Quick-blacklisted {kind}: {id}");
+        }
     }
 
     private void OnModeBadgeGuiInput(InputEvent @event)
@@ -2305,8 +2369,10 @@ public sealed class AiModOverlay
         private readonly Label _forecastLabel;
         private readonly ProgressBar _bar;
         private readonly Action<int> _onClick;
+        private readonly Action<BlacklistItemKind, string> _onQuickBan;
 
         private int _actionId = -1;
+        private (BlacklistItemKind Kind, string Id)? _quickBanTarget;
         private bool _isTop;
         private bool _isHovered;
         private bool _interactive = true;
@@ -2314,9 +2380,10 @@ public sealed class AiModOverlay
         private string _language = HudStrings.FallbackLanguage;
         private WinForecast? _lastForecast;
 
-        public ActionRowView(int rank, Action<int> onClick)
+        public ActionRowView(int rank, Action<int> onClick, Action<BlacklistItemKind, string> onQuickBan)
         {
             _onClick = onClick;
+            _onQuickBan = onQuickBan;
 
             Root = new PanelContainer
             {
@@ -2413,10 +2480,12 @@ public sealed class AiModOverlay
         }
 
         public void Bind(int actionId, string label, float probability, bool isTop, HudStrings strings,
-            WinForecast? forecast, string language, HudStyle style)
+            WinForecast? forecast, string language, HudStyle style,
+            (BlacklistItemKind Kind, string Id)? quickBanTarget = null)
         {
             bool wasEmpty = _actionId < 0;
             _actionId = actionId;
+            _quickBanTarget = quickBanTarget;
             _interactive = true;
             _lastForecast = forecast;
             Root.MouseDefaultCursorShape = Control.CursorShape.PointingHand;
@@ -2434,7 +2503,9 @@ public sealed class AiModOverlay
             _nameLabel.Text = label;
             _probLabel.Text = $"{pct:0.0}%";
             _bar.Value = pct;
-            Root.TooltipText = strings.RecRowTooltip(label, pct);
+            Root.TooltipText = quickBanTarget.HasValue
+                ? strings.RecRowTooltipBannable(label, pct)
+                : strings.RecRowTooltip(label, pct);
             SetForecast(_forecastLabel, forecast, language, style);
             if (_forecastLabel.Visible)
             {
@@ -2480,6 +2551,7 @@ public sealed class AiModOverlay
         public void HideRow()
         {
             _actionId = -1;
+            _quickBanTarget = null;
             _isHovered = false;
             _interactive = false;
             _lastForecast = null;
@@ -2488,13 +2560,18 @@ public sealed class AiModOverlay
 
         private void OnGuiInput(InputEvent @event)
         {
-            if (_interactive
-                && @event is InputEventMouseButton mb
-                && mb.ButtonIndex == MouseButton.Left
-                && mb.Pressed
-                && _actionId >= 0)
+            if (@event is not InputEventMouseButton { Pressed: true } mb || _actionId < 0)
+            {
+                return;
+            }
+            if (_interactive && mb.ButtonIndex == MouseButton.Left)
             {
                 _onClick(_actionId);
+                Root.AcceptEvent();
+            }
+            else if (mb.ButtonIndex == MouseButton.Right && _quickBanTarget is { } target)
+            {
+                _onQuickBan(target.Kind, target.Id);
                 Root.AcceptEvent();
             }
         }
