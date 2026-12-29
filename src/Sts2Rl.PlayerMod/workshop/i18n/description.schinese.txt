@@ -28,7 +28,7 @@
 [*] [b]只管自己的手牌，读取队友状态[/b]：仅操作本地玩家席位，同时感知队友可见的手牌、状态与投票（地图 / 事件 / 宝箱），悬浮角标只标在你自己的牌和按钮上。
 [*] [b]让先与营火互助[/b]：营火懂得互相回血；队友有高优先辅助牌待打时会短暂等待（超过 10 秒自动接管，按 F7 可直接跳过等待）。
 [*] [b]读档重开不断链[/b]：单人或联机读档重开（SL）后自动进入宽限期并恢复决策，不会卡死。
-[*] [b]搭配扩展插件 — [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI 队友[/url][/b]：单窗口带 1～3 名 AI 队友打联机，或与好友混排；同时安装后共用同一个 HUD 面板。
+[*] [b]搭配扩展插件 — [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI 队友[/url][/b]：单窗口带 1～3 名 AI 队友打联机，或与好友混排；同时安装后共用同一个 HUD 面板。
 [/list]
 
 [h2]A10 盲测胜率参考[/h2]
@@ -59,15 +59,15 @@
 [b]v0.3.5[/b]
 [list]
 [*] 联机合作模型更新（400 局 A10 盲测总胜率 84.5%，均层 44.78）：2P 65.6%（105/160）| 3P 95.0%（95/100）| 4P 98.6%（138/140）。
-[*] 启动更快、内存更省：游戏启动时不再预加载未游玩的铁甲战士模型，且与扩展插件 [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI 队友[/url] 同装时共享同一份内存中的多人模型与同局抽牌堆追踪。
+[*] 启动更快、内存更省：游戏启动时不再预加载未游玩的铁甲战士模型，且与扩展插件 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI 队友[/url] 同装时共享同一份内存中的多人模型与同局抽牌堆追踪。
 [*] 修复精简模式下未安装扩展插件时面板底部多出一条空白间距的问题，并加固扩展 HUD 异常隔离与切屏后台计算及时取消。
-[*] 全部 10 种语言的创意工坊描述新增 [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI 队友[/url] 扩展插件简介。
+[*] 全部 10 种语言的创意工坊描述新增 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI 队友[/url] 扩展插件简介。
 [/list]
 [b]v0.3.4[/b]
 [list]
 [*] 联机合作模型更新（400 局 A10 盲测总胜率 84.5%）：2P 65.6%（不含愚者 71.6%，含愚者 52.9%）| 3P 93.0% | 4P 100.0%。
 [*] 展开模式下可拖动面板上下边缘调整推荐条数（1–10 条，默认 5 条）；非标准模式（每日挑战、恐惧、极速、自定模式）会显示黄色横幅提示。
-[*] 新增对扩展插件 [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI 队友[/url] 的统一 HUD 集成支持。
+[*] 新增对扩展插件 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI 队友[/url] 的统一 HUD 集成支持。
 [*] 修复多人联机击败幕末 Boss 等待队友过幕时反复点禁用“继续”按钮触发自动暂停，以及过渡态残留“队友操作中，别急”横幅的问题。
 [/list]
 

@@ -28,7 +28,7 @@ Un asistente de IA que puede sugerir jugadas o jugar automáticamente por ti. Su
 [*] [b]Solo tu asiento y visión de equipo[/b]: lee manos visibles, estados y votaciones (mapa / evento / tesoro) de aliados, controlando únicamente tu asiento y mostrando insignias solo en tus cartas y botones.
 [*] [b]Espera de apoyo y fogatas[/b]: coopera con curaciones en fogata y espera cartas de apoyo aliadas (límite de 10 s o F7 para omitir).
 [*] [b]Tolerancia a Save & Load[/b]: se recupera limpiamente tras guardar/cargar en solo y multijugador.
-[*] [b]Complemento — [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI Teammate[/url][/b]: juega en cooperativo con 1–3 compañeros IA en una sola ventana o combinado con amigos; comparte el mismo panel HUD al instalarse juntos.
+[*] [b]Complemento — [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url][/b]: juega en cooperativo con 1–3 compañeros IA en una sola ventana o combinado con amigos; comparte el mismo panel HUD al instalarse juntos.
 [/list]
 
 [h2]Tasas de victoria en evaluación ciega A10[/h2]
@@ -60,15 +60,15 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 [b]v0.3.5[/b]
 [list]
 [*] Modelo cooperativo actualizado (evaluación ciega A10, 400 partidas, 84,5 % global, piso medio 44,78): 2J 65,6 % (105/160) | 3J 95,0 % (95/100) | 4J 98,6 % (138/140).
-[*] Inicio más rápido y menos memoria: ya no precarga el modelo del Blindado al jugar otros personajes y comparte el modelo cooperativo y el seguimiento de mazo con [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI Teammate[/url].
+[*] Inicio más rápido y menos memoria: ya no precarga el modelo del Blindado al jugar otros personajes y comparte el modelo cooperativo y el seguimiento de mazo con [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url].
 [*] Corregido un espacio en blanco extra en el modo compacto, aisladas las extensiones HUD y cancelados los cálculos obsoletos al cambiar de pantalla.
-[*] Añadida presentación de [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI Teammate[/url] en los 10 idiomas del Workshop.
+[*] Añadida presentación de [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url] en los 10 idiomas del Workshop.
 [/list]
 [b]v0.3.4[/b]
 [list]
 [*] Modelo cooperativo actualizado (evaluación ciega A10, 400 partidas, 84,5 % global): 2J 65,6 % (sin Bufón 71,6 %, con Bufón 52,9 %) | 3J 93,0 % | 4J 100,0 %.
 [*] Arrastra el borde superior o inferior del panel desplegado para cambiar cuántas sugerencias muestra (1–10, 5 por defecto); los modos no estándar muestran un aviso amarillo.
-[*] Añadida compatibilidad de HUD unificado para el complemento [url=https://github.com/lithegreat/sts2-ai-teammate]STS2 AI Teammate[/url].
+[*] Añadida compatibilidad de HUD unificado para el complemento [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url].
 [*] Corregidos los clics repetidos en el botón Continuar desactivado al esperar a los aliados tras un jefe de acto en cooperativo y las pancartas de vista previa atascadas en transiciones.
 [/list]
 
