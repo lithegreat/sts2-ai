@@ -9,14 +9,14 @@ using Sts2Rl.SpireObs.Ui;
 namespace Sts2AiAutoPlay;
 
 /// <summary>
-/// Defensively injects an "AI Copilot Settings" entry button into the game's native <see cref="NSettingsScreen"/>
+/// Defensively injects an "AI Helper Settings" entry button into the game's native <see cref="NSettingsScreen"/>
 /// so players can also configure the card/relic blacklist from the main menu before starting a run.
 /// Fails silently if future game updates change internal scene nodes (the in-run HUD button remains unaffected).
 /// </summary>
 internal static class GameSettingsHook
 {
     private const string HarmonyId = "sts2rl.autoplay.gamesettings";
-    private const string EntryButtonName = "Sts2AiCopilotSettingsButton";
+    private const string EntryButtonName = "Sts2AiHelperSettingsButton";
 
     private static readonly FieldInfo? ModdingBtnField =
         typeof(NSettingsScreen).GetField("_moddingScreenButton", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);

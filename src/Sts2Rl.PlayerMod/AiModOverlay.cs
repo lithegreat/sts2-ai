@@ -1113,7 +1113,7 @@ public sealed class AiModOverlay
         _handleStateValid = false;
         bool full = !_prefs.Compact;
         bool spire = ActiveStyle == HudStyle.Spire;
-        // Spire ribbon drops the "AI Copilot" title & grip so the parchment banner stays clean and uncluttered.
+        // Spire ribbon drops the "AI Helper" title & grip so the parchment banner stays clean and uncluttered.
         _gripLabel.Visible = !spire;
         _titleLabel.Visible = !spire && (full || _prefs.Collapsed);
         _settingsBtn.Visible = full && !_prefs.Collapsed;

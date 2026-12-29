@@ -1,5 +1,5 @@
 {
-  "Title": "AI Copilot",
+  "Title": "AI Helper",
   "HeaderDragTooltip": "Drag to move panel · Double-click to reset to top-right",
   "StyleButton.Spire": "Spire",
   "StyleButton.Classic": "Classic",
@@ -58,10 +58,10 @@
   "FooterHint": "Drag edges: list size · F7 Step · F8 Mode · F9 Spd · F10 Fold",
 
   "SettingsButton": "Set",
-  "SettingsTooltip": "Open AI Copilot settings & card/relic blacklist",
-  "SettingsTitle": "AI Copilot Settings",
+  "SettingsTooltip": "Open AI Helper settings & card/relic blacklist",
+  "SettingsTitle": "AI Helper Settings",
   "SettingsClose": "Close",
-  "GameSettingsEntryButton": "AI Copilot Settings",
+  "GameSettingsEntryButton": "AI Helper Settings",
   "BlacklistHeading": "Card & Relic Blacklist",
   "BlacklistSubtitle": "Prevent the AI from taking or buying blacklisted cards and relics (never blocks playing or removing owned cards).",
   "BlacklistScopeLabel": "Scope",

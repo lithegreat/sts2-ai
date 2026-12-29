@@ -59,9 +59,9 @@
 
   "SettingsButton": "Opt.",
   "SettingsTooltip": "KI-Einstellungen & Karten-/Relikt-Sperrliste öffnen",
-  "SettingsTitle": "KI-Assistent Einstellungen",
+  "SettingsTitle": "KI-Helfer Einstellungen",
   "SettingsClose": "Schließen",
-  "GameSettingsEntryButton": "KI-Assistent Einstellungen",
+  "GameSettingsEntryButton": "KI-Helfer Einstellungen",
   "BlacklistHeading": "Karten- & Relikt-Sperrliste",
   "BlacklistSubtitle": "Verhindert, dass die KI gesperrte Karten/Relikte nimmt oder kauft (blockiert nie das Spielen oder Entfernen eigener Karten).",
   "BlacklistScopeLabel": "Bereich",
