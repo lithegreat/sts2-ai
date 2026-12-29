@@ -8,6 +8,24 @@
 - **面向玩家（Steam 创意工坊公开评论 / ChangeNote）**：通俗易懂的中英双语更新摘要，可直接复制粘贴到创意工坊评论区。
 - **开发者变更**：技术改动与验证说明。
 
+## [0.4.0-rc.1] - 2026-12-29
+
+### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
+
+**中文**
+- **新增游戏内设置界面与卡牌/遗物黑名单**：支持在局内点击面板顶栏的 `设置` 按钮，或在游戏原生“设置”界面点击 `AI 助手设置` 打开同一套设置窗口（主菜单开局前即可预设）；支持按名称或 ID 搜索全量原版与第三方 Mod 卡牌/遗物并一键拉黑（例如商店里的头环 Circlet 或带副作用的 Mod 遗物），也支持在推荐列表上右键快捷拉黑。
+- **黑名单生效范围可切换**：可在“仅永久获取（商店、奖励、选牌奖励、宝箱、古神遗物、卡包、多莉镜复制及非战斗选牌）”与“含战斗临时选牌（如发现类三选一）”之间切换；黑名单默认为空，绝不屏蔽已持有卡牌的打出、移除、升级或弃牌，且必选项全命中时自动回退防卡死。
+- 与扩展插件 `Sts2AiTeammate` 同步共享同一份黑名单配置。
+
+**English**
+- **In-game Settings window & Card/Relic Blacklist**: Open the same Settings window either from the HUD header (`Set`) during a run or from the game's native Settings screen (`AI Helper Settings`, including on the main menu). Search and toggle any vanilla or third-party modded card/relic by localized name or ID (such as shop Circlets or double-edged mod relics), or right-click an offer row in Top Moves to quick-blacklist it.
+- **Configurable blacklist scope**: Switch between "Permanent only" (shop, rewards, card rewards, treasure, Ancient relic offers, bundles, Dolly's Mirror duplication, and non-combat picks) and "Include combat picks" (also blocks temporary in-combat Choose-a-Card offers like Discovery). Starts empty by default, never blocks playing/removing/upgrading/discarding owned cards, and falls back safely when every option on a mandatory screen is blacklisted.
+- Automatically synced with the `Sts2AiTeammate` companion add-on via shared core storage.
+
+### 开发者变更
+- 升级共享核心子模块 `third_party/sts2-ai-core` 至 `1908692`（`CoreApiVersion` 升至 `1.3`）：新增 `AcquisitionBlacklist`、`BlacklistScope`、`AcquisitionBlacklistCodec`、`SharedAcquisitionBlacklist`、`AcquisitionBlacklistRules`、`SharedModContract.BlacklistFileName` 与 `ModelCatalogHelper`；`SpireUxBanHelper` 新增 `CollectBlacklistBans` / `TryGetQuickBanTarget` 并在 `Reward` 排序规则中忽略已拉黑遗物；同步更新 `site/shared/hud*.md` 说明书。
+- 玩家端 Mod：新增双主题独立设置窗口 `SettingsOverlayPanel.cs` 与防御性原生设置页挂接 `GameSettingsHook.cs`；`PlayerAiMod.cs` / `PlayerAiMod.SpireNet.cs` 经 `ModStorage` 读写 `blacklist.json` 并接入推理及跳过奖励预推理屏蔽；`AiModOverlay.cs` 新增顶栏设置入口与推荐行右键快捷拉黑；同步更新全部 10 种语言 `i18n/*.json` 并将英文标题统一为 `AI Helper`。
+
 ## [0.3.6] - 2026-12-29
 
 ### 面向玩家（Steam 创意工坊评论区 / ChangeNote）
