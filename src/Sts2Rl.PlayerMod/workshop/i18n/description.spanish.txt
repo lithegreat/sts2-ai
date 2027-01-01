@@ -34,10 +34,10 @@ Un asistente de IA que puede sugerir jugadas o jugar automáticamente por ti. Su
 [h2]Tasas de victoria en evaluación ciega A10[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% prom.)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Multijugador (A10, evaluación a ciegas, COOP.snm, 400 partidas, 85.2% total)[/b]:
-  — [b]2P[/b] 70.6% (113/160, piso medio 43.44)
-  — [b]3P[/b] 90.0% (90/100, piso medio 44.52)
-  — [b]4P[/b] 98.6% (138/140, piso medio 46.36)
+[*] [b]Multijugador (A10, evaluación a ciegas, COOP.snm, 400 partidas, 88.8% total)[/b]:
+  — [b]2P[/b] 77.5% (124/160, piso medio 44.26)
+  — [b]3P[/b] 92.0% (92/100, piso medio 45.70)
+  — [b]4P[/b] 99.3% (139/140, piso medio 46.33)
 [/list]
 
 [h2]Atajos[/h2]
@@ -57,17 +57,16 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 
 [hr][/hr]
 [h2]Actualizaciones recientes[/h2]
+[b]v0.4.1[/b]
+[list]
+[*] Modelo cooperativo actualizado (evaluación ciega A10, 400 partidas, 88.8% total, piso medio 45.34): 2P 77.5% (124/160) | 3P 92.0% (92/100) | 4P 99.3% (139/140).
+[/list]
 [b]v0.4.0[/b]
 [list]
 [*] Modelo cooperativo actualizado (evaluación ciega A10, 400 partidas, 85.2% total, piso medio 44.73): 2P 70.6% (113/160) | 3P 90.0% (90/100) | 4P 98.6% (138/140).
 [*] Ventana de ajustes en el juego y lista negra de cartas/reliquias: ábrela desde la cabecera del HUD o los ajustes nativos (también en el menú principal); busca o haz clic derecho en una sugerencia para bloquearla rápidamente.
 [*] Alcance configurable («solo permanentes» / «incluir elecciones en combate»). Vacía por defecto, nunca bloquea cartas ya obtenidas y usa un respaldo seguro si todas las opciones obligatorias están bloqueadas.
 [*] Sincronizado con [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url]; añadidas las 10 etiquetas de idioma del Workshop.
-[/list]
-[b]v0.3.6[/b]
-[list]
-[*] El modo compacto ahora también permite arrastrar el borde superior o inferior para cambiar cuántas sugerencias muestra (1–10, 1 por defecto, recordado por separado del panel completo).
-[*] Mejoras de rendimiento: se eliminaron los recálculos de insignias y recorridos del árbol por fotograma, se omiten reconstrucciones redundantes del HUD/What-If y escaneos repetidos cuando la pantalla no cambia, se quitó trabajo inactivo en modo Off y se agruparon proyecciones .NET (~10 % más rápido en coop 4J).
 [/list]
 
 [hr][/hr]

@@ -4,6 +4,10 @@
 
 Automatically synced from the player-facing notes of the latest 5 stable releases in [CHANGELOG.md](https://github.com/lithegreat/sts2-ai/blob/main/CHANGELOG.md).
 
+## v0.4.1 (2027-01-01)
+
+- **Updated co-op model (A10 blind eval, 400 games, 88.8% overall, mean floor 45.34)**: 2P 77.5% (124/160) | 3P 92.0% (92/100) | 4P 99.3% (139/140).
+
 ## v0.4.0 (2026-12-29)
 
 - **Updated co-op model (A10 blind eval, 400 games, 85.2% overall, mean floor 44.73)**: 2P 70.6% (113/160) | 3P 90.0% (90/100) | 4P 98.6% (138/140).
@@ -30,15 +34,6 @@ Automatically synced from the player-facing notes of the latest 5 stable release
 - Modes other than Standard (Daily, Dread, Blitz, Custom) are not supported yet: the panel shows a yellow banner saying suggestions and win rates may be unreliable, and keeps working.
 - Added unified HUD extension support for the [STS2 AI Teammate (`Sts2AiTeammate`)](https://github.com/lithegreat/sts2-ai-teammate) add-on: when installed together, both mods share a single HUD panel with zero duplicate DLLs or models; zero visual change when used standalone.
 - Fixed auto-play repeatedly clicking the disabled Proceed button (tripping the 5-failure auto-pause) while waiting for teammates to advance after an Act Boss in co-op, and cleared stale "Teammate is acting, hold on." banners during screen transitions.
-
-## v0.3.3 (2026-12-27)
-
-- The Workshop title now states Solo and Co-op support.
-- Fixed several co-op hangs (especially with 4 players): getting stuck on "Teammate is acting, hold on."; no response for the rest of the run after a teammate ended combat right after your card selection; being unable to proceed while a teammate picked cards from a treasure relic.
-- While a teammate chooses cards in combat (from cards, potions, relics or powers) or the AI suggests letting them go first, the panel shows a greyed preview and waits up to 10s, then continues; press ++f7++ or click a suggestion to skip.
-- After voting on the map, a shared event or a treasure relic, auto-play now waits quietly instead of re-clicking, spamming map pings, switching its vote or overriding your manual pick.
-- Auto-play no longer pauses itself by clicking disabled buttons during split-vote and treasure rock-paper-scissors animations.
-- Faster and lighter AI: the bundled models use less than half the loading memory, and each in-combat prediction is about 40% faster.
 
 ## Credits
 

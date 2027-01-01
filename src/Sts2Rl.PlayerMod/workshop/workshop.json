@@ -1,7 +1,7 @@
 {
   "title": "AI 辅助与自动打牌（单人&联机） | AI Helper & Auto-Play (Solo & Co-op)",
   "visibility": "public",
-  "changeNote": "Updated co-op model (85.2% A10, mean floor 44.73: 2P 70.6%, 3P 90.0%, 4P 98.6%), added in-game Settings window & card/relic acquisition blacklist with quick right-click ban and Sts2AiTeammate sync, and added all 10 Workshop language tags.",
+  "changeNote": "Updated co-op model (88.8% A10, mean floor 45.34: 2P 77.5%, 3P 92.0%, 4P 99.3%).",
   "tags": [
     "QoL",
     "English",

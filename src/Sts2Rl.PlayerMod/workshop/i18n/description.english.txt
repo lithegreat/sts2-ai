@@ -34,10 +34,10 @@ An AI helper that can suggest moves or auto-play for you. Subscribe and play —
 [h2]A10 Blind Eval Win Rates[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, 91.8% avg)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Multiplayer (A10 blind eval, COOP.snm, 400 games, 85.2% overall)[/b]:
-  — [b]2P[/b] 70.6% (113/160, mean floor 43.44)
-  — [b]3P[/b] 90.0% (90/100, mean floor 44.52)
-  — [b]4P[/b] 98.6% (138/140, mean floor 46.36)
+[*] [b]Multiplayer (A10 blind eval, COOP.snm, 400 games, 88.8% overall)[/b]:
+  — [b]2P[/b] 77.5% (124/160, mean floor 44.26)
+  — [b]3P[/b] 92.0% (92/100, mean floor 45.70)
+  — [b]4P[/b] 99.3% (139/140, mean floor 46.33)
 [/list]
 
 [h2]Hotkeys[/h2]
@@ -55,17 +55,16 @@ If you like it, please give it a thumbs up.
 
 [hr][/hr]
 [h2]Recent Updates[/h2]
+[b]v0.4.1[/b]
+[list]
+[*] Updated co-op model (A10 blind eval, 400 games, 88.8% overall, mean floor 45.34): 2P 77.5% (124/160) | 3P 92.0% (92/100) | 4P 99.3% (139/140).
+[/list]
 [b]v0.4.0[/b]
 [list]
 [*] Updated co-op model (A10 blind eval, 400 games, 85.2% overall, mean floor 44.73): 2P 70.6% (113/160) | 3P 90.0% (90/100) | 4P 98.6% (138/140).
 [*] In-game Settings window & Card/Relic Blacklist: open from the HUD header (Set) or native Settings (AI Helper Settings, including on the main menu); search and toggle any vanilla or modded card/relic, or right-click a Top Moves offer to quick-blacklist it.
 [*] Configurable blacklist scope: switch between Permanent only and Include combat picks; empty by default, never blocks owned card plays/removals/upgrades/discards, and falls back safely when every mandatory option is blacklisted.
 [*] Synced with [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url]; added all 10 Steam Workshop language tags.
-[/list]
-[b]v0.3.6[/b]
-[list]
-[*] Compact mode now lets you drag the top or bottom edge to change how many suggestions it shows (1–10, still 1 by default, remembered separately from the full panel).
-[*] Performance improvements: eliminated per-frame floating badge layout resets and ancestor tree walks, skipped redundant HUD/What-If forecast rebuilds and repeated combat state scans while the screen is unchanged, removed per-frame idle work in Off mode, and batched core .NET inference projections (~10% faster 4P co-op forward passes).
 [/list]
 
 [hr][/hr]

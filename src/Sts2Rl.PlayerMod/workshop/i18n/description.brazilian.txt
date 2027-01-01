@@ -34,10 +34,10 @@ Um assistente de IA que pode sugerir jogadas ou jogar automaticamente por você.
 [h2]Taxas de vitória em avaliação cega A10[/h2]
 [list]
 [*] [b]Solo (A10, SpireNet v2.2, média 91.8%)[/b]: Ironclad [b]91.9%[/b] | Silent [b]94.3%[/b] | Defect [b]95.6%[/b] | Regent [b]93.4%[/b] | Necrobinder [b]92.1%[/b] | Fool [b]83.7%[/b]
-[*] [b]Multijogador (A10, avaliação cega, COOP.snm, 400 partidas, 85.2% geral)[/b]:
-  — [b]2P[/b] 70.6% (113/160, andar médio 43.44)
-  — [b]3P[/b] 90.0% (90/100, andar médio 44.52)
-  — [b]4P[/b] 98.6% (138/140, andar médio 46.36)
+[*] [b]Multijogador (A10, avaliação cega, COOP.snm, 400 partidas, 88.8% geral)[/b]:
+  — [b]2P[/b] 77.5% (124/160, andar médio 44.26)
+  — [b]3P[/b] 92.0% (92/100, andar médio 45.70)
+  — [b]4P[/b] 99.3% (139/140, andar médio 46.33)
 [/list]
 
 [h2]Atalhos[/h2]
@@ -57,17 +57,16 @@ Idiomas além de chinês e inglês são traduções feitas por IA.
 
 [hr][/hr]
 [h2]Atualizações recentes[/h2]
+[b]v0.4.1[/b]
+[list]
+[*] Modelo cooperativo atualizado (avaliação cega A10, 400 partidas, 88.8% geral, andar médio 45.34): 2P 77.5% (124/160) | 3P 92.0% (92/100) | 4P 99.3% (139/140).
+[/list]
 [b]v0.4.0[/b]
 [list]
 [*] Modelo cooperativo atualizado (avaliação cega A10, 400 partidas, 85.2% geral, andar médio 44.73): 2P 70.6% (113/160) | 3P 90.0% (90/100) | 4P 98.6% (138/140).
 [*] Janela de configurações no jogo e lista negra de cartas/relíquias: abra pelo cabeçalho do HUD ou pelas configurações nativas (inclusive no menu principal); pesquise ou clique com o botão direito em uma sugestão para bloquear rapidamente.
 [*] Escopo configurável («apenas permanentes» / «incluir escolhas em combate»). Vazia por padrão, nunca bloqueia cartas já possuídas e faz fallback seguro se todas as opções obrigatórias estiverem bloqueadas.
 [*] Sincronizado com [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3865124550]STS2 AI Teammate[/url]; adicionadas as 10 tags de idioma da Oficina.
-[/list]
-[b]v0.3.6[/b]
-[list]
-[*] O modo compacto agora também permite arrastar a borda superior ou inferior para alterar quantas sugestões exibe (1–10, padrão 1, salvo separadamente do painel completo).
-[*] Melhorias de desempenho: eliminados recálculos de selos e varreduras da árvore por quadro, reconstruções redundantes de HUD/What-If e varreduras repetidas de combate ignoradas quando a tela não muda, trabalho ocioso no modo Desligado removido e projeções .NET agrupadas (~10% mais rápido no coop 4J).
 [/list]
 
 [hr][/hr]
