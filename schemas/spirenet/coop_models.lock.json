@@ -1,32 +1,32 @@
 {
   "coop": {
-    "name": "coop-u2919-b2e090b4fdbc",
-    "sha256": "0ccf1815c61a5f0d7c0a1cf41f7371d2cd23aef8b650c5b2bbcaabcb1dc0d150",
+    "name": "coop-u4078-b28b7dffb862",
+    "sha256": "c5af634cccc09562d105c68825aaea20b652b1eefe1e51243645fa1b81b3addb",
     "eval": {
-      "updates": 2919,
+      "updates": 4078,
       "ascension": 10,
       "games": 400,
-      "wins": 341,
-      "win_rate": 0.8525,
-      "mean_floor": 44.73,
+      "wins": 355,
+      "win_rate": 0.8875,
+      "mean_floor": 45.34,
       "by_party": {
         "2p": {
           "games": 160,
-          "wins": 113,
-          "win_rate": 0.7063,
-          "mean_floor": 43.44
+          "wins": 124,
+          "win_rate": 0.775,
+          "mean_floor": 44.26
         },
         "3p": {
           "games": 100,
-          "wins": 90,
-          "win_rate": 0.9,
-          "mean_floor": 44.52
+          "wins": 92,
+          "win_rate": 0.92,
+          "mean_floor": 45.7
         },
         "4p": {
           "games": 140,
-          "wins": 138,
-          "win_rate": 0.9857,
-          "mean_floor": 46.36
+          "wins": 139,
+          "win_rate": 0.9929,
+          "mean_floor": 46.33
         }
       }
     }
