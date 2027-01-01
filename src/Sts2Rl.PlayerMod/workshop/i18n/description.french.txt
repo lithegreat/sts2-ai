@@ -72,7 +72,7 @@ Les langues autres que le chinois et l'anglais sont traduites par IA.
 [hr][/hr]
 [h2]Crédits[/h2]
 [list]
-[*] Les poids des personnages proviennent de [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] ; le code d'observation et d'inférence dérive de SpireNet et de [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url], par YuuLuo (licence MIT, Copyright (c) 2026 YuuLuo).
-[*] Le modèle coopératif est notre affinage de [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] de plebrother (licence MIT).
+[*] Les poids des personnages proviennent de SpireNet ; le code d'observation et d'inférence dérive de SpireNet et de spire-advisor, par YuuLuo (licence MIT, Copyright (c) 2026 YuuLuo).
+[*] Le modèle coopératif est notre affinage de SpireNet-Universal de plebrother (licence MIT).
 [*] Ce mod est publié sous GPL-3.0-or-later ; les parties tierces ci-dessus restent sous licence MIT.
 [/list]

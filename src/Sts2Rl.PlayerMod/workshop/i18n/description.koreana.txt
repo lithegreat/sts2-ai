@@ -72,7 +72,7 @@
 [hr][/hr]
 [h2]크레딧[/h2]
 [list]
-[*] 캐릭터 모델 가중치는 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url]에서 가져왔으며, 관측 및 추론 코드는 SpireNet과 [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url]를 기반으로 합니다. 제작 YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
-[*] 협동 모델은 plebrother의 [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url](MIT License)을 본 프로젝트에서 추가로 미세 조정한 것입니다.
+[*] 캐릭터 모델 가중치는 SpireNet에서 가져왔으며, 관측 및 추론 코드는 SpireNet과 spire-advisor를 기반으로 합니다. 제작 YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
+[*] 협동 모델은 plebrother의 SpireNet-Universal(MIT License)을 본 프로젝트에서 추가로 미세 조정한 것입니다.
 [*] 이 모드는 GPL-3.0-or-later로 공개되며, 위의 서드파티 부분은 MIT 라이선스를 유지합니다.
 [/list]

@@ -72,7 +72,7 @@ Los idiomas distintos del chino y el inglés son traducciones hechas con IA.
 [hr][/hr]
 [h2]Créditos[/h2]
 [list]
-[*] Los pesos de los personajes proceden de [url=https://github.com/YuuLuo/spirenet]SpireNet[/url]; el código de observación e inferencia deriva de SpireNet y [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url], de YuuLuo (Licencia MIT, Copyright (c) 2026 YuuLuo).
-[*] El modelo cooperativo es nuestro ajuste fino de [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] de plebrother (Licencia MIT).
+[*] Los pesos de los personajes proceden de SpireNet; el código de observación e inferencia deriva de SpireNet y spire-advisor, de YuuLuo (Licencia MIT, Copyright (c) 2026 YuuLuo).
+[*] El modelo cooperativo es nuestro ajuste fino de SpireNet-Universal de plebrother (Licencia MIT).
 [*] Este mod es de código abierto bajo GPL-3.0-or-later; las partes de terceros anteriores siguen bajo MIT.
 [/list]

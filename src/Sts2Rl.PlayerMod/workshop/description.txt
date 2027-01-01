@@ -70,7 +70,7 @@ If you like it, please give it a thumbs up.
 [hr][/hr]
 [h2]Credits[/h2]
 [list]
-[*] Character weights come from [url=https://github.com/YuuLuo/spirenet]SpireNet[/url]; the observation and inference code is derived from SpireNet and [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url], by YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
-[*] The co-op model is our further fine-tune of [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] by plebrother (MIT License).
+[*] Character weights come from SpireNet; the observation and inference code is derived from SpireNet and spire-advisor, by YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
+[*] The co-op model is our further fine-tune of SpireNet-Universal by plebrother (MIT License).
 [*] This mod is open source under GPL-3.0-or-later; the third-party parts above remain MIT.
 [/list]

@@ -71,7 +71,7 @@
 [hr][/hr]
 [h2]开源致谢[/h2]
 [list]
-[*] 角色模型权重来自开源项目 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url]；界面读取与推理代码源自 SpireNet 与 [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url]（作者 YuuLuo，MIT 协议，Copyright (c) 2026 YuuLuo）。
-[*] 联机合作模型由本项目在 plebrother 的 [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url]（MIT 协议）基础上继续微调。
+[*] 角色模型权重来自开源项目 SpireNet；界面读取与推理代码源自 SpireNet 与 spire-advisor（作者 YuuLuo，MIT 协议，Copyright (c) 2026 YuuLuo）。
+[*] 联机合作模型由本项目在 plebrother 的 SpireNet-Universal（MIT 协议）基础上继续微调。
 [*] 本模组按 GPL-3.0-or-later 开源，上述第三方部分保留 MIT 协议。
 [/list]

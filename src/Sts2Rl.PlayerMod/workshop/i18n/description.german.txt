@@ -72,7 +72,7 @@ Alle Sprachen außer Chinesisch und Englisch sind KI-Übersetzungen.
 [hr][/hr]
 [h2]Danksagung[/h2]
 [list]
-[*] Die Charaktergewichte stammen aus [url=https://github.com/YuuLuo/spirenet]SpireNet[/url]; Beobachtungs- und Inferenzcode basieren auf SpireNet und [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] von YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
-[*] Das Koop-Modell ist unsere Weiterentwicklung per Feintuning von [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url] von plebrother (MIT License).
+[*] Die Charaktergewichte stammen aus SpireNet; Beobachtungs- und Inferenzcode basieren auf SpireNet und spire-advisor von YuuLuo (MIT License, Copyright (c) 2026 YuuLuo).
+[*] Das Koop-Modell ist unsere Weiterentwicklung per Feintuning von SpireNet-Universal von plebrother (MIT License).
 [*] Diese Mod ist Open Source unter GPL-3.0-or-later; die genannten Drittanteile bleiben unter MIT.
 [/list]

@@ -72,7 +72,7 @@
 [hr][/hr]
 [h2]クレジット[/h2]
 [list]
-[*] キャラクターのモデル重みは [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 由来、観測・推論コードは SpireNet と [url=https://github.com/YuuLuo/spire-advisor]spire-advisor[/url] に基づいています。作者は YuuLuo 氏です（MIT License, Copyright (c) 2026 YuuLuo）。
-[*] 協力プレイ用モデルは、plebrother 氏の [url=https://github.com/plebrother/spirenet-universal]SpireNet-Universal[/url]（MIT License）を本プロジェクトで追加調整したものです。
+[*] キャラクターのモデル重みは SpireNet 由来、観測・推論コードは SpireNet と spire-advisor に基づいています。作者は YuuLuo 氏です（MIT License, Copyright (c) 2026 YuuLuo）。
+[*] 協力プレイ用モデルは、plebrother 氏の SpireNet-Universal（MIT License）を本プロジェクトで追加調整したものです。
 [*] 本 Mod は GPL-3.0-or-later で公開しています。上記のサードパーティ部分は MIT License のままです。
 [/list]
